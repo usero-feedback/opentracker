@@ -63,26 +63,32 @@ export async function claimStory(prisma: PrismaClient, projectId: string, candid
 }
 
 async function nothingToPickUp(ctx: McpContext, projectId: string, type: WorkType | undefined) {
-	const groups = await ctx.prisma.story.groupBy({
+	const groupsPromise = ctx.prisma.story.groupBy({
 		by: ['state'],
 		where: { projectId, type },
 		_count: { _all: true },
 	})
+	// Work next_story would take if it weren't blocked
+	const blockedPromise = ctx.prisma.story.count({
+		where: { projectId, state: { in: [...PICKABLE_STATES] }, type: type ?? { not: 'release' }, blockedReason: { not: null } },
+	})
+	const [groups, blocked] = await Promise.all([groupsPromise, blockedPromise])
 	const count = (state: StoryState) => groups.find(g => g.state === state)?._count._all ?? 0
 	const counts = {
 		started: count('started'),
 		finished: count('finished'),
 		delivered: count('delivered'),
+		blocked,
 		icebox: count('unscheduled'),
 	}
 	const scope = type === undefined ? '' : ` ${type}`
+	const why =
+		blocked > 0
+			? `every rejected or unstarted${scope} story is blocked (${blocked}); update_story blockedReason null unblocks one.`
+			: `no rejected or unstarted${scope} stories in the current iteration or backlog.`
 	const icebox =
 		counts.icebox > 0 ? ` ${counts.icebox} in the icebox; update_story state "unstarted" schedules one if it should be next.` : ''
-	return {
-		story: null,
-		message: `Nothing to pick up: no rejected or unstarted${scope} stories in the current iteration or backlog.${icebox}`,
-		counts,
-	}
+	return { story: null, message: `Nothing to pick up: ${why}${icebox}`, counts }
 }
 
 export const nextStory = defineTool({

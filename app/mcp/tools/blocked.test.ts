@@ -16,6 +16,7 @@ let dispose: () => Promise<void>
 let me: McpContext
 
 const Listed = z.object({ stories: z.array(z.object({ id: z.string(), blockedReason: z.string().nullable() })) })
+const Empty = z.object({ story: z.null(), message: z.string(), counts: z.object({ blocked: z.number() }) })
 
 beforeAll(async () => {
 	const db = await createTestDb()
@@ -40,7 +41,9 @@ describe('blockedReason over MCP', () => {
 		const listed = Listed.parse(okOf(await runTool(listStories, { projectId }, me)))
 		expect(listed.stories.find(s => s.id === storyId)?.blockedReason).toBe('Waiting on bank keys')
 
-		expect(okOf(await runTool(nextStory, { projectId, start: false }, me)).story).toBeNull()
+		const empty = Empty.parse(okOf(await runTool(nextStory, { projectId, start: false }, me)))
+		expect(empty.counts.blocked).toBe(1)
+		expect(empty.message).toContain('is blocked (1); update_story blockedReason null unblocks one')
 
 		const unblocked = okOf(await runTool(updateStory, { projectId, storyId, blockedReason: null }, me))
 		expect(unblocked.blockedReason).toBeNull()

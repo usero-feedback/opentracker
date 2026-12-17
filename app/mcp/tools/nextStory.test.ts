@@ -28,7 +28,7 @@ const Picked = z.object({
 const Empty = z.object({
 	story: z.null(),
 	message: z.string(),
-	counts: z.object({ started: z.number(), finished: z.number(), delivered: z.number(), icebox: z.number() }),
+	counts: z.object({ started: z.number(), finished: z.number(), delivered: z.number(), blocked: z.number(), icebox: z.number() }),
 })
 
 beforeAll(async () => {
@@ -87,8 +87,8 @@ describe('next_story', () => {
 		expect(second).toMatchObject({ previousState: 'unstarted', story: { title: 'Fresh', state: 'started' } })
 
 		const empty = Empty.parse(await next(p))
-		expect(empty.counts).toEqual({ started: 3, finished: 1, delivered: 1, icebox: 1 })
-		expect(empty.message).toContain('Nothing to pick up')
+		expect(empty.counts).toEqual({ started: 3, finished: 1, delivered: 1, blocked: 0, icebox: 1 })
+		expect(empty.message).toContain('Nothing to pick up: no rejected or unstarted stories')
 		expect(empty.message).toContain('1 in the icebox')
 	})
 
