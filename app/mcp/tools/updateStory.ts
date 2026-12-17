@@ -17,7 +17,7 @@ import { defineTool } from '../types'
 export const updateStory = defineTool({
 	name: 'update_story',
 	description:
-		'Edit a story: any subset of title, description, type, points, labels (replaces the full set) and state. A state change uses the same transition the board buttons use, so the story moves to the same column position the UI would give it: out of the icebox into the current iteration, started, finished, delivered and rejected to the top of their group, accepted to Done, unscheduled back to the icebox. Intermediate states are not required (unstarted to finished is fine). Returns the updated story.',
+		'Edit a story: any subset of title, description, type, points, labels (replaces the full set) and state. A state change uses the same transition the board buttons use, so the story moves to the same column position the UI would give it: out of the icebox into the current iteration, started, finished, delivered and rejected to the top of their group, accepted to Done, unscheduled back to the icebox. Intermediate states are not required (unstarted to finished is fine). Tasks are markdown checkbox lines in the description ("- [ ] todo", "- [x] done"); the board shows them as a checklist, so tick one by rewriting its line. Returns the updated story.',
 	inputSchema: {
 		projectId: projectIdArg,
 		storyId: storyIdArg,

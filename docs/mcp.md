@@ -72,6 +72,7 @@ fails if a tool is registered without a row in the table above, or documented wi
 
 | Version | Change                                                                                                       |
 | ------- | ------------------------------------------------------------------------------------------------------------ |
+| v1.4.1 | `update_story` says tasks are markdown checkbox lines (`- [ ]`, `- [x]`) in the description, which the board shows as a checklist. |
 | v1.4.0 | New `next_story`: picks rejected work first, then the top of the queue, and claims it as started so parallel agents never share a story. The server instructions describe the loop. |
 | v1.3.0 | New `create_project`, `update_project` (rename, public or private) and `move_story` (to another project you own, with comments and labels). `list_projects` returns `isPublic`. |
 | v1.2.0 | `list_stories` returns board order (current iteration and backlog, then icebox); it returned the icebox first. Stories carry `acceptedAt`, which drives velocity. Every iteration a story gets is the real current iteration, not 1. |

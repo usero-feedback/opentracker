@@ -8,6 +8,7 @@ import { Input } from '~/components/ui/input'
 import { Markdown } from '~/components/ui/markdown'
 import { jsonToFormData } from '~/utils/deserialise'
 import { storyLink } from '~/utils/story-link'
+import { setTaskDone } from '~/utils/tasks'
 import { storyTypeConfig, storyStateConfig } from './constants'
 import { CommentSection } from './CommentSection'
 import { StoryLabels } from './StoryLabels'
@@ -24,6 +25,8 @@ interface ExpandedStoryDetailsProps {
 export function ExpandedStoryDetails({ story, allLabels, onClose }: ExpandedStoryDetailsProps) {
 	const fetcher = useFetcher()
 	const deleteFetcher = useFetcher()
+	// Its own fetcher, so ticking a task saves without closing the card
+	const taskFetcher = useFetcher()
 	const [description, setDescription] = useState(story.description)
 	const [storyType, setStoryType] = useState<StoryType>(story.type)
 	const [state, setState] = useState<StoryState>(story.state)
@@ -113,6 +116,13 @@ export function ExpandedStoryDetails({ story, allLabels, onClose }: ExpandedStor
 	}
 
 	const markDirty = () => setIsDirty(true)
+
+	const toggleTask = (line: number, done: boolean) => {
+		const next = setTaskDone(description, line, done)
+		if (next === description) return
+		setDescription(next)
+		taskFetcher.submit(jsonToFormData({ type: 'update', storyId: story.id, description: next }), { method: 'POST' })
+	}
 
 	return (
 		<div>
@@ -356,7 +366,9 @@ export function ExpandedStoryDetails({ story, allLabels, onClose }: ExpandedStor
 							className='min-h-[80px] p-3 bg-slate-700/50 rounded-md border border-slate-700 cursor-pointer hover:border-slate-600 transition-colors'
 							onClick={() => setIsEditingDescription(true)}
 						>
-							<Markdown>{description}</Markdown>
+							<Markdown gfm onToggleTask={toggleTask}>
+								{description}
+							</Markdown>
 						</div>
 					) : (
 						<div

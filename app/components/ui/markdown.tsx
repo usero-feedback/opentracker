@@ -1,12 +1,53 @@
-import ReactMarkdown from 'react-markdown'
+import { createContext, useContext } from 'react'
+import ReactMarkdown, { type Components } from 'react-markdown'
+import remarkGfm from 'remark-gfm'
 import { cn } from '~/lib/utils'
 
 interface MarkdownProps {
 	children: string
 	className?: string
+	/** GitHub flavour: task lists render as checkboxes, plus tables and strikethrough */
+	gfm?: boolean
+	/** Makes task checkboxes tickable; the line is the zero-based line of the task in children */
+	onToggleTask?: (line: number, done: boolean) => void
 }
 
-export function Markdown({ children, className }: MarkdownProps) {
+const TaskToggleContext = createContext<MarkdownProps['onToggleTask']>(undefined)
+const TaskLineContext = createContext<number | null>(null)
+
+function TaskCheckbox({ checked }: { checked: boolean }) {
+	const onToggle = useContext(TaskToggleContext)
+	const line = useContext(TaskLineContext)
+	return (
+		<input
+			type='checkbox'
+			checked={checked}
+			disabled={!onToggle || line === null}
+			onChange={e => {
+				if (line !== null) onToggle?.(line, e.target.checked)
+			}}
+			onClick={e => e.stopPropagation()}
+			className='mr-2 h-4 w-4 align-[-3px] accent-emerald-500 cursor-pointer disabled:cursor-default'
+		/>
+	)
+}
+
+const taskComponents: Components = {
+	li: ({ node, className, children, ...props }) => {
+		const line = node?.position?.start.line
+		const li = (
+			<li className={className} {...props}>
+				{children}
+			</li>
+		)
+		if (!className?.includes('task-list-item') || line === undefined) return li
+		return <TaskLineContext.Provider value={line - 1}>{li}</TaskLineContext.Provider>
+	},
+	input: ({ node, type, checked, ...props }) =>
+		type === 'checkbox' ? <TaskCheckbox checked={checked === true} /> : <input type={type} checked={checked} {...props} />,
+}
+
+export function Markdown({ children, className, gfm, onToggleTask }: MarkdownProps) {
 	return (
 		<div
 			className={cn(
@@ -18,6 +59,8 @@ export function Markdown({ children, className }: MarkdownProps) {
 				'prose-p:text-slate-300 prose-p:my-2 prose-p:leading-relaxed',
 				// Lists
 				'prose-ul:my-2 prose-ol:my-2 prose-li:text-slate-300 prose-li:my-0.5',
+				// Task lists sit flush, the checkbox replaces the bullet
+				'[&_.contains-task-list]:list-none [&_.contains-task-list]:pl-0 [&_.contains-task-list_.contains-task-list]:pl-6 [&_.task-list-item]:pl-0',
 				// Links
 				'prose-a:text-blue-400 prose-a:no-underline hover:prose-a:underline',
 				// Code
@@ -32,7 +75,15 @@ export function Markdown({ children, className }: MarkdownProps) {
 				className,
 			)}
 		>
-			<ReactMarkdown>{children}</ReactMarkdown>
+			{gfm ? (
+				<TaskToggleContext.Provider value={onToggleTask}>
+					<ReactMarkdown remarkPlugins={[remarkGfm]} components={taskComponents}>
+						{children}
+					</ReactMarkdown>
+				</TaskToggleContext.Provider>
+			) : (
+				<ReactMarkdown>{children}</ReactMarkdown>
+			)}
 		</div>
 	)
 }

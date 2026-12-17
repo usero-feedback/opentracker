@@ -100,7 +100,7 @@ export function ReadOnlyStoryDetails({ story, onClose }: { story: Story; onClose
 				<span className='block mb-2 text-xs text-slate-400 uppercase tracking-wide'>Description</span>
 				{story.description.trim() ? (
 					<div className='p-3 bg-slate-700/40 rounded-md border border-slate-700'>
-						<Markdown>{story.description}</Markdown>
+						<Markdown gfm>{story.description}</Markdown>
 					</div>
 				) : (
 					<p className='text-xs text-slate-500'>No description</p>

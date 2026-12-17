@@ -1,11 +1,12 @@
 import { useSortable } from '@dnd-kit/sortable'
 import { CSS } from '@dnd-kit/utilities'
-import { AlertTriangle, MessageSquare } from 'lucide-react'
+import { AlertTriangle, ListChecks, MessageSquare } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
 import { useFetcher } from 'react-router'
 import { cn } from '~/lib/utils'
 import { jsonToFormData } from '~/utils/deserialise'
 import type { ReleaseRisk } from '~/utils/iteration-planning'
+import { taskProgress } from '~/utils/tasks'
 import { useBoardViewer } from './BoardAccess'
 import { getStateButton, releaseRiskStyles, storyStateConfig, storyTypeConfig } from './constants'
 import { ExpandedStoryDetails } from './ExpandedStoryCard'
@@ -66,6 +67,7 @@ export function StoryCard({
 	const config = storyTypeConfig[story.type]
 	const Icon = config.icon
 	const stateButton = getStateButton(story)
+	const tasks = taskProgress(story.description)
 
 	const { attributes, listeners, setNodeRef, setActivatorNodeRef, transform, transition, isDragging } = useSortable({
 		id: story.id,
@@ -249,7 +251,7 @@ export function StoryCard({
 							{releaseRisk === 'overdue' && <span className='uppercase text-[10px] tracking-wide'>Overdue</span>}
 						</div>
 					)}
-					{(story.labels.length > 0 || story.commentCount > 0) && (
+					{(story.labels.length > 0 || story.commentCount > 0 || tasks) && (
 						<div className='flex flex-wrap items-center gap-1 mt-1'>
 							{story.labels.map(label => (
 								<span
@@ -264,6 +266,18 @@ export function StoryCard({
 								<span className='inline-flex items-center gap-0.5 text-[10px] text-slate-500 ml-1'>
 									<MessageSquare className='h-3 w-3' />
 									{story.commentCount}
+								</span>
+							)}
+							{tasks && (
+								<span
+									className={cn(
+										'inline-flex items-center gap-0.5 text-[10px] ml-1 tabular-nums',
+										tasks.done === tasks.total ? 'text-emerald-500' : 'text-slate-500',
+									)}
+									aria-label={`${tasks.done} of ${tasks.total} tasks done`}
+								>
+									<ListChecks className='h-3 w-3' />
+									{tasks.done}/{tasks.total}
 								</span>
 							)}
 						</div>
