@@ -1,0 +1,35 @@
+import type { Story, StoryState, StoryType } from './types'
+
+export interface StoryDraft {
+	description: string
+	storyType: StoryType
+	state: StoryState
+	points: string // '1' | '2' | '4' | '8' | 'unestimated'
+	deadline: string
+}
+
+export interface StoryUpdate {
+	description?: string
+	storyType?: StoryType
+	state?: StoryState
+	points?: string
+	deadline?: string
+}
+
+// Only the fields the user changed, so a concurrent title save (or any other edit) isn't overwritten
+export function changedStoryFields(story: Story, draft: StoryDraft): StoryUpdate {
+	const update: StoryUpdate = {}
+	if (draft.description !== story.description) update.description = draft.description
+	if (draft.storyType !== story.type) update.storyType = draft.storyType
+	if (draft.state !== story.state) update.state = draft.state
+	const points = draft.points === 'unestimated' ? '' : draft.points
+	if (points !== (story.points?.toString() ?? '')) update.points = points
+	const deadline = draft.storyType === 'release' ? draft.deadline : ''
+	if (deadline !== (story.deadline ?? '')) update.deadline = deadline
+	return update
+}
+
+export function parsePoints(value: unknown): number | null {
+	if (typeof value !== 'string' || !/^\d+$/.test(value)) return null
+	return Number(value)
+}

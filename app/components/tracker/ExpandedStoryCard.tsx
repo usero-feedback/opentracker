@@ -11,6 +11,7 @@ import { storyLink } from '~/utils/story-link'
 import { storyTypeConfig, storyStateConfig } from './constants'
 import { CommentSection } from './CommentSection'
 import { StoryLabels } from './StoryLabels'
+import { changedStoryFields } from './story-update'
 import { UserAvatar, useCurrentUserEmail } from './UserAvatar'
 import type { Story, StoryType, StoryState, Label } from './types'
 
@@ -84,19 +85,8 @@ export function ExpandedStoryDetails({ story, allLabels, onClose }: ExpandedStor
 	}
 
 	const handleSave = () => {
-		fetcher.submit(
-			jsonToFormData({
-				type: 'update',
-				storyId: story.id,
-				title: story.title,
-				description,
-				storyType,
-				state,
-				points: points === 'unestimated' ? '' : points,
-				deadline: storyType === 'release' ? deadline : '',
-			}),
-			{ method: 'POST' },
-		)
+		const changes = changedStoryFields(story, { description, storyType, state, points, deadline })
+		fetcher.submit(jsonToFormData({ type: 'update', storyId: story.id, ...changes }), { method: 'POST' })
 		// Don't set isDirty(false) here - wait for success in useEffect
 	}
 

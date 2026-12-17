@@ -75,18 +75,8 @@ export function StoryCard({
 
 	const handleTitleSubmit = () => {
 		if (isTitleDirty && editingTitle.trim() !== story.title) {
-			fetcher.submit(
-				jsonToFormData({
-					type: 'update',
-					storyId: story.id,
-					title: editingTitle.trim(),
-					description: story.description,
-					storyType: story.type,
-					points: story.points?.toString() ?? '',
-					deadline: story.deadline ?? '',
-				}),
-				{ method: 'POST' },
-			)
+			// Title only, so a Save in the open card can't be overwritten with stale fields
+			fetcher.submit(jsonToFormData({ type: 'update', storyId: story.id, title: editingTitle.trim() }), { method: 'POST' })
 		}
 		setIsTitleDirty(false)
 	}
