@@ -1,0 +1,175 @@
+import { test, expect, type Locator, type Page } from '@playwright/test'
+import { createProject, signupFreshUser, waitForHydration } from '../utils/fixtures'
+
+type Column = 'current-column' | 'icebox-column'
+
+const story = (page: Page, title: string): Locator => page.getByRole('button', { name: `Story: ${title}` })
+const column = (page: Page, id: Column): Locator => page.locator(`[data-column="${id}"]`)
+
+// Story titles in a column, top to bottom
+async function titles(page: Page, id: Column): Promise<string[]> {
+	const labels = await column(page, id)
+		.locator('[aria-label^="Story: "]')
+		.evaluateAll(cards => cards.map(card => card.getAttribute('aria-label') ?? ''))
+	return labels.map(label => label.replace(/^Story: /, ''))
+}
+
+async function expectColumn(page: Page, id: Column, expected: string[]) {
+	await expect.poll(() => titles(page, id)).toEqual(expected)
+}
+
+async function addStory(page: Page, title: string, points?: '1' | '2' | '4' | '8') {
+	await page.locator('[aria-label="Add story"]:visible').first().click()
+	const dialog = page.getByRole('dialog', { name: 'Add Story' })
+	await dialog.locator('#title').fill(title)
+	if (points) {
+		await dialog.getByRole('combobox').filter({ hasText: 'Unestimated' }).click()
+		await page.getByRole('option', { name: points, exact: true }).click()
+	}
+	const done = saved(page, 'create')
+	await dialog.getByRole('button', { name: 'Add Story' }).click()
+	await done
+	await expect(dialog).toBeHidden()
+	await expect(story(page, title)).toBeVisible()
+}
+
+// Resolves once the board action of this type has been saved and the loader has revalidated
+function saved(page: Page, type: string): Promise<void> {
+	const isAction = (method: string, body: string | null) =>
+		method === 'POST' && (body ?? '').includes(`%22type%22%3A%22${type}%22`)
+	return (async () => {
+		await page.waitForResponse(r => isAction(r.request().method(), r.request().postData()))
+		await page.waitForResponse(r => r.request().method() === 'GET' && r.url().includes('.data'))
+	})()
+}
+
+async function transition(page: Page, title: string, action: string) {
+	const button = story(page, title).getByRole('button', { name: `${action} story` })
+	const done = saved(page, 'transition')
+	await button.click()
+	await done
+	await expect(button).toBeHidden()
+}
+
+// Drags a card by its handle onto a point of the target: the top or bottom quarter of a card, or the middle of a column
+async function drag(page: Page, from: Locator, to: Locator, where: 'top' | 'bottom' | 'middle' = 'middle', wait = true) {
+	const handle = await from.locator('> div').first().boundingBox()
+	const target = await to.boundingBox()
+	if (!handle || !target) throw new Error('no bounding box for drag')
+	const sx = handle.x + 20
+	const sy = handle.y + handle.height / 2
+	const tx = target.x + target.width / 2
+	const ty = target.y + target.height * (where === 'top' ? 0.2 : where === 'bottom' ? 0.8 : 0.5)
+	await page.mouse.move(sx, sy)
+	await page.mouse.down()
+	await page.mouse.move(sx, sy + 12, { steps: 3 })
+	await page.mouse.move(tx, ty, { steps: 15 })
+	await page.mouse.move(tx, ty + 1)
+	const done = wait ? saved(page, 'reorder') : Promise.resolve()
+	await page.mouse.up()
+	await done
+}
+
+async function reload(page: Page) {
+	await page.reload()
+	await waitForHydration(page)
+}
+
+test.describe('Board logic', () => {
+	test.beforeEach(async ({ page }) => {
+		await signupFreshUser(page)
+		await createProject(page, `Board Logic ${Date.now()}`)
+		await waitForHydration(page)
+	})
+
+	test('Start on an icebox story moves it to Current and the sidebar counts agree', async ({ page }) => {
+		for (const title of ['A', 'B', 'C']) await addStory(page, title)
+		await transition(page, 'B', 'Start')
+		await reload(page)
+		await expectColumn(page, 'current-column', ['B'])
+		await expectColumn(page, 'icebox-column', ['A', 'C'])
+		await expect(page.getByRole('button', { name: /^Board/ })).toHaveText(/Board\s*3/)
+		await expect(page.getByRole('button', { name: /^Icebox/ })).toHaveText(/Icebox\s*2/)
+	})
+
+	test('a drop on the top card of the other column lands on top, and persists', async ({ page }) => {
+		for (const title of ['P1', 'P2', 'P3', 'P4']) await addStory(page, title)
+		await drag(page, story(page, 'P1'), column(page, 'current-column'))
+		await expectColumn(page, 'current-column', ['P1'])
+
+		await drag(page, story(page, 'P2'), story(page, 'P1'), 'top')
+		await expectColumn(page, 'current-column', ['P2', 'P1'])
+
+		await drag(page, story(page, 'P1'), story(page, 'P3'), 'top')
+		await expectColumn(page, 'icebox-column', ['P1', 'P3', 'P4'])
+
+		await reload(page)
+		await expectColumn(page, 'current-column', ['P2'])
+		await expectColumn(page, 'icebox-column', ['P1', 'P3', 'P4'])
+	})
+
+	test('a story can be dragged above one started from the icebox, and to the top of its own column', async ({ page }) => {
+		for (const title of ['A', 'B', 'C']) await addStory(page, title)
+		await drag(page, story(page, 'A'), column(page, 'current-column'))
+		await transition(page, 'B', 'Start')
+		await expectColumn(page, 'current-column', ['B', 'A'])
+
+		await drag(page, story(page, 'A'), story(page, 'B'), 'top')
+		await expectColumn(page, 'current-column', ['A', 'B'])
+
+		await drag(page, story(page, 'C'), story(page, 'B'), 'bottom')
+		await expectColumn(page, 'current-column', ['A', 'B', 'C'])
+		await drag(page, story(page, 'C'), story(page, 'A'), 'top')
+		await expectColumn(page, 'current-column', ['C', 'A', 'B'])
+
+		await reload(page)
+		await expectColumn(page, 'current-column', ['C', 'A', 'B'])
+	})
+
+	test('two quick drags both persist', async ({ page }) => {
+		for (const title of ['A', 'B', 'C']) await addStory(page, title)
+		let reorders = 0
+		const bothSaved = new Promise<void>(resolve =>
+			page.on('response', r => {
+				if (r.request().method() === 'POST' && (r.request().postData() ?? '').includes('reorder') && ++reorders === 2) resolve()
+			}),
+		)
+		await drag(page, story(page, 'A'), column(page, 'current-column'), 'middle', false)
+		await drag(page, story(page, 'B'), story(page, 'A'), 'bottom', false)
+		await expectColumn(page, 'current-column', ['A', 'B'])
+		await bothSaved
+		await expectColumn(page, 'current-column', ['A', 'B'])
+		await reload(page)
+		await expectColumn(page, 'current-column', ['A', 'B'])
+		await expectColumn(page, 'icebox-column', ['C'])
+	})
+
+	test('accepted points stay in the current iteration and do not pull in backlog work', async ({ page }) => {
+		await addStory(page, 'Eight', '8')
+		await addStory(page, 'Four', '4')
+		await drag(page, story(page, 'Eight'), column(page, 'current-column'))
+		await drag(page, story(page, 'Four'), story(page, 'Eight'), 'bottom')
+		await expectColumn(page, 'current-column', ['Eight', 'Four'])
+		const currentHeader = page.getByRole('button', { name: /Current/ }).filter({ hasText: 'Pts:' })
+		await expect(currentHeader).toContainText('Pts: 0 of 8')
+
+		for (const action of ['Start', 'Finish', 'Deliver', 'Accept']) await transition(page, 'Eight', action)
+		await expect(currentHeader).toContainText('Pts: 8 of 8')
+		await reload(page)
+		await expect(currentHeader).toContainText('Pts: 8 of 8')
+		await expect(page.getByText('Show 1 accepted story')).toBeVisible()
+	})
+
+	test('a manual velocity survives a reload', async ({ page }) => {
+		const control = page.getByTitle(/^Velocity\./)
+		await expect(control).toContainText('10')
+		await control.click()
+		await page.locator('input[type="number"]').fill('3')
+		const done = saved(page, 'setVelocity')
+		await page.keyboard.press('Enter')
+		await expect(control).toContainText('3')
+		await done
+		await reload(page)
+		await expect(control).toContainText('3')
+	})
+})

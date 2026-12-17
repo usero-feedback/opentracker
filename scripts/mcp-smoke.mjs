@@ -81,11 +81,32 @@ const after = (await call('list_stories', { projectId, state: 'unstarted' })).to
 check('list_stories sees all 8', after === before + 8, { before, after })
 
 const accepted = await call('update_story', { projectId, storyId: icebox.id, state: 'accepted' })
-check('icebox to accepted sets the current iteration', accepted.state === 'accepted' && accepted.iteration === 1, accepted)
+check(
+	'icebox to accepted sets the current iteration and acceptedAt',
+	accepted.state === 'accepted' && accepted.iteration === 1 && typeof accepted.acceptedAt === 'string',
+	accepted,
+)
+const reopened = await call('update_story', { projectId, storyId: icebox.id, state: 'started' })
+check('leaving accepted clears acceptedAt', reopened.state === 'started' && reopened.acceptedAt === null, reopened)
 const back = await call('update_story', { projectId, storyId: started.id, state: 'unscheduled' })
 check('back to icebox clears the iteration', back.state === 'unscheduled' && back.iteration === null, back)
 const finished = await call('update_story', { projectId, storyId: started.id, state: 'finished' })
 check('icebox to finished', finished.state === 'finished' && finished.iteration === 1, finished)
+
+await call('create_story', { projectId, title: 'Icebox tail' })
+const board = await call('list_stories', { projectId, limit: 200 })
+const firstIcebox = board.stories.findIndex(s => s.state === 'unscheduled')
+check(
+	'list_stories returns Current before the icebox',
+	firstIcebox > 0 && board.stories.slice(firstIcebox).every(s => s.state === 'unscheduled'),
+	board.stories.map(s => s.state),
+)
+const paged = await call('list_stories', { projectId, limit: 3, offset: Math.max(0, firstIcebox - 1) })
+check(
+	'list_stories pages across Current and the icebox',
+	paged.stories[0]?.id === board.stories[firstIcebox - 1]?.id && paged.stories[1]?.id === board.stories[firstIcebox]?.id,
+	paged.stories.map(s => s.title),
+)
 
 const unknown = await call('create_story', { projectId, title: 'x', labels: ['nope'] })
 check('unknown label is a readable error', typeof unknown.error === 'string' && unknown.error.includes('create_label'), unknown)
