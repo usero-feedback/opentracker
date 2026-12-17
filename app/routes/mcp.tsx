@@ -15,7 +15,7 @@ function dashboardUrl(context: AppLoadContext): string {
 }
 
 function unauthorizedMessage(context: AppLoadContext): string {
-	return `Unauthorized. Send "Authorization: Bearer lt_..." with an API key from ${dashboardUrl(context)}/profile (sign in, then API Keys).`
+	return `Unauthorized. Send "Authorization: Bearer lt_..." with an API key from ${dashboardUrl(context)}/profile (sign in, then Connect an agent).`
 }
 
 function jsonRpcError(status: number, code: number, message: string, extraHeaders: Record<string, string> = {}): Response {
