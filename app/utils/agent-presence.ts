@@ -1,7 +1,18 @@
+import type { BoardAccess } from './board-access'
+
 // Key names are labels the owner chose; one that is an email shows only its local part on the board
 export function keyDisplayName(name: string): string {
 	const trimmed = name.trim()
 	return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(trimmed) ? trimmed.slice(0, trimmed.indexOf('@')) : trimmed
+}
+
+/** Public viewers see that an agent started a story, never the owner's key name. */
+export function startedByFor(access: BoardAccess, startedBy: string | null): string | null {
+	return access === 'viewer' && startedBy !== null ? 'agent' : startedBy
+}
+
+export function storiesFor<T extends { startedBy: string | null }>(access: BoardAccess, stories: T[]): T[] {
+	return access === 'owner' ? stories : stories.map(story => ({ ...story, startedBy: startedByFor(access, story.startedBy) }))
 }
 
 /** "now", "12m", "3h", "2d": how long a story has been started. */

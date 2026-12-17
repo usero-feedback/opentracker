@@ -27,6 +27,7 @@ import { dropPosition, endPosition, sameColumnPlacement, type DropPlacement } fr
 import { ACTION_TO_STATE, applyStoryState, isTransitionAction } from '~/utils/story-state'
 import { getPrisma } from '~/utils/db.server'
 import { getLoginRedirectString, getUser } from '~/utils/session.server'
+import { storiesFor } from '~/utils/agent-presence'
 import { boardAccess, canRunIntent } from '~/utils/board-access'
 import { deserialise, jsonToFormData, formDataToJson } from '~/utils/deserialise'
 import { parseStoryParam } from '~/utils/story-link'
@@ -170,10 +171,10 @@ export const loader = async ({ params, request, context }: LoaderFunctionArgs) =
 		})
 
 		return data<TrackerLoaderData>({
-			currentStories,
-			iceboxStories,
-			acceptedStories,
-			doneStories,
+			currentStories: storiesFor(access, currentStories),
+			iceboxStories: storiesFor(access, iceboxStories),
+			acceptedStories: storiesFor(access, acceptedStories),
+			doneStories: doneStories && storiesFor(access, doneStories),
 			labels,
 			stats,
 			project: {

@@ -98,6 +98,10 @@ test.describe('Live board', () => {
 			for (const board of [page, other, guest.page]) {
 				await expect(story(board, 'Filed by an agent')).toBeVisible({ timeout: 5_000 })
 			}
+			// A public viewer learns an agent is on it, never the owner's key name
+			await expect(story(page, 'Filed by an agent').getByTestId('started-by')).toContainText('live e2e')
+			await expect(story(guest.page, 'Filed by an agent').getByTestId('started-by')).toContainText('agent')
+			await expect(guest.page.getByText('live e2e')).toHaveCount(0)
 
 			await mcp(page, key, 'update_story', { projectId, storyId, title: 'Renamed by an agent', state: 'finished' })
 			for (const board of [page, other, guest.page]) {
