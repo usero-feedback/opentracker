@@ -46,7 +46,7 @@ const markdownComponents: Components = {
 	},
 	img: ({ src, alt }) => <img src={typeof src === 'string' ? src : undefined} alt={alt ?? ''} loading='lazy' />,
 	table: ({ children }) => (
-		<div className='not-prose my-8 overflow-x-auto rounded-lg border border-white/10'>
+		<div className='not-prose my-8 overflow-x-auto rounded-lg border border-white/10 lg:-mx-16 xl:-mx-40'>
 			<table className='w-full text-left text-sm'>{children}</table>
 		</div>
 	),

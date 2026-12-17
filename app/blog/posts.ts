@@ -10,7 +10,17 @@ export type BlogPost = {
 }
 
 // Newest first. The body of each post is app/blog/content/<slug>.md.
-export const posts: BlogPost[] = []
+export const posts: BlogPost[] = [
+	{
+		slug: 'pivotal-tracker-alternatives',
+		title: 'Pivotal Tracker alternatives in 2026',
+		description:
+			'Shortcut, Linear, Jira, GitHub Projects and the open source Tracker clones, compared on what Tracker did best: planning iterations from velocity.',
+		publishDate: '2026-12-17',
+		readMinutes: 5,
+		author: 'Will Smith',
+	},
+]
 
 export function getPost(slug: string): BlogPost | undefined {
 	return posts.find(post => post.slug === slug)
