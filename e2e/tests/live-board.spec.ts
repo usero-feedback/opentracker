@@ -98,6 +98,13 @@ test.describe('Live board', () => {
 				await expect(story(board, 'Renamed by an agent')).toBeVisible({ timeout: 5_000 })
 			}
 
+			await mcp(page, key, 'update_story', { projectId, storyId, proofUrl: 'https://github.com/acme/web/pull/7' })
+			for (const board of [page, other, guest.page]) {
+				await expect(story(board, 'Renamed by an agent').locator('a[href="https://github.com/acme/web/pull/7"]')).toBeVisible({
+					timeout: 5_000,
+				})
+			}
+
 			await mcp(page, key, 'update_story', { projectId, storyId, blockedReason: 'Waiting on bank keys' })
 			for (const board of [page, other, guest.page]) {
 				await expect(story(board, 'Renamed by an agent').getByTitle('Waiting on bank keys')).toHaveText('Blocked', {

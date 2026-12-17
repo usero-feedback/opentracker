@@ -14,6 +14,12 @@ async function addStory(page: Page, title: string) {
 }
 
 async function transition(page: Page, title: string, action: string) {
+	// An unestimated feature shows 1 2 4 8 until it has points
+	const estimate = story(page, title).getByRole('button', { name: 'Estimate 1 point' })
+	if (action === 'Start' && (await estimate.isVisible())) {
+		await estimate.click()
+		await expect(estimate).toBeHidden()
+	}
 	const button = story(page, title).getByRole('button', { name: `${action} story` })
 	const done = saved(page, 'transition')
 	await button.click()
@@ -86,7 +92,9 @@ test.describe('Agents on the board', () => {
 		await waitForHydration(page)
 		await page.getByLabel('Key name').fill('claude-laptop')
 		await page.getByRole('button', { name: 'Create key' }).click()
-		const key = await page.getByLabel('New API key').inputValue()
+		const command = page.getByLabel('Command to connect Claude Code')
+		await expect(command).toContainText('Bearer lt_')
+		const key = /Bearer (lt_[\w-]+)/.exec((await command.textContent()) ?? '')?.[1]
 
 		const res = await page.request.post('/mcp', {
 			headers: { Authorization: `Bearer ${key}`, Accept: 'application/json, text/event-stream' },
