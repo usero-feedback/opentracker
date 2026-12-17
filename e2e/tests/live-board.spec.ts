@@ -33,9 +33,9 @@ async function createApiKey(page: Page): Promise<string> {
 	await waitForHydration(page)
 	await page.getByLabel('Key name').fill('live e2e')
 	await page.getByRole('button', { name: 'Create key' }).click()
-	const key = await page.getByLabel('New API key').inputValue()
-	expect(key).toMatch(/^lt_/)
-	return key
+	const command = page.getByLabel('Command to connect Claude Code')
+	await expect(command).toContainText('Bearer lt_')
+	return z.string().parse(/Bearer (lt_[\w-]+)/.exec((await command.textContent()) ?? '')?.[1])
 }
 
 let rpcId = 0
@@ -54,7 +54,7 @@ const McpReply = z.object({ result: z.object({ content: z.array(z.object({ text:
 
 async function setPublic(page: Page): Promise<void> {
 	await page.getByRole('button', { name: /^Sharing/ }).click()
-	const toggle = page.getByRole('dialog', { name: 'Sharing' }).getByRole('switch', { name: 'Public board' })
+	const toggle = page.getByRole('dialog', { name: 'Sharing' }).getByRole('switch', { name: 'Public project' })
 	const saved = page.waitForResponse(r => r.request().method() === 'POST' && (r.request().postData() ?? '').includes('setPublic'))
 	await toggle.click()
 	await saved
@@ -96,6 +96,13 @@ test.describe('Live board', () => {
 			await mcp(page, key, 'update_story', { projectId, storyId, title: 'Renamed by an agent', state: 'finished' })
 			for (const board of [page, other, guest.page]) {
 				await expect(story(board, 'Renamed by an agent')).toBeVisible({ timeout: 5_000 })
+			}
+
+			await mcp(page, key, 'update_story', { projectId, storyId, blockedReason: 'Waiting on bank keys' })
+			for (const board of [page, other, guest.page]) {
+				await expect(story(board, 'Renamed by an agent').getByTitle('Waiting on bank keys')).toHaveText('Blocked', {
+					timeout: 5_000,
+				})
 			}
 
 			for (const board of [page, other, guest.page]) await expectNotReloaded(board)
