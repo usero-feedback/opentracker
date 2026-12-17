@@ -95,6 +95,17 @@ test.describe('Tasks, blockers, CSV export and shortcuts', () => {
 		await page.keyboard.type('a')
 		await expect(page.getByRole('dialog', { name: 'Add Story' })).toBeHidden()
 		await search.blur()
+
+		// Typing in an open select jumps to an option, it doesn't open Add Story
+		card = await open(page, title)
+		await card.getByRole('combobox').first().click()
+		await expect(page.getByRole('listbox')).toBeVisible()
+		await page.keyboard.press('a')
+		await expect(page.getByRole('dialog', { name: 'Add Story' })).toBeHidden()
+		await page.keyboard.press('Escape')
+		await expect(page.getByRole('listbox')).toBeHidden()
+		await page.keyboard.press('Escape')
+
 		await page.keyboard.press('a')
 		await expect(page.getByRole('dialog', { name: 'Add Story' })).toBeVisible()
 	})

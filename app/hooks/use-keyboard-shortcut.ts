@@ -9,7 +9,8 @@ function isTypingTarget(target: EventTarget | null): boolean {
 	return (
 		target.isContentEditable ||
 		['INPUT', 'TEXTAREA', 'SELECT'].includes(target.tagName) ||
-		target.closest('[role="dialog"]') !== null
+		// An open Radix Select is a listbox, where typing jumps to an option
+		target.closest('[role="dialog"], [role="listbox"]') !== null
 	)
 }
 
