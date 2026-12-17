@@ -197,6 +197,11 @@ const ActionSchema = z.discriminatedUnion('type', [
 		labelId: z.string(),
 	}),
 	z.object({
+		type: z.literal('createLabel'),
+		storyId: z.string(),
+		name: z.string().trim().min(1).max(50),
+	}),
+	z.object({
 		type: z.literal('reorder'),
 		storyId: z.string(),
 		order: z.number(),
@@ -349,6 +354,11 @@ export const action = async ({ params, request, context }: ActionFunctionArgs) =
 			}
 			case 'removeLabel': {
 				await trackerDb.removeLabelFromStory(actionData.storyId, actionData.labelId)
+				break
+			}
+			case 'createLabel': {
+				const label = await trackerDb.findOrCreateLabel(actionData.name)
+				await trackerDb.addLabelToStory(actionData.storyId, label.id)
 				break
 			}
 			case 'reorder': {
@@ -1081,7 +1091,6 @@ export default function Tracker() {
 						onAddStory={() => setShowAddDialog(true)}
 						onVelocityClick={() => setShowVelocityView(true)}
 						stats={stats}
-						labelsCount={labels.length}
 					/>
 				</div>
 
@@ -1094,7 +1103,6 @@ export default function Tracker() {
 						onAddStory={() => setShowAddDialog(true)}
 						onVelocityClick={() => setShowVelocityView(true)}
 						stats={stats}
-						labelsCount={labels.length}
 						onNavigate={() => setDrawerOpen(false)}
 					/>
 				</MobileDrawer>

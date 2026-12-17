@@ -1,15 +1,9 @@
 import { z } from 'zod'
 import { projectIdArg, requireProjectAccess } from '../access'
+import { defaultLabelColor } from '~/utils/label-colors'
 import { defineTool } from '../types'
 
-/** Readable on the dark board as text and as a tinted chip. */
-export const LABEL_COLORS = ['#60a5fa', '#34d399', '#fbbf24', '#f87171', '#a78bfa', '#f472b6', '#2dd4bf', '#fb923c'] as const
-
-export function defaultLabelColor(name: string): string {
-	let hash = 0
-	for (const ch of name) hash = (hash * 31 + ch.charCodeAt(0)) >>> 0
-	return LABEL_COLORS[hash % LABEL_COLORS.length]
-}
+export { LABEL_COLORS, defaultLabelColor } from '~/utils/label-colors'
 
 export const createLabel = defineTool({
 	name: 'create_label',

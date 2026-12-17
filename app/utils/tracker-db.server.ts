@@ -3,6 +3,7 @@
 
 import type { PrismaClient } from '@prisma/client'
 import { iterationNumberAt } from './iterations'
+import { defaultLabelColor, findLabelByName, normaliseLabelName } from './label-colors'
 import { CURRENT_COLUMN_STATES, endPosition, isCurrentColumnState, transitionPosition } from './story-position'
 import { createWithRetry } from './story-number'
 
@@ -559,6 +560,19 @@ export function createTrackerDb(prisma: PrismaClient, projectId: string) {
 			}
 		},
 
+		// Case-insensitive match so "UI" and "ui" don't become two labels
+		async findOrCreateLabel(name: string): Promise<Label> {
+			const labels = await this.getAllLabels()
+			const existing = findLabelByName(labels, name)
+			if (existing) return existing
+			const clean = normaliseLabelName(name)
+			const label = await prisma.label.create({
+				data: { projectId, name: clean, color: defaultLabelColor(clean) },
+				select: { id: true, name: true, color: true },
+			})
+			return label
+		},
+
 		async addLabelToStory(storyId: string, labelId: string): Promise<Story | undefined> {
 			const [story, label] = await Promise.all([this.getStoryById(storyId), this.getLabelById(labelId)])
 
@@ -580,15 +594,8 @@ export function createTrackerDb(prisma: PrismaClient, projectId: string) {
 			const story = await this.getStoryById(storyId)
 			if (!story) return undefined
 
-			// Remove label via StoryLabel join table
-			await prisma.storyLabel.delete({
-				where: {
-					storyId_labelId: {
-						storyId,
-						labelId,
-					},
-				},
-			})
+			// deleteMany so a double click doesn't throw on the second request
+			await prisma.storyLabel.deleteMany({ where: { storyId, labelId } })
 
 			return this.getStoryById(storyId)
 		},

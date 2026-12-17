@@ -9,6 +9,7 @@ import { Markdown } from '~/components/ui/markdown'
 import { jsonToFormData } from '~/utils/deserialise'
 import { storyTypeConfig, storyStateConfig } from './constants'
 import { CommentSection } from './CommentSection'
+import { StoryLabels } from './StoryLabels'
 import { UserAvatar, useCurrentUserEmail } from './UserAvatar'
 import type { Story, StoryType, StoryState, Label } from './types'
 
@@ -32,9 +33,6 @@ export function ExpandedStoryDetails({ story, allLabels, onClose }: ExpandedStor
 
 	const config = storyTypeConfig[storyType]
 	const Icon = config.icon
-
-	// Available labels (not already on story)
-	const availableLabels = allLabels.filter(l => !story.labels.some(sl => sl.id === l.id))
 
 	// CRITICAL FIX: All hooks MUST be called before any conditional returns (Rules of Hooks)
 	// Track fetcher completion to reset isDirty and close card on success
@@ -106,14 +104,6 @@ export function ExpandedStoryDetails({ story, allLabels, onClose }: ExpandedStor
 		setDeadline(story.deadline ?? '')
 		setIsDirty(false)
 		onClose()
-	}
-
-	const handleAddLabel = (labelId: string) => {
-		fetcher.submit(jsonToFormData({ type: 'addLabel', storyId: story.id, labelId }), { method: 'POST' })
-	}
-
-	const handleRemoveLabel = (labelId: string) => {
-		fetcher.submit(jsonToFormData({ type: 'removeLabel', storyId: story.id, labelId }), { method: 'POST' })
 	}
 
 	const handleDelete = () => {
@@ -379,39 +369,7 @@ export function ExpandedStoryDetails({ story, allLabels, onClose }: ExpandedStor
 					<div className='flex items-center justify-between mb-2'>
 						<span className='text-xs text-slate-400 uppercase tracking-wide'>Labels</span>
 					</div>
-					<div className='flex flex-wrap items-center gap-2'>
-						{story.labels.map(label => (
-							<span
-								key={label.id}
-								className='inline-flex items-center gap-1 text-xs px-2 py-1 rounded font-medium'
-								style={{ backgroundColor: label.color + '22', color: label.color }}
-							>
-								{label.name}
-								<button
-									onClick={() => handleRemoveLabel(label.id)}
-									className='hover:opacity-70'
-									aria-label={`Remove ${label.name} label`}
-								>
-									<X className='h-3 w-3' />
-								</button>
-							</span>
-						))}
-						{availableLabels.length > 0 && (
-							<Select onValueChange={handleAddLabel}>
-								<SelectTrigger className='h-8 w-8 p-0 border-dashed border-slate-600 bg-transparent'>
-									<Plus className='h-3.5 w-3.5 text-slate-500' />
-								</SelectTrigger>
-								<SelectContent>
-									{availableLabels.map(label => (
-										<SelectItem key={label.id} value={label.id}>
-											<span className='inline-block w-2 h-2 rounded-full mr-2' style={{ backgroundColor: label.color }} />
-											{label.name}
-										</SelectItem>
-									))}
-								</SelectContent>
-							</Select>
-						)}
-					</div>
+					<StoryLabels storyId={story.id} labels={story.labels} allLabels={allLabels} />
 				</div>
 
 				{/* Comments - lazy-loaded when story is expanded */}

@@ -1,4 +1,4 @@
-import { Plus, Archive, CheckCircle2, LayoutList, Tags, TrendingUp, FolderOpen, ChevronRight } from 'lucide-react'
+import { Plus, Archive, CheckCircle2, LayoutList, TrendingUp, FolderOpen, ChevronRight } from 'lucide-react'
 import { Link } from 'react-router'
 import { Wordmark } from '~/components/Wordmark'
 import { cn } from '~/lib/utils'
@@ -41,20 +41,10 @@ interface SidebarProps {
 		iceboxCount: number
 		doneCount: number
 	}
-	labelsCount: number
 	onNavigate?: () => void // Called when navigating (to close mobile drawer)
 }
 
-export function Sidebar({
-	projectName,
-	activeView,
-	onViewChange,
-	onAddStory,
-	onVelocityClick,
-	stats,
-	labelsCount,
-	onNavigate,
-}: SidebarProps) {
+export function Sidebar({ projectName, activeView, onViewChange, onAddStory, onVelocityClick, stats, onNavigate }: SidebarProps) {
 	const handleViewChange = (view: ViewType) => {
 		onViewChange(view)
 		onNavigate?.()
@@ -121,12 +111,6 @@ export function Sidebar({
 					active={activeView === 'done'}
 					onClick={() => handleViewChange('done')}
 				/>
-
-				<div className='pt-4 pb-1'>
-					<span className='text-[10px] uppercase tracking-wider text-slate-600 px-3'>Organize</span>
-				</div>
-				{/* Issue #6: Disable non-functional sidebar items */}
-				<SidebarItem icon={Tags} label='Labels' count={labelsCount} />
 
 				<div className='pt-4 pb-1'>
 					<span className='text-[10px] uppercase tracking-wider text-slate-600 px-3'>Reports</span>
