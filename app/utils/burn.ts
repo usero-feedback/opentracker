@@ -100,7 +100,8 @@ export function burnupSeries(
 
 	const tracked = stories.flatMap(story => {
 		if (story.acceptedAt !== null && !isOwnAccept(story.acceptedAt, projectStart)) return []
-		const created = iterationAt(story.createdAt)
+		// Stories from the project's first day, such as an import, are the scope it started with
+		const created = utcDayIndex(story.createdAt, projectStart) <= 0 ? 0 : iterationAt(story.createdAt)
 		const accepted = story.acceptedAt === null ? null : iterationAt(story.acceptedAt)
 		return [{ points: story.points ?? 0, scopeIteration: Math.min(created, accepted ?? created), accepted }]
 	})

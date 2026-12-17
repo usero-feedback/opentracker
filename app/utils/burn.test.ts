@@ -137,8 +137,18 @@ describe('burnupSeries', () => {
 	it('draws a line from the project start when the first accept is in iteration 1', () => {
 		const series = burnupSeries([story(2, day(0), day(1)), story(3, day(1))], options(day(2)))
 		expect(series).toEqual([
-			{ iteration: 0, accepted: 0, scope: 0 },
+			{ iteration: 0, accepted: 0, scope: 2 },
 			{ iteration: 1, accepted: 2, scope: 5 },
+		])
+	})
+
+	it('starts an imported project at the scope it was imported with, not 0 (audit B5)', () => {
+		const imported = new Date(start.getTime() + 5_000)
+		const stories = [story(4, imported, day(3)), story(2, imported), story(8, imported), story(1, day(4))]
+		const series = burnupSeries(stories, options(day(5)))
+		expect(series.map(p => [p.iteration, p.accepted, p.scope])).toEqual([
+			[0, 0, 14],
+			[1, 4, 15],
 		])
 	})
 
@@ -156,7 +166,7 @@ describe('burnupSeries', () => {
 	it('includes empty iterations so the x axis stays even', () => {
 		const series = burnupSeries([story(2, day(0), day(1)), story(3, day(0), day(29))], options(day(29)))
 		expect(series.map(p => p.accepted)).toEqual([0, 2, 2, 2, 2, 5])
-		expect(series.map(p => p.scope)).toEqual([0, 5, 5, 5, 5, 5])
+		expect(series.map(p => p.scope)).toEqual([5, 5, 5, 5, 5, 5])
 	})
 
 	it('leaves out imported accepts dated before the project began', () => {
