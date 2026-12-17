@@ -1,6 +1,6 @@
 import { useState, useEffect } from 'react'
 import { useFetcher } from 'react-router'
-import { Plus, X, Link2, Copy, Trash2, User, Calendar, Pencil, Eye } from 'lucide-react'
+import { Plus, X, Link2, Copy, Trash2, Calendar, Pencil, Eye } from 'lucide-react'
 import { cn } from '~/lib/utils'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '~/components/ui/select'
 import { Textarea } from '~/components/ui/textarea'
@@ -9,6 +9,7 @@ import { Markdown } from '~/components/ui/markdown'
 import { jsonToFormData } from '~/utils/deserialise'
 import { storyTypeConfig, storyStateConfig } from './constants'
 import { CommentSection } from './CommentSection'
+import { UserAvatar, useCurrentUserEmail } from './UserAvatar'
 import type { Story, StoryType, StoryState, Label } from './types'
 
 interface ExpandedStoryDetailsProps {
@@ -27,6 +28,7 @@ export function ExpandedStoryDetails({ story, allLabels, onClose }: ExpandedStor
 	const [deadline, setDeadline] = useState<string>(story.deadline ?? '')
 	const [isDirty, setIsDirty] = useState(false)
 	const [isEditingDescription, setIsEditingDescription] = useState(false)
+	const requesterEmail = useCurrentUserEmail()
 
 	const config = storyTypeConfig[storyType]
 	const Icon = config.icon
@@ -311,10 +313,8 @@ export function ExpandedStoryDetails({ story, allLabels, onClose }: ExpandedStor
 					<div className='flex items-center px-3 py-2 border-b border-slate-700'>
 						<span className='w-32 text-xs text-slate-400 uppercase tracking-wide'>Requester</span>
 						<div className='flex items-center gap-2'>
-							<div className='w-6 h-6 rounded-full bg-slate-600 flex items-center justify-center'>
-								<User className='h-3.5 w-3.5 text-slate-400' />
-							</div>
-							<span className='text-xs text-slate-300'>Demo User</span>
+							<UserAvatar email={requesterEmail} />
+							<span className='text-xs text-slate-300 truncate'>{requesterEmail ?? 'You'}</span>
 						</div>
 					</div>
 

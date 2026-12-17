@@ -362,7 +362,8 @@ export const action = async ({ params, request, context }: ActionFunctionArgs) =
 					return data({ error: 'Story not found' }, { status: 404 })
 				}
 				await trackerDb.addComment(actionData.storyId, actionData.content)
-				break
+				// The open card renders this list, so the new comment shows without a reopen
+				return data({ success: true, comments: await trackerDb.getStoryComments(actionData.storyId) })
 			}
 			case 'setVelocity': {
 				await prisma.project.update({ where: { id: projectId }, data: { velocityOverride: actionData.velocity } })

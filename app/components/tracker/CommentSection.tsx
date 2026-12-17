@@ -1,10 +1,11 @@
 import { useState, useEffect } from 'react'
 import { useFetcher } from 'react-router'
-import { Loader2, MessageSquare, User } from 'lucide-react'
+import { Loader2, MessageSquare } from 'lucide-react'
 import { Textarea } from '~/components/ui/textarea'
 import { Button } from '~/components/ui/button'
 import { Markdown } from '~/components/ui/markdown'
 import { jsonToFormData } from '~/utils/deserialise'
+import { UserAvatar, useCurrentUserEmail } from './UserAvatar'
 import type { Comment } from './types'
 
 interface CommentSectionProps {
@@ -12,6 +13,8 @@ interface CommentSectionProps {
 	comments?: Comment[] // Optional - if undefined, comments will be lazy-loaded
 	commentCount: number // Always provided from the story's commentCount
 }
+
+type CommentsResponse = { success: true; comments: Comment[] } | { error: string }
 
 function formatRelativeTime(date: Date): string {
 	const now = new Date()
@@ -29,16 +32,21 @@ function formatRelativeTime(date: Date): string {
 }
 
 export function CommentSection({ storyId, comments: initialComments, commentCount }: CommentSectionProps) {
-	const fetcher = useFetcher()
-	const commentsFetcher = useFetcher<{ success: boolean; comments: Comment[] }>()
+	const fetcher = useFetcher<CommentsResponse>()
+	const commentsFetcher = useFetcher<CommentsResponse>()
 	const [newComment, setNewComment] = useState('')
 	const [isCollapsed, setIsCollapsed] = useState(false)
+	const authorEmail = useCurrentUserEmail()
 
-	// Use provided comments if available, otherwise use fetched comments
-	const fetchedComments = commentsFetcher.data?.success ? commentsFetcher.data.comments : undefined
-	const comments = initialComments ?? fetchedComments ?? []
-	const isLoadingComments = !initialComments && commentsFetcher.state === 'loading'
-	const needsToLoadComments = !initialComments && !fetchedComments && commentsFetcher.state === 'idle'
+	// addComment answers with the full list, so it's the freshest source once it has run
+	const postedComments = fetcher.data && 'comments' in fetcher.data ? fetcher.data.comments : undefined
+	const fetchedComments = commentsFetcher.data && 'comments' in commentsFetcher.data ? commentsFetcher.data.comments : undefined
+	const loadedComments = postedComments ?? initialComments ?? fetchedComments
+	const isLoadingComments = !loadedComments && commentsFetcher.state !== 'idle'
+	const needsToLoadComments = !loadedComments && commentsFetcher.state === 'idle' && !commentsFetcher.data
+
+	const pendingContent = fetcher.state === 'submitting' ? fetcher.formData?.get('content') : null
+	const comments = loadedComments ?? []
 
 	// Lazy-load comments when section is expanded and comments haven't been loaded yet
 	useEffect(() => {
@@ -47,7 +55,8 @@ export function CommentSection({ storyId, comments: initialComments, commentCoun
 		}
 	}, [isCollapsed, needsToLoadComments, storyId, commentsFetcher])
 
-	const handleSubmit = () => {
+	const handleSubmit = (e?: React.FormEvent) => {
+		e?.preventDefault()
 		if (!newComment.trim()) return
 
 		fetcher.submit(
@@ -70,14 +79,13 @@ export function CommentSection({ storyId, comments: initialComments, commentCoun
 	}
 
 	const isSubmitting = fetcher.state !== 'idle'
-
-	// Show the commentCount from the story prop (always available), or actual loaded count
-	const displayCount = initialComments ? initialComments.length : fetchedComments ? fetchedComments.length : commentCount
+	const displayCount = (loadedComments ? loadedComments.length : commentCount) + (typeof pendingContent === 'string' ? 1 : 0)
 
 	return (
 		<div className='px-3 py-3 border-t border-slate-700'>
 			{/* Section Header */}
 			<button
+				type='button'
 				onClick={() => setIsCollapsed(!isCollapsed)}
 				className='flex items-center gap-2 mb-3 w-full text-left hover:opacity-80 transition-opacity'
 			>
@@ -96,32 +104,23 @@ export function CommentSection({ storyId, comments: initialComments, commentCoun
 					)}
 
 					{/* Comments List */}
-					{!isLoadingComments && comments.length > 0 && (
-						<div className='space-y-0 mb-4'>
+					{!isLoadingComments && (comments.length > 0 || typeof pendingContent === 'string') && (
+						<div className='space-y-0 mb-4' aria-label='Comments'>
 							{comments.map(comment => (
-								<div key={comment.id} className='flex gap-3 py-3 border-b border-slate-700/50 last:border-b-0'>
-									{/* Avatar */}
-									<div className='w-6 h-6 rounded-full bg-slate-600 flex items-center justify-center shrink-0'>
-										<User className='h-3.5 w-3.5 text-slate-400' />
-									</div>
-
-									{/* Content */}
-									<div className='flex-1 min-w-0'>
-										<div className='flex items-baseline gap-2'>
-											<span className='text-xs font-medium text-slate-300'>Demo User</span>
-											<span className='text-[10px] text-slate-500'>{formatRelativeTime(comment.createdAt)}</span>
-										</div>
-										<div className='mt-1 text-sm text-slate-300 leading-relaxed'>
-											<Markdown>{comment.content}</Markdown>
-										</div>
-									</div>
-								</div>
+								<CommentRow key={comment.id} author={authorEmail} time={formatRelativeTime(comment.createdAt)}>
+									{comment.content}
+								</CommentRow>
 							))}
+							{typeof pendingContent === 'string' && (
+								<CommentRow author={authorEmail} time='posting' pending>
+									{pendingContent}
+								</CommentRow>
+							)}
 						</div>
 					)}
 
 					{/* Empty State */}
-					{!isLoadingComments && comments.length === 0 && (
+					{!isLoadingComments && comments.length === 0 && typeof pendingContent !== 'string' && (
 						<div className='py-6 text-center mb-4'>
 							<MessageSquare className='h-8 w-8 text-slate-600 mx-auto mb-2' />
 							<p className='text-sm text-slate-500'>No comments yet</p>
@@ -130,13 +129,9 @@ export function CommentSection({ storyId, comments: initialComments, commentCoun
 					)}
 
 					{/* Comment Input */}
-					<div className='flex gap-3'>
-						{/* Avatar */}
-						<div className='w-6 h-6 rounded-full bg-slate-600 flex items-center justify-center shrink-0 mt-1'>
-							<User className='h-3.5 w-3.5 text-slate-400' />
-						</div>
+					<form onSubmit={handleSubmit} className='flex gap-3'>
+						<UserAvatar email={authorEmail} className='mt-1' />
 
-						{/* Input area */}
 						<div className='flex-1'>
 							<Textarea
 								value={newComment}
@@ -145,23 +140,50 @@ export function CommentSection({ storyId, comments: initialComments, commentCoun
 								placeholder='Write a comment... (Markdown supported)'
 								className='min-h-[60px] text-sm bg-slate-700 border-slate-700 focus:border-blue-400 resize-none'
 								rows={2}
-								disabled={isSubmitting}
+								aria-label='New comment'
 							/>
 							<div className='flex items-center justify-between mt-2'>
 								<span className='text-[10px] text-slate-500'>Cmd+Enter to submit</span>
 								<Button
+									type='submit'
 									size='sm'
 									disabled={!newComment.trim() || isSubmitting}
-									onClick={handleSubmit}
 									className='bg-blue-600 hover:bg-blue-500 h-7 px-3 text-xs'
 								>
 									{isSubmitting ? 'Posting...' : 'Comment'}
 								</Button>
 							</div>
 						</div>
-					</div>
+					</form>
 				</>
 			)}
+		</div>
+	)
+}
+
+function CommentRow({
+	author,
+	time,
+	pending,
+	children,
+}: {
+	author: string | null
+	time: string
+	pending?: boolean
+	children: string
+}) {
+	return (
+		<div className={`flex gap-3 py-3 border-b border-slate-700/50 last:border-b-0 ${pending ? 'opacity-60' : ''}`}>
+			<UserAvatar email={author} />
+			<div className='flex-1 min-w-0'>
+				<div className='flex items-baseline gap-2'>
+					<span className='text-xs font-medium text-slate-300 truncate'>{author ?? 'You'}</span>
+					<span className='text-[10px] text-slate-500 shrink-0'>{time}</span>
+				</div>
+				<div className='mt-1 text-sm text-slate-300 leading-relaxed'>
+					<Markdown>{children}</Markdown>
+				</div>
+			</div>
 		</div>
 	)
 }
