@@ -1,5 +1,6 @@
 import { useState, useRef, useEffect } from 'react'
 import { cn } from '~/lib/utils'
+import { useBoardViewer } from './BoardAccess'
 
 interface VelocityControlProps {
 	velocity: number
@@ -8,6 +9,7 @@ interface VelocityControlProps {
 }
 
 export function VelocityControl({ velocity, onChange }: VelocityControlProps) {
+	const { readOnly } = useBoardViewer()
 	const [isEditing, setIsEditing] = useState(false)
 	const [inputValue, setInputValue] = useState(velocity.toString())
 	const inputRef = useRef<HTMLInputElement>(null)
@@ -54,6 +56,15 @@ export function VelocityControl({ velocity, onChange }: VelocityControlProps) {
 			setInputValue(velocity.toString())
 		}
 		setIsEditing(false)
+	}
+
+	if (readOnly) {
+		return (
+			<span className='inline-flex items-center gap-1 px-1.5 py-0.5 text-xs font-mono text-slate-400' title='Velocity'>
+				<span className='text-slate-500'>∨</span>
+				<span>{velocity}</span>
+			</span>
+		)
 	}
 
 	if (isEditing) {

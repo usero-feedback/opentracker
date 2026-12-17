@@ -5,6 +5,7 @@ import { Textarea } from '~/components/ui/textarea'
 import { Button } from '~/components/ui/button'
 import { Markdown } from '~/components/ui/markdown'
 import { jsonToFormData } from '~/utils/deserialise'
+import { useBoardViewer } from './BoardAccess'
 import { UserAvatar, useCurrentUserEmail } from './UserAvatar'
 import type { Comment } from './types'
 
@@ -32,11 +33,14 @@ function formatRelativeTime(date: Date): string {
 }
 
 export function CommentSection({ storyId, comments: initialComments, commentCount }: CommentSectionProps) {
+	const { readOnly } = useBoardViewer()
 	const fetcher = useFetcher<CommentsResponse>()
 	const commentsFetcher = useFetcher<CommentsResponse>()
 	const [newComment, setNewComment] = useState('')
 	const [isCollapsed, setIsCollapsed] = useState(false)
-	const authorEmail = useCurrentUserEmail()
+	// The owner wrote every comment; a visitor sees no name rather than their own
+	const currentEmail = useCurrentUserEmail()
+	const authorEmail = readOnly ? null : currentEmail
 
 	// addComment answers with the full list, so it's the freshest source once it has run
 	const postedComments = fetcher.data && 'comments' in fetcher.data ? fetcher.data.comments : undefined
@@ -124,37 +128,39 @@ export function CommentSection({ storyId, comments: initialComments, commentCoun
 						<div className='py-6 text-center mb-4'>
 							<MessageSquare className='h-8 w-8 text-slate-600 mx-auto mb-2' />
 							<p className='text-sm text-slate-500'>No comments yet</p>
-							<p className='text-xs text-slate-600 mt-1'>Be the first to add one</p>
+							{!readOnly && <p className='text-xs text-slate-600 mt-1'>Be the first to add one</p>}
 						</div>
 					)}
 
 					{/* Comment Input */}
-					<form onSubmit={handleSubmit} className='flex gap-3'>
-						<UserAvatar email={authorEmail} className='mt-1' />
+					{!readOnly && (
+						<form onSubmit={handleSubmit} className='flex gap-3'>
+							<UserAvatar email={authorEmail} className='mt-1' />
 
-						<div className='flex-1'>
-							<Textarea
-								value={newComment}
-								onChange={e => setNewComment(e.target.value)}
-								onKeyDown={handleKeyDown}
-								placeholder='Write a comment... (Markdown supported)'
-								className='min-h-[60px] text-sm bg-slate-700 border-slate-700 focus:border-blue-400 resize-none'
-								rows={2}
-								aria-label='New comment'
-							/>
-							<div className='flex items-center justify-between mt-2'>
-								<span className='text-[10px] text-slate-500'>Cmd+Enter to submit</span>
-								<Button
-									type='submit'
-									size='sm'
-									disabled={!newComment.trim() || isSubmitting}
-									className='bg-blue-600 hover:bg-blue-500 h-7 px-3 text-xs'
-								>
-									{isSubmitting ? 'Posting...' : 'Comment'}
-								</Button>
+							<div className='flex-1'>
+								<Textarea
+									value={newComment}
+									onChange={e => setNewComment(e.target.value)}
+									onKeyDown={handleKeyDown}
+									placeholder='Write a comment... (Markdown supported)'
+									className='min-h-[60px] text-sm bg-slate-700 border-slate-700 focus:border-blue-400 resize-none'
+									rows={2}
+									aria-label='New comment'
+								/>
+								<div className='flex items-center justify-between mt-2'>
+									<span className='text-[10px] text-slate-500'>Cmd+Enter to submit</span>
+									<Button
+										type='submit'
+										size='sm'
+										disabled={!newComment.trim() || isSubmitting}
+										className='bg-blue-600 hover:bg-blue-500 h-7 px-3 text-xs'
+									>
+										{isSubmitting ? 'Posting...' : 'Comment'}
+									</Button>
+								</div>
 							</div>
-						</div>
-					</form>
+						</form>
+					)}
 				</>
 			)}
 		</div>
@@ -177,7 +183,7 @@ function CommentRow({
 			<UserAvatar email={author} />
 			<div className='flex-1 min-w-0'>
 				<div className='flex items-baseline gap-2'>
-					<span className='text-xs font-medium text-slate-300 truncate'>{author ?? 'You'}</span>
+					{author && <span className='text-xs font-medium text-slate-300 truncate'>{author}</span>}
 					<span className='text-[10px] text-slate-500 shrink-0'>{time}</span>
 				</div>
 				<div className='mt-1 text-sm text-slate-300 leading-relaxed'>

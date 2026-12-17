@@ -28,7 +28,13 @@ export interface TrackerLoaderData {
 		computedVelocity: number
 		iterationLength: number
 		startDate: Date
+		isPublic: boolean
+		/** The board's absolute URL, shared when the board is public */
+		url: string
 	}
 	velocityData: VelocityDataPoint[]
 	initialExpandedStory: number | null
+	/** Anyone but the owner, on a public board */
+	readOnly: boolean
+	signedIn: boolean
 }

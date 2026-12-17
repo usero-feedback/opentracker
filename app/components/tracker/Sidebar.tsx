@@ -1,8 +1,20 @@
-import { Plus, Archive, CheckCircle2, LayoutList, TrendingUp, FolderOpen, ChevronRight } from 'lucide-react'
+import {
+	Plus,
+	Archive,
+	CheckCircle2,
+	LayoutList,
+	TrendingUp,
+	FolderOpen,
+	ChevronRight,
+	Eye,
+	Globe,
+	Lock,
+} from 'lucide-react'
 import { Link } from 'react-router'
 import { Wordmark } from '~/components/Wordmark'
 import { cn } from '~/lib/utils'
 import { Button } from '~/components/ui/button'
+import { useBoardViewer } from './BoardAccess'
 
 type ViewType = 'current' | 'icebox' | 'done'
 
@@ -10,11 +22,12 @@ interface SidebarItemProps {
 	icon: typeof LayoutList
 	label: string
 	count?: number
+	detail?: string
 	active?: boolean
 	onClick?: () => void
 }
 
-function SidebarItem({ icon: Icon, label, count, active, onClick }: SidebarItemProps) {
+function SidebarItem({ icon: Icon, label, count, detail, active, onClick }: SidebarItemProps) {
 	return (
 		<button
 			onClick={onClick}
@@ -26,6 +39,7 @@ function SidebarItem({ icon: Icon, label, count, active, onClick }: SidebarItemP
 			<Icon className='h-4 w-4 shrink-0' />
 			<span className='text-sm flex-1'>{label}</span>
 			{count !== undefined && <span className='text-xs text-slate-500'>{count}</span>}
+			{detail && <span className='text-xs text-slate-500'>{detail}</span>}
 		</button>
 	)
 }
@@ -42,9 +56,34 @@ interface SidebarProps {
 		doneCount: number
 	}
 	onNavigate?: () => void // Called when navigating (to close mobile drawer)
+	isPublic?: boolean
+	onShareClick?: () => void
 }
 
-export function Sidebar({ projectName, activeView, onViewChange, onAddStory, onVelocityClick, stats, onNavigate }: SidebarProps) {
+// Where the owner's Add Story button sits, a visitor gets a way to their own board
+function VisitorAction({ signedIn }: { signedIn: boolean }) {
+	return (
+		<Link
+			to={signedIn ? '/tracker?list' : '/signup'}
+			className='flex h-9 w-full items-center justify-center rounded-md bg-slate-100 px-3 text-sm font-medium text-slate-900 transition-colors hover:bg-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-slate-400 focus-visible:ring-offset-2 focus-visible:ring-offset-slate-900'
+		>
+			{signedIn ? 'Your boards' : 'Make your own board'}
+		</Link>
+	)
+}
+
+export function Sidebar({
+	projectName,
+	activeView,
+	onViewChange,
+	onAddStory,
+	onVelocityClick,
+	stats,
+	onNavigate,
+	isPublic,
+	onShareClick,
+}: SidebarProps) {
+	const { readOnly, signedIn } = useBoardViewer()
 	const handleViewChange = (view: ViewType) => {
 		onViewChange(view)
 		onNavigate?.()
@@ -63,28 +102,42 @@ export function Sidebar({ projectName, activeView, onViewChange, onAddStory, onV
 		<div className='w-52 shrink-0 bg-slate-900 border-r border-slate-800 flex flex-col'>
 			{/* Project Header */}
 			<div className='p-3 border-b border-slate-800'>
-				<Link to='/tracker' className='block mb-3'>
+				<Link to={readOnly ? '/' : '/tracker'} className='block mb-3'>
 					<Wordmark className='text-base' />
 				</Link>
-				<Link
-					to='/tracker?list'
-					className='flex items-center gap-2 text-sm text-slate-400 hover:text-slate-200 transition-colors group'
-				>
-					<FolderOpen className='h-4 w-4' />
-					<span className='truncate flex-1'>{projectName}</span>
-					<ChevronRight className='h-3 w-3 opacity-50 group-hover:opacity-100' />
-				</Link>
+				{readOnly ? (
+					<div className='text-sm'>
+						<h1 className='text-slate-100 font-medium leading-snug break-words'>{projectName}</h1>
+						<p className='mt-1 flex items-center gap-1.5 text-xs text-slate-500'>
+							<Eye className='h-3.5 w-3.5' />
+							View only
+						</p>
+					</div>
+				) : (
+					<Link
+						to='/tracker?list'
+						className='flex items-center gap-2 text-sm text-slate-400 hover:text-slate-200 transition-colors group'
+					>
+						<FolderOpen className='h-4 w-4' />
+						<span className='truncate flex-1'>{projectName}</span>
+						<ChevronRight className='h-3 w-3 opacity-50 group-hover:opacity-100' />
+					</Link>
+				)}
 			</div>
 
 			{/* Add Story Button */}
 			<div className='p-2 border-b border-slate-800'>
-				<Button
-					onClick={handleAddStory}
-					className='w-full justify-start gap-2 bg-slate-800 hover:bg-slate-700 text-slate-200 border-0'
-				>
-					<Plus className='h-4 w-4' />
-					Add Story
-				</Button>
+				{readOnly ? (
+					<VisitorAction signedIn={signedIn} />
+				) : (
+					<Button
+						onClick={handleAddStory}
+						className='w-full justify-start gap-2 bg-slate-800 hover:bg-slate-700 text-slate-200 border-0'
+					>
+						<Plus className='h-4 w-4' />
+						Add Story
+					</Button>
+				)}
 			</div>
 
 			{/* Navigation */}
@@ -111,6 +164,23 @@ export function Sidebar({ projectName, activeView, onViewChange, onAddStory, onV
 					active={activeView === 'done'}
 					onClick={() => handleViewChange('done')}
 				/>
+
+				{!readOnly && onShareClick && (
+					<>
+						<div className='pt-4 pb-1'>
+							<span className='text-[10px] uppercase tracking-wider text-slate-600 px-3'>Organize</span>
+						</div>
+						<SidebarItem
+							icon={isPublic ? Globe : Lock}
+							label='Sharing'
+							detail={isPublic ? 'Public' : 'Private'}
+							onClick={() => {
+								onShareClick()
+								onNavigate?.()
+							}}
+						/>
+					</>
+				)}
 
 				<div className='pt-4 pb-1'>
 					<span className='text-[10px] uppercase tracking-wider text-slate-600 px-3'>Reports</span>

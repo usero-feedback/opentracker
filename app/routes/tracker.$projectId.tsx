@@ -1,6 +1,6 @@
 import { useState, useEffect, useRef, useMemo, useCallback } from 'react'
 import type { ActionFunctionArgs, LoaderFunctionArgs, MetaFunction } from 'react-router'
-import { data, useFetcher, useFetchers, useLoaderData, useSubmit } from 'react-router'
+import { data, Link, redirect, useFetcher, useFetchers, useLoaderData, useSubmit } from 'react-router'
 import { useToast } from '~/hooks/use-toast'
 import { ImportResultBanner } from '~/components/ImportResultBanner'
 import { useKeyboardShortcut } from '~/hooks/use-keyboard-shortcut'
@@ -24,7 +24,8 @@ import { createTrackerDb, type NewStory } from '~/utils/tracker-db.server'
 import { dropPosition, endPosition, sameColumnPlacement, type DropPlacement } from '~/utils/story-position'
 import { ACTION_TO_STATE, applyStoryState } from '~/utils/story-state'
 import { getPrisma } from '~/utils/db.server'
-import { requireUser } from '~/utils/session.server'
+import { getLoginRedirectString, getUser } from '~/utils/session.server'
+import { boardAccess, canRunIntent } from '~/utils/board-access'
 import { deserialise, jsonToFormData, formDataToJson } from '~/utils/deserialise'
 import { parseStoryParam } from '~/utils/story-link'
 import { parsePoints } from '~/components/tracker/story-update'
@@ -38,7 +39,11 @@ import {
 	VelocityControl,
 	MobileDrawer,
 	VelocityView,
+	BoardViewerProvider,
+	ShareDialog,
+	usePublicBoard,
 } from '~/components/tracker'
+import { Wordmark } from '~/components/Wordmark'
 import type { AddStoryDestination, Story, StoryState, TrackerLoaderData } from '~/components/tracker'
 import { groupStoriesIntoIterations, calculateReleaseRisk, findReleaseIteration } from '~/utils/iteration-planning'
 import type { ReleaseRisk } from '~/utils/iteration-planning'
@@ -53,18 +58,33 @@ import {
 
 export const meta: MetaFunction<typeof loader> = ({ data }) => {
 	const projectName = data?.project?.name ?? 'Project'
+	const title = `${projectName} · opentracker`
+	if (!data?.project.isPublic) return [{ title }, { name: 'robots', content: 'noindex' }]
+	const description = `${projectName} is built in the open. See what is in progress, what is next and what shipped.`
+	const image = 'https://tracker.usero.io/imgs/both-devices-without-background.png'
 	return [
-		{ title: `${projectName}, opentracker` },
-		{ name: 'description', content: 'Manage your project stories and iterations' },
+		{ title },
+		{ name: 'description', content: description },
+		{ name: 'robots', content: 'index, follow' },
+		{ tagName: 'link', rel: 'canonical', href: data.project.url },
+		{ property: 'og:title', content: title },
+		{ property: 'og:description', content: description },
+		{ property: 'og:type', content: 'website' },
+		{ property: 'og:url', content: data.project.url },
+		{ property: 'og:image', content: image },
+		{ name: 'twitter:card', content: 'summary_large_image' },
+		{ name: 'twitter:title', content: title },
+		{ name: 'twitter:description', content: description },
+		{ name: 'twitter:image', content: image },
 	]
 }
 
 // Loader
 export const loader = async ({ params, request, context }: LoaderFunctionArgs) => {
-	// Require authentication
-	const user = await requireUser(request, context)
+	const user = await getUser(request, context)
 
-	const storyParam = parseStoryParam(new URL(request.url).searchParams.get('story'))
+	const url = new URL(request.url)
+	const storyParam = parseStoryParam(url.searchParams.get('story'))
 
 	// Get projectId from URL params
 	const projectId = params.projectId
@@ -74,7 +94,6 @@ export const loader = async ({ params, request, context }: LoaderFunctionArgs) =
 
 	const prisma = getPrisma({ context })
 
-	// Verify user owns this project
 	const project = await prisma.project.findUnique({
 		where: { id: projectId },
 		select: {
@@ -83,16 +102,16 @@ export const loader = async ({ params, request, context }: LoaderFunctionArgs) =
 			velocity: true,
 			velocityOverride: true,
 			iterationLength: true,
+			isPublic: true,
 			createdAt: true,
 		},
 	})
 
-	if (!project) {
+	// Missing and private-to-someone-else look the same, so ids cannot be probed
+	const access = boardAccess(project, user?.id ?? null)
+	if (!project || !access) {
+		if (!user) throw redirect(getLoginRedirectString(request))
 		throw new Response('Project not found', { status: 404 })
-	}
-
-	if (project.userId !== user.id) {
-		throw new Response('Unauthorized', { status: 403 })
 	}
 
 	// Old links carry the story id; resolve it to the number the board expands by
@@ -150,9 +169,13 @@ export const loader = async ({ params, request, context }: LoaderFunctionArgs) =
 				computedVelocity,
 				iterationLength: project.iterationLength,
 				startDate: project.createdAt,
+				isPublic: project.isPublic,
+				url: `${url.origin}/tracker/${projectId}`,
 			},
 			velocityData,
 			initialExpandedStory,
+			readOnly: access === 'viewer',
+			signedIn: user !== null,
 		})
 	} catch (error) {
 		throw new Response(error instanceof Error ? error.message : 'Failed to load tracker data', { status: 503 })
@@ -229,12 +252,17 @@ const ActionSchema = z.discriminatedUnion('type', [
 		type: z.literal('getComments'),
 		storyId: z.string(),
 	}),
+	z.object({
+		type: z.literal('setPublic'),
+		isPublic: z.boolean(),
+	}),
 ])
+
+export const ACTION_INTENTS = ActionSchema.options.map(option => option.shape.type.value)
 
 // Action
 export const action = async ({ params, request, context }: ActionFunctionArgs) => {
-	// Require authentication
-	const user = await requireUser(request, context)
+	const user = await getUser(request, context)
 
 	// Get projectId from URL params
 	const projectId = params.projectId
@@ -259,33 +287,33 @@ export const action = async ({ params, request, context }: ActionFunctionArgs) =
 		actionsNeedingStoryState.includes(actionData.type as (typeof actionsNeedingStoryState)[number]) && 'storyId' in actionData
 
 	// Run verifyProject and getStoryState in parallel when both are needed
-	let project: { userId: string } | null
+	let project: { userId: string; isPublic: boolean } | null
 	let storyState: Awaited<ReturnType<typeof trackerDb.getStoryState>> = undefined
 
 	if (needsStoryState && 'storyId' in actionData) {
 		const [projectResult, storyStateResult] = await Promise.all([
 			prisma.project.findUnique({
 				where: { id: projectId },
-				select: { userId: true },
+				select: { userId: true, isPublic: true },
 			}),
 			trackerDb.getStoryState(actionData.storyId),
 		])
 		project = projectResult
 		storyState = storyStateResult
 	} else {
-		// For other actions, just verify project ownership
 		project = await prisma.project.findUnique({
 			where: { id: projectId },
-			select: { userId: true },
+			select: { userId: true, isPublic: true },
 		})
 	}
 
-	if (!project) {
+	// Viewers of a public board may only read; every write is owner-only
+	const access = boardAccess(project, user?.id ?? null)
+	if (!access) {
 		return data({ error: 'Project not found' }, { status: 404 })
 	}
-
-	if (project.userId !== user.id) {
-		return data({ error: 'Unauthorized' }, { status: 403 })
+	if (!canRunIntent(access, actionData.type)) {
+		return data({ error: 'Only the owner can change this board' }, { status: 403 })
 	}
 
 	try {
@@ -385,6 +413,10 @@ export const action = async ({ params, request, context }: ActionFunctionArgs) =
 			}
 			case 'setVelocity': {
 				await prisma.project.update({ where: { id: projectId }, data: { velocityOverride: actionData.velocity } })
+				break
+			}
+			case 'setPublic': {
+				await prisma.project.update({ where: { id: projectId }, data: { isPublic: actionData.isPublic } })
 				break
 			}
 			case 'getComments': {
@@ -519,8 +551,21 @@ type BoardColumn = 'current' | 'icebox'
 
 // Main Tracker Component
 export default function Tracker() {
-	const { currentStories, iceboxStories, doneStories, labels, stats, project, velocityData, initialExpandedStory } =
-		useLoaderData<typeof loader>()
+	const {
+		currentStories,
+		iceboxStories,
+		doneStories,
+		labels,
+		stats,
+		project,
+		velocityData,
+		initialExpandedStory,
+		readOnly,
+		signedIn,
+	} = useLoaderData<typeof loader>()
+	const viewer = useMemo(() => ({ readOnly, signedIn }), [readOnly, signedIn])
+	const { isPublic } = usePublicBoard(project.isPublic)
+	const [showShareDialog, setShowShareDialog] = useState(false)
 
 	const submit = useSubmit()
 	// Local state for instant expand/collapse (no loader revalidation)
@@ -738,7 +783,9 @@ export default function Tracker() {
 	// Keyboard shortcut: 'A' to add new story (like Pivotal Tracker)
 	useKeyboardShortcut(
 		'a',
-		useCallback(() => setAddStoryTo('icebox'), []),
+		useCallback(() => {
+			if (!readOnly) setAddStoryTo('icebox')
+		}, [readOnly]),
 	)
 
 	// Group current stories into iterations based on velocity
@@ -822,6 +869,7 @@ export default function Tracker() {
 			coordinateGetter: sortableKeyboardCoordinates,
 		}),
 	)
+	const noSensors = useSensors()
 
 	// Handle expanding a story (instant via local state)
 	const handleExpandStory = (storyNumber: number | null) => {
@@ -1051,9 +1099,10 @@ export default function Tracker() {
 	}
 
 	return (
+		<BoardViewerProvider value={viewer}>
 		<DndContext
 			id='tracker-dnd'
-			sensors={sensors}
+				sensors={readOnly ? noSensors : sensors}
 			collisionDetection={closestCorners}
 			onDragStart={handleDragStart}
 			onDragEnd={handleDragEnd}
@@ -1066,7 +1115,12 @@ export default function Tracker() {
 						<span className='text-sm font-medium text-blue-100'>
 							{selectedStories.size} {selectedStories.size === 1 ? 'story' : 'stories'} selected
 						</span>
-						<Button size='sm' variant='ghost' onClick={deselectAll} className='text-blue-200 hover:text-white hover:bg-blue-800'>
+							<Button
+								size='sm'
+								variant='ghost'
+								onClick={deselectAll}
+								className='text-blue-200 hover:text-white hover:bg-blue-800'
+							>
 							Deselect All
 						</Button>
 						<div className='flex-1' />
@@ -1090,6 +1144,8 @@ export default function Tracker() {
 						onAddStory={() => setAddStoryTo('icebox')}
 						onVelocityClick={() => setShowVelocityView(true)}
 						stats={stats}
+						isPublic={isPublic}
+						onShareClick={() => setShowShareDialog(true)}
 					/>
 				</div>
 
@@ -1103,6 +1159,8 @@ export default function Tracker() {
 						onVelocityClick={() => setShowVelocityView(true)}
 						stats={stats}
 						onNavigate={() => setDrawerOpen(false)}
+							isPublic={isPublic}
+							onShareClick={() => setShowShareDialog(true)}
 					/>
 				</MobileDrawer>
 
@@ -1118,7 +1176,24 @@ export default function Tracker() {
 						>
 							<Menu className='h-5 w-5 text-slate-300' />
 						</button>
+							{readOnly ? (
+								<>
+									<Link to='/' className='shrink-0' aria-label='opentracker home'>
+										<Wordmark className='text-sm' />
+									</Link>
+									<span className='min-w-0 flex-1 truncate text-sm text-slate-400'>{project.name}</span>
+									{!signedIn && (
+										<Link
+											to='/signup'
+											className='shrink-0 rounded-md bg-slate-100 px-2.5 py-1 text-xs font-medium text-slate-900 hover:bg-white'
+										>
+											Sign up
+										</Link>
+									)}
+								</>
+							) : (
 						<span className='text-sm font-semibold text-slate-100'>Tracker</span>
+							)}
 					</div>
 
 					{/* Mobile Tabs - only visible on mobile when in current view */}
@@ -1158,11 +1233,13 @@ export default function Tracker() {
 										<VelocityControl velocity={velocity} onChange={setVelocity} />
 										<div className='flex-1' />
 										<span className='text-xs text-slate-500'>Pts: {stats.currentPoints}</span>
+											{!readOnly && (
 										<Plus
 											className='h-4 w-4 text-slate-500 cursor-pointer hover:text-slate-300'
 											onClick={() => setAddStoryTo('current')}
 											aria-label='Add story to Current'
 										/>
+											)}
 									</div>
 
 									<div className='flex-1 overflow-y-auto'>
@@ -1236,7 +1313,7 @@ export default function Tracker() {
 												))
 											) : (
 												<div className='p-4 text-center text-sm text-slate-500'>
-													No stories in current. Drag from Icebox to start.
+														{readOnly ? 'Nothing in progress' : 'No stories in current. Drag from Icebox to start.'}
 												</div>
 											)}
 										</DroppableColumn>
@@ -1263,11 +1340,13 @@ export default function Tracker() {
 												className='w-full sm:w-36 pl-7 pr-2 py-1 text-xs bg-slate-800 border border-slate-700 rounded text-slate-200 placeholder-slate-500 focus:outline-none focus:border-slate-600'
 											/>
 										</div>
+											{!readOnly && (
 										<Plus
 											className='h-4 w-4 text-slate-500 cursor-pointer hover:text-slate-300'
 											onClick={() => setAddStoryTo('icebox')}
 											aria-label='Add story to Icebox'
 										/>
+											)}
 									</div>
 
 									<div className='flex-1 overflow-y-auto'>
@@ -1315,11 +1394,13 @@ export default function Tracker() {
 											className='w-full sm:w-48 pl-7 pr-2 py-1 text-xs bg-slate-800 border border-slate-700 rounded text-slate-200 placeholder-slate-500 focus:outline-none focus:border-slate-600'
 										/>
 									</div>
+										{!readOnly && (
 									<Plus
 										className='h-4 w-4 text-slate-500 cursor-pointer hover:text-slate-300'
 										onClick={() => setAddStoryTo('icebox')}
 										aria-label='Add story to Icebox'
 									/>
+										)}
 								</div>
 
 								<div className='flex-1 overflow-y-auto'>
@@ -1393,7 +1474,9 @@ export default function Tracker() {
 				</div>
 
 				{/* Current's "+" adds to Current; everything else adds to the Icebox */}
-				<AddStoryDialog destination={addStoryTo} onClose={() => setAddStoryTo(null)} onAdded={setMobileTab} />
+				{!readOnly && (
+					<AddStoryDialog destination={addStoryTo} onClose={() => setAddStoryTo(null)} onAdded={setMobileTab} />
+				)}
 			</div>
 
 			{/* Drag Overlay - shows dragged item */}
@@ -1409,6 +1492,11 @@ export default function Tracker() {
 				open={showVelocityView}
 				onOpenChange={setShowVelocityView}
 			/>
+
+				{!readOnly && (
+					<ShareDialog open={showShareDialog} onOpenChange={setShowShareDialog} isPublic={project.isPublic} url={project.url} />
+				)}
 		</DndContext>
+		</BoardViewerProvider>
 	)
 }

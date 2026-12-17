@@ -10,7 +10,11 @@ import { getPrisma } from '~/utils/db.server'
 import { requireUser } from '~/utils/session.server'
 
 export const meta: MetaFunction = () => {
-	return [{ title: 'Projects, opentracker' }, { name: 'description', content: 'View and manage your projects' }]
+	return [
+		{ title: 'Projects, opentracker' },
+		{ name: 'description', content: 'View and manage your projects' },
+		{ name: 'robots', content: 'noindex' },
+	]
 }
 
 function formatRelativeTime(date: Date): string {

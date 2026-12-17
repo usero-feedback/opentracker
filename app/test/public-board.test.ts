@@ -1,0 +1,184 @@
+import type { PrismaClient } from '@prisma/client'
+import type { AppLoadContext } from 'react-router'
+import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+import { action, ACTION_INTENTS, loader } from '~/routes/tracker.$projectId'
+import { jsonToFormData } from '~/utils/deserialise'
+import { createTestDb } from './d1'
+import { sessionCookie, testContext } from './context'
+
+let prisma: PrismaClient
+let dispose: () => Promise<void>
+let context: AppLoadContext
+let ownerCookie: string
+let strangerCookie: string
+const ids = { publicProject: '', privateProject: '', story: '', label: '' }
+
+beforeAll(async () => {
+	const db = await createTestDb()
+	prisma = db.prisma
+	dispose = db.dispose
+	context = testContext(db.db)
+	const [owner, stranger] = await Promise.all([
+		prisma.user.create({ data: { email: 'owner@example.com', password: 'x' } }),
+		prisma.user.create({ data: { email: 'stranger@example.com', password: 'x' } }),
+	])
+	const [publicProject, privateProject] = await Promise.all([
+		prisma.project.create({ data: { name: 'Open board', userId: owner.id, isPublic: true } }),
+		prisma.project.create({ data: { name: 'Secret board', userId: owner.id } }),
+	])
+	const label = await prisma.label.create({ data: { projectId: publicProject.id, name: 'ux' } })
+	const story = await prisma.story.create({
+		data: {
+			projectId: publicProject.id,
+			number: 1,
+			title: 'Original title',
+			type: 'feature',
+			state: 'unstarted',
+			iteration: 1,
+			labels: { create: [{ label: { connect: { id: label.id } } }] },
+			comments: { create: [{ content: 'First comment' }] },
+		},
+	})
+	Object.assign(ids, { publicProject: publicProject.id, privateProject: privateProject.id, story: story.id, label: label.id })
+	;[ownerCookie, strangerCookie] = await Promise.all([sessionCookie(context, owner), sessionCookie(context, stranger)])
+})
+
+afterAll(async () => {
+	await prisma.$disconnect()
+	await dispose()
+})
+
+function request(projectId: string, cookie: string | null, body?: Record<string, unknown>): Request {
+	const headers = new Headers()
+	if (cookie) headers.set('Cookie', cookie)
+	const url = `http://localhost/tracker/${projectId}`
+	return body ? new Request(url, { method: 'POST', headers, body: jsonToFormData(body) }) : new Request(url, { headers })
+}
+
+// The board data, or the Response the loader threw (redirect or 404)
+async function load(projectId: string, cookie: string | null) {
+	try {
+		return await loader({ request: request(projectId, cookie), params: { projectId }, context })
+	} catch (thrown) {
+		if (thrown instanceof Response) return thrown
+		throw thrown
+	}
+}
+
+async function board(projectId: string, cookie: string | null) {
+	const result = await load(projectId, cookie)
+	if (result instanceof Response) throw new Error(`expected board data, got ${result.status}`)
+	return result.data
+}
+
+async function refused(projectId: string, cookie: string | null): Promise<Response> {
+	const result = await load(projectId, cookie)
+	if (!(result instanceof Response)) throw new Error('expected the loader to refuse')
+	return result
+}
+
+async function act(projectId: string, cookie: string | null, body: Record<string, unknown>) {
+	const result = await action({ request: request(projectId, cookie, body), params: { projectId }, context })
+	return { status: result.init?.status ?? 200, data: result.data }
+}
+
+// One valid payload per board intent; a new intent without one fails the coverage test below
+function payloads(): Record<string, Record<string, unknown>> {
+	const storyId = ids.story
+	return {
+		transition: { type: 'transition', storyId, action: 'start' },
+		togglePriority: { type: 'togglePriority', storyId },
+		create: { type: 'create', title: 'Injected', storyType: 'feature' },
+		delete: { type: 'delete', storyId },
+		update: { type: 'update', storyId, title: 'Hacked' },
+		addLabel: { type: 'addLabel', storyId, labelId: ids.label },
+		removeLabel: { type: 'removeLabel', storyId, labelId: ids.label },
+		createLabel: { type: 'createLabel', storyId, name: 'injected' },
+		reorder: { type: 'reorder', storyId, order: 5, column: 'icebox' },
+		setVelocity: { type: 'setVelocity', velocity: 3 },
+		addComment: { type: 'addComment', storyId, content: 'Spam' },
+		getComments: { type: 'getComments', storyId },
+		setPublic: { type: 'setPublic', isPublic: false },
+	}
+}
+
+describe('public board loader', () => {
+	it('shows a public board read-only to a signed-out visitor', async () => {
+		const data = await board(ids.publicProject, null)
+		expect(data.readOnly).toBe(true)
+		expect(data.signedIn).toBe(false)
+		expect(data.project.isPublic).toBe(true)
+		expect(data.project.url).toBe(`http://localhost/tracker/${ids.publicProject}`)
+		expect(data.currentStories.map(s => s.title)).toEqual(['Original title'])
+	})
+
+	it('shows a public board read-only to a signed-in stranger and editable to the owner', async () => {
+		expect((await board(ids.publicProject, strangerCookie)).readOnly).toBe(true)
+		expect((await board(ids.publicProject, ownerCookie)).readOnly).toBe(false)
+		expect((await board(ids.privateProject, ownerCookie)).readOnly).toBe(false)
+	})
+
+	it('sends a signed-out visitor of a private board to log in, and a stranger gets 404', async () => {
+		const anon = await refused(ids.privateProject, null)
+		expect(anon.status).toBe(302)
+		expect(anon.headers.get('Location')).toContain('/login')
+		expect((await refused(ids.privateProject, strangerCookie)).status).toBe(404)
+		expect((await refused('no-such-project', strangerCookie)).status).toBe(404)
+		expect((await refused('no-such-project', null)).status).toBe(302)
+	})
+})
+
+describe('public board action', () => {
+	it('has a payload for every board intent', () => {
+		expect(Object.keys(payloads()).sort()).toEqual([...ACTION_INTENTS].sort())
+	})
+
+	for (const [who, cookie] of [
+		['signed-out visitor', () => null],
+		['signed-in stranger', () => strangerCookie],
+	] as const) {
+		it(`rejects every write from a ${who} on a public board`, async () => {
+			for (const [intent, body] of Object.entries(payloads())) {
+				const result = await act(ids.publicProject, cookie(), body)
+				if (intent === 'getComments') {
+					expect(result.status, intent).toBe(200)
+				} else {
+					expect(result.status, intent).toBe(403)
+				}
+			}
+		})
+
+		it(`gives a ${who} 404 for every intent on a private board`, async () => {
+			for (const [intent, body] of Object.entries(payloads())) {
+				expect((await act(ids.privateProject, cookie(), body)).status, intent).toBe(404)
+			}
+		})
+	}
+
+	it('left the public board untouched', async () => {
+		const [project, story, stories] = await Promise.all([
+			prisma.project.findUniqueOrThrow({ where: { id: ids.publicProject } }),
+			prisma.story.findUniqueOrThrow({ where: { id: ids.story }, include: { labels: true, comments: true } }),
+			prisma.story.count({ where: { projectId: ids.publicProject } }),
+		])
+		expect(project.isPublic).toBe(true)
+		expect(project.velocityOverride).toBeNull()
+		expect(stories).toBe(1)
+		expect(story).toMatchObject({ title: 'Original title', state: 'unstarted', priority: false })
+		expect(story.labels).toHaveLength(1)
+		expect(story.comments.map(c => c.content)).toEqual(['First comment'])
+	})
+
+	it('lets a visitor read comments on a public board', async () => {
+		const result = await act(ids.publicProject, null, payloads().getComments)
+		expect(result.data).toMatchObject({ success: true, comments: [{ content: 'First comment' }] })
+	})
+
+	it('lets the owner make the board private and public again', async () => {
+		expect((await act(ids.publicProject, ownerCookie, { type: 'setPublic', isPublic: false })).status).toBe(200)
+		expect((await prisma.project.findUniqueOrThrow({ where: { id: ids.publicProject } })).isPublic).toBe(false)
+		expect((await refused(ids.publicProject, strangerCookie)).status).toBe(404)
+		expect((await act(ids.publicProject, ownerCookie, { type: 'setPublic', isPublic: true })).status).toBe(200)
+		expect((await prisma.project.findUniqueOrThrow({ where: { id: ids.publicProject } })).isPublic).toBe(true)
+	})
+})

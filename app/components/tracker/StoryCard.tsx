@@ -6,9 +6,29 @@ import { useFetcher } from 'react-router'
 import { cn } from '~/lib/utils'
 import { jsonToFormData } from '~/utils/deserialise'
 import type { ReleaseRisk } from '~/utils/iteration-planning'
-import { getStateButton, releaseRiskStyles, storyTypeConfig } from './constants'
+import { useBoardViewer } from './BoardAccess'
+import { getStateButton, releaseRiskStyles, storyStateConfig, storyTypeConfig } from './constants'
 import { ExpandedStoryDetails } from './ExpandedStoryCard'
-import type { Label, Story } from './types'
+import { ReadOnlyStoryDetails } from './ReadOnlyStoryDetails'
+import type { Label, Story, StoryState } from './types'
+
+// Viewers see where a story is instead of the button that would move it on
+function ReadOnlyState({ state }: { state: StoryState }) {
+	if (state === 'unscheduled' || state === 'unstarted') return null
+	const config = storyStateConfig[state]
+	return (
+		<span
+			className={cn(
+				'shrink-0 mt-0.5 text-[11px] px-2 py-0.5 rounded border',
+				config.bgClass,
+				config.textClass,
+				config.borderClass,
+			)}
+		>
+			{config.label}
+		</span>
+	)
+}
 
 interface StoryCardProps {
 	story: Story
@@ -33,6 +53,7 @@ export function StoryCard({
 	isOptimistic,
 	releaseRisk,
 }: StoryCardProps) {
+	const { readOnly } = useBoardViewer()
 	const fetcher = useFetcher()
 	const [editingTitle, setEditingTitle] = useState(story.title)
 	const [isTitleDirty, setIsTitleDirty] = useState(false)
@@ -47,7 +68,7 @@ export function StoryCard({
 			story,
 		},
 		// Accepted stories are locked, as in Pivotal
-		disabled: story.state === 'accepted',
+		disabled: readOnly || story.state === 'accepted',
 	})
 
 	const style = isDragOverlay ? undefined : { transform: CSS.Transform.toString(transform), transition }
@@ -128,7 +149,7 @@ export function StoryCard({
 				isDragging && 'invisible',
 				isDragOverlay && 'shadow-2xl ring-2 ring-blue-400',
 			)}
-			{...(isDragOverlay ? {} : attributes)}
+			{...(isDragOverlay || readOnly ? {} : attributes)}
 			onClick={handleCardClick}
 			onKeyDown={handleKeyDown}
 			tabIndex={0}
@@ -139,7 +160,7 @@ export function StoryCard({
 			<div
 				ref={isDragOverlay ? undefined : setActivatorNodeRef}
 				{...(isDragOverlay ? {} : listeners)}
-				className='flex items-start gap-2 px-3 py-2 cursor-grab active:cursor-grabbing'
+				className={cn('flex items-start gap-2 px-3 py-2', readOnly ? 'cursor-pointer' : 'cursor-grab active:cursor-grabbing')}
 			>
 				{/* Story type icon */}
 				<div className={cn('mt-0.5 shrink-0', isRelease && riskStyle ? riskStyle.text : config.color)}>
@@ -158,7 +179,7 @@ export function StoryCard({
 
 				{/* Story content */}
 				<div className='flex-1 min-w-0'>
-					{isExpanded && !isDragOverlay ? (
+					{isExpanded && !isDragOverlay && !readOnly ? (
 						<textarea
 							ref={el => {
 								if (el) {
@@ -237,6 +258,9 @@ export function StoryCard({
 				</div>
 
 				{/* State buttons */}
+				{readOnly ? (
+					<ReadOnlyState state={story.state} />
+				) : (
 				<div className='flex items-center gap-1 shrink-0' onClick={e => e.stopPropagation()}>
 					{story.state === 'delivered' ? (
 						<>
@@ -286,12 +310,17 @@ export function StoryCard({
 						aria-label='Select story'
 					/>
 				</div>
+				)}
 			</div>
 
 			{/* Expandable details section */}
 			{isExpanded && !isDragOverlay && (
 				<div onClick={e => e.stopPropagation()}>
+					{readOnly ? (
+						<ReadOnlyStoryDetails story={story} onClose={() => onExpand?.(null)} />
+					) : (
 					<ExpandedStoryDetails story={story} allLabels={allLabels ?? []} onClose={() => onExpand?.(null)} />
+					)}
 				</div>
 			)}
 		</div>

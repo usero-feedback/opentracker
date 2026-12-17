@@ -28,7 +28,11 @@ import { requireUser } from '~/utils/session.server'
 import { showToastOnError } from '~/utils/showToastOnError'
 
 export const meta: MetaFunction = () => {
-	return [{ title: 'Create project, opentracker' }, { name: 'description', content: 'Create a new project' }]
+	return [
+		{ title: 'Create project, opentracker' },
+		{ name: 'description', content: 'Create a new project' },
+		{ name: 'robots', content: 'noindex' },
+	]
 }
 
 // Schema for backend validation (coerces strings to numbers)
