@@ -42,13 +42,18 @@ export function LandingPage() {
 
 					{/* Phones get the current iteration column only, at a size you can read */}
 					<figure className='mt-16 aspect-[3/4] sm:aspect-auto rounded-xl border border-white/10 bg-[#111113] overflow-hidden shadow-2xl shadow-black/60'>
-						<img
-							src='/imgs/opentracker-screenshot.jpg'
-							alt='An opentracker board: the current iteration with Accept, Reject, Deliver, Finish and Start buttons, a release marker, the next iteration, and the icebox'
-							width={1325}
-							height={1109}
-							className='w-full h-full object-cover object-left-top sm:h-auto max-sm:w-[200%] max-sm:max-w-none'
-						/>
+						<picture>
+							<source srcSet='/imgs/opentracker-screenshot.avif' type='image/avif' />
+							<source srcSet='/imgs/opentracker-screenshot.webp' type='image/webp' />
+							<img
+								src='/imgs/opentracker-screenshot.jpg'
+								alt='An opentracker board: the current iteration with Accept, Reject, Deliver, Finish and Start buttons, a release marker, the next iteration, and the icebox'
+								width={1325}
+								height={1109}
+								fetchPriority='high'
+								className='w-full h-full object-cover object-left-top sm:h-auto max-sm:w-[200%] max-sm:max-w-none'
+							/>
+						</picture>
 					</figure>
 				</div>
 			</section>

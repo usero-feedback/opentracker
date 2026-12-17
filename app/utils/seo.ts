@@ -4,10 +4,10 @@ import type { MetaDescriptor } from 'react-router'
 export const SITE_URL = 'https://tracker.usero.io'
 export const SITE_NAME = 'opentracker'
 export const DEFAULT_OG_IMAGE = {
-	url: `${SITE_URL}/imgs/both-devices-without-background.png`,
-	width: 2000,
-	height: 901,
-	alt: 'opentracker board with the current iteration and the icebox',
+	url: `${SITE_URL}/imgs/og-opentracker.jpg`,
+	width: 1200,
+	height: 630,
+	alt: 'opentracker, the open source Pivotal Tracker, next to a board with Accept, Reject, Deliver and Finish buttons',
 }
 
 type PageMeta = {
