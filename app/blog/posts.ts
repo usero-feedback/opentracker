@@ -29,6 +29,15 @@ export const posts: BlogPost[] = [
 		readMinutes: 4,
 		author: 'Will Smith',
 	},
+	{
+		slug: 'pivotal-tracker-velocity-iterations',
+		title: 'How Pivotal Tracker velocity and iteration planning worked',
+		description:
+			'Tracker planned your iterations from the points you accepted. How velocity was calculated, how the backlog split itself into weeks, and how opentracker does it.',
+		publishDate: '2026-12-17',
+		readMinutes: 4,
+		author: 'Will Smith',
+	},
 ]
 
 export function getPost(slug: string): BlogPost | undefined {
