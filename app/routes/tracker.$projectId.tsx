@@ -1434,7 +1434,8 @@ export default function Tracker() {
 													type='text'
 													placeholder='Search icebox'
 													aria-label='Search icebox'
-													ref={searchRef}
+													// Hidden on an empty project, so / has nothing to focus there and stays put
+													ref={projectIsEmpty ? undefined : searchRef}
 													value={searchQuery}
 													onChange={e => setSearchQuery(e.target.value)}
 													className='w-full sm:w-36 pl-7 pr-2 py-1 text-xs bg-slate-800 border border-slate-700 rounded text-slate-200 placeholder-slate-500 focus:outline-none focus:border-slate-600'
@@ -1559,7 +1560,11 @@ export default function Tracker() {
 										</div>
 									</div>
 
-									<div className='flex-1 overflow-y-auto'>
+									{/* Pulses with this iteration's accepts until ?view=done brings the rest */}
+									<div
+										className={`flex-1 overflow-y-auto ${allDoneStories === null ? 'animate-pulse' : ''}`}
+										aria-busy={allDoneStories === null}
+									>
 										<DroppableColumn id='done-column' stories={doneStories}>
 											<DoneView
 												stories={filterStories(doneStories)}
