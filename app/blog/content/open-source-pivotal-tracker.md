@@ -7,7 +7,7 @@ It's called [opentracker](https://github.com/usero-feedback/opentracker). You ca
 [tracker.usero.io](https://tracker.usero.io) for free, or run your own copy. If you kept your CSV export from Tracker, you can
 [start a project from it](/blog/pivotal-tracker-csv-import).
 
-![An opentracker board: the current iteration with Accept, Reject, Deliver and Finish buttons, a release marker, the next iteration and the icebox](/imgs/opentracker-screenshot.jpg)
+![An opentracker board: the current iteration with Accept, Reject, Deliver and Finish buttons, a release marker, the next iteration and the icebox](/imgs/opentracker-board.jpg)
 
 ## How do you run it?
 

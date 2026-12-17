@@ -43,10 +43,10 @@ export function LandingPage() {
 					{/* Phones get the current iteration column only, at a size you can read */}
 					<figure className='mt-16 aspect-[3/4] sm:aspect-auto rounded-xl border border-white/10 bg-[#111113] overflow-hidden shadow-2xl shadow-black/60'>
 						<picture>
-							<source srcSet='/imgs/opentracker-screenshot.avif' type='image/avif' />
-							<source srcSet='/imgs/opentracker-screenshot.webp' type='image/webp' />
+							<source srcSet='/imgs/opentracker-board.avif' type='image/avif' />
+							<source srcSet='/imgs/opentracker-board.webp' type='image/webp' />
 							<img
-								src='/imgs/opentracker-screenshot.jpg'
+								src='/imgs/opentracker-board.jpg'
 								alt='An opentracker board: the current iteration with Accept, Reject, Deliver, Finish and Start buttons, a release marker, the next iteration, and the icebox'
 								width={1325}
 								height={1109}
