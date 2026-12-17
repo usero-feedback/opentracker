@@ -94,7 +94,7 @@ async function nothingToPickUp(ctx: McpContext, projectId: string, type: WorkTyp
 export const nextStory = defineTool({
 	name: 'next_story',
 	description:
-		'Pick up the next story to work on, for working the board in a loop: next_story, do the work, update_story state "finished", repeat. Takes rejected stories first (they need rework; the newest comment is usually the review note), then the top unstarted story in board order (current iteration, then backlog). Never picks started, finished, delivered or accepted work, blocked stories, the icebox or releases. With start (default true) it moves the story to started, and parallel callers never get the same story. Returns the story with labels and comments newest first, and previousState. When nothing is left it returns story: null with a message and counts, not an error.',
+		'Pick up the next story to work on, for working the board in a loop: next_story, do the work, update_story state "finished", repeat. Takes rejected stories first (they need rework; the newest comment is usually the review note), then the top unstarted story in board order (current iteration, then backlog). Never picks started, finished, delivered or accepted work, blocked stories, the icebox or releases. With start (default true) it moves the story to started, and parallel callers never get the same story. Returns the story with labels and comments newest first, and previousState. When nothing is left it returns story: null with a message and counts (including blocked), not an error.',
 	inputSchema: {
 		projectId: projectIdArg,
 		start: z.boolean().default(true).describe('Mark the story started (claims it). false only peeks.'),
