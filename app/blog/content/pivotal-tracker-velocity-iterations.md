@@ -3,8 +3,8 @@ sat in a sprint planning meeting dragging tickets into a box. You put stories in
 week each one would land.
 
 I used it from 2020 until it shut down on 30 April 2025, and I rebuilt it as
-[opentracker](https://github.com/usero-feedback/opentracker), so I've spent more time than most thinking about how that worked.
-The quotes below are from Tracker's own help pages, archived, since pivotaltracker.com is gone.
+[opentracker](https://github.com/usero-feedback/opentracker), so I've had to work out exactly how it did that. The quotes below
+are from Tracker's own help pages, archived, since pivotaltracker.com is gone.
 
 ## What was velocity?
 

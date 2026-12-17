@@ -18,9 +18,9 @@ finished, delivered, then someone accepted or rejected it. Only accepted points 
 
 ## Shortcut
 
-Shortcut went after Tracker users hardest. It has a [Pivotal Tracker import page](https://shortcut.com/import/pivotal-tracker) and
-an MIT licensed [import tool](https://github.com/useshortcut/api-cookbook) (they call it alpha). Estimates, epics, iterations and
-a velocity chart are all there.
+Shortcut goes after Tracker users directly. It has a [Pivotal Tracker import page](https://shortcut.com/import/pivotal-tracker)
+and an MIT licensed [import tool](https://github.com/useshortcut/api-cookbook) (they call it alpha). Estimates, epics, iterations
+and a velocity chart are all there.
 
 Iterations are where it differs. You create them, or an
 [automation](https://www.shortcut.com/help/fields-and-features/automations) creates future ones and moves unfinished stories
@@ -32,8 +32,8 @@ as far as I can tell from the toggle).
 
 ## Linear
 
-Lots of teams I know moved to Linear. [Cycles](https://linear.app/docs/use-cycles) run 1 to 8 weeks, Linear creates the upcoming
-ones for you, and open issues roll over when a cycle closes.
+Linear calls iterations [cycles](https://linear.app/docs/use-cycles). They run 1 to 8 weeks, Linear creates the upcoming ones for
+you, and open issues roll over when a cycle closes.
 
 Linear gets closer than most on velocity. Cycles that haven't started show a capacity dial, "calculated from the velocity of the
 previous three completed cycles". That's Tracker's formula. Linear shows you the number and you still choose what goes in each
