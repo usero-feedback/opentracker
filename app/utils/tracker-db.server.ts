@@ -4,6 +4,7 @@
 import type { PrismaClient } from '@prisma/client'
 import { iterationNumberAt } from './iterations'
 import { CURRENT_COLUMN_STATES, endPosition, isCurrentColumnState, transitionPosition } from './story-position'
+import { createWithRetry } from './story-number'
 
 export type StoryType = 'feature' | 'bug' | 'chore' | 'release'
 export type StoryState = 'unscheduled' | 'unstarted' | 'started' | 'finished' | 'delivered' | 'accepted' | 'rejected'
@@ -303,66 +304,58 @@ export function createTrackerDb(prisma: PrismaClient, projectId: string) {
 		},
 
 		// Stories - mutation methods
+		// Numbers come from a per-project counter, so deleting the newest story never frees its number
 		async createStory(data: NewStory): Promise<Story> {
-			// Calculate position and get next story number in parallel (independent queries)
-			const [storiesInSameGroup, maxNumberStory] = await Promise.all([
-				prisma.story.findMany({
-					where: {
+			const id = data.id ?? crypto.randomUUID()
+			return createWithRetry(async () => {
+				const [column, counter, newest] = await Promise.all([
+					prisma.story.findMany({
+						where: {
+							projectId,
+							state: data.state === 'unscheduled' ? 'unscheduled' : { in: [...CURRENT_COLUMN_STATES] },
+						},
+						select: { position: true },
+					}),
+					prisma.project.update({
+						where: { id: projectId },
+						data: { nextStoryNumber: { increment: 1 } },
+						select: { nextStoryNumber: true },
+					}),
+					prisma.story.findFirst({ where: { projectId }, orderBy: { number: 'desc' }, select: { number: true } }),
+				])
+				let number = counter.nextStoryNumber - 1
+				// Rows written around the counter (seed data) leave it behind; catch it up
+				if (newest && newest.number >= number) {
+					number = newest.number + 1
+					await prisma.project.update({ where: { id: projectId }, data: { nextStoryNumber: number + 1 } })
+				}
+
+				const story = await prisma.story.create({
+					data: {
+						id,
+						number,
 						projectId,
-						state: data.state === 'unscheduled' ? 'unscheduled' : { in: [...CURRENT_COLUMN_STATES] },
-					},
-					select: { position: true },
-				}),
-				prisma.story.findFirst({
-					where: { projectId },
-					orderBy: { number: 'desc' },
-					select: { number: true },
-				}),
-			])
-
-			const maxPosition = storiesInSameGroup.length > 0 ? Math.max(...storiesInSameGroup.map(s => s.position)) : -1
-			const nextNumber = maxNumberStory ? maxNumberStory.number + 1 : 1
-
-			// Create story
-			const story = await prisma.story.create({
-				data: {
-					id: data.id || `s${Date.now()}`,
-					number: nextNumber,
-					projectId,
-					title: data.title,
-					description: data.description,
-					type: data.type,
-					state: data.state,
-					points: data.points,
-					priority: data.priority,
-					iteration: data.iteration,
-					position: maxPosition + 1,
-					deadline: data.deadline,
-					// Connect labels via StoryLabel join table
-					labels: {
-						create: data.labels.map(label => ({
-							label: {
-								connect: { id: label.id },
-							},
-						})),
-					},
-				},
-				include: {
-					labels: {
-						include: {
-							label: true,
+						title: data.title,
+						description: data.description,
+						type: data.type,
+						state: data.state,
+						points: data.points,
+						priority: data.priority,
+						iteration: data.iteration,
+						position: endPosition(column),
+						deadline: data.deadline,
+						labels: {
+							create: data.labels.map(label => ({ label: { connect: { id: label.id } } })),
 						},
 					},
-					comments: {
-						orderBy: { createdAt: 'asc' },
+					include: {
+						labels: { include: { label: true } },
+						comments: { orderBy: { createdAt: 'asc' } },
+						_count: { select: { comments: true } },
 					},
-					_count: {
-						select: { comments: true },
-					},
-				},
+				})
+				return mapStory(story)
 			})
-
-			return mapStory(story)
 		},
 
 		// State, iteration and position go through applyStoryState / reorderStory, never here

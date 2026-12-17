@@ -1,7 +1,7 @@
 import { Prisma } from '@prisma/client'
 import { describe, expect, it } from 'vitest'
 import type { Story } from '~/utils/tracker-db.server'
-import { CREATE_ATTEMPTS, createWithRetry, isUniqueViolation } from './tools/createStory'
+import { CREATE_ATTEMPTS, createWithRetry, isUniqueViolation } from '~/utils/story-number'
 import { defaultLabelColor, LABEL_COLORS } from './tools/createLabel'
 
 describe('create_story retry', () => {

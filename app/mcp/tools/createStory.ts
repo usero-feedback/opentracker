@@ -1,6 +1,5 @@
-import { Prisma } from '@prisma/client'
 import { z } from 'zod'
-import { createTrackerDb, type Story } from '~/utils/tracker-db.server'
+import { createTrackerDb } from '~/utils/tracker-db.server'
 import {
 	labelNamesArg,
 	pointsArg,
@@ -13,8 +12,6 @@ import {
 } from '../access'
 import { applyStoryState } from '~/utils/story-state'
 import { defineTool } from '../types'
-
-export const CREATE_ATTEMPTS = 6
 
 export const createStory = defineTool({
 	name: 'create_story',
@@ -61,28 +58,10 @@ export const createStory = defineTool({
 			deadline: args.deadline ?? null,
 		}
 
-		const created = await createWithRetry(() => db.createStory({ ...data, id: crypto.randomUUID() }))
+		const created = await db.createStory(data)
 		await applyStoryState(db, created.id, created, args.state)
 		const story = args.state === data.state ? created : await db.getStoryById(created.id)
 		if (!story) return { error: `Story ${created.id} disappeared after create.` }
 		return { ok: serializeStory(ctx, args.projectId, story, false) }
 	},
 })
-
-/** Parallel creates can race for the next story number; the loser retries and gets a fresh one. */
-export async function createWithRetry(create: () => Promise<Story>): Promise<Story> {
-	for (let attempt = 1; ; attempt++) {
-		try {
-			return await create()
-		} catch (error) {
-			if (attempt >= CREATE_ATTEMPTS || !isUniqueViolation(error)) throw error
-			// Jitter so racing callers stop colliding in lockstep.
-			await new Promise(resolve => setTimeout(resolve, Math.random() * 40 * attempt))
-		}
-	}
-}
-
-export function isUniqueViolation(error: unknown): boolean {
-	if (error instanceof Prisma.PrismaClientKnownRequestError) return error.code === 'P2002'
-	return error instanceof Error && error.message.includes('UNIQUE constraint failed')
-}
