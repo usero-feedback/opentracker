@@ -46,6 +46,7 @@ import {
 	acceptedPointsByIteration,
 	computeVelocity,
 	iterationEndDate,
+	isOwnAccept,
 	iterationNumberAt,
 	iterationStartDate,
 } from '~/utils/iterations'
@@ -684,6 +685,7 @@ export default function Tracker() {
 			.filter(
 				s =>
 					s.state === 'accepted' &&
+					isOwnAccept(acceptedAt(s), project.startDate) &&
 					iterationNumberAt(project.startDate, project.iterationLength, acceptedAt(s)) === currentIteration,
 			)
 			.sort((a, b) => acceptedAt(b).getTime() - acceptedAt(a).getTime())

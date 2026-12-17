@@ -39,6 +39,12 @@ describe('computeVelocity', () => {
 		expect(computeVelocity(stories, options(day(30)))).toBe(6) // (6 + 3 + 9) / 3
 	})
 
+	it('ignores accepts from before the project started, such as imported history', () => {
+		const imported = [accepted(40, day(-20)), accepted(40, day(-10))]
+		expect(computeVelocity(imported, options(day(30)))).toBe(10)
+		expect(computeVelocity([...imported, accepted(6, day(8))], options(day(15)))).toBe(6)
+	})
+
 	it('counts empty iterations once work has been accepted, and never drops below 1', () => {
 		expect(computeVelocity([accepted(6, day(1))], options(day(15)))).toBe(3) // (6 + 0) / 2
 		expect(computeVelocity([accepted(1, day(1))], options(day(60)))).toBe(1)

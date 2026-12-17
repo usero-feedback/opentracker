@@ -25,7 +25,7 @@ export const VELOCITY_WINDOW = 3
 
 /**
  * Pivotal-style velocity: mean points accepted over the last 3 completed iterations, counted from the first iteration with an
- * accept. Falls back to the project's initial velocity until one iteration with accepted work has completed.
+ * accept on or after the project start. Falls back to the project's initial velocity until one such iteration has completed.
  */
 export function computeVelocity(
 	accepted: ReadonlyArray<{ points: number | null; acceptedAt: Date }>,
@@ -43,6 +43,11 @@ export function computeVelocity(
 	return Math.max(1, Math.round(total / (lastCompleted - from + 1)))
 }
 
+// Accepts dated before the project started are imported history and never count toward its own iterations
+export function isOwnAccept(acceptedAt: Date, projectStart: Date): boolean {
+	return new Date(acceptedAt).getTime() >= new Date(projectStart).getTime()
+}
+
 export function acceptedPointsByIteration(
 	accepted: ReadonlyArray<{ points: number | null; acceptedAt: Date }>,
 	projectStart: Date,
@@ -50,6 +55,7 @@ export function acceptedPointsByIteration(
 ): Map<number, number> {
 	const byIteration = new Map<number, number>()
 	for (const story of accepted) {
+		if (!isOwnAccept(story.acceptedAt, projectStart)) continue
 		const iteration = iterationNumberAt(projectStart, lengthDays, new Date(story.acceptedAt))
 		byIteration.set(iteration, (byIteration.get(iteration) ?? 0) + (story.points ?? 0))
 	}

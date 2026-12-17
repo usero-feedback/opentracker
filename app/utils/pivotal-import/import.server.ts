@@ -1,7 +1,7 @@
 import type { Prisma, PrismaClient } from '@prisma/client'
 import { z } from 'zod'
 import { defaultLabelColor } from '~/mcp/tools/createLabel'
-import { iterationNumberAt } from '../iterations'
+import { iterationNumberAt, iterationStartDate } from '../iterations'
 import {
 	COMMENT_ROWS_PER_INSERT,
 	insertCount,
@@ -12,6 +12,8 @@ import {
 	STORY_ROWS_PER_INSERT,
 } from './chunks'
 
+// Project.iterationLength's schema default
+const DEFAULT_ITERATION_LENGTH = 7
 const isoDate = z.iso.datetime()
 const labelName = z.string().trim().min(1).max(100)
 
@@ -64,22 +66,34 @@ export async function startImport(
 	prisma: PrismaClient,
 	userId: string,
 	input: Extract<ImportRequest, { type: 'start' }>,
+	now = new Date(),
 ): Promise<{ projectId: string }> {
 	const project = await prisma.project.create({
-		data: {
-			name: input.name,
-			userId,
-			// Backdated to Pivotal's iteration 1 so accepted stories fall in their own iterations
-			createdAt: input.projectStart ? new Date(input.projectStart) : undefined,
-			iterationLength: input.iterationLength ?? undefined,
-			velocity: input.velocity ?? undefined,
-			// Old accepts are outside the 3-iteration window, so the computed velocity would read 1; keep Pivotal's
-			velocityOverride: input.velocity,
-		},
+		data: { ...importedProjectFields(input, now), name: input.name, userId },
 		select: { id: true },
 	})
 	await createLabels(prisma, project.id, [...new Set(input.labels)])
 	return { projectId: project.id }
+}
+
+/**
+ * Pivotal's average becomes the initial velocity, used until the project has finished iterations of its own. The project starts
+ * on Pivotal's current iteration, so the weekday carries over and older accepts stay out of its velocity.
+ */
+export function importedProjectFields(
+	input: Pick<Extract<ImportRequest, { type: 'start' }>, 'projectStart' | 'iterationLength' | 'velocity'>,
+	now: Date,
+): { createdAt: Date | undefined; iterationLength: number | undefined; velocity: number | undefined } {
+	const iterationLength = input.iterationLength ?? undefined
+	const pivotalStart = input.projectStart ? new Date(input.projectStart) : null
+	const length = iterationLength ?? DEFAULT_ITERATION_LENGTH
+	return {
+		createdAt: pivotalStart
+			? iterationStartDate(pivotalStart, length, iterationNumberAt(pivotalStart, length, now))
+			: undefined,
+		iterationLength,
+		velocity: input.velocity ?? undefined,
+	}
 }
 
 /** Board slot for an imported story, the way applyStoryState and acceptStory place a live one. */
