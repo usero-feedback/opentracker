@@ -12,6 +12,8 @@ export function StartedBy({ startedAt, startedBy }: { startedAt: Date; startedBy
 			title={label}
 			aria-label={label}
 			data-testid='started-by'
+			// The relative time in title and aria-label differs between server and client render
+			suppressHydrationWarning
 		>
 			<span className='relative flex h-1.5 w-1.5 shrink-0' aria-hidden='true'>
 				{startedBy && (
