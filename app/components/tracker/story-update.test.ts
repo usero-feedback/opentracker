@@ -16,6 +16,7 @@ const story: Story = {
 	iteration: 1,
 	position: 0,
 	deadline: null,
+	acceptedAt: null,
 	createdAt: new Date(),
 	updatedAt: new Date(),
 }
