@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest'
 import fixture from '../../../e2e/fixtures/acme_web_20250320_0915.csv?raw'
 import { chunkStories, insertCount, MAX_INSERTS_PER_REQUEST } from './chunks'
 import {
+	blockedReason,
 	buildDescription,
 	buildImportPlan,
 	type ImportStory,
@@ -110,11 +111,22 @@ describe('buildDescription', () => {
 				'---',
 				'[Pivotal #187000106](https://www.pivotaltracker.com/story/show/187000106), requested by Ana Lopez, owned by Priya Nair, Sam Chen and Lee Wu, estimated 3 points in Pivotal.',
 				'**Tasks**\n- [x] Pick a library\n- [ ] Template',
-				'**Blockers**\n- #187000109\n- Legal sign off (resolved)',
+				'**Blockers**\n- Legal sign off (resolved)',
 				'**Pull requests**\n- https://github.com/acme/web/pull/1',
 				'**Branches**\n- `priya/invoice-pdf`',
 			].join('\n\n'),
 		)
+	})
+
+	it('turns open blockers into the blocked reason and keeps resolved ones out of it', () => {
+		const blockers = [
+			{ text: '#187000109', resolved: false },
+			{ text: 'Legal sign off', resolved: true },
+			{ text: 'Waiting on the bank', resolved: false },
+		]
+		expect(blockedReason({ blockers })).toBe('#187000109; Waiting on the bank')
+		expect(blockedReason({ blockers: [{ text: 'Done', resolved: true }] })).toBeNull()
+		expect(blockedReason({ blockers: [{ text: 'x'.repeat(600), resolved: false }] })?.length).toBe(500)
 	})
 
 	it('still writes the section when the story has no body', () => {
@@ -234,6 +246,11 @@ describe('buildImportPlan on a full export', () => {
 		expect(byTitle('Invoice PDF export').acceptedAt).toBeNull()
 	})
 
+	it('marks stories with an open blocker as blocked', () => {
+		expect(byTitle('Invoice PDF export').blockedReason).toBe('#187000109')
+		expect(byTitle('Sign up with Google').blockedReason).toBeNull()
+	})
+
 	it('maps fields', () => {
 		expect(byTitle('Sign up with Google')).toMatchObject({
 			type: 'feature',
@@ -280,6 +297,7 @@ describe('chunkStories', () => {
 		deadline: null,
 		createdAt: null,
 		acceptedAt: null,
+		blockedReason: null,
 		labels: Array.from({ length: labels }, (_, i) => `l${i}`),
 		comments: Array.from({ length: comments }, () => ({ content: 'c', createdAt: null })),
 	})

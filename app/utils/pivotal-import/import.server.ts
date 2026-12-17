@@ -1,5 +1,6 @@
 import type { Prisma, PrismaClient } from '@prisma/client'
 import { z } from 'zod'
+import { BLOCKED_REASON_MAX } from '../blocked'
 import { defaultLabelColor } from '../label-colors'
 import { boardAccess } from '../board-access'
 import { iterationNumberAt, iterationStartDate } from '../iterations'
@@ -35,6 +36,7 @@ const ImportStorySchema = z
 			.nullable(),
 		createdAt: isoDate.nullable(),
 		acceptedAt: isoDate.nullable(),
+		blockedReason: z.string().trim().min(1).max(BLOCKED_REASON_MAX).nullable().default(null),
 		labels: z.array(labelName).max(100),
 		comments: z.array(z.object({ content: z.string().min(1).max(200_000), createdAt: isoDate.nullable() })).max(2000),
 	})
@@ -172,6 +174,7 @@ export async function importStories(
 			position: story.position,
 			deadline: story.type === 'release' ? story.deadline : null,
 			acceptedAt,
+			blockedReason: story.blockedReason,
 			createdAt,
 			updatedAt: now,
 		})

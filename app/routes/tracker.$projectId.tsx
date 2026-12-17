@@ -21,6 +21,7 @@ import { Plus, Search, Menu } from 'lucide-react'
 import { z } from 'zod'
 import { Button } from '~/components/ui/button'
 import { createTrackerDb, type NewStory } from '~/utils/tracker-db.server'
+import { BLOCKED_REASON_MAX } from '~/utils/blocked'
 import { dropPosition, endPosition, sameColumnPlacement, type DropPlacement } from '~/utils/story-position'
 import { ACTION_TO_STATE, applyStoryState, isTransitionAction } from '~/utils/story-state'
 import { getPrisma } from '~/utils/db.server'
@@ -259,6 +260,12 @@ const ActionSchema = z.discriminatedUnion('type', [
 		type: z.literal('setPublic'),
 		isPublic: z.boolean(),
 	}),
+	z.object({
+		type: z.literal('setBlocked'),
+		storyId: z.string(),
+		// null unblocks
+		reason: z.string().trim().min(1).max(BLOCKED_REASON_MAX).nullable(),
+	}),
 ])
 
 export const ACTION_INTENTS = ActionSchema.options.map(option => option.shape.type.value)
@@ -422,6 +429,11 @@ export const action = async ({ params, request, context }: ActionFunctionArgs) =
 				await prisma.project.update({ where: { id: projectId }, data: { isPublic: actionData.isPublic } })
 				break
 			}
+			case 'setBlocked': {
+				const story = await trackerDb.updateStory(actionData.storyId, { blockedReason: actionData.reason })
+				if (!story) return data({ error: 'Story not found' }, { status: 404 })
+				break
+			}
 			case 'getComments': {
 				// Fetch comments for a story (lazy-loaded when story is expanded)
 				const comments = await trackerDb.getStoryComments(actionData.storyId)
@@ -494,6 +506,7 @@ function usePendingCreates() {
 				position: 999, // Will be at end
 				deadline: storyType === 'release' && data.deadline ? (data.deadline as string) : null,
 				acceptedAt: null,
+				blockedReason: null,
 				createdAt: new Date(),
 				updatedAt: new Date(),
 			} as Story

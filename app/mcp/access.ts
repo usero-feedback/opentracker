@@ -100,6 +100,7 @@ export function serializeStory(ctx: McpContext, projectId: string, story: Story,
 		iteration: story.iteration,
 		deadline: story.deadline,
 		acceptedAt: story.acceptedAt?.toISOString() ?? null,
+		blockedReason: story.blockedReason,
 		labels: story.labels.map(l => l.name),
 		commentCount: story.commentCount,
 		...(includeComments

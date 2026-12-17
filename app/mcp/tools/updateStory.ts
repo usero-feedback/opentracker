@@ -11,13 +11,14 @@ import {
 	storyStateArg,
 	storyTypeArg,
 } from '../access'
+import { BLOCKED_REASON_MAX } from '~/utils/blocked'
 import { applyStoryState } from '~/utils/story-state'
 import { defineTool } from '../types'
 
 export const updateStory = defineTool({
 	name: 'update_story',
 	description:
-		'Edit a story: any subset of title, description, type, points, labels (replaces the full set) and state. A state change uses the same transition the board buttons use, so the story moves to the same column position the UI would give it: out of the icebox into the current iteration, started, finished, delivered and rejected to the top of their group, accepted to Done, unscheduled back to the icebox. Intermediate states are not required (unstarted to finished is fine). Tasks are markdown checkbox lines in the description ("- [ ] todo", "- [x] done"); the board shows them as a checklist, so tick one by rewriting its line. Returns the updated story.',
+		'Edit a story: any subset of title, description, type, points, labels (replaces the full set), blockedReason and state. A state change uses the same transition the board buttons use, so the story moves to the same column position the UI would give it: out of the icebox into the current iteration, started, finished, delivered and rejected to the top of their group, accepted to Done, unscheduled back to the icebox. Intermediate states are not required (unstarted to finished is fine). Tasks are markdown checkbox lines in the description ("- [ ] todo", "- [x] done"); the board shows them as a checklist, so tick one by rewriting its line. Returns the updated story.',
 	inputSchema: {
 		projectId: projectIdArg,
 		storyId: storyIdArg,
@@ -26,6 +27,14 @@ export const updateStory = defineTool({
 		type: storyTypeArg.optional(),
 		points: pointsArg.nullable().optional().describe('1, 2, 4 or 8; null clears the estimate.'),
 		labels: labelNamesArg.optional().describe('The complete new label set; [] removes all labels.'),
+		blockedReason: z
+			.string()
+			.trim()
+			.min(1)
+			.max(BLOCKED_REASON_MAX)
+			.nullable()
+			.optional()
+			.describe('Why the story is blocked, shown as a red mark on the board; next_story skips it. null unblocks.'),
 		state: storyStateArg
 			.optional()
 			.describe(
@@ -38,7 +47,9 @@ export const updateStory = defineTool({
 		if (!access.ok) return { error: access.error }
 		const { projectId, storyId, state, labels: labelNames, ...fields } = args
 		if (Object.values({ state, labelNames, ...fields }).every(v => v === undefined)) {
-			return { error: 'Nothing to update: pass at least one of title, description, type, points, labels or state.' }
+			return {
+				error: 'Nothing to update: pass at least one of title, description, type, points, labels, blockedReason or state.',
+			}
 		}
 		const db = createTrackerDb(ctx.prisma, projectId)
 		const current = await db.getStoryById(storyId)
@@ -51,6 +62,7 @@ export const updateStory = defineTool({
 		const updates: Parameters<typeof db.updateStory>[1] = {}
 		if (fields.title !== undefined) updates.title = fields.title
 		if (fields.description !== undefined) updates.description = fields.description
+		if (fields.blockedReason !== undefined) updates.blockedReason = fields.blockedReason
 		if (fields.type !== undefined) updates.type = fields.type
 		// Same rule as the edit form: switching to release clears points.
 		if (fields.type === 'release') updates.points = null

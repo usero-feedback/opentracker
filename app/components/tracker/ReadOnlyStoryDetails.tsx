@@ -3,6 +3,7 @@ import { Check, Link2, X } from 'lucide-react'
 import { cn } from '~/lib/utils'
 import { Markdown } from '~/components/ui/markdown'
 import { storyStateConfig, storyTypeConfig } from './constants'
+import { BlockedBanner } from './Blocked'
 import { CommentSection } from './CommentSection'
 import type { Story } from './types'
 
@@ -57,6 +58,8 @@ export function ReadOnlyStoryDetails({ story, onClose }: { story: Story; onClose
 					<X className='h-4 w-4' />
 				</button>
 			</div>
+
+			{story.blockedReason !== null && <BlockedBanner reason={story.blockedReason} />}
 
 			<dl className='border-b border-slate-700'>
 				<div className='flex items-center px-3 py-2 border-b border-slate-700'>

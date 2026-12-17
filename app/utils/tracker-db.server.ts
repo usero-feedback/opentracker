@@ -38,6 +38,8 @@ export interface Story {
 	position: number
 	deadline: string | null // ISO date string, only for release type
 	acceptedAt: Date | null
+	/** Why the story is blocked; null when it isn't */
+	blockedReason: string | null
 	createdAt: Date
 	updatedAt: Date
 }
@@ -47,7 +49,9 @@ export type NewStory = Pick<
 	'title' | 'description' | 'type' | 'state' | 'points' | 'priority' | 'iteration' | 'deadline' | 'labels'
 > & { id?: string }
 
-export type StoryEdits = Partial<Pick<Story, 'title' | 'description' | 'type' | 'points' | 'priority' | 'deadline' | 'labels'>>
+export type StoryEdits = Partial<
+	Pick<Story, 'title' | 'description' | 'type' | 'points' | 'priority' | 'deadline' | 'labels' | 'blockedReason'>
+>
 
 // Convert Prisma story record to Story interface
 function mapStory(record: {
@@ -63,6 +67,7 @@ function mapStory(record: {
 	position: number
 	deadline: string | null
 	acceptedAt: Date | null
+	blockedReason: string | null
 	createdAt: Date
 	updatedAt: Date
 	labels: Array<{
@@ -94,6 +99,7 @@ function mapStory(record: {
 		position: record.position,
 		deadline: record.deadline,
 		acceptedAt: record.acceptedAt,
+		blockedReason: record.blockedReason,
 		labels: record.labels.map(sl => sl.label),
 		comments: record.comments.map(c => ({
 			id: c.id,
@@ -121,6 +127,7 @@ function mapStoryWithoutComments(record: {
 	position: number
 	deadline: string | null
 	acceptedAt: Date | null
+	blockedReason: string | null
 	createdAt: Date
 	updatedAt: Date
 	labels: Array<{
@@ -147,6 +154,7 @@ function mapStoryWithoutComments(record: {
 		position: record.position,
 		deadline: record.deadline,
 		acceptedAt: record.acceptedAt,
+		blockedReason: record.blockedReason,
 		labels: record.labels.map(sl => sl.label),
 		// comments is intentionally omitted - will be lazy-loaded when story is expanded
 		commentCount: record._count.comments,

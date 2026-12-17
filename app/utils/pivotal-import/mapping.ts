@@ -1,3 +1,4 @@
+import { BLOCKED_REASON_MAX } from '../blocked'
 import type { StoryState, StoryType } from '../tracker-db.server'
 import type { PivotalStory } from './pivotal'
 
@@ -21,6 +22,7 @@ export interface ImportStory {
 	deadline: string | null
 	createdAt: string | null
 	acceptedAt: string | null
+	blockedReason: string | null
 	labels: string[]
 	comments: ImportComment[]
 }
@@ -96,15 +98,23 @@ export function buildDescription(story: PivotalStory, originalEstimate: number |
 	if (facts.length > 0) sections.push(capitalise(facts.join(', ')) + '.')
 	if (story.tasks.length > 0)
 		sections.push(['**Tasks**', ...story.tasks.map(t => `- [${t.done ? 'x' : ' '}] ${t.text}`)].join('\n'))
-	if (story.blockers.length > 0) {
-		sections.push(['**Blockers**', ...story.blockers.map(b => `- ${b.text}${b.resolved ? ' (resolved)' : ''}`)].join('\n'))
-	}
+	// Open blockers become the story's blocked reason; resolved ones are kept here as history
+	const resolved = story.blockers.filter(b => b.resolved)
+	if (resolved.length > 0) sections.push(['**Blockers**', ...resolved.map(b => `- ${b.text} (resolved)`)].join('\n'))
 	if (story.pullRequests.length > 0) sections.push(['**Pull requests**', ...story.pullRequests.map(p => `- ${p}`)].join('\n'))
 	if (story.branches.length > 0) sections.push(['**Branches**', ...story.branches.map(b => `- \`${b}\``)].join('\n'))
 
 	const body = story.description.replace(/\r\n?/g, '\n').trim()
 	if (sections.length === 0) return body
 	return [body, '---', ...sections].filter(Boolean).join('\n\n')
+}
+
+/** Unresolved Pivotal blockers, joined into one reason; null when nothing blocks the story. */
+export function blockedReason(story: Pick<PivotalStory, 'blockers'>): string | null {
+	const open = story.blockers.filter(b => !b.resolved).map(b => b.text)
+	if (open.length === 0) return null
+	const reason = open.join('; ')
+	return reason.length > BLOCKED_REASON_MAX ? `${reason.slice(0, BLOCKED_REASON_MAX - 3)}...` : reason
 }
 
 export function buildComment(comment: PivotalStory['comments'][number]): string {
@@ -187,6 +197,7 @@ export function buildImportPlan(pivotal: PivotalStory[], now = new Date()): Impo
 			deadline: type === 'release' && story.deadline ? story.deadline.toISOString().slice(0, 10) : null,
 			createdAt: story.createdAt?.toISOString() ?? null,
 			acceptedAt: acceptedAt?.toISOString() ?? null,
+			blockedReason: blockedReason(story),
 			labels: story.labels,
 			comments,
 		}

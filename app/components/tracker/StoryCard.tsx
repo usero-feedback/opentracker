@@ -8,6 +8,7 @@ import { jsonToFormData } from '~/utils/deserialise'
 import type { ReleaseRisk } from '~/utils/iteration-planning'
 import { taskProgress } from '~/utils/tasks'
 import { useBoardViewer } from './BoardAccess'
+import { BlockedMark, confirmAcceptBlocked, useBlockedReason } from './Blocked'
 import { getStateButton, releaseRiskStyles, storyStateConfig, storyTypeConfig } from './constants'
 import { ExpandedStoryDetails } from './ExpandedStoryCard'
 import { ReadOnlyStoryDetails } from './ReadOnlyStoryDetails'
@@ -68,6 +69,7 @@ export function StoryCard({
 	const Icon = config.icon
 	const stateButton = getStateButton(story)
 	const tasks = taskProgress(story.description)
+	const blockedReason = useBlockedReason(story).reason
 
 	const { attributes, listeners, setNodeRef, setActivatorNodeRef, transform, transition, isDragging } = useSortable({
 		id: story.id,
@@ -251,8 +253,9 @@ export function StoryCard({
 							{releaseRisk === 'overdue' && <span className='uppercase text-[10px] tracking-wide'>Overdue</span>}
 						</div>
 					)}
-					{(story.labels.length > 0 || story.commentCount > 0 || tasks) && (
+					{(story.labels.length > 0 || story.commentCount > 0 || tasks || blockedReason !== null) && (
 						<div className='flex flex-wrap items-center gap-1 mt-1'>
+							{blockedReason !== null && <BlockedMark reason={blockedReason} />}
 							{story.labels.map(label => (
 								<span
 									key={label.id}
@@ -292,7 +295,9 @@ export function StoryCard({
 						{story.state === 'delivered' ? (
 							<>
 								<button
-									onClick={() => handleStateTransition('accept')}
+									onClick={() => {
+										if (confirmAcceptBlocked(blockedReason)) handleStateTransition('accept')
+									}}
 									disabled={busy}
 									className='px-3 py-1.5 text-xs font-medium rounded bg-emerald-600 hover:bg-emerald-500 text-white transition-colors'
 									aria-label='Accept story'

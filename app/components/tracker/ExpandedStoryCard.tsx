@@ -1,6 +1,6 @@
 import { useState, useEffect } from 'react'
 import { useFetcher } from 'react-router'
-import { Plus, X, Link2, Copy, Check, Trash2, Calendar, Pencil, Eye } from 'lucide-react'
+import { Plus, X, Link2, Copy, Check, Trash2, Calendar, Pencil, Eye, OctagonX } from 'lucide-react'
 import { cn } from '~/lib/utils'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '~/components/ui/select'
 import { Textarea } from '~/components/ui/textarea'
@@ -10,6 +10,7 @@ import { jsonToFormData } from '~/utils/deserialise'
 import { storyLink } from '~/utils/story-link'
 import { setTaskDone } from '~/utils/tasks'
 import { storyTypeConfig, storyStateConfig } from './constants'
+import { BlockedBanner, BlockedForm, confirmAcceptBlocked, useBlockedReason } from './Blocked'
 import { CommentSection } from './CommentSection'
 import { StoryLabels } from './StoryLabels'
 import { changedStoryFields } from './story-update'
@@ -36,6 +37,8 @@ export function ExpandedStoryDetails({ story, allLabels, onClose }: ExpandedStor
 	const [isEditingDescription, setIsEditingDescription] = useState(false)
 	const requesterEmail = useCurrentUserEmail()
 	const [copied, setCopied] = useState<'id' | 'link' | null>(null)
+	const blocked = useBlockedReason(story)
+	const [editingBlocked, setEditingBlocked] = useState(false)
 
 	const copy = async (kind: 'id' | 'link', text: string) => {
 		await navigator.clipboard.writeText(text)
@@ -89,6 +92,7 @@ export function ExpandedStoryDetails({ story, allLabels, onClose }: ExpandedStor
 
 	const handleSave = () => {
 		const changes = changedStoryFields(story, { description, storyType, state, points, deadline })
+		if (changes.state === 'accepted' && !confirmAcceptBlocked(blocked.reason)) return
 		fetcher.submit(jsonToFormData({ type: 'update', storyId: story.id, ...changes }), { method: 'POST' })
 		// Don't set isDirty(false) here - wait for success in useEffect
 	}
@@ -159,6 +163,17 @@ export function ExpandedStoryDetails({ story, allLabels, onClose }: ExpandedStor
 							<Link2 className='h-3.5 w-3.5 text-slate-500' />
 						)}
 					</button>
+					{blocked.reason === null && !editingBlocked && (
+						<button
+							type='button'
+							onClick={() => setEditingBlocked(true)}
+							className='p-2 hover:bg-slate-700 rounded transition-colors group/block'
+							title='Mark blocked'
+							aria-label='Mark blocked'
+						>
+							<OctagonX className='h-3.5 w-3.5 text-slate-500 group-hover/block:text-red-400' />
+						</button>
+					)}
 					<button
 						onClick={handleDelete}
 						className='p-2 hover:bg-red-100 rounded transition-colors'
@@ -185,6 +200,25 @@ export function ExpandedStoryDetails({ story, allLabels, onClose }: ExpandedStor
 						Save
 					</button>
 				</div>
+
+				{editingBlocked ? (
+					<BlockedForm
+						initial={blocked.reason ?? ''}
+						onSave={reason => {
+							blocked.setReason(reason)
+							setEditingBlocked(false)
+						}}
+						onCancel={() => setEditingBlocked(false)}
+					/>
+				) : (
+					blocked.reason !== null && (
+						<BlockedBanner
+							reason={blocked.reason}
+							onEdit={() => setEditingBlocked(true)}
+							onUnblock={() => blocked.setReason(null)}
+						/>
+					)
+				)}
 
 				{/* Metadata Table */}
 				<div className='border-b border-slate-700'>

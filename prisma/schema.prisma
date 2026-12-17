@@ -74,6 +74,7 @@ model Story {
   position    Float        @default(0)
   deadline    String?
   acceptedAt  DateTime?
+  blockedReason String? // null = not blocked
   labels      StoryLabel[]
   comments    Comment[]
   createdAt   DateTime     @default(now())

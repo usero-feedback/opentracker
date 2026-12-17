@@ -99,6 +99,7 @@ function payloads(): Record<string, Record<string, unknown>> {
 		addComment: { type: 'addComment', storyId, content: 'Spam' },
 		getComments: { type: 'getComments', storyId },
 		setPublic: { type: 'setPublic', isPublic: false },
+		setBlocked: { type: 'setBlocked', storyId, reason: 'Vandalised' },
 	}
 }
 
