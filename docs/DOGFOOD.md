@@ -5,8 +5,10 @@ MCP at `/mcp`. If the MCP makes something awkward, that is a bug in the product,
 
 ## Track the work as stories
 
-Work on opentracker itself is tracked in the maintainers' Usero project on tracker.usero.io, under the `opentracker` label (Usero
-builds opentracker, so its work sits on the same board). Use the `tracker` MCP server from any Claude Code session.
+Work on opentracker itself is tracked in its own public project, named "opentracker", on tracker.usero.io. Anyone can watch it;
+only the maintainers' key can change it. Find its id with `list_projects` (by name, never hard-code it) and use the `tracker` MCP
+server from any Claude Code session. It is not the Usero project any more; any `opentracker`-labelled story left there moves
+over with `move_story`. Keep the `opentracker` label on stories anyway, so they stay easy to find.
 
 - **Work begins:** find the story (`list_stories` with `search` or `label`), or file it with `create_story` and `state: "started"`.
   Otherwise `update_story` to `started`. One story per shippable change; split anything bigger than 8 points.

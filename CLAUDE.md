@@ -14,8 +14,9 @@ Pivotal Tracker style story board with an MCP server for coding agents. React Ro
 
 # Dogfood
 
-- Track opentracker work as stories on tracker.usero.io through the `tracker` MCP (label `opentracker`): start a story when work
-  begins, comment with the commits, finish it when shipped. How and when: `docs/DOGFOOD.md`.
+- Track opentracker work as stories in the public "opentracker" project on tracker.usero.io (not the Usero project; id from
+  `list_projects`) through the `tracker` MCP: start a story when work begins, comment with the commits, finish it when shipped.
+  How and when: `docs/DOGFOOD.md`.
 - Operate the hosted tracker through its public MCP like a customer, never the REST API, UI scripts or D1. If the MCP can't do it,
   fix the MCP in `app/mcp/` with tests, then do it through the MCP.
 - After any MCP or board-logic change, run `scripts/mcp-smoke.mjs` against a local dev server and extend it for new tools; steps
