@@ -24,7 +24,7 @@ export function confirmAcceptBlocked(reason: string | null): boolean {
 export function BlockedMark({ reason }: { reason: string }) {
 	return (
 		<span
-			className='inline-flex items-center gap-1 rounded-sm bg-red-500/15 px-1.5 py-0.5 text-[10px] font-medium text-red-300'
+			className='inline-flex items-center gap-1 rounded-sm bg-red-600 px-1.5 py-0.5 text-[10px] font-semibold text-white'
 			title={reason}
 		>
 			<OctagonX className='h-3 w-3' aria-hidden />
