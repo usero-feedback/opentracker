@@ -1,7 +1,9 @@
 import type { Prisma, PrismaClient } from '@prisma/client'
 import { z } from 'zod'
 import { defaultLabelColor } from '~/mcp/tools/createLabel'
+import { boardAccess } from '../board-access'
 import { iterationNumberAt, iterationStartDate } from '../iterations'
+import { reserveStoryNumbers } from '../story-number'
 import {
 	COMMENT_ROWS_PER_INSERT,
 	insertCount,
@@ -117,11 +119,11 @@ export async function importStories(
 	stories: ImportStoryInput[],
 	now = new Date(),
 ): Promise<{ imported: number }> {
-	const project = await prisma.project.findFirst({
-		where: { id: projectId, userId },
-		select: { createdAt: true, iterationLength: true },
+	const project = await prisma.project.findUnique({
+		where: { id: projectId },
+		select: { userId: true, isPublic: true, createdAt: true, iterationLength: true },
 	})
-	if (!project) throw new ImportNotFoundError('Project not found')
+	if (!project || boardAccess(project, userId) !== 'owner') throw new ImportNotFoundError('Project not found')
 
 	const existing = await prisma.label.findMany({ where: { projectId }, select: { name: true } })
 	const known = new Set(existing.map(l => l.name))
@@ -132,7 +134,7 @@ export async function importStories(
 	)
 	const [labels, first] = await Promise.all([
 		prisma.label.findMany({ where: { projectId }, select: { id: true, name: true } }),
-		reserveNumbers(prisma, projectId, stories.length),
+		reserveStoryNumbers(prisma, projectId, stories.length),
 	])
 	const labelIds = new Map(labels.map(l => [l.name, l.id]))
 	const calendar = { projectStart: project.createdAt, iterationLength: project.iterationLength }
@@ -188,20 +190,4 @@ export async function abortImport(prisma: PrismaClient, userId: string, projectI
 async function createLabels(prisma: PrismaClient, projectId: string, names: string[]): Promise<void> {
 	const rows = names.map(name => ({ projectId, name, color: defaultLabelColor(name) }))
 	for (const chunk of splitEvery(rows, NEW_LABEL_ROWS_PER_INSERT)) await prisma.label.createMany({ data: chunk })
-}
-
-/** Takes `count` numbers off Project.nextStoryNumber, catching the counter up if rows were written around it. */
-async function reserveNumbers(prisma: PrismaClient, projectId: string, count: number): Promise<number> {
-	const [counter, newest] = await Promise.all([
-		prisma.project.update({
-			where: { id: projectId },
-			data: { nextStoryNumber: { increment: count } },
-			select: { nextStoryNumber: true },
-		}),
-		prisma.story.findFirst({ where: { projectId }, orderBy: { number: 'desc' }, select: { number: true } }),
-	])
-	const first = counter.nextStoryNumber - count
-	if (!newest || newest.number < first) return first
-	await prisma.project.update({ where: { id: projectId }, data: { nextStoryNumber: newest.number + 1 + count } })
-	return newest.number + 1
 }
