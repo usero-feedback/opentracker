@@ -4,7 +4,7 @@ import { useEffect } from 'react'
 import type { LoaderFunctionArgs } from 'react-router'
 import { data, Link, MetaFunction, NavLink, Outlet, useLoaderData, useRouteLoaderData } from 'react-router'
 import { Wordmark } from '~/components/Wordmark'
-import { GeneralErrorBoundary } from '~/components/GeneralErrorBoundary'
+import { RootErrorBoundary } from '~/components/GeneralErrorBoundary'
 import { Button } from '~/components/ui/button'
 import { Sheet, SheetClose, SheetContent, SheetTrigger } from '~/components/ui/sheet'
 import { ToastAction, type ToastActionElement } from '~/components/ui/toast'
@@ -265,4 +265,4 @@ export default function Component() {
 	)
 }
 
-export const ErrorBoundary = GeneralErrorBoundary
+export const ErrorBoundary = RootErrorBoundary

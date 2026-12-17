@@ -1,11 +1,21 @@
-import { useEffect } from 'react'
-import { Links, LinksFunction, Meta, Outlet, Scripts, ScrollRestoration, useLoaderData, useMatches } from 'react-router'
+import { useEffect, type ReactNode } from 'react'
+import {
+	Links,
+	LinksFunction,
+	Meta,
+	Outlet,
+	Scripts,
+	ScrollRestoration,
+	useLoaderData,
+	useMatches,
+	useRouteLoaderData,
+} from 'react-router'
 import { HOME_REDIRECT_SCRIPT } from '~/utils/signedInHint'
 
 import { Route } from '.react-router/types/app/routes/+types/_'
 import { UseroFeedbackWidget } from '@usero/sdk/react'
 import { CloudflareWebAnalytics } from '~/components/CloudflareWebAnalytics'
-import { GeneralErrorBoundary } from '~/components/GeneralErrorBoundary'
+import { RootErrorBoundary } from '~/components/GeneralErrorBoundary'
 import { GoogleAnalytics } from '~/components/GoogleAnalytics'
 import { Toaster } from '~/components/ui/toaster'
 import { clearUserId, setUserId } from '~/utils/analytics'
@@ -35,19 +45,12 @@ export const links: LinksFunction = () => [
 	},
 ]
 
-export default function App() {
-	const data = useLoaderData<typeof loader>()
+// Wraps both the page and the error boundary, so error pages get the same head, CSS and scripts
+export function Layout({ children }: { children: ReactNode }) {
+	const data = useRouteLoaderData<typeof loader>('root')
 	// The home page is a static file, so the signed-in redirect has to happen in the browser.
 	const isHome = useMatches().some(match => match.id === 'routes/_._index')
-
-	// Set Google Analytics user ID when user is logged in
-	useEffect(() => {
-		if (data.user) {
-			setUserId(data.user.id)
-		} else {
-			clearUserId()
-		}
-	}, [data.user])
+	const frontendConfig = data?.frontendConfig
 
 	// Lets e2e tests wait for React to attach handlers instead of sleeping
 	useEffect(() => {
@@ -66,19 +69,19 @@ export default function App() {
 				<link rel='icon' href='/icons/favicon.svg?v=2' type='image/svg+xml' />
 				<link rel='icon' href='/icons/favicon-96x96.png?v=2' sizes='96x96' type='image/png' />
 				<link rel='apple-touch-icon' href='/icons/apple-touch-icon.png?v=2' sizes='180x180' />
-				{data.frontendConfig.gaId && <GoogleAnalytics gaId={data.frontendConfig.gaId} />}
-				{data.frontendConfig.cfWebAnalyticsToken && <CloudflareWebAnalytics token={data.frontendConfig.cfWebAnalyticsToken} />}
+				{frontendConfig?.gaId && <GoogleAnalytics gaId={frontendConfig.gaId} />}
+				{frontendConfig?.cfWebAnalyticsToken && <CloudflareWebAnalytics token={frontendConfig.cfWebAnalyticsToken} />}
 			</head>
 			<body className='min-h-screen bg-gradient-to-br from-slate-900 via-blue-900 to-slate-900'>
-				<Outlet />
+				{children}
 				<ScrollRestoration />
 				<Toaster />
 				<Scripts />
-				{data.frontendConfig.useroClientId && (
+				{frontendConfig?.useroClientId && (
 					<UseroFeedbackWidget
-						clientId={data.frontendConfig.useroClientId}
-						environment={data.frontendConfig.environment}
-						user={data.user ? { id: data.user.id, email: data.user.email } : null}
+						clientId={frontendConfig.useroClientId}
+						environment={frontendConfig.environment}
+						user={data?.user ? { id: data.user.id, email: data.user.email } : null}
 					/>
 				)}
 			</body>
@@ -86,4 +89,19 @@ export default function App() {
 	)
 }
 
-export const ErrorBoundary = GeneralErrorBoundary
+export default function App() {
+	const data = useLoaderData<typeof loader>()
+
+	// Set Google Analytics user ID when user is logged in
+	useEffect(() => {
+		if (data.user) {
+			setUserId(data.user.id)
+		} else {
+			clearUserId()
+		}
+	}, [data.user])
+
+	return <Outlet />
+}
+
+export const ErrorBoundary = RootErrorBoundary

@@ -1,31 +1,65 @@
-import { Route } from '.react-router/types/app/+types/root'
-import { isRouteErrorResponse } from 'react-router'
+import { Link, isRouteErrorResponse, useLocation, useRouteError, useRouteLoaderData } from 'react-router'
+import { Wordmark } from '~/components/Wordmark'
 import { errorToString } from '~/utils/errorToString'
 
-export function GeneralErrorBoundary({ error }: Route.ErrorBoundaryProps) {
-	console.log('ErrorBoundary:', errorToString(error))
-	let message = 'Oops!'
-	let details = 'An unexpected error occurred.'
-	let stack: string | undefined
+type RootData = { user: { id: string } | null } | undefined
 
-	if (isRouteErrorResponse(error)) {
-		message = error.status === 404 ? '404' : 'Error'
-		details = error.status === 404 ? 'The requested page could not be found.' : error.statusText || details
-	} else if (import.meta.env.DEV && error && error instanceof Error) {
-		details = error.message
-		stack = error.stack
-	}
+function ErrorView({ withHeader }: { withHeader: boolean }) {
+	const error = useRouteError()
+	const { pathname } = useLocation()
+	const signedIn = Boolean(useRouteLoaderData<RootData>('root')?.user)
+	const notFound = isRouteErrorResponse(error) && (error.status === 404 || error.status === 403)
+	const stack = import.meta.env.DEV && error instanceof Error ? error.stack : undefined
+	if (!notFound) console.error('ErrorBoundary:', errorToString(error))
+
+	const title = notFound ? 'Page not found' : 'Something went wrong'
+	const home = signedIn ? { to: '/tracker?list', label: 'Your projects' } : { to: '/', label: 'opentracker home' }
 
 	return (
-		<main className='pt-16 p-4 container mx-auto'>
-			<h1>{message}</h1>
-			<p>{details}</p>
-			{stack && (
-				<pre className='w-full p-4 overflow-x-auto'>
-					<code>{stack}</code>
-				</pre>
+		<div className={withHeader ? 'flex min-h-screen flex-col bg-slate-950 text-slate-200' : 'text-slate-200'}>
+			<title>{`${title} · opentracker`}</title>
+			<meta name='robots' content='noindex' />
+			{withHeader && (
+				<header className='px-5 py-4 md:px-8'>
+					<Link to={home.to} className='rounded-md focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-slate-500'>
+						<Wordmark className='text-lg' />
+					</Link>
+				</header>
 			)}
-			<p>{errorToString(error)}</p>
-		</main>
+			<main className='flex flex-1 items-center justify-center px-5 py-24'>
+				<div className='w-full max-w-sm'>
+					<p className='mb-5 inline-flex h-6 items-center rounded-sm bg-slate-800 px-2 font-mono text-xs text-slate-400'>
+						{notFound ? '404' : isRouteErrorResponse(error) ? error.status : 'Error'}
+					</p>
+					<h1 className='text-2xl font-semibold tracking-tight text-slate-50'>{title}</h1>
+					<p className='mt-2 text-sm leading-relaxed text-slate-400'>
+						{!notFound
+							? 'Reload the page, or try again in a minute.'
+							: pathname.startsWith('/tracker/')
+								? "This project doesn't exist, or it isn't shared with you."
+								: 'Check the link and try again.'}
+					</p>
+					<Link
+						to={home.to}
+						className='mt-8 inline-flex h-10 items-center rounded-md bg-slate-100 px-4 text-sm font-medium text-slate-900 transition-colors hover:bg-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-slate-400 focus-visible:ring-offset-2 focus-visible:ring-offset-slate-950'
+					>
+						{home.label}
+					</Link>
+					{stack && (
+						<pre className='mt-10 max-h-80 overflow-auto rounded-md bg-slate-900 p-4 text-xs text-slate-400'>{stack}</pre>
+					)}
+				</div>
+			</main>
+		</div>
 	)
+}
+
+// Inside a layout that already has a header
+export function GeneralErrorBoundary() {
+	return <ErrorView withHeader={false} />
+}
+
+// The root boundary owns the whole page, so it brings its own wordmark
+export function RootErrorBoundary() {
+	return <ErrorView withHeader />
 }
