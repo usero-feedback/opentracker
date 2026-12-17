@@ -223,6 +223,26 @@ test.describe('Tracker board', () => {
 			await expect(description).toHaveValue('Not saved yet')
 		})
 
+		test('dragging across the title selects text instead of dragging the card', async ({ page }) => {
+			const title = `Selectable title ${Date.now()}`
+			await addStory(page, title)
+			const card = await expandStory(page, title)
+			const field = card.getByLabel('Story title')
+			const box = await field.boundingBox()
+			if (!box) throw new Error('title field has no box')
+			await page.mouse.move(box.x + 4, box.y + box.height / 2)
+			await page.mouse.down()
+			await page.mouse.move(box.x + 80, box.y + box.height / 2, { steps: 8 })
+			await expect(page.locator('.ring-blue-400.shadow-2xl')).toHaveCount(0)
+			await page.mouse.up()
+			const selected = await field.evaluate(el => {
+				const input = el as HTMLTextAreaElement
+				return input.selectionEnd - input.selectionStart
+			})
+			expect(selected).toBeGreaterThan(0)
+			await expect(field).toBeVisible()
+		})
+
 		test('copy link opens the same story', async ({ page, context }) => {
 			await context.grantPermissions(['clipboard-read', 'clipboard-write'])
 			const first = `Linked first ${Date.now()}`

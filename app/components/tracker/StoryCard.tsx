@@ -171,6 +171,9 @@ export function StoryCard({
 							onBlur={handleTitleSubmit}
 							onKeyDown={handleTitleKeyDown}
 							onClick={e => e.stopPropagation()}
+							// Keep the drag sensors off the title so selecting text doesn't drag the card
+							onPointerDown={e => e.stopPropagation()}
+							onTouchStart={e => e.stopPropagation()}
 							rows={1}
 							className={cn(
 								'w-full text-xs leading-normal bg-transparent border border-transparent hover:border-slate-600 focus:border-blue-400 focus:outline-none px-1 py-0.5 rounded resize-none overflow-hidden',
