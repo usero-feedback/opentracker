@@ -16,7 +16,7 @@
     "postinstall": "npm run cf-typegen",
     "preview": "npm run build && vite preview",
     "typecheck": "rm -rf build && npm run cf-typegen && react-router typegen && tsc -b",
-    "test": "npx vitest run app",
+    "test": "npx vitest run app scripts",
     "test:e2e": "playwright test",
     "prepare": "husky"
   },
