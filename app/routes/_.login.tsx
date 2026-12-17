@@ -9,7 +9,6 @@ import { RHFError } from '~/components/ErrorText'
 import { GeneralErrorBoundary } from '~/components/GeneralErrorBoundary'
 import { StatusButton } from '~/components/StatusButton'
 import { Input } from '~/components/ui/input'
-import { useToast } from '~/hooks/use-toast'
 import { EmailSchema, getRedirectToFromSearchParams, PasswordSchema } from '~/types'
 import { trackEvent } from '~/utils/events.server'
 import { getPrisma } from '~/utils/db.server'
@@ -62,7 +61,6 @@ export const action = async ({ request, context }: ActionFunctionArgs) => {
 
 export default function Component() {
 	const fetcher = useFetcher()
-	const { toast } = useToast()
 	const [searchParams] = useSearchParams()
 	const redirectTo = getRedirectToFromSearchParams(searchParams)
 	const [showPassword, setShowPassword] = useState(false)
@@ -106,15 +104,6 @@ export default function Component() {
 							</button>
 						</div>
 						<RHFError errors={errors} name='password' />
-						<div className='text-right mt-1'>
-							<button
-								type='button'
-								onClick={() => toast({ title: 'Password reset coming soon' })}
-								className='text-sm text-gray-500 hover:text-gray-700 underline'
-							>
-								Forgot password?
-							</button>
-						</div>
 					</div>
 					<StatusButton className='w-full' status={fetcher.state} type='submit'>
 						Log In
