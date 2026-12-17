@@ -3,7 +3,7 @@ import { useForm } from 'react-hook-form'
 import type { ActionFunctionArgs, LoaderFunctionArgs, MetaFunction } from 'react-router'
 import { redirect, useFetcher, useLoaderData, useSearchParams } from 'react-router'
 import { z } from 'zod'
-import { ApiKeysSection, duplicateKeyNameMessage, sameKeyName } from '~/components/ApiKeysSection'
+import { ApiKeysSection, duplicateKeyNameMessage } from '~/components/ApiKeysSection'
 import { RHFError } from '~/components/ErrorText'
 import { GeneralErrorBoundary } from '~/components/GeneralErrorBoundary'
 import { StatusButton } from '~/components/StatusButton'
@@ -13,7 +13,7 @@ import { Input } from '~/components/ui/input'
 import { Label } from '~/components/ui/label'
 import { passwordService } from '~/backend/passwordService'
 import { EmailSchema, PasswordSchema } from '~/types'
-import { apiKeyStorageFields, generateApiKey } from '~/utils/api-auth.server'
+import { createApiKey } from '~/utils/api-key-create.server'
 import { getPrisma } from '~/utils/db.server'
 import { deserialise, jsonToFormData } from '~/utils/deserialise'
 import { createUserSessionAndRedirect, requireUser } from '~/utils/session.server'
@@ -99,14 +99,10 @@ export const action = ({ request, context }: ActionFunctionArgs) =>
 			const parsed = await deserialise(request, ActionSchema)
 
 			if (parsed.type === 'createApiKey') {
-				const keys = await prisma.apiKey.findMany({ where: { userId: user.id }, select: { name: true } })
-				if (keys.some(k => sameKeyName(k.name, parsed.name))) return { keyNameError: duplicateKeyNameMessage(parsed.name) }
-				const newApiKey = generateApiKey()
-				await prisma.apiKey.create({
-					data: { userId: user.id, name: parsed.name, ...(await apiKeyStorageFields(newApiKey)) },
-				})
+				const created = await createApiKey(prisma, user.id, parsed.name)
+				if ('duplicateName' in created) return { keyNameError: duplicateKeyNameMessage(parsed.name) }
 				// Plaintext goes back in the action response only; it is never stored.
-				return { success: true, newApiKey, newApiKeyName: parsed.name }
+				return { success: true, newApiKey: created.apiKey, newApiKeyName: parsed.name }
 			} else if (parsed.type === 'revokeApiKey') {
 				// userId in the where so a user can only revoke their own keys.
 				await prisma.apiKey.deleteMany({ where: { id: parsed.id, userId: user.id } })
