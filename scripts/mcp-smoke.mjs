@@ -93,6 +93,11 @@ check('back to icebox clears the iteration', back.state === 'unscheduled' && bac
 const finished = await call('update_story', { projectId, storyId: started.id, state: 'finished' })
 check('icebox to finished', finished.state === 'finished' && finished.iteration === 1, finished)
 
+const blocked = await call('update_story', { projectId, storyId: finished.id, blockedReason: 'Waiting on keys' })
+check('update_story sets blockedReason', blocked.blockedReason === 'Waiting on keys', blocked)
+const unblocked = await call('update_story', { projectId, storyId: finished.id, blockedReason: null })
+check('blockedReason null unblocks', unblocked.blockedReason === null, unblocked)
+
 await call('create_story', { projectId, title: 'Icebox tail' })
 const board = await call('list_stories', { projectId, limit: 200 })
 const firstIcebox = board.stories.findIndex(s => s.state === 'unscheduled')
