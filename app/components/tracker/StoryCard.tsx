@@ -46,6 +46,8 @@ export function StoryCard({
 			iteration: story.iteration,
 			story,
 		},
+		// Accepted stories are locked, as in Pivotal
+		disabled: story.state === 'accepted',
 	})
 
 	const style = isDragOverlay ? undefined : { transform: CSS.Transform.toString(transform), transition }

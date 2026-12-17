@@ -2,6 +2,8 @@
 // Multi-tenant aware - all operations scoped by projectId
 
 import type { PrismaClient } from '@prisma/client'
+import { iterationNumberAt } from './iterations'
+import { CURRENT_COLUMN_STATES, endPosition, isCurrentColumnState, transitionPosition } from './story-position'
 
 export type StoryType = 'feature' | 'bug' | 'chore' | 'release'
 export type StoryState = 'unscheduled' | 'unstarted' | 'started' | 'finished' | 'delivered' | 'accepted' | 'rejected'
@@ -33,57 +35,17 @@ export interface Story {
 	iteration: number | null
 	position: number
 	deadline: string | null // ISO date string, only for release type
+	acceptedAt: Date | null
 	createdAt: Date
 	updatedAt: Date
 }
 
-export interface Iteration {
-	id: number
-	name: string
-	startDate: Date
-	endDate: Date
-}
+export type NewStory = Pick<
+	Story,
+	'title' | 'description' | 'type' | 'state' | 'points' | 'priority' | 'iteration' | 'deadline' | 'labels'
+> & { id?: string }
 
-// ============================================================================
-// Helper functions
-// ============================================================================
-
-// State priority for positioning during transitions
-const STATE_PRIORITY: Record<StoryState, number> = {
-	delivered: 0,
-	finished: 1,
-	started: 2,
-	rejected: 3,
-	unstarted: 4,
-	unscheduled: 99,
-	accepted: 99,
-}
-
-async function getTransitionPosition(
-	prisma: PrismaClient,
-	projectId: string,
-	targetState: StoryState,
-	excludeId: string,
-): Promise<number> {
-	const targetPriority = STATE_PRIORITY[targetState]
-
-	// Find states that have priority >= targetPriority (i.e., at or below in display order)
-	const statesAtOrBelow = (Object.keys(STATE_PRIORITY) as StoryState[]).filter(state => STATE_PRIORITY[state] >= targetPriority)
-
-	// Use findFirst with ordering to get the minimum position in a single query
-	const storyWithMinPosition = await prisma.story.findFirst({
-		where: {
-			projectId,
-			id: { not: excludeId },
-			state: { in: statesAtOrBelow },
-		},
-		orderBy: { position: 'asc' },
-		select: { position: true },
-	})
-
-	if (!storyWithMinPosition) return 0
-	return storyWithMinPosition.position - 1
-}
+export type StoryEdits = Partial<Pick<Story, 'title' | 'description' | 'type' | 'points' | 'priority' | 'deadline' | 'labels'>>
 
 // Convert Prisma story record to Story interface
 function mapStory(record: {
@@ -98,6 +60,7 @@ function mapStory(record: {
 	iteration: number | null
 	position: number
 	deadline: string | null
+	acceptedAt: Date | null
 	createdAt: Date
 	updatedAt: Date
 	labels: Array<{
@@ -128,6 +91,7 @@ function mapStory(record: {
 		iteration: record.iteration,
 		position: record.position,
 		deadline: record.deadline,
+		acceptedAt: record.acceptedAt,
 		labels: record.labels.map(sl => sl.label),
 		comments: record.comments.map(c => ({
 			id: c.id,
@@ -154,6 +118,7 @@ function mapStoryWithoutComments(record: {
 	iteration: number | null
 	position: number
 	deadline: string | null
+	acceptedAt: Date | null
 	createdAt: Date
 	updatedAt: Date
 	labels: Array<{
@@ -179,33 +144,13 @@ function mapStoryWithoutComments(record: {
 		iteration: record.iteration,
 		position: record.position,
 		deadline: record.deadline,
+		acceptedAt: record.acceptedAt,
 		labels: record.labels.map(sl => sl.label),
 		// comments is intentionally omitted - will be lazy-loaded when story is expanded
 		commentCount: record._count.comments,
 		createdAt: record.createdAt,
 		updatedAt: record.updatedAt,
 	}
-}
-
-// Compute iterations based on project settings
-// This replaces the old stored iteration records
-export function computeIterations(projectStartDate: Date, iterationLength: number, count: number = 12): Iteration[] {
-	const iterations: Iteration[] = []
-	const lengthMs = iterationLength * 24 * 60 * 60 * 1000
-
-	for (let i = 0; i < count; i++) {
-		const startDate = new Date(projectStartDate.getTime() + i * lengthMs)
-		const endDate = new Date(startDate.getTime() + lengthMs - 1)
-
-		iterations.push({
-			id: i + 1,
-			name: `Iteration ${i + 1}`,
-			startDate,
-			endDate,
-		})
-	}
-
-	return iterations
 }
 
 // ============================================================================
@@ -215,65 +160,11 @@ export function computeIterations(projectStartDate: Date, iterationLength: numbe
 export function createTrackerDb(prisma: PrismaClient, projectId: string) {
 	return {
 		// Stories - query methods
-		async getAllStories(): Promise<Story[]> {
-			const stories = await prisma.story.findMany({
-				where: { projectId },
-				include: {
-					labels: {
-						include: {
-							label: true,
-						},
-					},
-					comments: {
-						orderBy: { createdAt: 'asc' },
-					},
-					_count: {
-						select: { comments: true },
-					},
-				},
-				orderBy: [{ iteration: 'asc' }, { position: 'asc' }],
-			})
-
-			return stories.map(mapStory).sort((a, b) => {
-				if (a.iteration === null && b.iteration !== null) return 1
-				if (a.iteration !== null && b.iteration === null) return -1
-				if (a.iteration !== b.iteration) return (a.iteration ?? 0) - (b.iteration ?? 0)
-				return a.position - b.position
-			})
-		},
-
-		async getStoriesByIteration(iterationId: number | null): Promise<Story[]> {
-			const stories = await prisma.story.findMany({
-				where: {
-					projectId,
-					iteration: iterationId,
-				},
-				include: {
-					labels: {
-						include: {
-							label: true,
-						},
-					},
-					comments: {
-						orderBy: { createdAt: 'asc' },
-					},
-					_count: {
-						select: { comments: true },
-					},
-				},
-				orderBy: { position: 'asc' },
-			})
-
-			return stories.map(mapStory)
-		},
-
 		async getCurrentStories(): Promise<Story[]> {
 			const stories = await prisma.story.findMany({
 				where: {
 					projectId,
-					state: {
-						in: ['unstarted', 'started', 'finished', 'delivered', 'rejected'],
-					},
+					state: { in: [...CURRENT_COLUMN_STATES] },
 				},
 				include: {
 					labels: {
@@ -292,37 +183,11 @@ export function createTrackerDb(prisma: PrismaClient, projectId: string) {
 			return stories.map(mapStoryWithoutComments)
 		},
 
-		async getBacklogStories(): Promise<Story[]> {
-			const stories = await prisma.story.findMany({
-				where: {
-					projectId,
-					iteration: { not: null },
-					state: 'unstarted',
-				},
-				include: {
-					labels: {
-						include: {
-							label: true,
-						},
-					},
-					comments: {
-						orderBy: { createdAt: 'asc' },
-					},
-					_count: {
-						select: { comments: true },
-					},
-				},
-				orderBy: [{ iteration: 'asc' }, { position: 'asc' }],
-			})
-
-			return stories.map(mapStory)
-		},
-
 		async getIceboxStories(): Promise<Story[]> {
 			const stories = await prisma.story.findMany({
 				where: {
 					projectId,
-					iteration: null,
+					state: 'unscheduled',
 				},
 				include: {
 					labels: {
@@ -358,7 +223,7 @@ export function createTrackerDb(prisma: PrismaClient, projectId: string) {
 						select: { comments: true },
 					},
 				},
-				orderBy: { updatedAt: 'desc' },
+				orderBy: [{ acceptedAt: 'desc' }, { updatedAt: 'desc' }],
 			})
 
 			return stories.map(mapStoryWithoutComments)
@@ -390,18 +255,27 @@ export function createTrackerDb(prisma: PrismaClient, projectId: string) {
 			return mapStory(story)
 		},
 
-		// Lightweight lookup for when we just need state/priority (e.g., for transition validation)
-		async getStoryState(id: string): Promise<{ state: StoryState; priority: boolean } | undefined> {
+		// Lightweight lookup for transition validation
+		async getStoryState(id: string): Promise<{ state: StoryState; priority: boolean; iteration: number | null } | undefined> {
 			const story = await prisma.story.findFirst({
 				where: { id, projectId },
-				select: { state: true, priority: true },
+				select: { state: true, priority: true, iteration: true },
 			})
 
 			if (!story) {
 				return undefined
 			}
 
-			return { state: story.state as StoryState, priority: story.priority }
+			return { state: story.state as StoryState, priority: story.priority, iteration: story.iteration }
+		},
+
+		/** The iteration in progress today, numbered from 1 at the project's start. */
+		async currentIteration(): Promise<number> {
+			const project = await prisma.project.findUniqueOrThrow({
+				where: { id: projectId },
+				select: { createdAt: true, iterationLength: true },
+			})
+			return iterationNumberAt(project.createdAt, project.iterationLength, new Date())
 		},
 
 		// Get comments for a story (lazy-loaded when story is expanded)
@@ -429,17 +303,13 @@ export function createTrackerDb(prisma: PrismaClient, projectId: string) {
 		},
 
 		// Stories - mutation methods
-		async createStory(
-			data: Omit<Story, 'id' | 'number' | 'createdAt' | 'updatedAt' | 'position' | 'comments' | 'commentCount'> & {
-				id?: string
-			},
-		): Promise<Story> {
+		async createStory(data: NewStory): Promise<Story> {
 			// Calculate position and get next story number in parallel (independent queries)
 			const [storiesInSameGroup, maxNumberStory] = await Promise.all([
 				prisma.story.findMany({
 					where: {
 						projectId,
-						iteration: data.iteration,
+						state: data.state === 'unscheduled' ? 'unscheduled' : { in: [...CURRENT_COLUMN_STATES] },
 					},
 					select: { position: true },
 				}),
@@ -495,23 +365,13 @@ export function createTrackerDb(prisma: PrismaClient, projectId: string) {
 			return mapStory(story)
 		},
 
-		async updateStory(id: string, updates: Partial<Omit<Story, 'id' | 'createdAt'>>): Promise<Story | undefined> {
+		// State, iteration and position go through applyStoryState / reorderStory, never here
+		async updateStory(id: string, updates: StoryEdits): Promise<Story | undefined> {
 			// Handle label updates separately - labels require special handling
 			const { labels, ...otherUpdates } = updates
 
 			// Build update data for non-label fields
-			const updateData: {
-				title?: string
-				description?: string
-				type?: string
-				state?: string
-				points?: number | null
-				priority?: boolean
-				iteration?: number | null
-				position?: number
-				deadline?: string | null
-				updatedAt?: Date
-			} = {
+			const updateData: Omit<StoryEdits, 'labels'> & { updatedAt: Date } = {
 				...otherUpdates,
 				updatedAt: new Date(),
 			}
@@ -569,90 +429,103 @@ export function createTrackerDb(prisma: PrismaClient, projectId: string) {
 				position?: number
 				iteration?: number | null
 				priority?: boolean
+				acceptedAt?: Date | null
 			},
 		): Promise<boolean> {
+			// Leaving accepted clears the acceptance date so velocity stops counting it
+			const acceptedAt = fields.state !== undefined && fields.state !== 'accepted' ? null : fields.acceptedAt
 			const result = await prisma.story.updateMany({
 				where: { id, projectId },
 				data: {
 					...fields,
+					acceptedAt,
 					updatedAt: new Date(),
 				},
 			})
 			return result.count > 0
 		},
 
-		// State transitions - use lightweight update since we don't need the story back
-		async startStory(id: string): Promise<boolean> {
-			const newPosition = await getTransitionPosition(prisma, projectId, 'started', id)
-			return this.updateStoryFields(id, { state: 'started', position: newPosition })
+		async positionAfterTransition(id: string, target: StoryState): Promise<number> {
+			const column = await prisma.story.findMany({
+				where: { projectId, id: { not: id }, state: { in: [...CURRENT_COLUMN_STATES] } },
+				select: { position: true, state: true },
+			})
+			return transitionPosition(
+				column.map(s => ({ position: s.position, state: s.state as StoryState })),
+				target,
+			)
 		},
 
-		async finishStory(id: string): Promise<boolean> {
-			const newPosition = await getTransitionPosition(prisma, projectId, 'finished', id)
-			return this.updateStoryFields(id, { state: 'finished', position: newPosition })
-		},
-
-		async deliverStory(id: string): Promise<boolean> {
-			const newPosition = await getTransitionPosition(prisma, projectId, 'delivered', id)
-			return this.updateStoryFields(id, { state: 'delivered', position: newPosition })
-		},
-
-		async acceptStory(id: string): Promise<boolean> {
-			return this.updateStoryFields(id, { state: 'accepted' })
-		},
-
-		async rejectStory(id: string): Promise<boolean> {
-			const newPosition = await getTransitionPosition(prisma, projectId, 'rejected', id)
-			return this.updateStoryFields(id, { state: 'rejected', position: newPosition })
-		},
-
-		async restartStory(id: string): Promise<boolean> {
-			const newPosition = await getTransitionPosition(prisma, projectId, 'started', id)
-			return this.updateStoryFields(id, { state: 'started', position: newPosition })
-		},
-
-		// Move story to iteration
-		async moveToIteration(id: string, iterationId: number | null): Promise<Story | undefined> {
-			const storiesInTarget = await prisma.story.findMany({
+		async endOfColumn(column: 'current' | 'icebox', excludeId: string): Promise<number> {
+			const stories = await prisma.story.findMany({
 				where: {
 					projectId,
-					iteration: iterationId,
+					id: { not: excludeId },
+					state: column === 'icebox' ? 'unscheduled' : { in: [...CURRENT_COLUMN_STATES] },
 				},
 				select: { position: true },
 			})
-
-			const maxPosition = storiesInTarget.length > 0 ? Math.max(...storiesInTarget.map(s => s.position)) : -1
-
-			return this.updateStory(id, {
-				iteration: iterationId,
-				position: maxPosition + 1,
-				state: iterationId === null ? 'unscheduled' : 'unstarted',
-			})
+			return endPosition(stories)
 		},
 
-		// Reorder story (for drag-and-drop) - returns boolean since we don't need story back
-		async reorderStory(id: string, newOrder: number, newIteration: number | null): Promise<boolean> {
-			// Use lightweight state lookup instead of full story fetch
-			const storyState = await this.getStoryState(id)
-			if (!storyState) return false
+		// State transitions; use applyStoryState from callers so the iteration stays consistent
+		async startStory(id: string): Promise<boolean> {
+			return this.updateStoryFields(id, { state: 'started', position: await this.positionAfterTransition(id, 'started') })
+		},
 
-			const updates: {
-				position: number
-				iteration: number | null
-				state?: StoryState
-			} = {
-				position: newOrder,
-				iteration: newIteration,
+		async finishStory(id: string): Promise<boolean> {
+			return this.updateStoryFields(id, { state: 'finished', position: await this.positionAfterTransition(id, 'finished') })
+		},
+
+		async deliverStory(id: string): Promise<boolean> {
+			return this.updateStoryFields(id, { state: 'delivered', position: await this.positionAfterTransition(id, 'delivered') })
+		},
+
+		async acceptStory(id: string): Promise<boolean> {
+			return this.updateStoryFields(id, { state: 'accepted', acceptedAt: new Date(), iteration: await this.currentIteration() })
+		},
+
+		async rejectStory(id: string): Promise<boolean> {
+			return this.updateStoryFields(id, { state: 'rejected', position: await this.positionAfterTransition(id, 'rejected') })
+		},
+
+		async moveToIcebox(id: string): Promise<boolean> {
+			const position = await this.endOfColumn('icebox', id)
+			return this.updateStoryFields(id, { state: 'unscheduled', iteration: null, position })
+		},
+
+		/** Out of the icebox to the bottom of the backlog, as unstarted. */
+		async scheduleStory(id: string): Promise<boolean> {
+			const [position, iteration] = await Promise.all([this.endOfColumn('current', id), this.currentIteration()])
+			return this.updateStoryFields(id, { state: 'unstarted', iteration, position })
+		},
+
+		/**
+		 * Drag and drop. Into the icebox resets the story to unscheduled (Pivotal does the same); out of it schedules the story in
+		 * the current iteration. Accepted stories are locked.
+		 */
+		async reorderStory(
+			id: string,
+			position: number,
+			column: 'current' | 'icebox',
+		): Promise<{ ok: true } | { error: string; status: number }> {
+			const story = await this.getStoryState(id)
+			if (!story) return { error: 'Story not found', status: 404 }
+			if (story.state === 'accepted') return { error: 'Accepted stories cannot be moved', status: 400 }
+
+			if (column === 'icebox') {
+				await this.updateStoryFields(id, { position, iteration: null, state: 'unscheduled' })
+			} else if (story.state === 'unscheduled' || story.iteration === null) {
+				const iteration = await this.currentIteration()
+				await this.updateStoryFields(id, {
+					position,
+					iteration,
+					state: story.state === 'unscheduled' ? 'unstarted' : story.state,
+				})
+			} else {
+				await this.updateStoryFields(id, { position })
 			}
-
-			// Update state based on iteration
-			if (newIteration === null && storyState.state !== 'unscheduled') {
-				updates.state = 'unscheduled'
-			} else if (newIteration !== null && storyState.state === 'unscheduled') {
-				updates.state = 'unstarted'
-			}
-
-			return this.updateStoryFields(id, updates)
+			return { ok: true }
 		},
 
 		// Toggle priority - returns boolean since we don't need story back
@@ -661,23 +534,6 @@ export function createTrackerDb(prisma: PrismaClient, projectId: string) {
 			const storyState = await this.getStoryState(id)
 			if (!storyState) return false
 			return this.updateStoryFields(id, { priority: !storyState.priority })
-		},
-
-		// Iterations (computed from project settings)
-		async getAllIterations(): Promise<Iteration[]> {
-			const project = await prisma.project.findUnique({
-				where: { id: projectId },
-				select: { createdAt: true, iterationLength: true },
-			})
-
-			if (!project) return []
-
-			return computeIterations(project.createdAt, project.iterationLength)
-		},
-
-		async getIterationById(id: number): Promise<Iteration | undefined> {
-			const iterations = await this.getAllIterations()
-			return iterations.find(i => i.id === id)
 		},
 
 		// Labels
@@ -789,9 +645,9 @@ export function createTrackerDb(prisma: PrismaClient, projectId: string) {
 				},
 			})
 
-			const current = stories.filter(s => ['unstarted', 'started', 'finished', 'delivered', 'rejected'].includes(s.state))
-			const backlog = stories.filter(s => s.iteration !== null && s.state === 'unstarted')
-			const icebox = stories.filter(s => s.iteration === null)
+			const current = stories.filter(s => isCurrentColumnState(s.state as StoryState))
+			const backlog = stories.filter(s => s.state === 'unstarted')
+			const icebox = stories.filter(s => s.state === 'unscheduled')
 			const done = stories.filter(s => s.state === 'accepted')
 
 			const totalPoints = (arr: typeof stories) => arr.filter(s => s.points !== null).reduce((sum, s) => sum + (s.points ?? 0), 0)
@@ -804,250 +660,6 @@ export function createTrackerDb(prisma: PrismaClient, projectId: string) {
 				iceboxCount: icebox.length,
 				doneCount: done.length,
 			}
-		},
-	}
-}
-
-// ============================================================================
-// Helper function to get or create default project for single-tenant usage
-// ============================================================================
-
-async function getOrCreateDefaultProject(prisma: PrismaClient): Promise<string> {
-	// Look for first user and their first project
-	const user = await prisma.user.findFirst({
-		include: {
-			projects: {
-				take: 1,
-				orderBy: { createdAt: 'asc' },
-			},
-		},
-	})
-
-	if (user?.projects[0]) {
-		return user.projects[0].id
-	}
-
-	// No user exists - create default user and project
-	// This is for local development / standalone tracker usage
-	const newUser = await prisma.user.create({
-		data: {
-			email: 'tracker@localhost',
-			password: 'unused', // Tracker doesn't have auth yet
-			projects: {
-				create: {
-					name: 'Default Project',
-					velocity: 10,
-					iterationLength: 7,
-				},
-			},
-		},
-		include: {
-			projects: true,
-		},
-	})
-
-	return newUser.projects[0].id
-}
-
-// ============================================================================
-// Legacy single-tenant API for backward compatibility
-// This provides a global trackerDb interface for routes that don't have
-// multi-tenant context yet. It automatically uses/creates a default project.
-// ============================================================================
-
-export function createLegacyTrackerDb(prisma: PrismaClient) {
-	let cachedProjectId: string | null = null
-
-	async function getProjectId(): Promise<string> {
-		if (!cachedProjectId) {
-			cachedProjectId = await getOrCreateDefaultProject(prisma)
-		}
-		return cachedProjectId
-	}
-
-	return {
-		async getAllStories() {
-			const projectId = await getProjectId()
-			const db = createTrackerDb(prisma, projectId)
-			return db.getAllStories()
-		},
-
-		async getStoriesByIteration(iterationId: number | null) {
-			const projectId = await getProjectId()
-			const db = createTrackerDb(prisma, projectId)
-			return db.getStoriesByIteration(iterationId)
-		},
-
-		async getCurrentStories() {
-			const projectId = await getProjectId()
-			const db = createTrackerDb(prisma, projectId)
-			return db.getCurrentStories()
-		},
-
-		async getBacklogStories() {
-			const projectId = await getProjectId()
-			const db = createTrackerDb(prisma, projectId)
-			return db.getBacklogStories()
-		},
-
-		async getIceboxStories() {
-			const projectId = await getProjectId()
-			const db = createTrackerDb(prisma, projectId)
-			return db.getIceboxStories()
-		},
-
-		async getDoneStories() {
-			const projectId = await getProjectId()
-			const db = createTrackerDb(prisma, projectId)
-			return db.getDoneStories()
-		},
-
-		async getStoryById(id: string) {
-			const projectId = await getProjectId()
-			const db = createTrackerDb(prisma, projectId)
-			return db.getStoryById(id)
-		},
-
-		async getStoryState(id: string) {
-			const projectId = await getProjectId()
-			const db = createTrackerDb(prisma, projectId)
-			return db.getStoryState(id)
-		},
-
-		async createStory(
-			data: Omit<Story, 'id' | 'number' | 'createdAt' | 'updatedAt' | 'position' | 'comments' | 'commentCount'> & {
-				id?: string
-			},
-		) {
-			const projectId = await getProjectId()
-			const db = createTrackerDb(prisma, projectId)
-			return db.createStory(data)
-		},
-
-		async updateStory(id: string, updates: Partial<Omit<Story, 'id' | 'createdAt'>>) {
-			const projectId = await getProjectId()
-			const db = createTrackerDb(prisma, projectId)
-			return db.updateStory(id, updates)
-		},
-
-		async deleteStory(id: string) {
-			const projectId = await getProjectId()
-			const db = createTrackerDb(prisma, projectId)
-			return db.deleteStory(id)
-		},
-
-		async startStory(id: string) {
-			const projectId = await getProjectId()
-			const db = createTrackerDb(prisma, projectId)
-			return db.startStory(id)
-		},
-
-		async finishStory(id: string) {
-			const projectId = await getProjectId()
-			const db = createTrackerDb(prisma, projectId)
-			return db.finishStory(id)
-		},
-
-		async deliverStory(id: string) {
-			const projectId = await getProjectId()
-			const db = createTrackerDb(prisma, projectId)
-			return db.deliverStory(id)
-		},
-
-		async acceptStory(id: string) {
-			const projectId = await getProjectId()
-			const db = createTrackerDb(prisma, projectId)
-			return db.acceptStory(id)
-		},
-
-		async rejectStory(id: string) {
-			const projectId = await getProjectId()
-			const db = createTrackerDb(prisma, projectId)
-			return db.rejectStory(id)
-		},
-
-		async restartStory(id: string) {
-			const projectId = await getProjectId()
-			const db = createTrackerDb(prisma, projectId)
-			return db.restartStory(id)
-		},
-
-		async moveToIteration(id: string, iterationId: number | null) {
-			const projectId = await getProjectId()
-			const db = createTrackerDb(prisma, projectId)
-			return db.moveToIteration(id, iterationId)
-		},
-
-		async reorderStory(id: string, newOrder: number, newIteration: number | null) {
-			const projectId = await getProjectId()
-			const db = createTrackerDb(prisma, projectId)
-			return db.reorderStory(id, newOrder, newIteration)
-		},
-
-		async togglePriority(id: string) {
-			const projectId = await getProjectId()
-			const db = createTrackerDb(prisma, projectId)
-			return db.togglePriority(id)
-		},
-
-		async getAllIterations() {
-			const projectId = await getProjectId()
-			const db = createTrackerDb(prisma, projectId)
-			return db.getAllIterations()
-		},
-
-		async getIterationById(id: number) {
-			const projectId = await getProjectId()
-			const db = createTrackerDb(prisma, projectId)
-			return db.getIterationById(id)
-		},
-
-		async getAllLabels() {
-			const projectId = await getProjectId()
-			const db = createTrackerDb(prisma, projectId)
-			return db.getAllLabels()
-		},
-
-		async getLabelById(id: string) {
-			const projectId = await getProjectId()
-			const db = createTrackerDb(prisma, projectId)
-			return db.getLabelById(id)
-		},
-
-		async addLabelToStory(storyId: string, labelId: string) {
-			const projectId = await getProjectId()
-			const db = createTrackerDb(prisma, projectId)
-			return db.addLabelToStory(storyId, labelId)
-		},
-
-		async removeLabelFromStory(storyId: string, labelId: string) {
-			const projectId = await getProjectId()
-			const db = createTrackerDb(prisma, projectId)
-			return db.removeLabelFromStory(storyId, labelId)
-		},
-
-		async getStoryComments(storyId: string) {
-			const projectId = await getProjectId()
-			const db = createTrackerDb(prisma, projectId)
-			return db.getStoryComments(storyId)
-		},
-
-		async addComment(storyId: string, content: string) {
-			const projectId = await getProjectId()
-			const db = createTrackerDb(prisma, projectId)
-			return db.addComment(storyId, content)
-		},
-
-		async deleteComment(commentId: string) {
-			const projectId = await getProjectId()
-			const db = createTrackerDb(prisma, projectId)
-			return db.deleteComment(commentId)
-		},
-
-		async getStats() {
-			const projectId = await getProjectId()
-			const db = createTrackerDb(prisma, projectId)
-			return db.getStats()
 		},
 	}
 }

@@ -1,6 +1,6 @@
 import { useState, useEffect, useRef, useMemo, useCallback } from 'react'
 import type { ActionFunctionArgs, LoaderFunctionArgs, MetaFunction } from 'react-router'
-import { data, useFetcher, useFetchers, useLoaderData } from 'react-router'
+import { data, useFetchers, useLoaderData, useSubmit } from 'react-router'
 import { useToast } from '~/hooks/use-toast'
 import { useKeyboardShortcut } from '~/hooks/use-keyboard-shortcut'
 import {
@@ -19,7 +19,9 @@ import { sortableKeyboardCoordinates } from '@dnd-kit/sortable'
 import { Plus, Search, Menu } from 'lucide-react'
 import { z } from 'zod'
 import { Button } from '~/components/ui/button'
-import { createTrackerDb } from '~/utils/tracker-db.server'
+import { createTrackerDb, type NewStory } from '~/utils/tracker-db.server'
+import { dropPosition, endPosition, sameColumnPlacement, type DropPlacement } from '~/utils/story-position'
+import { ACTION_TO_STATE, applyStoryState } from '~/utils/story-state'
 import { getPrisma } from '~/utils/db.server'
 import { requireUser } from '~/utils/session.server'
 import { deserialise, jsonToFormData, formDataToJson } from '~/utils/deserialise'
@@ -35,12 +37,7 @@ import {
 	VelocityView,
 } from '~/components/tracker'
 import type { Story, StoryState, TrackerLoaderData } from '~/components/tracker'
-import {
-	groupStoriesIntoIterations,
-	calculateReleaseRisk,
-	findReleaseIteration,
-	getDefaultProjectStartDate,
-} from '~/utils/iteration-planning'
+import { groupStoriesIntoIterations, calculateReleaseRisk, findReleaseIteration } from '~/utils/iteration-planning'
 import type { ReleaseRisk } from '~/utils/iteration-planning'
 
 export const meta: MetaFunction<typeof loader> = ({ data }) => {
@@ -170,11 +167,6 @@ const ActionSchema = z.discriminatedUnion('type', [
 		storyId: z.string(),
 	}),
 	z.object({
-		type: z.literal('moveToIteration'),
-		storyId: z.string(),
-		iterationId: z.string(), // 'null' for icebox
-	}),
-	z.object({
 		type: z.literal('create'),
 		id: z.string().optional(), // Client-provided ID
 		title: z.string().min(1),
@@ -212,7 +204,7 @@ const ActionSchema = z.discriminatedUnion('type', [
 		type: z.literal('reorder'),
 		storyId: z.string(),
 		order: z.number(),
-		newIteration: z.number().nullable(),
+		column: z.enum(['current', 'icebox']),
 	}),
 	z.object({
 		type: z.literal('addComment'),
@@ -254,7 +246,7 @@ export const action = async ({ params, request, context }: ActionFunctionArgs) =
 
 	// Run verifyProject and getStoryState in parallel when both are needed
 	let project: { userId: string } | null
-	let storyState: { state: StoryState; priority: boolean } | undefined = undefined
+	let storyState: Awaited<ReturnType<typeof trackerDb.getStoryState>> = undefined
 
 	if (needsStoryState && 'storyId' in actionData) {
 		const [projectResult, storyStateResult] = await Promise.all([
@@ -295,49 +287,24 @@ export const action = async ({ params, request, context }: ActionFunctionArgs) =
 					return data({ error: `Invalid transition: cannot ${action} from ${storyState.state}` }, { status: 400 })
 				}
 
-				switch (action) {
-					case 'start':
-						await trackerDb.startStory(storyId)
-						break
-					case 'finish':
-						await trackerDb.finishStory(storyId)
-						break
-					case 'deliver':
-						await trackerDb.deliverStory(storyId)
-						break
-					case 'accept':
-						await trackerDb.acceptStory(storyId)
-						break
-					case 'reject':
-						await trackerDb.rejectStory(storyId)
-						break
-					case 'restart':
-						await trackerDb.restartStory(storyId)
-						break
-				}
+				await applyStoryState(trackerDb, storyId, storyState, ACTION_TO_STATE[action])
 				break
 			}
 			case 'togglePriority': {
 				await trackerDb.togglePriority(actionData.storyId)
 				break
 			}
-			case 'moveToIteration': {
-				const iterationId = actionData.iterationId === 'null' ? null : parseInt(actionData.iterationId, 10)
-				await trackerDb.moveToIteration(actionData.storyId, iterationId)
-				break
-			}
 			case 'create': {
 				// Releases don't have points
 				const points = actionData.storyType === 'release' ? null : actionData.points ? parseInt(actionData.points, 10) : null
-				const iterationId =
-					actionData.iterationId && actionData.iterationId !== 'null' ? parseInt(actionData.iterationId, 10) : null
-				const storyData: Omit<Story, 'id' | 'number' | 'createdAt' | 'updatedAt' | 'position' | 'comments' | 'commentCount'> & {
-					id?: string
-				} = {
+				// Any iteration id means Current; the server picks the real iteration number
+				const toCurrent = actionData.iterationId !== undefined && actionData.iterationId !== 'null'
+				const iterationId = toCurrent ? await trackerDb.currentIteration() : null
+				const storyData: NewStory = {
 					title: actionData.title,
 					description: actionData.description ?? '',
 					type: actionData.storyType,
-					state: iterationId ? 'unstarted' : 'unscheduled',
+					state: toCurrent ? 'unstarted' : 'unscheduled',
 					points,
 					labels: [],
 					priority: false,
@@ -359,7 +326,6 @@ export const action = async ({ params, request, context }: ActionFunctionArgs) =
 				if (actionData.title) updates.title = actionData.title
 				if (actionData.description !== undefined) updates.description = actionData.description
 				if (actionData.storyType) updates.type = actionData.storyType
-				if (actionData.state) updates.state = actionData.state
 				// Clear points if type is release (releases don't have points)
 				if (actionData.storyType === 'release') {
 					updates.points = null
@@ -370,6 +336,10 @@ export const action = async ({ params, request, context }: ActionFunctionArgs) =
 					updates.deadline = actionData.deadline === '' ? null : actionData.deadline
 				}
 				await trackerDb.updateStory(actionData.storyId, updates)
+				if (actionData.state !== undefined) {
+					const from = await trackerDb.getStoryState(actionData.storyId)
+					if (from) await applyStoryState(trackerDb, actionData.storyId, from, actionData.state)
+				}
 				break
 			}
 			case 'addLabel': {
@@ -381,11 +351,8 @@ export const action = async ({ params, request, context }: ActionFunctionArgs) =
 				break
 			}
 			case 'reorder': {
-				// reorderStory already does ownership check internally via getStoryState
-				const reorderedStory = await trackerDb.reorderStory(actionData.storyId, actionData.order, actionData.newIteration)
-				if (!reorderedStory) {
-					return data({ error: 'Story not found' }, { status: 404 })
-				}
+				const result = await trackerDb.reorderStory(actionData.storyId, actionData.order, actionData.column)
+				if ('error' in result) return data({ error: result.error }, { status: result.status })
 				break
 			}
 			case 'addComment': {
@@ -429,7 +396,7 @@ function usePendingReorders() {
 			return {
 				storyId: data.storyId as string,
 				order: Number(data.order),
-				newIteration: data.newIteration === null ? null : Number(data.newIteration),
+				column: data.column === 'icebox' ? ('icebox' as const) : ('current' as const),
 			}
 		})
 }
@@ -468,6 +435,7 @@ function usePendingCreates() {
 				priority: false,
 				position: 999, // Will be at end
 				deadline: storyType === 'release' && data.deadline ? (data.deadline as string) : null,
+				acceptedAt: null,
 				createdAt: new Date(),
 				updatedAt: new Date(),
 			} as Story
@@ -521,15 +489,17 @@ function usePendingTransitions() {
 interface PendingReorder {
 	storyId: string
 	order: number
-	newIteration: number | null
+	column: BoardColumn
 }
+
+type BoardColumn = 'current' | 'icebox'
 
 // Main Tracker Component
 export default function Tracker() {
 	const { currentStories, iceboxStories, doneStories, labels, stats, project, velocityData, initialExpandedStory } =
 		useLoaderData<typeof loader>()
 
-	const fetcher = useFetcher()
+	const submit = useSubmit()
 	// Local state for instant expand/collapse (no loader revalidation)
 	// Initialize from loader data (parsed from ?story param server-side for SSR)
 	const [expandedStoryNumber, setExpandedStoryNumber] = useState<number | null>(initialExpandedStory)
@@ -576,9 +546,7 @@ export default function Tracker() {
 		return Array.from(byStoryId.values())
 	}, [pendingReordersMap, pendingReordersFromFetchers])
 
-	// Clear pending reorders when server data reflects the change
-	// Strategy: Clear when the story is in the correct column (iteration) per server data
-	// We trust server position after revalidation completes; exact position matching is fragile
+	// Clear a pending reorder once the server copy is in the target column at the target position
 	useEffect(() => {
 		if (pendingReordersMap.size === 0) return
 
@@ -589,12 +557,8 @@ export default function Tracker() {
 		for (const [storyId, pending] of pendingReordersMap) {
 			const serverStory = serverByStoryId.get(storyId)
 			if (serverStory) {
-				// Clear if story is in the correct column (null = icebox, non-null = current)
-				// This is more reliable than exact position matching with floats
-				const iterationMatches = serverStory.iteration === pending.newIteration
-				if (iterationMatches) {
-					toRemove.push(storyId)
-				}
+				const column: BoardColumn = serverStory.state === 'unscheduled' ? 'icebox' : 'current'
+				if (column === pending.column && serverStory.position === pending.order) toRemove.push(storyId)
 			}
 		}
 
@@ -668,12 +632,11 @@ export default function Tracker() {
 		for (const pending of pendingReorders) {
 			const story = byId.get(pending.storyId)
 			if (story) {
+				const toIcebox = pending.column === 'icebox'
 				byId.set(pending.storyId, {
 					...story,
-					iteration: pending.newIteration,
 					position: pending.order,
-					// Cross-column drag: null iteration = icebox (unscheduled), non-null = current
-					state: pending.newIteration === null ? 'unscheduled' : story.state === 'unscheduled' ? 'unstarted' : story.state,
+					state: toIcebox ? 'unscheduled' : story.state === 'unscheduled' ? 'unstarted' : story.state,
 				})
 			}
 		}
@@ -984,101 +947,56 @@ export default function Tracker() {
 			return
 		}
 
-		const storyId = event.active.id as string
-		const overId = over.id as string
+		const storyId = String(event.active.id)
+		const overId = String(over.id)
+		if (overId === 'done-column') return
 
-		// Determine which column the drop target is in
-		// Target is icebox if:
-		// 1. Dropped on 'icebox-column' directly
-		// 2. Dropped on a story that's in icebox
-		const isTargetIcebox = overId === 'icebox-column' || iceboxStoryIds.has(overId)
+		const columnOf = (id: string): BoardColumn | null =>
+			id === 'icebox-column' || iceboxStoryIds.has(id)
+				? 'icebox'
+				: id === 'current-column' || optimisticCurrentStories.some(s => s.id === id)
+					? 'current'
+					: null
+		const fromColumn = columnOf(storyId)
+		const toColumn = columnOf(overId)
+		// Accepted and Done cards are locked; anything else outside the two columns is not a drop target
+		if (!fromColumn || !toColumn) return
 
-		// Use iteration 1 for current, null for icebox
-		// This is a simplification - we use iteration as a proxy for which column
-		const newIteration = isTargetIcebox ? null : 1
-		let order = 0
-
-		if (overId === 'current-column') {
-			// Dropped on empty current column area
-			const lastStory = visibleCurrentStories[visibleCurrentStories.length - 1]
-			order = lastStory ? lastStory.position + 1 : 0
-		} else if (overId === 'icebox-column') {
-			// Dropped on empty icebox column area
-			const lastStory = optimisticIceboxStories[optimisticIceboxStories.length - 1]
-			order = lastStory ? lastStory.position + 1 : 0
-		} else if (overId === 'done-column') {
-			// Can't drop on done column
-			return
+		const target = toColumn === 'icebox' ? optimisticIceboxStories : optimisticCurrentStories
+		let order: number | null
+		if (overId === 'current-column' || overId === 'icebox-column') {
+			order = endPosition(target.filter(s => s.id !== storyId))
 		} else {
-			// Dropped on another story - calculate position relative to that story
-			const allStories = [...visibleCurrentStories, ...optimisticIceboxStories]
-			const overStory = allStories.find(s => s.id === overId)
-			if (overStory) {
-				const columnStoriesRaw = isTargetIcebox ? optimisticIceboxStories : visibleCurrentStories
-				const columnStories = columnStoriesRaw.filter(s => s.id !== storyId)
-				const overIndex = columnStories.findIndex(s => s.id === overId)
-
-				// Check if moving down (dragged story was above the over story)
-				const draggedStory = allStories.find(s => s.id === storyId)
-				// When dragging between columns, positions aren't comparable
-				// Default to inserting AFTER the hovered item for cross-column drags
-				const isCrossColumnDrag = draggedStory && draggedStory.iteration !== overStory.iteration
-				const isMovingDown = isCrossColumnDrag
-					? true // Cross-column: always insert after the hovered item
-					: draggedStory && draggedStory.position < overStory.position
-
-				if (isMovingDown) {
-					// Moving DOWN: insert AFTER the over item
-					const nextStory = columnStories[overIndex + 1]
-					if (nextStory && nextStory.position > overStory.position) {
-						// Next story has a different position - use midpoint
-						order = (overStory.position + nextStory.position) / 2
-					} else {
-						// No next story, or next story has same position - add delta
-						order = overStory.position + 1
-					}
-				} else {
-					// Moving UP: insert BEFORE the over item
-					if (overIndex === 0) {
-						order = overStory.position - 1
-					} else {
-						const prevStory = columnStories[overIndex - 1]
-						if (prevStory.position < overStory.position) {
-							// Prev story has a different position - use midpoint
-							order = (prevStory.position + overStory.position) / 2
-						} else {
-							// Prev story has same position - subtract delta
-							order = overStory.position - 1
-						}
-					}
-				}
+			let placement: DropPlacement
+			if (fromColumn === toColumn) {
+				placement = sameColumnPlacement(target, storyId, overId)
+			} else {
+				// No sortable preview across columns, so the pointer's half of the target card decides
+				const dragged = event.active.rect.current.translated
+				placement = dragged && dragged.top + dragged.height / 2 > over.rect.top + over.rect.height / 2 ? 'after' : 'before'
 			}
+			order = dropPosition(target, storyId, overId, placement)
 		}
+		if (order === null) return
 
-		// Skip no-op drags (same position and iteration)
 		const currentStory = [...optimisticCurrentStories, ...optimisticIceboxStories].find(s => s.id === storyId)
-		if (currentStory && currentStory.position === order && currentStory.iteration === newIteration) {
-			return
-		}
+		if (currentStory && currentStory.position === order && fromColumn === toColumn) return
 
 		// Store in state-based map BEFORE submitting (survives formData clearing)
 		setPendingReordersMap(prev => {
 			const next = new Map(prev)
-			next.set(storyId, { storyId, order, newIteration })
+			next.set(storyId, { storyId, order, column: toColumn })
 			return next
 		})
 
-		// Submit reorder action
-		fetcher.submit(
-			jsonToFormData({
-				type: 'reorder',
-				storyId,
-				order,
-				newIteration,
-			}),
-			{ method: 'POST' },
-		)
+		// A fetcher per story, so a quick second drag doesn't abort the first
+		submit(jsonToFormData({ type: 'reorder', storyId, order, column: toColumn }), {
+			method: 'POST',
+			navigate: false,
+			fetcherKey: `reorder-${storyId}`,
+		})
 
+		const isTargetIcebox = toColumn === 'icebox'
 		// Mobile: auto-switch tab to follow the dragged story
 		if (typeof window !== 'undefined' && window.matchMedia('(max-width: 639px)').matches) {
 			if (isTargetIcebox && mobileTab === 'current') {

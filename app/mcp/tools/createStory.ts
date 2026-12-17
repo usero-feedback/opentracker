@@ -11,7 +11,7 @@ import {
 	storyStateArg,
 	storyTypeArg,
 } from '../access'
-import { applyStoryState, CURRENT_ITERATION } from '../storyState'
+import { applyStoryState } from '~/utils/story-state'
 import { defineTool } from '../types'
 
 export const CREATE_ATTEMPTS = 6
@@ -56,7 +56,7 @@ export const createStory = defineTool({
 			state: inIcebox ? ('unscheduled' as const) : ('unstarted' as const),
 			points: args.points ?? null,
 			priority: false,
-			iteration: inIcebox ? null : CURRENT_ITERATION,
+			iteration: inIcebox ? null : await db.currentIteration(),
 			labels: labels.labels,
 			deadline: args.deadline ?? null,
 		}

@@ -11,7 +11,7 @@ import {
 	storyStateArg,
 	storyTypeArg,
 } from '../access'
-import { applyStoryState } from '../storyState'
+import { applyStoryState } from '~/utils/story-state'
 import { defineTool } from '../types'
 
 export const updateStory = defineTool({
