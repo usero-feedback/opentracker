@@ -1,17 +1,35 @@
+import { useRef } from 'react'
 import { TrendingUp, TrendingDown, Minus } from 'lucide-react'
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from '~/components/ui/dialog'
-import type { VelocityDataPoint } from './types'
+import type { IterationGroup } from '~/utils/iteration-planning'
+import { BurnCharts } from './BurnCharts'
+import type { Story, VelocityDataPoint } from './types'
 
 interface VelocityViewProps {
 	data: VelocityDataPoint[]
 	/** Mean of the last 3 completed iterations */
 	averageVelocity: number
 	targetVelocity: number
+	currentIteration: IterationGroup | undefined
+	acceptedStories: Story[]
+	projectStart: Date
+	iterationLength: number
 	open: boolean
 	onOpenChange: (open: boolean) => void
 }
 
-export function VelocityView({ data, averageVelocity: average, targetVelocity, open, onOpenChange }: VelocityViewProps) {
+export function VelocityView({
+	data,
+	averageVelocity: average,
+	targetVelocity,
+	currentIteration: plannedIteration,
+	acceptedStories,
+	projectStart,
+	iterationLength,
+	open,
+	onOpenChange,
+}: VelocityViewProps) {
+	const contentRef = useRef<HTMLDivElement>(null)
 	const currentIteration = data[data.length - 1]
 	const currentPoints = currentIteration?.points ?? 0
 
@@ -36,7 +54,15 @@ export function VelocityView({ data, averageVelocity: average, targetVelocity, o
 
 	return (
 		<Dialog open={open} onOpenChange={onOpenChange}>
-			<DialogContent className='max-w-4xl bg-slate-900 border-slate-700 text-slate-100 max-h-[90vh] overflow-y-auto'>
+			<DialogContent
+				ref={contentRef}
+				// Focus the report itself, not the first chart, so no tooltip opens on its own
+				onOpenAutoFocus={event => {
+					event.preventDefault()
+					contentRef.current?.focus()
+				}}
+				className='max-w-4xl bg-slate-900 border-slate-700 text-slate-100 max-h-[90vh] overflow-y-auto focus:outline-none'
+			>
 				<DialogHeader className='border-b border-slate-700 pb-4'>
 					<DialogTitle className='flex items-center gap-3 text-slate-100'>
 						<TrendingUp className='h-5 w-5 text-blue-400' />
@@ -87,7 +113,8 @@ export function VelocityView({ data, averageVelocity: average, targetVelocity, o
 				</div>
 
 				{/* Chart */}
-				<div className='py-6'>
+				{/* min-w-0 keeps the wide bar chart scrolling inside the dialog instead of widening it on phones */}
+				<div className='py-6 min-w-0'>
 					<div className='text-sm font-medium text-slate-300 mb-4'>Points Completed Per Iteration</div>
 
 					{data.length === 0 ? (
@@ -186,7 +213,7 @@ export function VelocityView({ data, averageVelocity: average, targetVelocity, o
 				</div>
 
 				{/* Legend */}
-				<div className='flex flex-wrap items-center justify-center gap-x-6 gap-y-2 text-xs pb-2'>
+				<div className='flex flex-wrap items-center justify-center gap-x-6 gap-y-2 text-xs pb-6'>
 					<div className='flex items-center gap-2'>
 						<div className='w-3 h-3 bg-green-500 rounded'></div>
 						<span className='text-slate-400'>Met target</span>
@@ -208,6 +235,14 @@ export function VelocityView({ data, averageVelocity: average, targetVelocity, o
 						<span className='text-slate-400'>Target velocity</span>
 					</div>
 				</div>
+
+				<BurnCharts
+					open={open}
+					currentIteration={plannedIteration}
+					acceptedStories={acceptedStories}
+					projectStart={projectStart}
+					iterationLength={iterationLength}
+				/>
 			</DialogContent>
 		</Dialog>
 	)

@@ -1,0 +1,57 @@
+import type { LoaderFunctionArgs } from 'react-router'
+import { burnupSeries, nextReleaseScope } from '~/utils/burn'
+import { boardAccess } from '~/utils/board-access'
+import { getPrisma } from '~/utils/db.server'
+import { getUser } from '~/utils/session.server'
+
+// Burnup series for the velocity view, fetched when it opens so the board loader stays light
+export const loader = async ({ params, request, context }: LoaderFunctionArgs) => {
+	const projectId = params.projectId
+	if (!projectId) return new Response('Project ID is required', { status: 400 })
+
+	const prisma = getPrisma({ context })
+	const [user, project] = await Promise.all([
+		getUser(request, context),
+		prisma.project.findUnique({
+			where: { id: projectId },
+			select: { userId: true, isPublic: true, createdAt: true, iterationLength: true },
+		}),
+	])
+	if (!project || !boardAccess(project, user?.id ?? null)) return new Response('Project not found', { status: 404 })
+
+	// Estimated stories outside the icebox, plus releases for the release line
+	const rows = await prisma.story.findMany({
+		where: { projectId, state: { not: 'unscheduled' }, OR: [{ points: { not: null } }, { type: 'release' }] },
+		select: {
+			title: true,
+			type: true,
+			state: true,
+			position: true,
+			points: true,
+			createdAt: true,
+			acceptedAt: true,
+			updatedAt: true,
+		},
+	})
+
+	const burnup = burnupSeries(
+		rows
+			.filter(row => row.type !== 'release')
+			.map(row => ({
+				points: row.points,
+				createdAt: row.createdAt,
+				acceptedAt: row.state === 'accepted' ? (row.acceptedAt ?? row.updatedAt) : null,
+			})),
+		{ projectStart: project.createdAt, lengthDays: project.iterationLength, now: new Date() },
+	)
+	const accepted = burnup.at(-1)?.accepted ?? 0
+	const release = nextReleaseScope(
+		rows.filter(row => row.state !== 'accepted'),
+		accepted,
+	)
+
+	return Response.json(
+		{ burnup: burnup.map(({ iteration, accepted, scope }) => ({ iteration, accepted, scope })), release },
+		{ headers: { 'Cache-Control': 'private, no-store' } },
+	)
+}

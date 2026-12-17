@@ -1612,6 +1612,10 @@ export default function Tracker() {
 					data={velocityData}
 					averageVelocity={project.computedVelocity}
 					targetVelocity={velocity}
+					currentIteration={iterations.find(iteration => iteration.isCurrent)}
+					acceptedStories={optimisticAcceptedStories}
+					projectStart={project.startDate}
+					iterationLength={project.iterationLength}
 					open={showVelocityView}
 					onOpenChange={setShowVelocityView}
 				/>
