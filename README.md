@@ -49,6 +49,9 @@ above at `http://localhost:5173/mcp`.
 
 `npm run dev:tunnel` is the same server behind a named cloudflared tunnel (used for the hosted dev instance).
 
+After a Prisma schema change, delete `node_modules/.vite` before restarting the dev server: the Cloudflare Vite plugin caches the
+old Prisma client, and the board returns 500 or 503 until it's rebuilt.
+
 ## Deploy to your own Cloudflare
 
 ```sh
@@ -84,6 +87,10 @@ npx wrangler d1 migrations apply leantracker --remote
 ```
 
 `npm run cf-typegen` regenerates the binding types after changing `wrangler.jsonc`.
+
+Pull request previews upload a Worker version with `wrangler versions upload`, which can't apply a Durable Object migration. A PR
+opened before `main` deploys a new one (a new `migrations` tag in `wrangler.jsonc`) fails its preview upload until `main` has
+deployed it; rerun the preview job after that.
 
 ## Status
 
