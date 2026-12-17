@@ -2,7 +2,16 @@ import { describe, expect, it } from 'vitest'
 import fixture from '../../../e2e/fixtures/acme_web_20250320_0915.csv?raw'
 import { chunkStories } from './chunks'
 import { computeVelocity } from '../iterations'
-import { importedProjectFields, ImportRequestSchema, placement } from './import.server'
+import { createTestDb } from '~/test/d1'
+import { createTrackerDb } from '../tracker-db.server'
+import {
+	importedProjectFields,
+	ImportRequestSchema,
+	importStories,
+	linkImportedBlockers,
+	placement,
+	startImport,
+} from './import.server'
 import { buildImportPlan } from './mapping'
 import { parsePivotalCsv } from './pivotal'
 
@@ -102,5 +111,49 @@ describe('ImportRequestSchema', () => {
 		expect(ImportRequestSchema.safeParse({ type: 'stories', projectId: 'p1', importToken: 't', stories: many }).success).toBe(
 			false,
 		)
+	})
+})
+
+describe('linkImportedBlockers', () => {
+	it('links blockers to the numbers stories got, even when a story created mid-import leaves a gap (audit B3)', async () => {
+		const plan = buildImportPlan(parsePivotalCsv(fixture), NOW)
+		const { prisma, dispose } = await createTestDb()
+		try {
+			const secret = 'test-secret'
+			const user = await prisma.user.create({ data: { email: 'import@example.com', password: 'x' } })
+			const start = { type: 'start' as const, name: 'Acme', projectStart: null, iterationLength: null, velocity: null }
+			const { projectId, importToken } = await startImport(prisma, user.id, { ...start, labels: plan.labels }, secret, NOW)
+			const auth = { secret, token: importToken }
+			const blocked = plan.stories.findIndex(s => s.title === 'Invoice PDF export')
+			const blocker = plan.stories.findIndex(s => s.title === 'CSV export of invoices')
+			// The blocked story goes in the first chunk and its blocker in the second, with a live story numbered in between
+			const split = Math.min(blocked, blocker) + 1
+			expect(blocked).toBeLessThan(split)
+
+			const first = await importStories(prisma, user.id, projectId, plan.stories.slice(0, split), auth, NOW)
+			await createTrackerDb(prisma, projectId).createStory({
+				title: 'Filed during the import',
+				description: '',
+				type: 'chore',
+				state: 'unscheduled',
+				points: null,
+				priority: false,
+				iteration: null,
+				deadline: null,
+				labels: [],
+			})
+			const second = await importStories(prisma, user.id, projectId, plan.stories.slice(split), auth, NOW)
+			const numbers = [...first.numbers, ...second.numbers]
+			await linkImportedBlockers(prisma, user.id, projectId, numbers, auth, NOW)
+
+			const csvExport = await prisma.story.findFirstOrThrow({ where: { projectId, title: 'CSV export of invoices' } })
+			expect(csvExport.number).toBe(blocker + 2)
+			const invoice = await prisma.story.findFirstOrThrow({ where: { projectId, title: 'Invoice PDF export' } })
+			expect(invoice.blockedReason).toBe(`TR-${csvExport.number}`)
+			expect(numbers).toContainEqual({ pivotalId: '187000109', number: csvExport.number })
+		} finally {
+			await prisma.$disconnect()
+			await dispose()
+		}
 	})
 })

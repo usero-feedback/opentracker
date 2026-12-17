@@ -12,6 +12,7 @@ import {
 	pivotalCalendar,
 	pivotalVelocity,
 	projectNameFromFileName,
+	rewriteBlockerRefs,
 	storyRefs,
 } from './mapping'
 import { parsePivotalCsv, type PivotalStory } from './pivotal'
@@ -255,9 +256,21 @@ describe('buildImportPlan on a full export', () => {
 		])
 	})
 
-	it('points a blocker at the story number its Pivotal id gets here (audit B3)', () => {
-		const csvExport = plan.stories.findIndex(s => s.title === 'CSV export of invoices') + 1
-		expect(byTitle('Invoice PDF export').blockedReason).toBe(`TR-${csvExport}`)
+	it('keeps blocker ids as written and carries each Pivotal id, for the import to link once numbers exist (audit B3)', () => {
+		expect(byTitle('Invoice PDF export').blockedReason).toBe('#187000109')
+		expect(byTitle('CSV export of invoices').pivotalId).toBe('187000109')
+	})
+
+	it('rewrites the blocked reason and the Blockers section, and nothing else in the description', () => {
+		const refs = storyRefs(new Map([['187000109', 13]]))
+		const story = {
+			description: 'See #187000109 in the body\n\n---\n\n**Blockers**\n- #187000109 (resolved)\n\n**Branches**\n- `#187000109`',
+			blockedReason: 'Waiting on #187000109',
+		}
+		expect(rewriteBlockerRefs(story, refs)).toEqual({
+			description: 'See #187000109 in the body\n\n---\n\n**Blockers**\n- TR-13 (resolved)\n\n**Branches**\n- `#187000109`',
+			blockedReason: 'Waiting on TR-13',
+		})
 	})
 
 	it('keeps the text of a blocker naming a story outside the file', () => {
@@ -272,7 +285,7 @@ describe('buildImportPlan on a full export', () => {
 	})
 
 	it('marks stories with an open blocker as blocked', () => {
-		expect(byTitle('Invoice PDF export').blockedReason).toBe('TR-13')
+		expect(byTitle('Invoice PDF export').blockedReason).toBe('#187000109')
 		expect(byTitle('Sign up with Google').blockedReason).toBeNull()
 	})
 
@@ -312,6 +325,7 @@ describe('buildImportPlan on a full export', () => {
 
 describe('chunkStories', () => {
 	const story = (comments: number, labels: number): ImportStory => ({
+		pivotalId: null,
 		title: 'x',
 		description: '',
 		type: 'feature',

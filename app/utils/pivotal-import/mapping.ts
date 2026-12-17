@@ -12,6 +12,8 @@ export interface ImportComment {
 }
 
 export interface ImportStory {
+	/** The Pivotal id, so blockers naming it can point at the story number it gets here */
+	pivotalId: string | null
 	title: string
 	description: string
 	type: StoryType
@@ -104,6 +106,18 @@ export function storyRefs(numberByPivotalId: ReadonlyMap<string, number>): Story
 }
 
 const keepRefs: StoryRefs = text => text
+
+/** Applies refs to the blocked reason and the description's Blockers section, once the imported stories have numbers. */
+export function rewriteBlockerRefs(
+	story: { description: string; blockedReason: string | null },
+	refs: StoryRefs,
+): { description: string; blockedReason: string | null } {
+	const description = story.description
+		.split('\n\n')
+		.map(section => (section.startsWith('**Blockers**\n') ? refs(section) : section))
+		.join('\n\n')
+	return { description, blockedReason: story.blockedReason === null ? null : refs(story.blockedReason) }
+}
 
 export function buildDescription(story: PivotalStory, originalEstimate: number | null, refs = keepRefs): string {
 	const facts: string[] = []
@@ -200,14 +214,9 @@ export function buildImportPlan(pivotal: PivotalStory[], now = new Date()): Impo
 		return false
 	})
 
-	// A new project numbers stories from 1 in this order, so blockers can name them before they exist
+	// Stories are numbered in this order; blocker ids are rewritten to those numbers once the import has them
 	const byCreated = (a: { story: PivotalStory; fileIndex: number }, b: { story: PivotalStory; fileIndex: number }) =>
 		(a.story.createdAt?.getTime() ?? Infinity) - (b.story.createdAt?.getTime() ?? Infinity) || a.fileIndex - b.fileIndex
-	const refs = storyRefs(
-		new Map(
-			[...storyRows].sort(byCreated).flatMap(({ story }, i): Array<[string, number]> => (story.id ? [[story.id, i + 1]] : [])),
-		),
-	)
 
 	const mapped = storyRows.map(({ story, fileIndex }) => {
 		const type: StoryType = story.type === 'epic' ? 'feature' : story.type
@@ -225,7 +234,8 @@ export function buildImportPlan(pivotal: PivotalStory[], now = new Date()): Impo
 		summary.comments += comments.length
 		const importStory: ImportStory = {
 			title: story.title,
-			description: buildDescription(story, change === 'none' ? null : story.estimate, refs),
+			pivotalId: /^\d+$/.test(story.id) ? story.id : null,
+			description: buildDescription(story, change === 'none' ? null : story.estimate),
 			type,
 			state: story.state,
 			points,
@@ -234,7 +244,7 @@ export function buildImportPlan(pivotal: PivotalStory[], now = new Date()): Impo
 			deadline: type === 'release' && story.deadline ? story.deadline.toISOString().slice(0, 10) : null,
 			createdAt: story.createdAt?.toISOString() ?? null,
 			acceptedAt: acceptedAt?.toISOString() ?? null,
-			blockedReason: blockedReason(story, refs),
+			blockedReason: blockedReason(story),
 			proofUrl: importProofUrl(story),
 			labels: story.labels,
 			comments,

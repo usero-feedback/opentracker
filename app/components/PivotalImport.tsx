@@ -44,6 +44,8 @@ export async function readPivotalFile(file: File): Promise<PivotalFile> {
 
 const ErrorResponse = z.object({ error: z.string() })
 const StartResponse = z.object({ projectId: z.string(), importToken: z.string() })
+const PivotalNumber = z.object({ pivotalId: z.string(), number: z.number() })
+const ChunkResponse = z.object({ numbers: z.array(PivotalNumber) })
 
 async function post(body: Record<string, unknown>): Promise<unknown> {
 	const response = await fetch(IMPORT_URL, { method: 'POST', body: jsonToFormData(body) })
@@ -69,11 +71,14 @@ export async function runPivotalImport(name: string, plan: ImportPlan, onProgres
 	)
 	try {
 		let done = 0
+		const numbers: Array<z.infer<typeof PivotalNumber>> = []
 		for (const stories of chunkStories(plan.stories)) {
-			await post({ type: 'stories', projectId, importToken, stories })
+			numbers.push(...ChunkResponse.parse(await post({ type: 'stories', projectId, importToken, stories })).numbers)
 			done += stories.length
 			onProgress(done)
 		}
+		// Blockers can name stories from any chunk, so they are linked once every story has its number
+		if (numbers.length > 0) await post({ type: 'links', projectId, importToken, numbers })
 	} catch (error) {
 		await post({ type: 'abort', projectId, importToken }).catch(() => undefined)
 		throw error

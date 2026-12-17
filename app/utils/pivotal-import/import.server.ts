@@ -8,6 +8,7 @@ import { iterationNumberAt, iterationStartDate } from '../iterations'
 import { proofUrlArg } from '../proof-url'
 import { reserveStoryNumbers } from '../story-number'
 import { createImportToken, isValidImportToken } from './import-token'
+import { rewriteBlockerRefs, storyRefs } from './mapping'
 import {
 	COMMENT_ROWS_PER_INSERT,
 	insertCount,
@@ -23,8 +24,11 @@ const DEFAULT_ITERATION_LENGTH = 7
 const isoDate = z.iso.datetime()
 const labelName = z.string().trim().min(1).max(100)
 
+const pivotalIdArg = z.string().regex(/^\d{1,20}$/)
+
 const ImportStorySchema = z
 	.object({
+		pivotalId: pivotalIdArg.nullable().default(null),
 		title: z.string().trim().min(1).max(5000),
 		description: z.string().max(200_000),
 		type: z.enum(['feature', 'bug', 'chore', 'release']),
@@ -62,6 +66,12 @@ export const ImportRequestSchema = z.discriminatedUnion('type', [
 			.array(ImportStorySchema)
 			.min(1)
 			.refine(stories => insertCount(stories) <= MAX_INSERTS_PER_REQUEST, 'Too many stories in one request'),
+	}),
+	z.object({
+		type: z.literal('links'),
+		projectId: z.string().min(1),
+		importToken: z.string().min(1),
+		numbers: z.array(z.object({ pivotalId: pivotalIdArg, number: z.number().int().min(1) })).max(50_000),
 	}),
 	z.object({ type: z.literal('abort'), projectId: z.string().min(1), importToken: z.string().min(1) }),
 ])
@@ -134,13 +144,8 @@ export async function importStories(
 	stories: ImportStoryInput[],
 	auth: ImportAuth,
 	now = new Date(),
-): Promise<{ imported: number }> {
-	await requireImportToken(userId, projectId, auth, now)
-	const project = await prisma.project.findUnique({
-		where: { id: projectId },
-		select: { userId: true, isPublic: true, createdAt: true, iterationLength: true },
-	})
-	if (!project || boardAccess(project, userId) !== 'owner') throw new ImportNotFoundError('Project not found')
+): Promise<{ imported: number; numbers: PivotalNumber[] }> {
+	const project = await requireImportProject(prisma, userId, projectId, auth, now)
 
 	const existing = await prisma.label.findMany({ where: { projectId }, select: { name: true } })
 	const known = new Set(existing.map(l => l.name))
@@ -159,8 +164,10 @@ export async function importStories(
 	const storyRows: Prisma.StoryCreateManyInput[] = []
 	const commentRows: Prisma.CommentCreateManyInput[] = []
 	const labelRows: Prisma.StoryLabelCreateManyInput[] = []
+	const pivotalIdByStoryId = new Map<string, string>()
 	stories.forEach((story, i) => {
 		const id = crypto.randomUUID()
+		if (story.pivotalId !== null) pivotalIdByStoryId.set(id, story.pivotalId)
 		const createdAt = story.createdAt ? new Date(story.createdAt) : now
 		const { iteration, acceptedAt } = placement(story, calendar, now)
 		storyRows.push({
@@ -195,11 +202,65 @@ export async function importStories(
 		}
 	})
 
-	for (const rows of splitEvery(storyRows, STORY_ROWS_PER_INSERT)) await prisma.story.createMany({ data: rows })
+	const numbers: PivotalNumber[] = []
+	for (const rows of splitEvery(storyRows, STORY_ROWS_PER_INSERT)) {
+		const created = await prisma.story.createManyAndReturn({ data: rows, select: { id: true, number: true } })
+		for (const { id, number } of created) {
+			const pivotalId = pivotalIdByStoryId.get(id)
+			if (pivotalId !== undefined) numbers.push({ pivotalId, number })
+		}
+	}
 	for (const rows of splitEvery(commentRows, COMMENT_ROWS_PER_INSERT)) await prisma.comment.createMany({ data: rows })
 	for (const rows of splitEvery(labelRows, LABEL_ROWS_PER_INSERT)) await prisma.storyLabel.createMany({ data: rows })
 	projectChanged(prisma, projectId)
-	return { imported: stories.length }
+	return { imported: stories.length, numbers }
+}
+
+export interface PivotalNumber {
+	pivotalId: string
+	number: number
+}
+
+/** After the last chunk: blockers naming a Pivotal id in the file now name the story number it got (TR-13). */
+export async function linkImportedBlockers(
+	prisma: PrismaClient,
+	userId: string,
+	projectId: string,
+	numbers: PivotalNumber[],
+	auth: ImportAuth,
+	now = new Date(),
+): Promise<{ linked: number }> {
+	await requireImportProject(prisma, userId, projectId, auth, now)
+	const refs = storyRefs(new Map(numbers.map(n => [n.pivotalId, n.number])))
+	const candidates = await prisma.story.findMany({
+		where: { projectId, OR: [{ blockedReason: { contains: '#' } }, { description: { contains: '**Blockers**' } }] },
+		select: { id: true, description: true, blockedReason: true },
+	})
+	const changed = candidates.flatMap(story => {
+		const next = rewriteBlockerRefs(story, refs)
+		const blockedReason = next.blockedReason?.slice(0, BLOCKED_REASON_MAX) ?? null
+		return next.description === story.description && blockedReason === story.blockedReason
+			? []
+			: [{ id: story.id, description: next.description, blockedReason }]
+	})
+	for (const story of changed) {
+		await prisma.story.updateMany({
+			where: { id: story.id, projectId },
+			data: { description: story.description, blockedReason: story.blockedReason },
+		})
+	}
+	if (changed.length > 0) projectChanged(prisma, projectId)
+	return { linked: changed.length }
+}
+
+async function requireImportProject(prisma: PrismaClient, userId: string, projectId: string, auth: ImportAuth, now: Date) {
+	await requireImportToken(userId, projectId, auth, now)
+	const project = await prisma.project.findUnique({
+		where: { id: projectId },
+		select: { userId: true, isPublic: true, createdAt: true, iterationLength: true },
+	})
+	if (!project || boardAccess(project, userId) !== 'owner') throw new ImportNotFoundError('Project not found')
+	return project
 }
 
 /** Removes a half-imported project after a failed chunk; only the import that created it, while it is still running. */

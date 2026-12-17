@@ -9,6 +9,7 @@ import {
 	type ImportRequest,
 	ImportRequestSchema,
 	importStories,
+	linkImportedBlockers,
 	startImport,
 } from '~/utils/pivotal-import/import.server'
 import { getUser } from '~/utils/session.server'
@@ -36,6 +37,10 @@ export const action = async ({ request, context }: ActionFunctionArgs) => {
 			case 'stories':
 				return Response.json(
 					await importStories(prisma, user.id, input.projectId, input.stories, { secret, token: input.importToken }),
+				)
+			case 'links':
+				return Response.json(
+					await linkImportedBlockers(prisma, user.id, input.projectId, input.numbers, { secret, token: input.importToken }),
 				)
 			case 'abort':
 				await abortImport(prisma, user.id, input.projectId, { secret, token: input.importToken })
