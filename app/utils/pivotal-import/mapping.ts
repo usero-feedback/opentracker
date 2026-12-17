@@ -1,0 +1,235 @@
+import type { StoryState, StoryType } from '../tracker-db.server'
+import type { PivotalStory } from './pivotal'
+
+export type Points = 1 | 2 | 4 | 8
+
+export interface ImportComment {
+	content: string
+	/** ISO; null when the export had no date */
+	createdAt: string | null
+}
+
+export interface ImportStory {
+	title: string
+	description: string
+	type: StoryType
+	state: StoryState
+	points: Points | null
+	priority: boolean
+	position: number
+	/** YYYY-MM-DD, releases only */
+	deadline: string | null
+	createdAt: string | null
+	acceptedAt: string | null
+	labels: string[]
+	comments: ImportComment[]
+}
+
+export interface ImportSummary {
+	stories: number
+	labels: number
+	comments: number
+	/** Estimates moved onto 1, 2, 4, 8 (3 became 4, 5 became 8, 13 became 8) */
+	estimatesAdjusted: number
+	/** Zero-point estimates, now unestimated */
+	estimatesCleared: number
+	/** Epic rows; their label is kept */
+	epics: number
+}
+
+export interface ImportPlan {
+	/** ISO start of Pivotal's iteration 1, so imported iteration numbers line up; null keeps the creation date */
+	projectStart: string | null
+	iterationLength: number | null
+	/** Average accepted points over the last 3 finished Pivotal iterations, on our scale */
+	velocity: number | null
+	labels: string[]
+	/** Oldest first: the order story numbers are handed out */
+	stories: ImportStory[]
+	summary: ImportSummary
+}
+
+const DAY_MS = 24 * 60 * 60 * 1000
+const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec']
+
+export function formatDay(date: Date): string {
+	return `${date.getUTCDate()} ${MONTHS[date.getUTCMonth()]} ${date.getUTCFullYear()}`
+}
+
+export type EstimateChange = 'none' | 'adjusted' | 'cleared'
+
+/** Round up to the next of 1, 2, 4, 8 (anything above 8 is 8); 0 means unestimated here. */
+export function mapEstimate(estimate: number | null, type: StoryType): { points: Points | null; change: EstimateChange } {
+	if (estimate === null || type === 'release') return { points: null, change: 'none' }
+	if (estimate === 0) return { points: null, change: 'cleared' }
+	const points: Points = estimate <= 1 ? 1 : estimate <= 2 ? 2 : estimate <= 4 ? 4 : 8
+	return { points, change: points === estimate ? 'none' : 'adjusted' }
+}
+
+/** "p0 - Critical" and "p1 - High" become the priority flag. */
+export function isHighPriority(priority: string): boolean {
+	return /^p[01]\b/i.test(priority.trim())
+}
+
+/** Pivotal names exports like "my_project_20250417_0623.csv". */
+export function projectNameFromFileName(fileName: string): string {
+	const base = fileName
+		.replace(/\.csv$/i, '')
+		.replace(/[_ -]\d{8}(?:[_ -]\d{4,6})?$/, '')
+		.replace(/_/g, ' ')
+		.trim()
+	return base || 'Pivotal import'
+}
+
+/** The story body plus a short section with what has no field of its own here. */
+export function buildDescription(story: PivotalStory, originalEstimate: number | null): string {
+	const facts: string[] = []
+	const link =
+		story.url && story.id ? `[Pivotal #${story.id}](${story.url})` : story.url || (story.id ? `Pivotal #${story.id}` : '')
+	if (link) facts.push(link)
+	if (story.requestedBy) facts.push(`requested by ${story.requestedBy}`)
+	if (story.ownedBy.length > 0) facts.push(`owned by ${joinNames(story.ownedBy)}`)
+	if (originalEstimate !== null)
+		facts.push(`estimated ${originalEstimate} ${originalEstimate === 1 ? 'point' : 'points'} in Pivotal`)
+
+	const sections: string[] = []
+	if (facts.length > 0) sections.push(capitalise(facts.join(', ')) + '.')
+	if (story.tasks.length > 0)
+		sections.push(['**Tasks**', ...story.tasks.map(t => `- [${t.done ? 'x' : ' '}] ${t.text}`)].join('\n'))
+	if (story.blockers.length > 0) {
+		sections.push(['**Blockers**', ...story.blockers.map(b => `- ${b.text}${b.resolved ? ' (resolved)' : ''}`)].join('\n'))
+	}
+	if (story.pullRequests.length > 0) sections.push(['**Pull requests**', ...story.pullRequests.map(p => `- ${p}`)].join('\n'))
+	if (story.branches.length > 0) sections.push(['**Branches**', ...story.branches.map(b => `- \`${b}\``)].join('\n'))
+
+	const body = story.description.replace(/\r\n?/g, '\n').trim()
+	if (sections.length === 0) return body
+	return [body, '---', ...sections].filter(Boolean).join('\n\n')
+}
+
+export function buildComment(comment: PivotalStory['comments'][number]): string {
+	if (!comment.author || !comment.date) return comment.text
+	return `**${comment.author}**, ${formatDay(comment.date)}\n\n${comment.text}`
+}
+
+/** Iteration length from the newest iteration's start and end, in whole weeks (Pivotal allowed 1 to 4), and the start of iteration 1. */
+export function pivotalCalendar(
+	stories: PivotalStory[],
+	now: Date,
+): { projectStart: Date | null; iterationLength: number | null } {
+	let latest: PivotalStory | null = null
+	for (const story of stories) {
+		if (story.iteration === null || !story.iterationStart) continue
+		if (!latest || (latest.iteration ?? 0) < story.iteration) latest = story
+	}
+	if (!latest || latest.iteration === null || !latest.iterationStart) return { projectStart: null, iterationLength: null }
+	const spanDays = latest.iterationEnd
+		? Math.round((latest.iterationEnd.getTime() - latest.iterationStart.getTime()) / DAY_MS)
+		: null
+	const iterationLength = spanDays === null ? null : Math.min(4, Math.max(1, Math.round(spanDays / 7))) * 7
+	const start = new Date(latest.iterationStart.getTime() - (latest.iteration - 1) * (iterationLength ?? 7) * DAY_MS)
+	return { projectStart: start <= now ? start : null, iterationLength }
+}
+
+/** Pivotal's velocity: mean accepted points over the last 3 finished iterations, in mapped points. */
+export function pivotalVelocity(
+	stories: ReadonlyArray<{ iteration: number | null; state: StoryState; points: number | null }>,
+): number | null {
+	const accepted = stories.filter(s => s.state === 'accepted' && s.iteration !== null)
+	if (accepted.length === 0) return null
+	const inProgress = stories.filter(s => s.state !== 'accepted' && s.state !== 'unscheduled' && s.iteration !== null)
+	const current = Math.min(...inProgress.map(s => s.iteration ?? Infinity))
+	const lastAccepted = Math.max(...accepted.map(s => s.iteration ?? 0))
+	const firstAccepted = Math.min(...accepted.map(s => s.iteration ?? 0))
+	const lastFinished = Math.min(lastAccepted, current - 1)
+	if (lastFinished < firstAccepted) return null
+	const from = Math.max(firstAccepted, lastFinished - 2)
+	const total = accepted
+		.filter(s => (s.iteration ?? 0) >= from && (s.iteration ?? 0) <= lastFinished)
+		.reduce((sum, s) => sum + (s.points ?? 0), 0)
+	return Math.min(100, Math.max(1, Math.round(total / (lastFinished - from + 1))))
+}
+
+export function buildImportPlan(pivotal: PivotalStory[], now = new Date()): ImportPlan {
+	const summary: ImportSummary = { stories: 0, labels: 0, comments: 0, estimatesAdjusted: 0, estimatesCleared: 0, epics: 0 }
+	const labels = new Set<string>()
+	const rows = pivotal.map((story, fileIndex) => ({ story, fileIndex }))
+
+	for (const { story } of rows) for (const label of story.labels) labels.add(label)
+	const storyRows = rows.filter(({ story }) => {
+		if (story.type !== 'epic') return true
+		summary.epics++
+		return false
+	})
+
+	const mapped = storyRows.map(({ story, fileIndex }) => {
+		const type: StoryType = story.type === 'epic' ? 'feature' : story.type
+		const { points, change } = mapEstimate(story.estimate, type)
+		if (change === 'adjusted') summary.estimatesAdjusted++
+		if (change === 'cleared') summary.estimatesCleared++
+		const acceptedAt = story.state === 'accepted' ? (story.acceptedAt ?? story.iterationEnd ?? story.createdAt) : null
+		const comments = story.comments.map(
+			(comment, i): ImportComment => ({
+				content: buildComment(comment),
+				// Same-day comments keep their order
+				createdAt: comment.date ? new Date(comment.date.getTime() + i * 1000).toISOString() : null,
+			}),
+		)
+		summary.comments += comments.length
+		const importStory: ImportStory = {
+			title: story.title,
+			description: buildDescription(story, change === 'none' ? null : story.estimate),
+			type,
+			state: story.state,
+			points,
+			priority: isHighPriority(story.priority),
+			position: 0,
+			deadline: type === 'release' && story.deadline ? story.deadline.toISOString().slice(0, 10) : null,
+			createdAt: story.createdAt?.toISOString() ?? null,
+			acceptedAt: acceptedAt?.toISOString() ?? null,
+			labels: story.labels,
+			comments,
+		}
+		return { importStory, story, fileIndex }
+	})
+
+	// Board order: the icebox and Current keep the export's order (Current sorted by Pivotal iteration first), Done by accept date
+	const column = (state: StoryState) => (state === 'unscheduled' ? 'icebox' : state === 'accepted' ? 'done' : 'current')
+	const byColumn = (name: string) => mapped.filter(m => column(m.importStory.state) === name)
+	const current = byColumn('current').sort(
+		(a, b) => (a.story.iteration ?? Infinity) - (b.story.iteration ?? Infinity) || a.fileIndex - b.fileIndex,
+	)
+	const done = byColumn('done').sort(
+		(a, b) => (a.importStory.acceptedAt ?? '').localeCompare(b.importStory.acceptedAt ?? '') || a.fileIndex - b.fileIndex,
+	)
+	for (const list of [byColumn('icebox'), current, done]) list.forEach((m, i) => (m.importStory.position = i))
+
+	const numbered = [...mapped].sort(
+		(a, b) =>
+			(a.story.createdAt?.getTime() ?? Infinity) - (b.story.createdAt?.getTime() ?? Infinity) || a.fileIndex - b.fileIndex,
+	)
+
+	const calendar = pivotalCalendar(pivotal, now)
+	const velocity = pivotalVelocity(
+		mapped.map(m => ({ iteration: m.story.iteration, state: m.importStory.state, points: m.importStory.points })),
+	)
+
+	summary.stories = mapped.length
+	summary.labels = labels.size
+	return {
+		projectStart: calendar.projectStart?.toISOString() ?? null,
+		iterationLength: calendar.iterationLength,
+		velocity,
+		labels: [...labels],
+		stories: numbered.map(m => m.importStory),
+		summary,
+	}
+}
+
+function joinNames(names: string[]): string {
+	return names.length <= 1 ? names.join('') : `${names.slice(0, -1).join(', ')} and ${names[names.length - 1]}`
+}
+
+function capitalise(text: string): string {
+	return text.charAt(0).toUpperCase() + text.slice(1)
+}

@@ -1,0 +1,304 @@
+import { readFileSync } from 'node:fs'
+import { describe, expect, it } from 'vitest'
+import { chunkStories, insertCount, MAX_INSERTS_PER_REQUEST } from './chunks'
+import {
+	buildDescription,
+	buildImportPlan,
+	type ImportStory,
+	isHighPriority,
+	mapEstimate,
+	pivotalCalendar,
+	pivotalVelocity,
+	projectNameFromFileName,
+} from './mapping'
+import { parsePivotalCsv, type PivotalStory } from './pivotal'
+
+const fixture = readFileSync(new URL('../../../e2e/fixtures/acme_web_20250320_0915.csv', import.meta.url), 'utf8')
+const NOW = new Date('2026-12-17T00:00:00Z')
+
+function pivotal(overrides: Partial<PivotalStory>): PivotalStory {
+	return {
+		row: 2,
+		id: '',
+		title: 'A story',
+		labels: [],
+		iteration: null,
+		iterationStart: null,
+		iterationEnd: null,
+		type: 'feature',
+		estimate: null,
+		priority: '',
+		state: 'unscheduled',
+		createdAt: null,
+		acceptedAt: null,
+		deadline: null,
+		requestedBy: '',
+		description: '',
+		url: '',
+		ownedBy: [],
+		blockers: [],
+		comments: [],
+		tasks: [],
+		pullRequests: [],
+		branches: [],
+		...overrides,
+	}
+}
+
+describe('mapEstimate', () => {
+	it.each([
+		[1, 1, 'none'],
+		[2, 2, 'none'],
+		[3, 4, 'adjusted'],
+		[4, 4, 'none'],
+		[5, 8, 'adjusted'],
+		[8, 8, 'none'],
+		[13, 8, 'adjusted'],
+		[0.5, 1, 'adjusted'],
+	] as const)('maps %s to %s (%s)', (estimate, points, change) => {
+		expect(mapEstimate(estimate, 'feature')).toEqual({ points, change })
+	})
+
+	it('clears zero and leaves blanks and releases unestimated', () => {
+		expect(mapEstimate(0, 'feature')).toEqual({ points: null, change: 'cleared' })
+		expect(mapEstimate(null, 'bug')).toEqual({ points: null, change: 'none' })
+		expect(mapEstimate(3, 'release')).toEqual({ points: null, change: 'none' })
+	})
+})
+
+describe('isHighPriority', () => {
+	it('flags p0 and p1 only', () => {
+		expect(['p0 - Critical', 'p1 - High', 'P1 - high'].map(isHighPriority)).toEqual([true, true, true])
+		expect(['p2 - Medium', 'p3 - Low', 'None', '', 'p10'].map(isHighPriority)).toEqual([false, false, false, false, false])
+	})
+})
+
+describe('projectNameFromFileName', () => {
+	it('drops the extension and export timestamp', () => {
+		expect(projectNameFromFileName('acme_web_20250320_0915.csv')).toBe('acme web')
+		expect(projectNameFromFileName('Mobile App.CSV')).toBe('Mobile App')
+		expect(projectNameFromFileName('backlog-20250401.csv')).toBe('backlog')
+		expect(projectNameFromFileName('.csv')).toBe('Pivotal import')
+	})
+})
+
+describe('buildDescription', () => {
+	it('returns the body alone when there is nothing extra', () => {
+		expect(buildDescription(pivotal({ description: 'Just this' }), null)).toBe('Just this')
+	})
+
+	it('appends the Pivotal link, people, tasks, blockers, PRs and branches', () => {
+		const story = pivotal({
+			id: '187000106',
+			url: 'https://www.pivotaltracker.com/story/show/187000106',
+			description: 'Body\r\ntext',
+			requestedBy: 'Ana Lopez',
+			ownedBy: ['Priya Nair', 'Sam Chen', 'Lee Wu'],
+			tasks: [
+				{ text: 'Pick a library', done: true },
+				{ text: 'Template', done: false },
+			],
+			blockers: [
+				{ text: '#187000109', resolved: false },
+				{ text: 'Legal sign off', resolved: true },
+			],
+			pullRequests: ['https://github.com/acme/web/pull/1'],
+			branches: ['priya/invoice-pdf'],
+		})
+		expect(buildDescription(story, 3)).toBe(
+			[
+				'Body\ntext',
+				'---',
+				'[Pivotal #187000106](https://www.pivotaltracker.com/story/show/187000106), requested by Ana Lopez, owned by Priya Nair, Sam Chen and Lee Wu, estimated 3 points in Pivotal.',
+				'**Tasks**\n- [x] Pick a library\n- [ ] Template',
+				'**Blockers**\n- #187000109\n- Legal sign off (resolved)',
+				'**Pull requests**\n- https://github.com/acme/web/pull/1',
+				'**Branches**\n- `priya/invoice-pdf`',
+			].join('\n\n'),
+		)
+	})
+
+	it('still writes the section when the story has no body', () => {
+		expect(buildDescription(pivotal({ requestedBy: 'Ana Lopez' }), null)).toBe('---\n\nRequested by Ana Lopez.')
+	})
+})
+
+describe('pivotalCalendar', () => {
+	it('derives a weekly calendar from the newest iteration', () => {
+		const { projectStart, iterationLength } = pivotalCalendar(parsePivotalCsv(fixture), NOW)
+		expect(iterationLength).toBe(7)
+		expect(projectStart?.toISOString()).toBe('2024-01-01T00:00:00.000Z')
+	})
+
+	it('reads two week iterations whether the end date is inclusive or not', () => {
+		const start = new Date('2025-03-03T00:00:00Z')
+		for (const end of ['2025-03-16', '2025-03-17']) {
+			const story = pivotal({ iteration: 2, iterationStart: start, iterationEnd: new Date(`${end}T00:00:00Z`) })
+			const calendar = pivotalCalendar([story], NOW)
+			expect(calendar.iterationLength).toBe(14)
+			expect(calendar.projectStart?.toISOString()).toBe('2025-02-17T00:00:00.000Z')
+		}
+	})
+
+	it('gives up without iteration dates', () => {
+		expect(pivotalCalendar([pivotal({ iteration: 3 })], NOW)).toEqual({ projectStart: null, iterationLength: null })
+	})
+})
+
+describe('pivotalVelocity', () => {
+	it('averages the last three finished iterations and skips the one in progress', () => {
+		const stories = [
+			{ iteration: 1, state: 'accepted' as const, points: 8 },
+			{ iteration: 2, state: 'accepted' as const, points: 4 },
+			{ iteration: 3, state: 'accepted' as const, points: 2 },
+			{ iteration: 4, state: 'accepted' as const, points: 2 },
+			{ iteration: 5, state: 'accepted' as const, points: 8 },
+			{ iteration: 5, state: 'started' as const, points: 4 },
+		]
+		expect(pivotalVelocity(stories)).toBe(Math.round((4 + 2 + 2) / 3))
+	})
+
+	it('counts empty iterations inside the window as zero', () => {
+		expect(
+			pivotalVelocity([
+				{ iteration: 1, state: 'accepted', points: 6 },
+				{ iteration: 3, state: 'accepted', points: 3 },
+			]),
+		).toBe(3)
+	})
+
+	it('returns null with nothing accepted', () => {
+		expect(pivotalVelocity([{ iteration: 1, state: 'started', points: 2 }])).toBeNull()
+	})
+})
+
+describe('buildImportPlan on a full export', () => {
+	const plan = buildImportPlan(parsePivotalCsv(fixture), NOW)
+	const byTitle = (title: string): ImportStory => {
+		const story = plan.stories.find(s => s.title === title)
+		if (!story) throw new Error(`No story "${title}"`)
+		return story
+	}
+	const column = (filter: (s: ImportStory) => boolean) =>
+		plan.stories
+			.filter(filter)
+			.sort((a, b) => a.position - b.position)
+			.map(s => s.title)
+
+	it('summarises what it will import', () => {
+		expect(plan.summary).toEqual({
+			stories: 16,
+			labels: 11,
+			comments: 10,
+			estimatesAdjusted: 3,
+			estimatesCleared: 1,
+			epics: 1,
+		})
+		expect(plan.labels).toContain('billing v2')
+	})
+
+	it('carries over the calendar and velocity', () => {
+		expect(plan.projectStart).toBe('2024-01-01T00:00:00.000Z')
+		expect(plan.iterationLength).toBe(7)
+		// Iterations 61 to 63: 8 (5 rounded up) + 1 + 2 points
+		expect(plan.velocity).toBe(4)
+	})
+
+	it('numbers stories oldest first', () => {
+		expect(plan.stories[0].title).toBe('Mobile app')
+		expect(plan.stories.map(s => s.createdAt)).toEqual([...plan.stories.map(s => s.createdAt)].sort())
+	})
+
+	it('keeps the icebox in export order', () => {
+		expect(column(s => s.state === 'unscheduled')).toEqual([
+			'Slack notifications',
+			'Search is slow on big projects',
+			'Mobile app',
+		])
+	})
+
+	it('orders Current by Pivotal iteration, then export order', () => {
+		expect(column(s => s.state !== 'unscheduled' && s.state !== 'accepted')).toEqual([
+			'Invoice PDF export',
+			'Invite teammates by email',
+			'Dark mode for the dashboard',
+			'CSV export of invoices',
+			'Audit log page',
+			'Usage based pricing',
+			'Release 2.4',
+			'Release 2.5',
+		])
+	})
+
+	it('keeps accept dates for Done', () => {
+		expect(byTitle('Sign up with Google').acceptedAt).toBe('2025-02-27T00:00:00.000Z')
+		expect(byTitle('Invoice PDF export').acceptedAt).toBeNull()
+	})
+
+	it('maps fields', () => {
+		expect(byTitle('Sign up with Google')).toMatchObject({
+			type: 'feature',
+			points: 8,
+			priority: false,
+			labels: ['auth', 'onboarding'],
+		})
+		expect(byTitle('Password reset email lands in spam')).toMatchObject({ type: 'bug', points: 1, priority: true })
+		expect(byTitle('Upgrade Postgres to 16')).toMatchObject({ type: 'chore', points: null })
+		expect(byTitle('Usage based pricing').points).toBeNull()
+		expect(byTitle('Release 2.4')).toMatchObject({ type: 'release', deadline: '2025-03-28', points: null })
+		expect(byTitle('Sign up with Google').createdAt).toBe('2025-02-10T00:00:00.000Z')
+	})
+
+	it('keeps the original author and date in comments, in order', () => {
+		const comments = byTitle('Slack notifications').comments
+		expect(comments.map(c => c.content)).toEqual([
+			'**Sam Chen**, 14 Jan 2025\n\nLots of asks for this.',
+			'**Ana Lopez**, 2 Feb 2025\n\nAlso Teams?',
+			'**Sam Chen**, 3 Feb 2025\n\nLater.',
+		])
+		expect(comments.map(c => c.createdAt)).toEqual([
+			'2025-01-14T00:00:00.000Z',
+			'2025-02-02T00:00:01.000Z',
+			'2025-02-03T00:00:02.000Z',
+		])
+	})
+
+	it('notes the Pivotal estimate when it changed', () => {
+		expect(byTitle('Invoice PDF export').description).toContain('estimated 3 points in Pivotal')
+		expect(byTitle('Invite teammates by email').description).not.toContain('estimated')
+	})
+})
+
+describe('chunkStories', () => {
+	const story = (comments: number, labels: number): ImportStory => ({
+		title: 'x',
+		description: '',
+		type: 'feature',
+		state: 'unstarted',
+		points: null,
+		priority: false,
+		position: 0,
+		deadline: null,
+		createdAt: null,
+		acceptedAt: null,
+		labels: Array.from({ length: labels }, (_, i) => `l${i}`),
+		comments: Array.from({ length: comments }, () => ({ content: 'c', createdAt: null })),
+	})
+
+	it('keeps a small project in one request', () => {
+		expect(chunkStories(Array.from({ length: 20 }, () => story(2, 1)))).toHaveLength(1)
+	})
+
+	it('splits thousands of stories into requests inside the insert budget, in order', () => {
+		const stories = Array.from({ length: 4000 }, (_, i) => ({ ...story(i % 7, i % 3), title: `s${i}` }))
+		const chunks = chunkStories(stories)
+		expect(chunks.length).toBeGreaterThan(1)
+		for (const chunk of chunks) expect(insertCount(chunk)).toBeLessThanOrEqual(MAX_INSERTS_PER_REQUEST)
+		expect(chunks.flat().map(s => s.title)).toEqual(stories.map(s => s.title))
+	})
+
+	it('splits on payload size too', () => {
+		const big = { ...story(0, 0), description: 'x'.repeat(600_000) }
+		expect(chunkStories([big, big, big])).toHaveLength(2)
+	})
+})
