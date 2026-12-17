@@ -249,7 +249,7 @@ export function StoryCard({
 						<div
 							className={cn(
 								'flex items-center gap-1 mt-1 px-1 text-xs',
-								riskStyle?.text,
+								releaseRisk === 'overdue' ? 'text-red-300' : riskStyle?.text,
 								(releaseRisk === 'overdue' || releaseRisk === 'at-risk') && 'font-semibold',
 							)}
 						>

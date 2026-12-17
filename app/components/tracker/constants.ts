@@ -46,10 +46,11 @@ export const releaseRiskStyles: Record<ReleaseRisk, { bg: string; text: string; 
 		text: 'text-white',
 		border: 'border-amber-600',
 	},
+	// The row stays neutral; only its date turns red
 	overdue: {
-		bg: 'bg-red-800',
-		text: 'text-white',
-		border: 'border-red-700',
+		bg: 'bg-blue-900/90',
+		text: 'text-blue-100',
+		border: 'border-blue-700',
 	},
 }
 
