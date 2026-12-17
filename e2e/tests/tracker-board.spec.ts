@@ -1,5 +1,5 @@
 import { test, expect, type Locator, type Page } from '@playwright/test'
-import { createProject, signupFreshUser, waitForHydration } from '../utils/fixtures'
+import { boardActionSaved, createProject, signupFreshUser, waitForHydration } from '../utils/fixtures'
 
 type StoryType = 'Feature' | 'Bug' | 'Chore'
 
@@ -19,7 +19,9 @@ async function addStory(page: Page, title: string, options: { type?: StoryType; 
 		await dialog.getByRole('combobox').filter({ hasText: 'Feature' }).click()
 		await page.getByRole('option', { name: options.type }).click()
 	}
+	const done = boardActionSaved(page, 'create')
 	await dialog.getByRole('button', { name: `Add to ${to}` }).click()
+	await done
 	await expect(dialog).toBeHidden()
 	await expect(story(page, title)).toBeVisible()
 }
@@ -32,12 +34,13 @@ async function expandStory(page: Page, title: string): Promise<Locator> {
 	return card
 }
 
-// Cards remount when a story changes column, so let the action and revalidation settle before the next click
+// Waits for the POST and its revalidation so the next click sees the saved state
 async function transition(page: Page, title: string, action: string) {
 	const button = story(page, title).getByRole('button', { name: `${action} story` })
+	const done = boardActionSaved(page, 'transition')
 	await button.click()
+	await done
 	await expect(button).toBeHidden()
-	await page.waitForLoadState('networkidle')
 }
 
 test.describe('Tracker board', () => {
@@ -98,6 +101,28 @@ test.describe('Tracker board', () => {
 			await transition(page, title, 'Deliver')
 			await transition(page, title, 'Reject')
 			await expect(story(page, title).getByRole('button', { name: 'Restart story' })).toBeVisible()
+		})
+
+		test('a double click on Finish sends one transition', async ({ page }) => {
+			const title = `Double Click ${Date.now()}`
+			await addStory(page, title)
+			await transition(page, title, 'Start')
+			let posts = 0
+			page.on('request', r => {
+				if (r.method() === 'POST' && (r.postData() ?? '').includes('%22transition%22')) posts++
+			})
+			const done = boardActionSaved(page, 'transition')
+			// Both clicks in one task, before React can render the disabled button
+			await story(page, title)
+				.getByRole('button', { name: 'Finish story' })
+				.evaluate(el => {
+					;(el as HTMLButtonElement).click()
+					;(el as HTMLButtonElement).click()
+				})
+			await done
+			await expect(story(page, title).getByRole('button', { name: 'Deliver story' })).toBeEnabled()
+			expect(posts).toBe(1)
+			await expect(page.getByText('Invalid transition')).toHaveCount(0)
 		})
 	})
 
@@ -211,13 +236,15 @@ test.describe('Tracker board', () => {
 
 			await card.getByRole('button', { name: 'Add label' }).click()
 			await card.getByRole('combobox', { name: 'Add label' }).fill('needs design')
+			const created = boardActionSaved(page, 'createLabel')
 			await card.getByRole('option', { name: 'Create needs design' }).click()
+			await created
 			await expect(card.getByRole('button', { name: 'Remove needs design label' })).toBeVisible()
-			await page.waitForLoadState('networkidle')
 
+			const removed = boardActionSaved(page, 'removeLabel')
 			await card.getByRole('button', { name: 'Remove needs design label' }).click()
+			await removed
 			await expect(card.getByRole('button', { name: 'Remove needs design label' })).toBeHidden()
-			await page.waitForLoadState('networkidle')
 
 			await expect(card.getByLabel('Story title')).toBeVisible()
 			await expect(description).toHaveValue('Not saved yet')
@@ -249,7 +276,6 @@ test.describe('Tracker board', () => {
 			const second = `Linked second ${Date.now()}`
 			await addStory(page, first)
 			await addStory(page, second)
-			await page.waitForLoadState('networkidle')
 			const card = await expandStory(page, second)
 			await card.getByRole('button', { name: 'Copy link to story' }).click()
 			const link = await page.evaluate(() => navigator.clipboard.readText())

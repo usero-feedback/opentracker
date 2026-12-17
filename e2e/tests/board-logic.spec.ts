@@ -1,5 +1,5 @@
 import { test, expect, type Locator, type Page } from '@playwright/test'
-import { createProject, signupFreshUser, waitForHydration } from '../utils/fixtures'
+import { boardActionSaved as saved, createProject, signupFreshUser, waitForHydration } from '../utils/fixtures'
 
 type Column = 'current-column' | 'icebox-column'
 
@@ -31,16 +31,6 @@ async function addStory(page: Page, title: string, points?: '1' | '2' | '4' | '8
 	await done
 	await expect(dialog).toBeHidden()
 	await expect(story(page, title)).toBeVisible()
-}
-
-// Resolves once the board action of this type has been saved and the loader has revalidated
-function saved(page: Page, type: string): Promise<void> {
-	const isAction = (method: string, body: string | null) =>
-		method === 'POST' && (body ?? '').includes(`%22type%22%3A%22${type}%22`)
-	return (async () => {
-		await page.waitForResponse(r => isAction(r.request().method(), r.request().postData()))
-		await page.waitForResponse(r => r.request().method() === 'GET' && r.url().includes('.data'))
-	})()
 }
 
 async function transition(page: Page, title: string, action: string) {

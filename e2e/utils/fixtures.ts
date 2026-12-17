@@ -14,6 +14,16 @@ export async function waitForHydration(page: Page, timeout = 30_000): Promise<vo
 	await expect(page.locator('html')).toHaveAttribute('data-hydrated', 'true', { timeout })
 }
 
+// Resolves once a board action of this type has been saved and the loader has revalidated
+export function boardActionSaved(page: Page, type: string): Promise<void> {
+	const isAction = (method: string, body: string | null) =>
+		method === 'POST' && (body ?? '').includes(`%22type%22%3A%22${type}%22`)
+	return (async () => {
+		await page.waitForResponse(r => isAction(r.request().method(), r.request().postData()))
+		await page.waitForResponse(r => r.request().method() === 'GET' && r.url().includes('.data'))
+	})()
+}
+
 // Login and signup are rate limited per cf-connecting-ip (10/min). Locally every test shares one IP, so
 // give each auth attempt its own. Cloudflare overwrites this header in production, so it only matters here.
 export async function useFreshClientIp(page: Page): Promise<void> {

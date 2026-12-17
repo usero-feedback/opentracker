@@ -1,7 +1,7 @@
 import { useSortable } from '@dnd-kit/sortable'
 import { CSS } from '@dnd-kit/utilities'
 import { AlertTriangle, MessageSquare } from 'lucide-react'
-import { useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { useFetcher } from 'react-router'
 import { cn } from '~/lib/utils'
 import { jsonToFormData } from '~/utils/deserialise'
@@ -54,7 +54,13 @@ export function StoryCard({
 	releaseRisk,
 }: StoryCardProps) {
 	const { readOnly } = useBoardViewer()
-	const fetcher = useFetcher()
+	// Keyed so a pending transition survives the card remounting in another group
+	const fetcher = useFetcher({ key: `story-${story.id}` })
+	const submittingRef = useRef(false)
+	const busy = fetcher.state !== 'idle'
+	useEffect(() => {
+		if (!busy) submittingRef.current = false
+	}, [busy])
 	const [editingTitle, setEditingTitle] = useState(story.title)
 	const [isTitleDirty, setIsTitleDirty] = useState(false)
 	const config = storyTypeConfig[story.type]
@@ -74,6 +80,9 @@ export function StoryCard({
 	const style = isDragOverlay ? undefined : { transform: CSS.Transform.toString(transform), transition }
 
 	const handleStateTransition = (action: string) => {
+		// A double click lands both clicks before the disabled state renders
+		if (busy || submittingRef.current) return
+		submittingRef.current = true
 		fetcher.submit(jsonToFormData({ type: 'transition', storyId: story.id, action }), { method: 'POST' })
 	}
 
@@ -124,8 +133,6 @@ export function StoryCard({
 			handleCardClick()
 		}
 	}
-
-	const isOptimisticUpdate = fetcher.state !== 'idle'
 
 	// Release story styling
 	const isRelease = story.type === 'release'
@@ -266,7 +273,7 @@ export function StoryCard({
 							<>
 								<button
 									onClick={() => handleStateTransition('accept')}
-									disabled={fetcher.state !== 'idle'}
+									disabled={busy}
 									className='px-3 py-1.5 text-xs font-medium rounded bg-emerald-600 hover:bg-emerald-500 text-white transition-colors'
 									aria-label='Accept story'
 								>
@@ -274,7 +281,7 @@ export function StoryCard({
 								</button>
 								<button
 									onClick={() => handleStateTransition('reject')}
-									disabled={fetcher.state !== 'idle'}
+									disabled={busy}
 									className='px-3 py-1.5 text-xs font-medium rounded bg-red-600 hover:bg-red-500 text-white transition-colors'
 									aria-label='Reject story'
 								>
@@ -284,7 +291,7 @@ export function StoryCard({
 						) : stateButton ? (
 							<button
 								onClick={() => handleStateTransition(stateButton.action)}
-								disabled={fetcher.state !== 'idle'}
+								disabled={busy}
 								className={cn(
 									'px-3 py-1.5 text-xs font-medium rounded transition-colors',
 									stateButton.variant === 'start' && 'bg-slate-600 hover:bg-slate-500 text-white',
