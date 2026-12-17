@@ -119,7 +119,7 @@ export const loader = async ({ params, request, context }: LoaderFunctionArgs) =
 		const byIteration = acceptedPointsByIteration(accepted, project.createdAt, project.iterationLength)
 		const currentIteration = iterationNumberAt(project.createdAt, project.iterationLength, now)
 		const firstIteration = Math.min(currentIteration, ...byIteration.keys())
-		const velocityData = Array.from({ length: currentIteration - firstIteration + 1 }, (_, i) => {
+		const velocityData = Array.from({ length: accepted.length > 0 ? currentIteration - firstIteration + 1 : 0 }, (_, i) => {
 			const iteration = firstIteration + i
 			return {
 				iteration,
