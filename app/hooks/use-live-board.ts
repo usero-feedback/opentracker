@@ -5,7 +5,7 @@ import { CLOSE_REVOKED, LIVE_PING, liveSocketPath, parseLiveMessage, reconnectDe
 const DEBOUNCE_MS = 300
 const PING_MS = 30_000
 
-/** Reloads the board when its project changes anywhere, waiting out drags (paused) and in-flight saves. */
+/** Reloads the board when its project changes anywhere, waiting out drags (paused), in-flight saves and hidden tabs. */
 export function useLiveBoard({ paused }: { paused: boolean }): void {
 	const { projectId } = useParams()
 	const revalidator = useRevalidator()
@@ -28,7 +28,8 @@ export function useLiveBoard({ paused }: { paused: boolean }): void {
 		if (timer.current !== null) clearTimeout(timer.current)
 		timer.current = setTimeout(() => {
 			timer.current = null
-			if (!pending.current || busyRef.current) return
+			// A hidden tab keeps the change pending and reloads once when it's shown again
+			if (!pending.current || busyRef.current || document.hidden) return
 			pending.current = false
 			void revalidate.current()
 		}, DEBOUNCE_MS)
@@ -82,7 +83,8 @@ export function useLiveBoard({ paused }: { paused: boolean }): void {
 
 		const onVisible = () => {
 			if (document.visibilityState !== 'visible') return
-			markChanged()
+			if (pending.current) flushSoon()
+			// Reconnecting reloads on open, covering changes the dropped socket missed
 			if (retry !== null) {
 				clearTimeout(retry)
 				connect()
@@ -98,7 +100,7 @@ export function useLiveBoard({ paused }: { paused: boolean }): void {
 			document.removeEventListener('visibilitychange', onVisible)
 			socket?.close()
 		}
-	}, [projectId, markChanged])
+	}, [projectId, markChanged, flushSoon])
 
 	useEffect(
 		() => () => {

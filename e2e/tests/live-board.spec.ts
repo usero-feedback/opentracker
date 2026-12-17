@@ -164,6 +164,38 @@ test.describe('Live board', () => {
 		})
 	})
 
+	test('a hidden tab waits, then reloads once when shown', async ({ page }) => {
+		await signupFreshUser(page)
+		const projectId = await createProject(page, `Hidden tab ${Date.now()}`)
+		await waitForHydration(page)
+		const key = await createApiKey(page)
+		await openBoard(page, projectId)
+
+		const setHidden = (hidden: boolean) =>
+			page.evaluate(value => {
+				Object.defineProperty(document, 'hidden', { value, configurable: true })
+				Object.defineProperty(document, 'visibilityState', { value: value ? 'hidden' : 'visible', configurable: true })
+				document.dispatchEvent(new Event('visibilitychange'))
+			}, hidden)
+		let reloads = 0
+		page.on('request', r => {
+			if (r.method() === 'GET' && r.url().includes('.data')) reloads++
+		})
+
+		await setHidden(true)
+		await mcp(page, key, 'create_story', { projectId, title: 'Filed while hidden' })
+		await mcp(page, key, 'create_story', { projectId, title: 'Also filed while hidden' })
+		await page.waitForTimeout(1_500)
+		expect(reloads).toBe(0)
+
+		await setHidden(false)
+		await expect(story(page, 'Filed while hidden')).toBeVisible({ timeout: 5_000 })
+		await expect(story(page, 'Also filed while hidden')).toBeVisible()
+		await page.waitForTimeout(1_000)
+		expect(reloads).toBe(1)
+		await expectNotReloaded(page)
+	})
+
 	test('the live socket is refused for a private board you do not own', async ({ page, browser }) => {
 		await signupFreshUser(page)
 		const projectId = await createProject(page, `Private live ${Date.now()}`)
