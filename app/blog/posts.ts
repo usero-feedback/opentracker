@@ -20,6 +20,15 @@ export const posts: BlogPost[] = [
 		readMinutes: 5,
 		author: 'Will Smith',
 	},
+	{
+		slug: 'open-source-pivotal-tracker',
+		title: 'An open source Pivotal Tracker you can self-host',
+		description:
+			'opentracker is an MIT licensed rebuild of Pivotal Tracker that runs on Cloudflare Workers. How to run it, what matches Tracker and what is still missing.',
+		publishDate: '2026-12-17',
+		readMinutes: 4,
+		author: 'Will Smith',
+	},
 ]
 
 export function getPost(slug: string): BlogPost | undefined {
