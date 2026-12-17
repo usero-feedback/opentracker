@@ -1,0 +1,132 @@
+import { test, expect, type Browser, type Locator, type Page } from '@playwright/test'
+import { z } from 'zod'
+import { createProject, signupFreshUser, waitForHydration } from '../utils/fixtures'
+
+const story = (page: Page, title: string): Locator => page.getByRole('button', { name: `Story: ${title}` })
+
+// Opens the board and waits for its live socket, then marks the window so a reload would show
+async function openBoard(page: Page, projectId: string): Promise<void> {
+	const socket = page.waitForEvent('websocket', ws => ws.url().endsWith(`/tracker/${projectId}/live`))
+	await page.goto(`/tracker/${projectId}`)
+	await waitForHydration(page)
+	await socket
+	await page.evaluate(() => document.documentElement.setAttribute('data-not-reloaded', 'yes'))
+	// The handshake finishes just after the socket is created
+	await page.waitForTimeout(500)
+}
+
+async function expectNotReloaded(page: Page): Promise<void> {
+	await expect(page.locator('html')).toHaveAttribute('data-not-reloaded', 'yes')
+}
+
+async function addStory(page: Page, title: string): Promise<void> {
+	await page.locator('[aria-label="Add story to Icebox"]:visible').first().click()
+	const dialog = page.getByRole('dialog', { name: 'Add Story' })
+	await dialog.locator('#title').fill(title)
+	await dialog.getByRole('button', { name: 'Add to Icebox' }).click()
+	await expect(dialog).toBeHidden()
+	await expect(story(page, title)).toBeVisible()
+}
+
+async function createApiKey(page: Page): Promise<string> {
+	await page.goto('/profile')
+	await waitForHydration(page)
+	await page.getByLabel('Key name').fill('live e2e')
+	await page.getByRole('button', { name: 'Create key' }).click()
+	const key = await page.getByLabel('New API key').inputValue()
+	expect(key).toMatch(/^lt_/)
+	return key
+}
+
+let rpcId = 0
+// Calls an MCP tool and returns the story id it answered with
+async function mcp(page: Page, key: string, name: string, args: Record<string, unknown>): Promise<string> {
+	const res = await page.request.post('/mcp', {
+		headers: { Authorization: `Bearer ${key}`, Accept: 'application/json, text/event-stream' },
+		data: { jsonrpc: '2.0', id: ++rpcId, method: 'tools/call', params: { name, arguments: args } },
+	})
+	expect(res.ok()).toBe(true)
+	const { result } = McpReply.parse(await res.json())
+	return z.object({ id: z.string() }).parse(JSON.parse(result.content[0].text)).id
+}
+
+const McpReply = z.object({ result: z.object({ content: z.array(z.object({ text: z.string() })).nonempty() }) })
+
+async function setPublic(page: Page): Promise<void> {
+	await page.getByRole('button', { name: /^Sharing/ }).click()
+	const toggle = page.getByRole('dialog', { name: 'Sharing' }).getByRole('switch', { name: 'Public board' })
+	const saved = page.waitForResponse(r => r.request().method() === 'POST' && (r.request().postData() ?? '').includes('setPublic'))
+	await toggle.click()
+	await saved
+	await page.keyboard.press('Escape')
+}
+
+async function signedOutPage(browser: Browser) {
+	const context = await browser.newContext({ baseURL: test.info().project.use.baseURL })
+	return { page: await context.newPage(), close: () => context.close() }
+}
+
+test.describe('Live board', () => {
+	test('a change on one board, or from an agent over MCP, shows on every open board without a reload', async ({
+		page,
+		browser,
+	}) => {
+		await signupFreshUser(page)
+		const projectId = await createProject(page, `Live board ${Date.now()}`)
+		await waitForHydration(page)
+		await setPublic(page)
+		const key = await createApiKey(page)
+
+		const other = await page.context().newPage()
+		const guest = await signedOutPage(browser)
+		try {
+			await openBoard(page, projectId)
+			await openBoard(other, projectId)
+			await openBoard(guest.page, projectId)
+
+			await addStory(page, 'Typed on the first board')
+			await expect(story(other, 'Typed on the first board')).toBeVisible({ timeout: 5_000 })
+			await expect(story(guest.page, 'Typed on the first board')).toBeVisible({ timeout: 5_000 })
+
+			const storyId = await mcp(page, key, 'create_story', { projectId, title: 'Filed by an agent', state: 'started' })
+			for (const board of [page, other, guest.page]) {
+				await expect(story(board, 'Filed by an agent')).toBeVisible({ timeout: 5_000 })
+			}
+
+			await mcp(page, key, 'update_story', { projectId, storyId, title: 'Renamed by an agent', state: 'finished' })
+			for (const board of [page, other, guest.page]) {
+				await expect(story(board, 'Renamed by an agent')).toBeVisible({ timeout: 5_000 })
+			}
+
+			for (const board of [page, other, guest.page]) await expectNotReloaded(board)
+		} finally {
+			await other.close()
+			await guest.close()
+		}
+	})
+
+	test('the live socket is refused for a private board you do not own', async ({ page, browser }) => {
+		await signupFreshUser(page)
+		const projectId = await createProject(page, `Private live ${Date.now()}`)
+
+		const guest = await signedOutPage(browser)
+		try {
+			await guest.page.goto('/')
+			const opened = await guest.page.evaluate(
+				path =>
+					new Promise<boolean>(resolve => {
+						const ws = new WebSocket(new URL(path, location.href.replace(/^http/, 'ws')))
+						ws.onopen = () => {
+							ws.close()
+							resolve(true)
+						}
+						ws.onerror = () => resolve(false)
+					}),
+				`/tracker/${projectId}/live`,
+			)
+			expect(opened).toBe(false)
+		} finally {
+			await guest.close()
+		}
+	})
+})
