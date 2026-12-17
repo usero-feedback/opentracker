@@ -553,6 +553,8 @@ interface PendingReorder {
 type BoardColumn = 'current' | 'icebox'
 type BoardView = BoardColumn | 'done'
 
+const reorderFetcherKey = (storyId: string) => `reorder-${storyId}`
+
 // Main Tracker Component
 export default function Tracker() {
 	const {
@@ -660,6 +662,25 @@ export default function Tracker() {
 	// Error feedback for failed requests
 	const { toast } = useToast()
 	const allFetchers = useFetchers()
+
+	// A fetcher per story, so a drag of another card never aborts this one
+	const queuedReorders = useRef<Map<string, PendingReorder>>(new Map())
+	const sendReorder = useCallback(
+		(move: PendingReorder) =>
+			submit(jsonToFormData({ type: 'reorder', storyId: move.storyId, order: move.order, column: move.column }), {
+				method: 'POST',
+				navigate: false,
+				fetcherKey: reorderFetcherKey(move.storyId),
+			}),
+		[submit],
+	)
+	useEffect(() => {
+		for (const [storyId, move] of queuedReorders.current) {
+			if (allFetchers.some(f => f.key === reorderFetcherKey(storyId) && f.state === 'submitting')) continue
+			queuedReorders.current.delete(storyId)
+			sendReorder(move)
+		}
+	}, [allFetchers, sendReorder])
 	// Keyed by response object: each failed response toasts once, however long its fetcher keeps the data
 	const shownErrorsRef = useRef<WeakSet<object>>(new WeakSet())
 
@@ -1098,12 +1119,13 @@ export default function Tracker() {
 			return next
 		})
 
-		// A fetcher per story, so a quick second drag doesn't abort the first
-		submit(jsonToFormData({ type: 'reorder', storyId, order, column: toColumn }), {
-			method: 'POST',
-			navigate: false,
-			fetcherKey: `reorder-${storyId}`,
-		})
+		// One move per story on the wire, so a quick second drag can't land before the first
+		const move = { storyId, order, column: toColumn }
+		if (allFetchers.some(f => f.key === reorderFetcherKey(storyId) && f.state === 'submitting')) {
+			queuedReorders.current.set(storyId, move)
+		} else {
+			sendReorder(move)
+		}
 
 		const isTargetIcebox = toColumn === 'icebox'
 		// Mobile: auto-switch tab to follow the dragged story

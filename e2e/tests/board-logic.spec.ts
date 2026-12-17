@@ -1,4 +1,4 @@
-import { test, expect, type Locator, type Page } from '@playwright/test'
+import { test, expect, type Locator, type Page, type Request } from '@playwright/test'
 import { boardActionSaved as saved, createProject, signupFreshUser, waitForHydration } from '../utils/fixtures'
 
 type Column = 'current-column' | 'icebox-column'
@@ -132,6 +132,39 @@ test.describe('Board logic', () => {
 		await reload(page)
 		await expectColumn(page, 'current-column', ['A', 'B'])
 		await expectColumn(page, 'icebox-column', ['C'])
+	})
+
+	test('two quick drags of the same card land in the order they were made', async ({ page }) => {
+		for (const title of ['A', 'B', 'C']) await addStory(page, title)
+		// Hold the first move on its way to the server, as a slow network would
+		let held = false
+		let reorders = 0
+		let firstApplied = () => {}
+		const firstReachedServer = new Promise<void>(resolve => (firstApplied = resolve))
+		const bothSaved = new Promise<void>(resolve => {
+			const settled = (r: Request) => {
+				if (r.method() === 'POST' && (r.postData() ?? '').includes('reorder') && ++reorders === 2) resolve()
+			}
+			page.on('requestfinished', settled)
+			page.on('requestfailed', settled)
+		})
+		await page.route('**/tracker/*', async route => {
+			const body = route.request().postData() ?? ''
+			if (held || route.request().method() !== 'POST' || !body.includes('reorder')) return route.fallback()
+			held = true
+			await new Promise(resolve => setTimeout(resolve, 1500))
+			const response = await route.fetch()
+			firstApplied()
+			await route.fulfill({ response }).catch(() => undefined)
+		})
+		await drag(page, story(page, 'A'), story(page, 'C'), 'bottom', false)
+		await expectColumn(page, 'icebox-column', ['B', 'C', 'A'])
+		await drag(page, story(page, 'A'), story(page, 'B'), 'top', false)
+		await expectColumn(page, 'icebox-column', ['A', 'B', 'C'])
+		await firstReachedServer
+		await bothSaved
+		await reload(page)
+		await expectColumn(page, 'icebox-column', ['A', 'B', 'C'])
 	})
 
 	test('accepted points stay in the current iteration and do not pull in backlog work', async ({ page }) => {
