@@ -18,6 +18,7 @@ function accepted(id: string, acceptedAt: string, points: number | null): Story 
 		iteration: null,
 		position: 0,
 		deadline: null,
+		blockedReason: null,
 		labels: [],
 		comments: [],
 		commentCount: 0,

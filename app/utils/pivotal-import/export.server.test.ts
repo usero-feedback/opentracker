@@ -132,15 +132,23 @@ describe('CSV export', () => {
 		const plan = buildImportPlan(parsePivotalCsv(csv), now)
 		expect(plan.summary).toMatchObject({ stories: 8, estimatesAdjusted: 0, estimatesCleared: 0 })
 
-		const { projectId: copy } = await startImport(prisma, userId, {
-			type: 'start',
-			name: projectNameFromFileName(fileName),
-			projectStart: plan.projectStart,
-			iterationLength: plan.iterationLength,
-			velocity: plan.velocity,
-			labels: plan.labels,
-		})
-		for (const chunk of chunkStories(plan.stories)) await importStories(prisma, userId, copy, chunk, now)
+		const secret = 'export-test-secret'
+		const { projectId: copy, importToken } = await startImport(
+			prisma,
+			userId,
+			{
+				type: 'start',
+				name: projectNameFromFileName(fileName),
+				projectStart: plan.projectStart,
+				iterationLength: plan.iterationLength,
+				velocity: plan.velocity,
+				labels: plan.labels,
+			},
+			secret,
+			now,
+		)
+		for (const chunk of chunkStories(plan.stories))
+			await importStories(prisma, userId, copy, chunk, { secret, token: importToken }, now)
 
 		const [before, after, imported] = await Promise.all([
 			board(original),
