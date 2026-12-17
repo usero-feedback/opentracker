@@ -39,16 +39,20 @@ model ApiKey {
 }
 
 model Project {
-  id              String   @id @default(cuid())
-  name            String
-  userId          String
-  user            User     @relation(fields: [userId], references: [id], onDelete: Cascade)
-  stories         Story[]
-  labels          Label[]
-  velocity        Int      @default(10)
-  iterationLength Int      @default(7)
-  createdAt       DateTime @default(now())
-  updatedAt       DateTime @updatedAt
+  id               String   @id @default(cuid())
+  name             String
+  userId           String
+  user             User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  stories          Story[]
+  labels           Label[]
+  velocity         Int      @default(10)
+  // Manual velocity set on the board; null means the 3-iteration average
+  velocityOverride Int?
+  iterationLength  Int      @default(7)
+  // Story numbers are never reused, even after the newest story is deleted
+  nextStoryNumber  Int      @default(1)
+  createdAt        DateTime @default(now())
+  updatedAt        DateTime @updatedAt
 
   @@index([userId])
 }
@@ -67,6 +71,7 @@ model Story {
   iteration   Int?
   position    Float        @default(0)
   deadline    String?
+  acceptedAt  DateTime?
   labels      StoryLabel[]
   comments    Comment[]
   createdAt   DateTime     @default(now())
