@@ -74,8 +74,9 @@ export const PROJECT_URL = /\/tracker\/[a-z0-9]{10,}$/
 export async function createProject(page: Page, name: string): Promise<string> {
 	await page.goto('/tracker/new')
 	await waitForHydration(page)
-	await page.getByLabel('Project Name').fill(name)
-	await page.getByRole('button', { name: 'Create Project' }).click()
+	await page.getByRole('button', { name: /Start from scratch/ }).click()
+	await page.getByLabel('Project name').fill(name)
+	await page.getByRole('button', { name: 'Create project' }).click()
 	await page.waitForURL(PROJECT_URL, { timeout: 15000 })
 	return new URL(page.url()).pathname.split('/').pop() ?? ''
 }

@@ -47,6 +47,7 @@ import {
 } from '~/components/tracker'
 import { Wordmark } from '~/components/Wordmark'
 import { DoneView } from '~/components/tracker/DoneView'
+import { FirstStoryInput } from '~/components/tracker/FirstStoryInput'
 import { screenReaderInstructions, storyAnnouncements } from '~/components/tracker/dnd-announcements'
 import type { AddStoryDestination, Story, StoryState, TrackerLoaderData } from '~/components/tracker'
 import { groupStoriesIntoIterations, calculateReleaseRisk, findReleaseIteration } from '~/utils/iteration-planning'
@@ -813,7 +814,10 @@ export default function Tracker() {
 		)
 	}
 	// Mobile tab for switching between Current and Icebox
-	const [mobileTab, setMobileTab] = useState<'current' | 'icebox'>('current')
+	// A new project opens on the Icebox, where its first story goes
+	const [mobileTab, setMobileTab] = useState<'current' | 'icebox'>(
+		currentStories.length === 0 && iceboxStories.length === 0 && !readOnly ? 'icebox' : 'current',
+	)
 	// Saved on the project; show the submitted value while it saves. null clears the override.
 	const velocityFetcher = useFetcher({ key: 'set-velocity' })
 	const pendingVelocity = velocityFetcher.formData ? formDataToJson(velocityFetcher.formData).velocity : undefined
@@ -1170,6 +1174,8 @@ export default function Tracker() {
 
 	// Search sits in the Icebox header, so it only narrows the Icebox
 	const visibleIceboxStories = filterStories(optimisticIceboxStories)
+	const projectIsEmpty =
+		!readOnly && optimisticCurrentStories.length === 0 && optimisticIceboxStories.length === 0 && stats.doneCount === 0
 
 	return (
 		<BoardViewerProvider value={viewer}>
@@ -1352,44 +1358,42 @@ export default function Tracker() {
 												))}
 
 											<DroppableColumn id='current-column' stories={visibleCurrentStories}>
-												{iterations.length > 0 ? (
-													iterations.map(iteration => (
-														<div key={iteration.index}>
-															<IterationHeader
-																iteration={iteration}
-																isCollapsed={collapsedIterations.has(iteration.index)}
-																onToggleCollapse={() => toggleIterationCollapse(iteration.index)}
-															/>
-															{!collapsedIterations.has(iteration.index) && (
-																<>
-																	{iteration.stories.length > 0 ? (
-																		iteration.stories.map(story => (
-																			<div key={story.id} ref={getStoryRef(story.id)} data-story-number={story.number}>
-																				<StoryCard
-																					story={story}
-																					isSelected={selectedStories.has(story.id)}
-																					onSelect={handleSelectStory}
-																					isExpanded={expandedStoryNumber === story.number}
-																					onExpand={handleExpandStory}
-																					allLabels={labels}
-																					isOptimistic={
-																						pendingReorders.some(p => p.storyId === story.id) ||
-																						pendingTransitions.some(p => p.storyId === story.id)
-																					}
-																					releaseRisk={story.type === 'release' ? releaseRisks.get(story.id) : undefined}
-																				/>
-																			</div>
-																		))
-																	) : (
-																		<div className='px-3 py-2 text-xs text-slate-500 italic'>No stories</div>
-																	)}
-																</>
-															)}
-														</div>
-													))
-												) : (
-													<div className='p-4 text-center text-sm text-slate-500'>Nothing in progress</div>
-												)}
+												{iterations.length > 0
+													? iterations.map(iteration => (
+															<div key={iteration.index}>
+																<IterationHeader
+																	iteration={iteration}
+																	isCollapsed={collapsedIterations.has(iteration.index)}
+																	onToggleCollapse={() => toggleIterationCollapse(iteration.index)}
+																/>
+																{!collapsedIterations.has(iteration.index) && (
+																	<>
+																		{iteration.stories.length > 0 ? (
+																			iteration.stories.map(story => (
+																				<div key={story.id} ref={getStoryRef(story.id)} data-story-number={story.number}>
+																					<StoryCard
+																						story={story}
+																						isSelected={selectedStories.has(story.id)}
+																						onSelect={handleSelectStory}
+																						isExpanded={expandedStoryNumber === story.number}
+																						onExpand={handleExpandStory}
+																						allLabels={labels}
+																						isOptimistic={
+																							pendingReorders.some(p => p.storyId === story.id) ||
+																							pendingTransitions.some(p => p.storyId === story.id)
+																						}
+																						releaseRisk={story.type === 'release' ? releaseRisks.get(story.id) : undefined}
+																					/>
+																				</div>
+																			))
+																		) : (
+																			<div className='px-3 py-2 text-xs text-slate-500 italic'>No stories</div>
+																		)}
+																	</>
+																)}
+															</div>
+														))
+													: !projectIsEmpty && <div className='p-4 text-center text-sm text-slate-500'>Nothing in progress</div>}
 											</DroppableColumn>
 										</div>
 									</div>
@@ -1401,10 +1405,10 @@ export default function Tracker() {
 										}`}
 									>
 										<div className='flex items-center gap-2 px-3 py-2 border-b border-slate-700 bg-slate-900'>
-											<span className='text-sm font-semibold text-slate-200'>Icebox</span>
-											<span className='text-xs text-slate-500'>{visibleIceboxStories.length}</span>
+											<span className='hidden sm:inline text-sm font-semibold text-slate-200'>Icebox</span>
+											<span className='hidden sm:inline text-xs text-slate-500'>{visibleIceboxStories.length}</span>
 											<div className='flex-1' />
-											<div className='relative'>
+											<div className={projectIsEmpty ? 'hidden' : 'relative'}>
 												<Search className='absolute left-2 top-1/2 -translate-y-1/2 h-3.5 w-3.5 text-slate-500' />
 												<input
 													type='text'
@@ -1444,10 +1448,14 @@ export default function Tracker() {
 														/>
 													</div>
 												))}
-												{visibleIceboxStories.length === 0 && (
-													<div className='p-4 text-center text-sm text-slate-500'>
-														{searchQuery ? `No stories match "${searchQuery}"` : 'Nothing in the Icebox'}
-													</div>
+												{projectIsEmpty ? (
+													<FirstStoryInput />
+												) : (
+													visibleIceboxStories.length === 0 && (
+														<div className='p-4 text-center text-sm text-slate-500'>
+															{searchQuery ? `No stories match "${searchQuery}"` : 'Nothing in the Icebox'}
+														</div>
+													)
 												)}
 											</DroppableColumn>
 										</div>

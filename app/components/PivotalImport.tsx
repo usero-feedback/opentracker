@@ -101,21 +101,23 @@ export function PivotalDropZone({ onFile }: { onFile: (file: File) => void }) {
 			onDragLeave={() => setDragging(false)}
 			onDrop={onDrop}
 			className={cn(
-				'group flex cursor-pointer items-center gap-3 rounded-lg border border-dashed px-4 py-3.5 transition-colors',
-				'has-[:focus-visible]:ring-2 has-[:focus-visible]:ring-blue-500 has-[:focus-visible]:ring-offset-2 has-[:focus-visible]:ring-offset-slate-900',
-				dragging ? 'border-blue-400 bg-blue-500/10' : 'border-slate-700 hover:border-slate-500 hover:bg-slate-800/40',
+				'group flex min-h-36 cursor-pointer flex-col justify-between gap-6 rounded-lg border border-dashed p-5 transition-colors',
+				'has-[:focus-visible]:ring-2 has-[:focus-visible]:ring-blue-500 has-[:focus-visible]:ring-offset-2 has-[:focus-visible]:ring-offset-slate-950',
+				dragging ? 'border-blue-400 bg-blue-500/10' : 'border-slate-600 hover:border-slate-400 hover:bg-slate-800/40',
 			)}
 		>
 			<span
 				className={cn(
 					'flex h-9 w-9 shrink-0 items-center justify-center rounded-md transition-colors',
-					dragging ? 'bg-blue-500/20 text-blue-300' : 'bg-slate-800 text-slate-400 group-hover:text-slate-200',
+					dragging ? 'bg-blue-500/20 text-blue-300' : 'bg-slate-800 text-slate-300 group-hover:text-slate-100',
 				)}
 			>
 				<Upload className='h-4 w-4' />
 			</span>
-			<span className='flex-1 text-sm text-slate-200'>Start from a Pivotal Tracker export</span>
-			<span className='text-xs text-slate-500'>.csv</span>
+			<span>
+				<span className='block text-base font-medium text-slate-100'>Start from a Pivotal Tracker export</span>
+				<span className='mt-1 block text-xs text-slate-500'>Drop the .csv here</span>
+			</span>
 			<input
 				type='file'
 				accept='.csv,text/csv'

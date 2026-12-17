@@ -13,9 +13,12 @@ test.describe('Pivotal Tracker import', () => {
 	})
 
 	test('imports an export onto a new board', async ({ page }) => {
+		// Import is a first choice, side by side with starting from scratch
+		await expect(page.getByText('Start from a Pivotal Tracker export')).toBeVisible()
+		await expect(page.getByRole('button', { name: /Start from scratch/ })).toBeVisible()
 		await page.getByLabel('Start from a Pivotal Tracker export').setInputFiles(EXPORT)
 		await expect(page.getByText('16 stories, 11 labels, 10 comments')).toBeVisible()
-		await expect(page.getByLabel('Project Name')).toHaveValue('acme web')
+		await expect(page.getByLabel('Project name')).toHaveValue('acme web')
 
 		await page.getByRole('button', { name: 'Import 16 stories' }).click()
 		await page.waitForURL(PROJECT_URL, { timeout: 30_000 })
@@ -53,7 +56,9 @@ test.describe('Pivotal Tracker import', () => {
 		await expect(page.getByRole('alert')).toHaveText(/doesn't look like a Pivotal Tracker export/)
 		await expect(page.getByRole('button', { name: 'Import', exact: true })).toBeDisabled()
 
+		// Back to the two first choices
 		await page.getByRole('button', { name: 'Remove file' }).click()
-		await expect(page.getByRole('button', { name: 'Create Project' })).toBeVisible()
+		await expect(page.getByRole('button', { name: /Start from scratch/ })).toBeVisible()
+		await expect(page.getByLabel('Start from a Pivotal Tracker export')).toBeAttached()
 	})
 })

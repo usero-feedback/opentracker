@@ -3,7 +3,7 @@ import { ChevronDown, ChevronRight, Plus, Upload } from 'lucide-react'
 import { useRef, useState } from 'react'
 import { useForm } from 'react-hook-form'
 import type { ActionFunctionArgs, LoaderFunctionArgs, MetaFunction } from 'react-router'
-import { Link, redirect, useFetcher, useNavigate } from 'react-router'
+import { Link, redirect, useFetcher, useLoaderData, useNavigate } from 'react-router'
 import { z } from 'zod'
 import { RHFError } from '~/components/ErrorText'
 import { GeneralErrorBoundary } from '~/components/GeneralErrorBoundary'
@@ -18,7 +18,6 @@ import {
 import { StatusButton } from '~/components/StatusButton'
 import { TrackerHeader } from '~/components/tracker/TrackerHeader'
 import { Button } from '~/components/ui/button'
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '~/components/ui/card'
 import { Input } from '~/components/ui/input'
 import { Label } from '~/components/ui/label'
 import { getPrisma } from '~/utils/db.server'
@@ -29,8 +28,8 @@ import { showToastOnError } from '~/utils/showToastOnError'
 
 export const meta: MetaFunction = () => {
 	return [
-		{ title: 'Create project, opentracker' },
-		{ name: 'description', content: 'Create a new project' },
+		{ title: 'New project · opentracker' },
+		{ name: 'description', content: 'Start a project from a Pivotal Tracker export or from scratch.' },
 		{ name: 'robots', content: 'noindex' },
 	]
 }
@@ -55,8 +54,11 @@ const CreateProjectSchema = z.object({
 type CreateProjectSchema = z.infer<typeof CreateProjectSchema>
 
 export const loader = async ({ request, context }: LoaderFunctionArgs) => {
-	await requireUser(request, context)
-	return null
+	const user = await requireUser(request, context)
+	// A first project has nowhere to cancel back to
+	const hasProjects =
+		(await getPrisma({ context }).project.findFirst({ where: { userId: user.id }, select: { id: true } })) !== null
+	return { hasProjects }
 }
 
 export const action = ({ request, context }: ActionFunctionArgs) =>
@@ -82,9 +84,14 @@ export const action = ({ request, context }: ActionFunctionArgs) =>
 		context,
 	)
 
+const tileClass =
+	'group flex min-h-36 flex-col justify-between gap-6 rounded-lg border border-slate-700 p-5 text-left transition-colors hover:border-slate-400 hover:bg-slate-800/40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 focus-visible:ring-offset-2 focus-visible:ring-offset-slate-950'
+
 export default function NewProject() {
+	const { hasProjects } = useLoaderData<typeof loader>()
 	const fetcher = useFetcher()
 	const navigate = useNavigate()
+	const [fromScratch, setFromScratch] = useState(false)
 	const [showAdvanced, setShowAdvanced] = useState(false)
 	const [pivotalFile, setPivotalFile] = useState<PivotalFile | null>(null)
 	const [progress, setProgress] = useState<ImportProgress>(null)
@@ -117,6 +124,12 @@ export default function NewProject() {
 		}
 	}
 
+	const backToChoice = () => {
+		setPivotalFile(null)
+		setImportError(null)
+		setFromScratch(false)
+	}
+
 	const onSubmit = async (data: CreateProjectSchema) => {
 		if (!pivotalFile) {
 			fetcher.submit(jsonToFormData(data), { method: 'post' })
@@ -142,115 +155,116 @@ export default function NewProject() {
 			? `Import ${storyCount.toLocaleString('en-US')} ${storyCount === 1 ? 'story' : 'stories'}`
 			: pivotalFile
 				? 'Import'
-				: 'Create Project'
+				: 'Create project'
+	const choosing = !pivotalFile && !fromScratch
 
 	return (
 		<div className='min-h-screen flex flex-col bg-slate-950 text-slate-200'>
 			<TrackerHeader />
-			<main className='flex flex-1 items-start justify-center p-4 pt-12 md:pt-20'>
-				<Card className='w-full max-w-md'>
-					<CardHeader>
-						<CardTitle>Create New Project</CardTitle>
-						<CardDescription>Set up a new project to track your work</CardDescription>
-					</CardHeader>
-					<CardContent>
-						<form onSubmit={handleSubmit(onSubmit)} className='space-y-4'>
-							<div className='space-y-2'>
-								<Label htmlFor='name'>Project Name</Label>
-								<Input
-									id='name'
-									{...register('name')}
-									type='text'
-									placeholder='My Awesome Project'
-									autoFocus
-									className='bg-slate-800 border-slate-700 text-slate-200'
-								/>
-								<RHFError errors={errors} name='name' />
-							</div>
+			<main className='mx-auto w-full max-w-2xl px-4 pt-12 pb-16 md:pt-20'>
+				<h1 className='text-2xl font-semibold tracking-tight text-slate-50'>New project</h1>
 
-							{pivotalFile && (
-								<PivotalFileSummary
-									file={pivotalFile}
-									progress={progress}
-									error={importError}
-									onRemove={() => {
-										setPivotalFile(null)
-										setImportError(null)
-									}}
-								/>
-							)}
+				{choosing ? (
+					<>
+						<div className='mt-6 grid gap-3 sm:grid-cols-2'>
+							<PivotalDropZone onFile={onFile} />
+							<button type='button' onClick={() => setFromScratch(true)} className={tileClass}>
+								<span className='flex h-9 w-9 items-center justify-center rounded-md bg-slate-800 text-slate-300 transition-colors group-hover:text-slate-100'>
+									<Plus className='h-4 w-4' />
+								</span>
+								<span>
+									<span className='block text-base font-medium text-slate-100'>Start from scratch</span>
+									<span className='mt-1 block text-xs text-slate-500'>Name it, then add stories</span>
+								</span>
+							</button>
+						</div>
+						{hasProjects && (
+							<Button type='button' variant='ghost' asChild className='mt-4 -ml-3 text-slate-400 hover:text-slate-200'>
+								<Link to='/tracker?list'>Cancel</Link>
+							</Button>
+						)}
+					</>
+				) : (
+					<form onSubmit={handleSubmit(onSubmit)} className='mt-6 max-w-md space-y-4'>
+						{pivotalFile && (
+							<PivotalFileSummary file={pivotalFile} progress={progress} error={importError} onRemove={backToChoice} />
+						)}
 
-							{/* Advanced Settings Toggle; an import takes these from the export */}
-							{!pivotalFile && (
-								<button
-									type='button'
-									onClick={() => setShowAdvanced(!showAdvanced)}
-									className='flex items-center gap-1 text-sm text-slate-400 hover:text-slate-300 transition-colors'
-								>
-									{showAdvanced ? <ChevronDown className='h-4 w-4' /> : <ChevronRight className='h-4 w-4' />}
-									Advanced settings
-								</button>
-							)}
+						<div className='space-y-2'>
+							<Label htmlFor='name'>Project name</Label>
+							<Input
+								id='name'
+								{...register('name')}
+								type='text'
+								autoFocus={!pivotalFile}
+								className='bg-slate-800 border-slate-700 text-slate-200'
+							/>
+							<RHFError errors={errors} name='name' />
+						</div>
 
-							{showAdvanced && !pivotalFile && (
-								<div className='space-y-4 pl-5 border-l border-slate-700'>
-									<div className='space-y-2'>
-										<Label htmlFor='velocity'>Velocity (points per iteration)</Label>
-										<p className='text-xs text-slate-400'>How many points your team can complete per iteration</p>
-										<Input
-											id='velocity'
-											{...register('velocity', { valueAsNumber: true })}
-											type='number'
-											min='1'
-											max='100'
-											className='bg-slate-800 border-slate-700 text-slate-200'
-										/>
-										<RHFError errors={errors} name='velocity' />
-									</div>
-
-									<div className='space-y-2'>
-										<Label htmlFor='iterationLength'>Iteration Length (days)</Label>
-										<p className='text-xs text-slate-400'>Length of each iteration in days (e.g., 7 for weekly sprints)</p>
-										<Input
-											id='iterationLength'
-											{...register('iterationLength', { valueAsNumber: true })}
-											type='number'
-											min='1'
-											max='30'
-											className='bg-slate-800 border-slate-700 text-slate-200'
-										/>
-										<RHFError errors={errors} name='iterationLength' />
-									</div>
-								</div>
-							)}
-
-							<div className='flex items-center justify-end gap-2 pt-4'>
-								<Button type='button' variant='ghost' asChild className='text-slate-400 hover:text-slate-200'>
-									<Link to='/tracker?list'>Cancel</Link>
-								</Button>
-								<StatusButton
-									type='submit'
-									status={progress ? 'pending' : fetcher.state}
-									disabled={pivotalFile?.status === 'invalid' || progress !== null}
-								>
-									{pivotalFile ? <Upload className='h-4 w-4' /> : <Plus className='h-4 w-4' />}
-									{submitLabel}
-								</StatusButton>
-							</div>
-						</form>
-
+						{/* An import takes these from the export */}
 						{!pivotalFile && (
-							<div className='mt-6'>
-								<div className='mb-4 flex items-center gap-3 text-xs text-slate-500' aria-hidden='true'>
-									<span className='h-px flex-1 bg-slate-800' />
-									or
-									<span className='h-px flex-1 bg-slate-800' />
+							<button
+								type='button'
+								onClick={() => setShowAdvanced(!showAdvanced)}
+								className='flex items-center gap-1 text-sm text-slate-400 hover:text-slate-300 transition-colors'
+							>
+								{showAdvanced ? <ChevronDown className='h-4 w-4' /> : <ChevronRight className='h-4 w-4' />}
+								Advanced settings
+							</button>
+						)}
+
+						{showAdvanced && !pivotalFile && (
+							<div className='space-y-4 pl-5 border-l border-slate-700'>
+								<div className='space-y-2'>
+									<Label htmlFor='velocity'>Velocity (points per iteration)</Label>
+									<Input
+										id='velocity'
+										{...register('velocity', { valueAsNumber: true })}
+										type='number'
+										min='1'
+										max='100'
+										className='bg-slate-800 border-slate-700 text-slate-200'
+									/>
+									<RHFError errors={errors} name='velocity' />
 								</div>
-								<PivotalDropZone onFile={onFile} />
+
+								<div className='space-y-2'>
+									<Label htmlFor='iterationLength'>Iteration length (days)</Label>
+									<Input
+										id='iterationLength'
+										{...register('iterationLength', { valueAsNumber: true })}
+										type='number'
+										min='1'
+										max='30'
+										className='bg-slate-800 border-slate-700 text-slate-200'
+									/>
+									<RHFError errors={errors} name='iterationLength' />
+								</div>
 							</div>
 						)}
-					</CardContent>
-				</Card>
+
+						<div className='flex items-center justify-end gap-2 pt-4'>
+							<Button
+								type='button'
+								variant='ghost'
+								onClick={backToChoice}
+								disabled={progress !== null}
+								className='text-slate-400 hover:text-slate-200'
+							>
+								Back
+							</Button>
+							<StatusButton
+								type='submit'
+								status={progress ? 'pending' : fetcher.state}
+								disabled={pivotalFile?.status === 'invalid' || progress !== null}
+							>
+								{pivotalFile ? <Upload className='h-4 w-4' /> : <Plus className='h-4 w-4' />}
+								{submitLabel}
+							</StatusButton>
+						</div>
+					</form>
+				)}
 			</main>
 		</div>
 	)

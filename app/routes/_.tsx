@@ -119,7 +119,7 @@ export default function Component() {
 											cn('text-sm transition-colors', isActive ? 'text-white' : 'text-white/60 hover:text-white')
 										}
 									>
-										Tracker
+										Projects
 									</NavLink>
 								</NavigationMenuItem>
 								<NavigationMenuItem>
@@ -183,7 +183,7 @@ export default function Component() {
 												)
 											}
 										>
-											Tracker
+											Projects
 										</NavLink>
 									</SheetClose>
 									<SheetClose asChild>
@@ -234,7 +234,7 @@ export default function Component() {
 					<div className='flex items-center justify-around h-18 pb-safe'>
 						<NavLink
 							to='/tracker'
-							aria-label='Tracker'
+							aria-label='Projects'
 							className={({ isActive }) =>
 								cn(
 									'flex flex-col items-center justify-center gap-1 flex-1 py-2 text-white/50 transition-colors rounded-lg',
@@ -243,7 +243,7 @@ export default function Component() {
 							}
 						>
 							<Menu className='h-5 w-5' />
-							<span className='text-xs'>Tracker</span>
+							<span className='text-xs'>Projects</span>
 						</NavLink>
 						<NavLink
 							to={routes.userProfile}
