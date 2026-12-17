@@ -51,6 +51,8 @@ model Project {
   iterationLength  Int      @default(7)
   // Story numbers are never reused, even after the newest story is deleted
   nextStoryNumber  Int      @default(1)
+  // Anyone can view the board read-only; only the owner can change it
+  isPublic         Boolean  @default(false)
   createdAt        DateTime @default(now())
   updatedAt        DateTime @updatedAt
 
