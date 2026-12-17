@@ -18,7 +18,7 @@ export interface StoryUpdate {
 	proofUrl?: string
 }
 
-// Only the fields the user changed, so a concurrent title save (or any other edit) isn't overwritten
+// Only the fields the user changed since `story` (the snapshot taken when editing began), so concurrent edits survive
 export function changedStoryFields(story: Story, draft: StoryDraft): StoryUpdate {
 	const update: StoryUpdate = {}
 	if (draft.description !== story.description) update.description = draft.description

@@ -61,6 +61,19 @@ describe('changedStoryFields', () => {
 		expect(changedStoryFields(linked, { ...unchanged, proofUrl: 'https://preview.example.com' })).toEqual({})
 		expect(changedStoryFields(linked, unchanged)).toEqual({ proofUrl: '' })
 	})
+
+	it('diffs against the story as editing began, so an agent finishing it meanwhile is not reverted', () => {
+		const baseline: Story = { ...story, state: 'started', startedAt: new Date(), startedBy: 'claude-laptop' }
+		const draft: StoryDraft = { ...unchanged, state: 'started', description: 'Typed while the agent worked' }
+		const live: Story = { ...baseline, state: 'finished', proofUrl: 'https://github.com/o/r/pull/9' }
+		expect(changedStoryFields(baseline, draft)).toEqual({ description: 'Typed while the agent worked' })
+		// Diffing against the live story would send the stale state and clear the proof link
+		expect(changedStoryFields(live, draft)).toEqual({
+			description: 'Typed while the agent worked',
+			state: 'started',
+			proofUrl: '',
+		})
+	})
 })
 
 describe('parsePoints', () => {

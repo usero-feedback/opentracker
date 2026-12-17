@@ -92,9 +92,13 @@ export function ExpandedStoryDetails({ story, allLabels, onClose }: ExpandedStor
 		}
 	}, [fetcher.state, fetcher.data, onClose])
 
+	// The story as it was when editing began; Save diffs against it, so live updates underneath aren't reverted
+	const baseline = useRef(story)
+
 	// Follow saved changes (an agent's edit, a revalidation) unless there are unsaved edits
 	useEffect(() => {
 		if (!isDirty) {
+			baseline.current = story
 			setDescription(story.description)
 			setStoryType(story.type)
 			setState(story.state)
@@ -102,7 +106,7 @@ export function ExpandedStoryDetails({ story, allLabels, onClose }: ExpandedStor
 			setDeadline(story.deadline ?? '')
 			setProofUrl(story.proofUrl ?? '')
 		}
-	}, [story.description, story.type, story.state, story.points, story.deadline, story.proofUrl, isDirty])
+	}, [story, isDirty])
 
 	// ESC key to close expanded card
 	useEffect(() => {
@@ -130,7 +134,7 @@ export function ExpandedStoryDetails({ story, allLabels, onClose }: ExpandedStor
 			setProofUrlInvalid(true)
 			return
 		}
-		const changes = changedStoryFields(story, { description, storyType, state, points, deadline, proofUrl })
+		const changes = changedStoryFields(baseline.current, { description, storyType, state, points, deadline, proofUrl })
 		if (changes.state === 'accepted' && !confirmAcceptBlocked(blocked.reason)) return
 		fetcher.submit(jsonToFormData({ type: 'update', storyId: story.id, ...changes }), { method: 'POST' })
 		// Don't set isDirty(false) here - wait for success in useEffect

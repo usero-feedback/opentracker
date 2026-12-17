@@ -1,6 +1,6 @@
 import { test, expect, type Browser, type Locator, type Page } from '@playwright/test'
 import { z } from 'zod'
-import { createProject, signupFreshUser, waitForHydration } from '../utils/fixtures'
+import { boardActionSaved, createProject, signupFreshUser, waitForHydration } from '../utils/fixtures'
 
 const story = (page: Page, title: string): Locator => page.getByRole('button', { name: `Story: ${title}` })
 
@@ -39,18 +39,24 @@ async function createApiKey(page: Page): Promise<string> {
 }
 
 let rpcId = 0
-// Calls an MCP tool and returns the story id it answered with
-async function mcp(page: Page, key: string, name: string, args: Record<string, unknown>): Promise<string> {
+// Calls an MCP tool and returns its parsed JSON answer
+async function mcpResult(page: Page, key: string, name: string, args: Record<string, unknown>): Promise<unknown> {
 	const res = await page.request.post('/mcp', {
 		headers: { Authorization: `Bearer ${key}`, Accept: 'application/json, text/event-stream' },
 		data: { jsonrpc: '2.0', id: ++rpcId, method: 'tools/call', params: { name, arguments: args } },
 	})
 	expect(res.ok()).toBe(true)
 	const { result } = McpReply.parse(await res.json())
-	return z.object({ id: z.string() }).parse(JSON.parse(result.content[0].text)).id
+	return JSON.parse(result.content[0].text)
+}
+
+// Calls an MCP tool and returns the story id it answered with
+async function mcp(page: Page, key: string, name: string, args: Record<string, unknown>): Promise<string> {
+	return z.object({ id: z.string() }).parse(await mcpResult(page, key, name, args)).id
 }
 
 const McpReply = z.object({ result: z.object({ content: z.array(z.object({ text: z.string() })).nonempty() }) })
+const SavedStory = z.object({ title: z.string(), description: z.string(), state: z.string(), proofUrl: z.string().nullable() })
 
 async function setPublic(page: Page): Promise<void> {
 	await page.getByRole('button', { name: /^Sharing/ }).click()
@@ -117,6 +123,45 @@ test.describe('Live board', () => {
 			await other.close()
 			await guest.close()
 		}
+	})
+
+	test('saving an open card keeps an agent finishing the story meanwhile', async ({ page }) => {
+		await signupFreshUser(page)
+		const projectId = await createProject(page, `Live edit ${Date.now()}`)
+		await waitForHydration(page)
+		const key = await createApiKey(page)
+		const storyId = await mcp(page, key, 'create_story', { projectId, title: 'Checkout copy', state: 'started' })
+		await openBoard(page, projectId)
+
+		const card = story(page, 'Checkout copy')
+		await card.getByText('Checkout copy', { exact: true }).click()
+		const titleField = card.getByLabel('Story title')
+		await titleField.fill('Checkout copy v2')
+		const titleSaved = boardActionSaved(page, 'update')
+		await titleField.blur()
+		await titleSaved
+		const edited = story(page, 'Checkout copy v2')
+		await edited.getByText('Click to add a description...').click()
+		await edited.getByPlaceholder('Add a description... (Markdown supported)').fill('Typed while the agent worked')
+
+		await mcp(page, key, 'update_story', {
+			projectId,
+			storyId,
+			state: 'finished',
+			proofUrl: 'https://github.com/acme/web/pull/8',
+		})
+		await expect(edited.getByRole('button', { name: 'Deliver story' })).toBeVisible({ timeout: 5_000 })
+
+		const done = boardActionSaved(page, 'update')
+		await edited.getByRole('button', { name: 'Save' }).click()
+		await done
+		const saved = SavedStory.parse(await mcpResult(page, key, 'get_story', { projectId, storyId }))
+		expect(saved).toEqual({
+			title: 'Checkout copy v2',
+			description: 'Typed while the agent worked',
+			state: 'finished',
+			proofUrl: 'https://github.com/acme/web/pull/8',
+		})
 	})
 
 	test('the live socket is refused for a private board you do not own', async ({ page, browser }) => {
