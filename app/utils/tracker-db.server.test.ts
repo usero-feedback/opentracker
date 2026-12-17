@@ -90,23 +90,15 @@ describe('toggleTask', () => {
 	})
 
 	it('tells open boards about a tick that changed the story, and only then', async () => {
-		const pinged: string[] = []
-		notifyWritesThrough(prisma, {
-			env: {
-				BOARD_LIVE: {
-					idFromName: name => name,
-					get: name => ({ changed: async () => pinged.push(name), revokeViewers: async () => 0 }),
-				},
-			},
-			ctx: { waitUntil: () => {} },
-		})
 		const db = createTrackerDb(prisma, tasksProjectId)
 		const id = await newStory(104)
+		const changes = new Set<string>()
+		notifyWritesThrough(prisma, changes)
 		await db.toggleTask(id, 4, true, 'Three')
 		await db.toggleTask(id, 2, true, 'Two')
-		expect(pinged).toEqual([])
+		expect([...changes]).toEqual([])
 		await db.toggleTask(id, 2, true, 'One')
-		expect(pinged).toEqual([tasksProjectId])
+		expect([...changes]).toEqual([tasksProjectId])
 	})
 })
 

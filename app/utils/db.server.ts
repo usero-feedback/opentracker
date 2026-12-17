@@ -9,6 +9,6 @@ export function getPrisma({ context }: { context: AppLoadContext }) {
 	const adapter = new PrismaD1(context.cloudflare.env.DB)
 	// const prisma = new PrismaClient()
 	const prisma = new PrismaClient({ adapter })
-	notifyWritesThrough(prisma, context.cloudflare)
+	notifyWritesThrough(prisma, context.liveChanges)
 	return prisma
 }

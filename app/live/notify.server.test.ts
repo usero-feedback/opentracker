@@ -1,5 +1,12 @@
 import { describe, expect, it, vi } from 'vitest'
-import { notifyProject, notifyWritesThrough, projectChanged, revokeViewers, type LiveEnv } from './notify.server'
+import {
+	flushProjectChanges,
+	notifyProject,
+	notifyWritesThrough,
+	projectChanged,
+	revokeViewers,
+	type LiveEnv,
+} from './notify.server'
 
 function fakeEnv(fail = false) {
 	const stub = {
@@ -37,17 +44,26 @@ describe('notifyProject', () => {
 })
 
 describe('projectChanged', () => {
-	it('notifies through waitUntil, once per project', async () => {
+	it('collects every write of a request and notifies once per project after it, through waitUntil', async () => {
 		const { env, stub } = fakeEnv()
 		const waited: Promise<unknown>[] = []
+		const changes = new Set<string>()
 		const client = {}
-		notifyWritesThrough(client, { env, ctx: { waitUntil: promise => waited.push(promise) } })
+		const otherClientSameRequest = {}
+		notifyWritesThrough(client, changes)
+		notifyWritesThrough(otherClientSameRequest, changes)
 
-		projectChanged(client, 'from', 'to', 'from')
+		projectChanged(client, 'from', 'to')
+		projectChanged(client, 'from')
+		projectChanged(otherClientSameRequest, 'to')
+		expect(stub.changed).not.toHaveBeenCalled()
+
+		flushProjectChanges(env, { waitUntil: promise => waited.push(promise) }, changes)
 		await Promise.all(waited)
 		expect(waited).toHaveLength(2)
 		expect(stub.changed).toHaveBeenCalledTimes(2)
 		expect(vi.mocked(env.BOARD_LIVE.get).mock.calls.map(([id]) => id)).toEqual(['id:from', 'id:to'])
+		expect(changes.size).toBe(0)
 	})
 
 	it('does nothing for a client no request set up, like a test database', () => {

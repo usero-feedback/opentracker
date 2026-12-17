@@ -5,7 +5,10 @@ import { createStorage, createUserSession } from '~/utils/session.server'
 export function testContext(db: unknown): AppLoadContext {
 	const env = { DB: db, SESSION_SECRET: 'test-session-secret', ENVIRONMENT: 'local', DASHBOARD_URL: 'http://localhost' }
 	// The generated Env type lists every var in .dev.vars, which these paths never read
-	return { cloudflare: { env, ctx: { waitUntil: () => {}, passThroughOnException: () => {} } } } as unknown as AppLoadContext
+	return {
+		cloudflare: { env, ctx: { waitUntil: () => {}, passThroughOnException: () => {} } },
+		liveChanges: new Set<string>(),
+	} as unknown as AppLoadContext
 }
 
 /** The Cookie header for a signed-in user. */

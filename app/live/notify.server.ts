@@ -27,21 +27,26 @@ export async function revokeViewers<Id>(env: LiveEnv<Id>, projectId: string): Pr
 }
 
 type Waiter = { waitUntil(promise: Promise<unknown>): void }
-type Notifier = (projectId: string) => void
 
-// Keyed by the request's Prisma client, so the shared write helpers can notify without every caller passing context.
-const notifiers = new WeakMap<object, Notifier>()
+// Keyed by the request's Prisma client, so the shared write helpers can record changes without every caller passing context.
+const requestChanges = new WeakMap<object, Set<string>>()
 
-/** Called by getPrisma: writes made through this client notify after the response, never delaying or failing it. */
-export function notifyWritesThrough<Id>(client: object, cloudflare: { env: LiveEnv<Id>; ctx: Waiter }): void {
-	notifiers.set(client, projectId => cloudflare.ctx.waitUntil(notifyProject(cloudflare.env, projectId)))
+/** Called by getPrisma: writes made through this client add their project to the request's set of changes. */
+export function notifyWritesThrough(client: object, changes: Set<string>): void {
+	requestChanges.set(client, changes)
 }
 
-/** Every story, label or comment write calls this after it lands. A client from a test has no notifier and does nothing. */
+/** Every story, label or comment write calls this after it lands. A client from a test has no set and does nothing. */
 export function projectChanged(client: object, ...projectIds: string[]): void {
-	const notify = notifiers.get(client)
-	if (!notify) return
-	for (const projectId of new Set(projectIds)) notify(projectId)
+	const changes = requestChanges.get(client)
+	if (!changes) return
+	for (const projectId of projectIds) changes.add(projectId)
+}
+
+/** After the response: one ping per changed project, via waitUntil so it never delays or fails the request. */
+export function flushProjectChanges<Id>(env: LiveEnv<Id>, ctx: Waiter, changes: Set<string>): void {
+	for (const projectId of changes) ctx.waitUntil(notifyProject(env, projectId))
+	changes.clear()
 }
 
 export function revokeViewersLater(context: AppLoadContext, projectId: string): void {
