@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { storyAnnouncements } from './dnd-announcements'
-import { groupDoneByIteration } from './DoneView'
+import { groupDoneByIteration, iterationRangeLabel } from './DoneView'
 import type { Story } from './types'
 
 const start = new Date('2025-03-03T00:00:00Z')
@@ -55,6 +55,20 @@ describe('groupDoneByIteration', () => {
 		const groups = groupDoneByIteration([accepted('old', '2025-02-20T10:00:00Z', 8)], start, 7)
 		expect(groups[0].iteration).toBe(-1)
 		expect(groups[0].start.toISOString()).toBe('2025-02-17T00:00:00.000Z')
+	})
+})
+
+describe('iterationRangeLabel', () => {
+	const now = new Date('2026-12-17T12:00:00Z')
+	const d = (iso: string) => new Date(`${iso}T00:00:00Z`)
+
+	it('leaves the year off this year and shows it for any other (audit B4)', () => {
+		expect(iterationRangeLabel(d('2026-12-14'), d('2026-12-20'), now)).toBe('14 Dec to 20 Dec')
+		expect(iterationRangeLabel(d('2025-03-17'), d('2025-03-23'), now)).toBe('17 Mar to 23 Mar 2025')
+	})
+
+	it('shows both years when an iteration crosses New Year', () => {
+		expect(iterationRangeLabel(d('2025-12-29'), d('2026-01-04'), now)).toBe('29 Dec 2025 to 4 Jan 2026')
 	})
 })
 
