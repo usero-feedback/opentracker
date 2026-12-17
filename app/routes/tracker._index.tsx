@@ -11,7 +11,7 @@ import { requireUser } from '~/utils/session.server'
 
 export const meta: MetaFunction = () => {
 	return [
-		{ title: 'Projects, opentracker' },
+		{ title: 'Projects · opentracker' },
 		{ name: 'description', content: 'View and manage your projects' },
 		{ name: 'robots', content: 'noindex' },
 	]

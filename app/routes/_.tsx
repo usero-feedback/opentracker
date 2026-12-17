@@ -22,7 +22,6 @@ export const meta: MetaFunction = () => {
 			content:
 				'An open source Pivotal Tracker style board with an MCP server. Agents pick up stories and mark them finished; you accept or reject.',
 		},
-		{ name: 'theme-color', content: '#0a0a0b' },
 		{ name: 'apple-mobile-web-app-capable', content: 'yes' },
 		{ name: 'apple-mobile-web-app-status-bar-style', content: 'black' },
 		{ name: 'apple-mobile-web-app-title', content: 'opentracker' },

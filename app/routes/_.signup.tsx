@@ -2,16 +2,7 @@ import { zodResolver } from '@hookform/resolvers/zod'
 import { Eye, EyeOff } from 'lucide-react'
 import { useState } from 'react'
 import { useForm } from 'react-hook-form'
-import {
-	Link,
-	LoaderFunctionArgs,
-	MetaDescriptor,
-	useFetcher,
-	redirect,
-	useSearchParams,
-	type ActionFunctionArgs,
-	type MetaFunction,
-} from 'react-router'
+import { Link, useFetcher, redirect, useSearchParams, type ActionFunctionArgs, type MetaFunction } from 'react-router'
 import { z } from 'zod'
 import { passwordService } from '~/backend/passwordService'
 import { RHFError } from '~/components/ErrorText'
@@ -24,7 +15,7 @@ import { trackEvent } from '~/utils/events.server'
 import { getPrisma } from '~/utils/db.server'
 import { deserialise, jsonToFormData } from '~/utils/deserialise'
 import { authRateLimitResponse } from '~/utils/rateLimit.server'
-import { canonicalMetadata } from '~/utils/metadata'
+import { pageMeta } from '~/utils/seo'
 import { routes } from '~/utils/routes'
 import { createUserSessionAndRedirect, getRedirectToFromRequest } from '~/utils/session.server'
 import { showToastOnError } from '~/utils/showToastOnError'
@@ -38,22 +29,13 @@ const SubmitAuthRequest = z.object({
 })
 type SubmitAuthRequest = z.infer<typeof SubmitAuthRequest>
 
-export const loader = ({ request }: LoaderFunctionArgs) => {
-	return { meta: canonicalMetadata(request) }
-}
-
-export const meta: MetaFunction<typeof loader> = ({ loaderData }) => {
-	const meta = loaderData?.meta
-	const data: MetaDescriptor[] = [
-		{ title: 'Sign up, opentracker' },
-		{
-			name: 'description',
-			content: 'Create a free opentracker account. The story board your coding agents work from.',
-		},
-	]
-	if (meta) data.push(meta)
-	return data
-}
+export const meta: MetaFunction = () =>
+	pageMeta({
+		title: 'Sign up · opentracker',
+		description: 'Create a free opentracker account. The story board your coding agents work from.',
+		path: '/signup',
+		noindex: true,
+	})
 
 export const action = async ({ request, context }: ActionFunctionArgs) => {
 	const limited = await authRateLimitResponse(request, context, 'signup')

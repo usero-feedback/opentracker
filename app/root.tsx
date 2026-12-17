@@ -21,6 +21,7 @@ import { Toaster } from '~/components/ui/toaster'
 import { clearUserId, setUserId } from '~/utils/analytics'
 import { buildFrontendConfig } from '~/utils/frontendConfig'
 import { getUser } from '~/utils/session.server'
+import interFont from './fonts/inter-latin-roman.woff2?url'
 import './app.css'
 
 export async function loader({ context, request }: Route.LoaderArgs) {
@@ -33,16 +34,7 @@ export async function loader({ context, request }: Route.LoaderArgs) {
 }
 
 export const links: LinksFunction = () => [
-	{ rel: 'preconnect', href: 'https://fonts.googleapis.com' },
-	{
-		rel: 'preconnect',
-		href: 'https://fonts.gstatic.com',
-		crossOrigin: 'anonymous',
-	},
-	{
-		rel: 'stylesheet',
-		href: 'https://fonts.googleapis.com/css2?family=Inter:ital,opsz,wght@0,14..32,100..900;1,14..32,100..900&display=swap',
-	},
+	{ rel: 'preload', href: interFont, as: 'font', type: 'font/woff2', crossOrigin: 'anonymous' },
 ]
 
 // Wraps both the page and the error boundary, so error pages get the same head, CSS and scripts
@@ -62,6 +54,7 @@ export function Layout({ children }: { children: ReactNode }) {
 			<head>
 				<meta charSet='utf-8' />
 				<meta name='viewport' content='width=device-width, initial-scale=1' />
+				<meta name='theme-color' content='#0a0a0b' />
 				{isHome && <script id='home-signed-in-redirect' dangerouslySetInnerHTML={{ __html: HOME_REDIRECT_SCRIPT }} />}
 				<Meta />
 				<Links />

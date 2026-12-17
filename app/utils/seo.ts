@@ -17,6 +17,8 @@ type PageMeta = {
 	type?: 'website' | 'article'
 	publishedTime?: string
 	modifiedTime?: string
+	/** Pages that should stay out of search results but still pass on links (login, signup) */
+	noindex?: boolean
 }
 
 export function pageMeta({
@@ -26,13 +28,14 @@ export function pageMeta({
 	type = 'website',
 	publishedTime,
 	modifiedTime,
+	noindex = false,
 }: PageMeta): MetaDescriptor[] {
 	const url = `${SITE_URL}${path}`
 	const meta: MetaDescriptor[] = [
 		{ title },
 		{ name: 'description', content: description },
 		{ tagName: 'link', rel: 'canonical', href: url },
-		{ name: 'robots', content: 'index, follow' },
+		{ name: 'robots', content: noindex ? 'noindex, follow' : 'index, follow' },
 		{ property: 'og:site_name', content: SITE_NAME },
 		{ property: 'og:type', content: type },
 		{ property: 'og:title', content: title },
@@ -46,7 +49,6 @@ export function pageMeta({
 		{ name: 'twitter:title', content: title },
 		{ name: 'twitter:description', content: description },
 		{ name: 'twitter:image', content: DEFAULT_OG_IMAGE.url },
-		{ name: 'theme-color', content: '#0a0a0b' },
 	]
 	if (publishedTime) meta.push({ property: 'article:published_time', content: publishedTime })
 	if (modifiedTime) meta.push({ property: 'article:modified_time', content: modifiedTime })

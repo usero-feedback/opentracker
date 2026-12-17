@@ -21,7 +21,7 @@ import { showToastOnError } from '~/utils/showToastOnError'
 
 export const meta: MetaFunction = () => {
 	return [
-		{ title: 'Profile, opentracker' },
+		{ title: 'Profile · opentracker' },
 		{ name: 'description', content: 'Manage your profile settings' },
 		{ name: 'robots', content: 'noindex' },
 	]
