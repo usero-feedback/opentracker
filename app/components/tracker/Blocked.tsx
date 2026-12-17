@@ -45,7 +45,7 @@ export function BlockedBanner({ reason, onEdit, onUnblock }: { reason: string; o
 				<button
 					type='button'
 					onClick={onEdit}
-					className='min-w-0 flex-1 truncate text-left text-xs text-red-100/90 hover:text-red-50 focus-visible:outline-none focus-visible:underline'
+					className='min-w-0 flex-1 break-words text-left text-xs text-red-100/90 hover:text-red-50 focus-visible:outline-none focus-visible:underline'
 					title='Edit reason'
 				>
 					{reason}

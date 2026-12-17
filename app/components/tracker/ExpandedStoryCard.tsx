@@ -163,6 +163,15 @@ export function ExpandedStoryDetails({ story, allLabels, onClose }: ExpandedStor
 							<Link2 className='h-3.5 w-3.5 text-slate-500' />
 						)}
 					</button>
+					<button
+						onClick={handleDelete}
+						className='p-2 hover:bg-red-100 rounded transition-colors'
+						title='Delete'
+						aria-label='Delete story'
+					>
+						<Trash2 className='h-3.5 w-3.5 text-slate-500 hover:text-red-500' />
+					</button>
+					{/* Last in the row, so nothing slides under the pointer when it hides */}
 					{blocked.reason === null && !editingBlocked && (
 						<button
 							type='button'
@@ -174,14 +183,6 @@ export function ExpandedStoryDetails({ story, allLabels, onClose }: ExpandedStor
 							<OctagonX className='h-3.5 w-3.5 text-slate-500 group-hover/block:text-red-400' />
 						</button>
 					)}
-					<button
-						onClick={handleDelete}
-						className='p-2 hover:bg-red-100 rounded transition-colors'
-						title='Delete'
-						aria-label='Delete story'
-					>
-						<Trash2 className='h-3.5 w-3.5 text-slate-500 hover:text-red-500' />
-					</button>
 					<div className='flex-1' />
 					<button
 						onClick={handleCancel}
