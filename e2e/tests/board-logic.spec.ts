@@ -106,22 +106,25 @@ test.describe('Board logic', () => {
 		await expectColumn(page, 'icebox-column', ['P1', 'P3', 'P4'])
 	})
 
-	test('a story can be dragged above one started from the icebox, and to the top of its own column', async ({ page }) => {
+	test('work in progress stays above unstarted stories in Current, which reorder freely below it', async ({ page }) => {
 		for (const title of ['A', 'B', 'C']) await addStory(page, title)
 		await drag(page, story(page, 'A'), column(page, 'current-column'))
 		await transition(page, 'B', 'Start')
 		await expectColumn(page, 'current-column', ['B', 'A'])
 
-		await drag(page, story(page, 'A'), story(page, 'B'), 'top')
-		await expectColumn(page, 'current-column', ['A', 'B'])
+		// As in Pivotal, an unstarted story dropped above a started one lands just below it
+		await drag(page, story(page, 'A'), story(page, 'B'), 'top', false)
+		await expectColumn(page, 'current-column', ['B', 'A'])
+		// Nothing is saved, so let the card's drop animation settle before the next drag measures it
+		await page.waitForTimeout(500)
 
-		await drag(page, story(page, 'C'), story(page, 'B'), 'bottom')
-		await expectColumn(page, 'current-column', ['A', 'B', 'C'])
 		await drag(page, story(page, 'C'), story(page, 'A'), 'top')
-		await expectColumn(page, 'current-column', ['C', 'A', 'B'])
+		await expectColumn(page, 'current-column', ['B', 'C', 'A'])
+		await drag(page, story(page, 'A'), story(page, 'C'), 'top')
+		await expectColumn(page, 'current-column', ['B', 'A', 'C'])
 
 		await reload(page)
-		await expectColumn(page, 'current-column', ['C', 'A', 'B'])
+		await expectColumn(page, 'current-column', ['B', 'A', 'C'])
 	})
 
 	test('two quick drags both persist', async ({ page }) => {
