@@ -63,13 +63,10 @@ import {
 
 export const meta: MetaFunction<typeof loader> = ({ data }) => {
 	const projectName = data?.project?.name ?? 'Project'
-	// Our own project would read "opentracker · opentracker"
-	const isOwnProject = projectName.trim().toLowerCase() === 'opentracker'
-	const title = isOwnProject ? 'opentracker' : `${projectName} · opentracker`
+	// A project named opentracker would read "opentracker · opentracker"
+	const title = projectName.trim().toLowerCase() === 'opentracker' ? 'opentracker' : `${projectName} · opentracker`
 	if (!data?.project.isPublic) return [{ title }, { name: 'robots', content: 'noindex' }]
-	const description = isOwnProject
-		? 'The opentracker project, built in the open on opentracker.'
-		: `${projectName} is built in the open. See what is in progress, what is next and what shipped.`
+	const description = `${projectName} is built in the open. See what is in progress, what is next and what shipped.`
 	const image = 'https://tracker.usero.io/imgs/both-devices-without-background.png'
 	return [
 		{ title },
