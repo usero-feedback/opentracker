@@ -1,5 +1,6 @@
 import type { Prisma, PrismaClient } from '@prisma/client'
 import { z } from 'zod'
+import { projectChanged } from '~/live/notify.server'
 import { BLOCKED_REASON_MAX } from '../blocked'
 import { defaultLabelColor } from '../label-colors'
 import { boardAccess } from '../board-access'
@@ -194,6 +195,7 @@ export async function importStories(
 	for (const rows of splitEvery(storyRows, STORY_ROWS_PER_INSERT)) await prisma.story.createMany({ data: rows })
 	for (const rows of splitEvery(commentRows, COMMENT_ROWS_PER_INSERT)) await prisma.comment.createMany({ data: rows })
 	for (const rows of splitEvery(labelRows, LABEL_ROWS_PER_INSERT)) await prisma.storyLabel.createMany({ data: rows })
+	projectChanged(prisma, projectId)
 	return { imported: stories.length }
 }
 

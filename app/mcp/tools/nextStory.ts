@@ -1,5 +1,6 @@
 import type { PrismaClient } from '@prisma/client'
 import { z } from 'zod'
+import { projectChanged } from '~/live/notify.server'
 import { applyStoryState } from '~/utils/story-state'
 import { createTrackerDb, type StoryState, type StoryType } from '~/utils/tracker-db.server'
 import { projectIdArg, requireProjectAccess, serializeStory } from '../access'
@@ -55,6 +56,7 @@ export async function claimStory(prisma: PrismaClient, projectId: string, candid
 				data: { ...fields, acceptedAt: null, updatedAt: new Date() },
 			})
 			claimed = result.count > 0
+			if (claimed) projectChanged(prisma, projectId)
 			return claimed
 		},
 	}

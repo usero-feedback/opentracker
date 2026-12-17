@@ -1,5 +1,6 @@
 import { isPublicArg, PROJECT_SELECT, projectIdArg, projectNameArg, requireProjectAccess, serializeProject } from '../access'
 import { defineTool } from '../types'
+import { projectChanged, revokeViewersLater } from '~/live/notify.server'
 
 export const updateProject = defineTool({
 	name: 'update_project',
@@ -22,6 +23,8 @@ export const updateProject = defineTool({
 			data: { name: args.name, isPublic: args.isPublic },
 			select: PROJECT_SELECT,
 		})
+		projectChanged(ctx.prisma, args.projectId)
+		if (args.isPublic === false) revokeViewersLater(ctx.context, args.projectId)
 		return { ok: serializeProject(ctx, project) }
 	},
 })

@@ -1,4 +1,5 @@
 import { z } from 'zod'
+import { projectChanged } from '~/live/notify.server'
 import { projectIdArg, requireProjectAccess } from '../access'
 import { defaultLabelColor } from '~/utils/label-colors'
 import { defineTool } from '../types'
@@ -35,6 +36,7 @@ export const createLabel = defineTool({
 			data: { projectId: args.projectId, name: args.name, color: args.color ?? defaultLabelColor(args.name) },
 			select,
 		})
+		projectChanged(ctx.prisma, args.projectId)
 		return { ok: { ...label, created: true } }
 	},
 })

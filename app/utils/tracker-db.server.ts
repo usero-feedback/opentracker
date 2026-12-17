@@ -7,6 +7,7 @@ import { defaultLabelColor, findLabelByName, normaliseLabelName } from './label-
 import { CURRENT_COLUMN_STATES, endPosition, isCurrentColumnState, transitionPosition } from './story-position'
 import { createWithRetry, reserveStoryNumber } from './story-number'
 import { parseTasks, setTaskDone } from './tasks'
+import { projectChanged } from '~/live/notify.server'
 
 export type TaskToggleResult = { status: 'ok'; description: string } | { status: 'conflict' } | { status: 'notFound' }
 
@@ -171,6 +172,8 @@ function mapStoryWithoutComments(record: {
 // ============================================================================
 
 export function createTrackerDb(prisma: PrismaClient, projectId: string) {
+	// Every write below calls this once it lands, so open boards reload
+	const changed = () => projectChanged(prisma, projectId)
 	return {
 		// Stories - query methods
 		async getCurrentStories(): Promise<Story[]> {
@@ -328,7 +331,7 @@ export function createTrackerDb(prisma: PrismaClient, projectId: string) {
 		// Numbers come from a per-project counter, so deleting the newest story never frees its number
 		async createStory(data: NewStory): Promise<Story> {
 			const id = data.id ?? crypto.randomUUID()
-			return createWithRetry(async () => {
+			const created = await createWithRetry(async () => {
 				const [column, number] = await Promise.all([
 					prisma.story.findMany({
 						where: {
@@ -366,6 +369,8 @@ export function createTrackerDb(prisma: PrismaClient, projectId: string) {
 				})
 				return mapStory(story)
 			})
+			changed()
+			return created
 		},
 
 		// State, iteration and position go through applyStoryState / reorderStory, never here
@@ -407,6 +412,7 @@ export function createTrackerDb(prisma: PrismaClient, projectId: string) {
 					})
 				}
 			}
+			changed()
 
 			// Fetch and return the updated story
 			return this.getStoryById(id)
@@ -425,7 +431,10 @@ export function createTrackerDb(prisma: PrismaClient, projectId: string) {
 					where: { id, projectId, description: story.description },
 					data: { description, updatedAt: new Date() },
 				})
-				if (result.count > 0) return { status: 'ok', description }
+				if (result.count > 0) {
+					changed()
+					return { status: 'ok', description }
+				}
 			}
 			return { status: 'conflict' }
 		},
@@ -436,6 +445,7 @@ export function createTrackerDb(prisma: PrismaClient, projectId: string) {
 				const result = await prisma.story.deleteMany({
 					where: { id, projectId },
 				})
+				if (result.count > 0) changed()
 				return result.count > 0
 			} catch {
 				return false
@@ -463,6 +473,7 @@ export function createTrackerDb(prisma: PrismaClient, projectId: string) {
 					updatedAt: new Date(),
 				},
 			})
+			if (result.count > 0) changed()
 			return result.count > 0
 		},
 
@@ -594,6 +605,7 @@ export function createTrackerDb(prisma: PrismaClient, projectId: string) {
 				data: { projectId, name: clean, color: defaultLabelColor(clean) },
 				select: { id: true, name: true, color: true },
 			})
+			changed()
 			return label
 		},
 
@@ -610,6 +622,7 @@ export function createTrackerDb(prisma: PrismaClient, projectId: string) {
 					labelId,
 				},
 			})
+			changed()
 
 			return this.getStoryById(storyId)
 		},
@@ -620,6 +633,7 @@ export function createTrackerDb(prisma: PrismaClient, projectId: string) {
 
 			// deleteMany so a double click doesn't throw on the second request
 			await prisma.storyLabel.deleteMany({ where: { storyId, labelId } })
+			changed()
 
 			return this.getStoryById(storyId)
 		},
@@ -632,6 +646,7 @@ export function createTrackerDb(prisma: PrismaClient, projectId: string) {
 					content,
 				},
 			})
+			changed()
 
 			return {
 				id: comment.id,
@@ -645,6 +660,7 @@ export function createTrackerDb(prisma: PrismaClient, projectId: string) {
 				await prisma.comment.delete({
 					where: { id: commentId },
 				})
+				changed()
 				return true
 			} catch {
 				return false

@@ -1,4 +1,5 @@
 import type { PrismaClient } from '@prisma/client'
+import { projectChanged } from '~/live/notify.server'
 import { iterationNumberAt } from './iterations'
 import { applyStoryState } from './story-state'
 import { createWithRetry, reserveStoryNumber } from './story-number'
@@ -92,6 +93,7 @@ export async function moveStory(
 			},
 		})
 	})
+	projectChanged(prisma, fromProjectId, toProjectId)
 
 	// Same placement the board gives a story entering that state
 	if (placement.column === 'current') {
