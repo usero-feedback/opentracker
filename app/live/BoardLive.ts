@@ -2,6 +2,10 @@ import { DurableObject } from 'cloudflare:workers'
 import { type BoardAccess } from '~/utils/board-access'
 import { CLOSE_REVOKED, LIVE_PING, LIVE_PONG, type LiveMessage } from './messages'
 
+// Per access level, per project
+export const MAX_SOCKETS = 50
+const CLOSE_POLICY = 1008
+
 function accessOf(ws: WebSocket): BoardAccess | null {
 	const attachment: unknown = ws.deserializeAttachment()
 	if (typeof attachment !== 'object' || attachment === null || !('access' in attachment)) return null
@@ -20,6 +24,9 @@ export class BoardLive extends DurableObject<Env> {
 		const access = new URL(request.url).searchParams.get('access')
 		if (access !== 'owner' && access !== 'viewer') return new Response('Missing access', { status: 400 })
 		if (request.headers.get('Upgrade') !== 'websocket') return new Response('Expected WebSocket', { status: 426 })
+		// Owners and viewers are counted apart, so a crowd on a public board never locks the owner out
+		const open = this.ctx.getWebSockets().filter(ws => (accessOf(ws) ?? 'viewer') === access).length
+		if (open >= MAX_SOCKETS) return new Response('Too many open boards', { status: 503 })
 		const [client, server] = Object.values(new WebSocketPair())
 		this.ctx.acceptWebSocket(server)
 		server.serializeAttachment({ access })
@@ -56,8 +63,10 @@ export class BoardLive extends DurableObject<Env> {
 		return closed
 	}
 
-	async webSocketMessage(): Promise<void> {
-		// Clients only ping, which the auto response answers.
+	// Clients only ping, which the auto response answers; anything else is never broadcast and closes the socket
+	async webSocketMessage(ws: WebSocket, message: string | ArrayBuffer): Promise<void> {
+		if (message === LIVE_PING) return
+		ws.close(CLOSE_POLICY, 'Clients only ping')
 	}
 
 	async webSocketClose(ws: WebSocket, code: number, reason: string): Promise<void> {

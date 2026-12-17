@@ -51,10 +51,13 @@ function fakeState(sockets: FakeSocket[]) {
 }
 
 let BoardLive: typeof import('./BoardLive').BoardLive
+let MAX_SOCKETS = 0
 
 beforeAll(async () => {
 	vi.stubGlobal('WebSocketRequestResponsePair', FakePair)
-	BoardLive = (await import('./BoardLive')).BoardLive
+	const module = await import('./BoardLive')
+	BoardLive = module.BoardLive
+	MAX_SOCKETS = module.MAX_SOCKETS
 })
 
 // The class only touches what fakeState provides
@@ -114,5 +117,36 @@ describe('BoardLive', () => {
 		expect((await live.fetch(new Request('https://board-live/socket?access=admin', { headers: upgrade }))).status).toBe(400)
 		expect((await live.fetch(new Request('https://board-live/socket?access=owner'))).status).toBe(426)
 		expect(state.acceptWebSocket).not.toHaveBeenCalled()
+	})
+
+	it('refuses a viewer past the cap but still lets the owner in', async () => {
+		const viewers = Array.from({ length: MAX_SOCKETS }, () => new FakeSocket({ access: 'viewer' }))
+		const { live, state } = boardLive(viewers)
+		const upgrade = { Upgrade: 'websocket' }
+		expect((await live.fetch(new Request('https://board-live/socket?access=viewer', { headers: upgrade }))).status).toBe(503)
+		expect(state.acceptWebSocket).not.toHaveBeenCalled()
+		vi.stubGlobal(
+			'WebSocketPair',
+			class {
+				0 = new FakeSocket(null)
+				1 = new FakeSocket(null)
+			},
+		)
+		// Node's Response refuses a 101, which only workerd sends; the socket is accepted before that
+		await live.fetch(new Request('https://board-live/socket?access=owner', { headers: upgrade })).catch(() => null)
+		expect(state.acceptWebSocket).toHaveBeenCalledTimes(1)
+	})
+
+	it('closes a socket that sends anything but a ping, and broadcasts nothing', async () => {
+		const sender = new FakeSocket({ access: 'viewer' })
+		const other = new FakeSocket({ access: 'viewer' })
+		const { live } = boardLive([sender, other])
+
+		await live.webSocketMessage(sender as unknown as WebSocket, LIVE_PING)
+		expect(sender.closed).toBeNull()
+		await live.webSocketMessage(sender as unknown as WebSocket, 'x'.repeat(10_000))
+		expect(sender.closed?.code).toBe(1008)
+		expect(other.sent).toEqual([])
+		expect(other.closed).toBeNull()
 	})
 })
