@@ -16,7 +16,10 @@ export async function handleLiveSocket(request: Request, context: AppLoadContext
 	const origin = request.headers.get('Origin')
 	// The Host header, since vite dev hands the Worker a portless URL
 	const host = request.headers.get('Host') ?? new URL(request.url).host
-	if (origin !== null && new URL(origin).host !== host) return new Response('Forbidden', { status: 403 })
+	// `Origin: null` (sandboxed iframe, file://) doesn't parse and is refused too
+	if (origin !== null && (!URL.canParse(origin) || new URL(origin).host !== host)) {
+		return new Response('Forbidden', { status: 403 })
+	}
 
 	const [user, project] = await Promise.all([
 		getUser(request, context),
@@ -28,6 +31,6 @@ export async function handleLiveSocket(request: Request, context: AppLoadContext
 	const url = new URL('https://board-live/socket')
 	url.searchParams.set('access', access)
 	const live = context.cloudflare.env.BOARD_LIVE
-	// A fresh URL so nothing the visitor sent reaches the object, but the request's upgrade headers do.
+	// A fresh URL so the object reads access only from us; the visitor's headers ride along for the upgrade and are ignored.
 	return live.get(live.idFromName(projectId)).fetch(new Request(url, request))
 }

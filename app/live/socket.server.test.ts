@@ -84,6 +84,7 @@ describe('handleLiveSocket', () => {
 
 	it('refuses other sites and plain requests', async () => {
 		expect((await open(ids.publicProject, ownerCookie, { Origin: 'https://evil.example' })).status).toBe(403)
+		expect((await open(ids.publicProject, ownerCookie, { Origin: 'null' })).status).toBe(403)
 		expect((await open(ids.publicProject, ownerCookie, { Upgrade: 'h2c' })).status).toBe(426)
 		expect(forwarded).toHaveLength(0)
 	})
