@@ -112,6 +112,21 @@ describe('move_story', () => {
 		expect(moved).toMatchObject({ state: 'accepted', acceptedAt: accepted.acceptedAt, number: 1 })
 	})
 
+	it('keeps who started a story and when, for started and finished work alike', async () => {
+		const from = await project(me, 'Presence A')
+		const to = await project(me, 'Presence B')
+		const Presence = z.object({ startedAt: z.string().nullable(), startedBy: z.string().nullable(), state: z.string() })
+		for (const state of ['started', 'finished']) {
+			const created = Presence.extend({ id: z.string() }).parse(
+				okOf(await runTool(createStory, { projectId: from, title: `In flight ${state}`, state: 'started' }, me)),
+			)
+			if (state === 'finished') await runTool(updateStory, { projectId: from, storyId: created.id, state }, me)
+			await new Promise(resolve => setTimeout(resolve, 5))
+			const moved = Presence.parse(okOf(await runTool(moveStory, { projectId: from, storyId: created.id, toProjectId: to }, me)))
+			expect(moved).toEqual({ state, startedAt: created.startedAt, startedBy: 'test' })
+		}
+	})
+
 	it('sends unstarted work to the target icebox', async () => {
 		const from = await project(me, 'C')
 		const to = await project(me, 'D')

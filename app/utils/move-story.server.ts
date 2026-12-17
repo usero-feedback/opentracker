@@ -58,9 +58,10 @@ export async function moveStory(
 	if (!story) return undefined
 	const target = createTrackerDb(prisma, toProjectId)
 	const placement = movePlacement(story)
-	const [labelIds, project] = await Promise.all([
+	const [labelIds, project, presence] = await Promise.all([
 		labelsInTarget(prisma, toProjectId, story.labels),
 		prisma.project.findUniqueOrThrow({ where: { id: toProjectId }, select: { createdAt: true, iterationLength: true } }),
+		prisma.story.findUniqueOrThrow({ where: { id: storyId }, select: { startedAt: true, startedByKeyId: true } }),
 	])
 	const currentIteration = iterationNumberAt(project.createdAt, project.iterationLength, new Date())
 
@@ -98,6 +99,11 @@ export async function moveStory(
 	// Same placement the board gives a story entering that state
 	if (placement.column === 'current') {
 		await applyStoryState(target, storyId, { state: 'unstarted', iteration: currentIteration }, placement.state)
+		// Entering started re-stamps it, but it never stopped: keep who started it and when
+		await prisma.story.update({
+			where: { id: storyId },
+			data: { startedAt: presence.startedAt, startedByKeyId: presence.startedByKeyId },
+		})
 	}
 	return target.getStoryById(storyId)
 }
