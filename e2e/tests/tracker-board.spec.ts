@@ -6,8 +6,11 @@ type StoryType = 'Feature' | 'Bug' | 'Chore'
 // Story cards are role=button with aria-label "Story: <title>"; state buttons live inside the card
 const story = (page: Page, title: string): Locator => page.getByRole('button', { name: `Story: ${title}` })
 
-async function addStory(page: Page, title: string, options: { type?: StoryType; description?: string } = {}) {
-	await page.locator('[aria-label="Add story"]:visible').first().click()
+type Column = 'Current' | 'Icebox'
+
+async function addStory(page: Page, title: string, options: { type?: StoryType; description?: string; to?: Column } = {}) {
+	const to = options.to ?? 'Icebox'
+	await page.locator(`[aria-label="Add story to ${to}"]:visible`).first().click()
 	const dialog = page.getByRole('dialog', { name: 'Add Story' })
 	await expect(dialog).toBeVisible()
 	await dialog.locator('#title').fill(title)
@@ -16,7 +19,7 @@ async function addStory(page: Page, title: string, options: { type?: StoryType; 
 		await dialog.getByRole('combobox').filter({ hasText: 'Feature' }).click()
 		await page.getByRole('option', { name: options.type }).click()
 	}
-	await dialog.getByRole('button', { name: 'Add Story' }).click()
+	await dialog.getByRole('button', { name: `Add to ${to}` }).click()
 	await expect(dialog).toBeHidden()
 	await expect(story(page, title)).toBeVisible()
 }
@@ -115,13 +118,13 @@ test.describe('Tracker board', () => {
 
 		test('chore still offers points in the dialog', async ({ page }) => {
 			const title = `Chore ${Date.now()}`
-			await page.locator('[aria-label="Add story"]:visible').first().click()
+			await page.locator('[aria-label="Add story to Icebox"]:visible').first().click()
 			const dialog = page.getByRole('dialog', { name: 'Add Story' })
 			await dialog.locator('#title').fill(title)
 			await dialog.getByRole('combobox').filter({ hasText: 'Feature' }).click()
 			await page.getByRole('option', { name: 'Chore' }).click()
 			await expect(dialog.getByRole('combobox').filter({ hasText: 'Unestimated' })).toBeVisible()
-			await dialog.getByRole('button', { name: 'Add Story' }).click()
+			await dialog.getByRole('button', { name: 'Add to Icebox' }).click()
 			await expect(story(page, title)).toBeVisible()
 		})
 	})
@@ -184,6 +187,74 @@ test.describe('Tracker board', () => {
 			await addStory(page, title)
 			const card = await expandStory(page, title)
 			await expect(card.getByText('Labels', { exact: true })).toBeVisible()
+		})
+	})
+
+	test.describe('expanded card', () => {
+		test('a new comment shows without reopening the card', async ({ page }) => {
+			const title = `Comment ${Date.now()}`
+			await addStory(page, title)
+			const card = await expandStory(page, title)
+			await card.getByLabel('New comment').fill('Looks good to me')
+			await card.getByRole('button', { name: 'Comment', exact: true }).click()
+			await expect(card.getByLabel('Comments').getByText('Looks good to me')).toBeVisible()
+			await expect(card.getByText('No comments yet')).toBeHidden()
+		})
+
+		test('creating and removing a label keeps the card open and unsaved edits', async ({ page }) => {
+			const title = `Labels ${Date.now()}`
+			await addStory(page, title)
+			const card = await expandStory(page, title)
+			await card.getByText('Click to add a description...').click()
+			const description = card.getByPlaceholder('Add a description... (Markdown supported)')
+			await description.fill('Not saved yet')
+
+			await card.getByRole('button', { name: 'Add label' }).click()
+			await card.getByRole('combobox', { name: 'Add label' }).fill('needs design')
+			await card.getByRole('option', { name: 'Create needs design' }).click()
+			await expect(card.getByRole('button', { name: 'Remove needs design label' })).toBeVisible()
+			await page.waitForLoadState('networkidle')
+
+			await card.getByRole('button', { name: 'Remove needs design label' }).click()
+			await expect(card.getByRole('button', { name: 'Remove needs design label' })).toBeHidden()
+			await page.waitForLoadState('networkidle')
+
+			await expect(card.getByLabel('Story title')).toBeVisible()
+			await expect(description).toHaveValue('Not saved yet')
+		})
+
+		test('copy link opens the same story', async ({ page, context }) => {
+			await context.grantPermissions(['clipboard-read', 'clipboard-write'])
+			const first = `Linked first ${Date.now()}`
+			const second = `Linked second ${Date.now()}`
+			await addStory(page, first)
+			await addStory(page, second)
+			await page.waitForLoadState('networkidle')
+			const card = await expandStory(page, second)
+			await card.getByRole('button', { name: 'Copy link to story' }).click()
+			const link = await page.evaluate(() => navigator.clipboard.readText())
+			expect(link).toMatch(/\?story=\d+$/)
+
+			await page.goto(link)
+			await waitForHydration(page)
+			await expect(story(page, second).getByLabel('Story title')).toBeVisible()
+			await expect(story(page, first).getByLabel('Story title')).toBeHidden()
+		})
+	})
+
+	test.describe('adding from the Current column', () => {
+		test('lands in Current as unstarted', async ({ page }) => {
+			const title = `Current add ${Date.now()}`
+			await addStory(page, title, { to: 'Current' })
+			const card = await expandStory(page, title)
+			await expect(card.getByRole('combobox').filter({ hasText: 'Unstarted' })).toBeVisible()
+		})
+
+		test('is visible on a phone after adding', async ({ page }) => {
+			await page.setViewportSize({ width: 390, height: 844 })
+			const title = `Phone add ${Date.now()}`
+			await addStory(page, title, { to: 'Current' })
+			await expect(page.getByRole('button', { name: 'Current (1)' })).toBeVisible()
 		})
 	})
 })

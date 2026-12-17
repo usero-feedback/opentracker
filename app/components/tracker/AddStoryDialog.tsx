@@ -10,12 +10,23 @@ import { Label } from '~/components/ui/label'
 import { jsonToFormData } from '~/utils/deserialise'
 import type { StoryType } from './types'
 
+export type AddStoryDestination = 'current' | 'icebox'
+
 interface AddStoryDialogProps {
-	open: boolean
-	onOpenChange: (open: boolean) => void
+	destination: AddStoryDestination | null
+	onClose: () => void
+	onAdded?: (destination: AddStoryDestination) => void
 }
 
-export function AddStoryDialog({ open, onOpenChange }: AddStoryDialogProps) {
+export function AddStoryDialog({ destination, onClose, onAdded }: AddStoryDialogProps) {
+	const open = destination !== null
+	// Keep the last destination while the dialog animates closed
+	const [lastDestination, setLastDestination] = useState<AddStoryDestination>('icebox')
+	if (destination !== null && destination !== lastDestination) setLastDestination(destination)
+	const target = destination ?? lastDestination
+	const onOpenChange = (next: boolean) => {
+		if (!next) onClose()
+	}
 	const fetcher = useFetcher()
 	const [title, setTitle] = useState('')
 	const [description, setDescription] = useState('')
@@ -37,7 +48,6 @@ export function AddStoryDialog({ open, onOpenChange }: AddStoryDialogProps) {
 	const handleSubmit = (e: React.FormEvent) => {
 		e.preventDefault()
 		const id = crypto.randomUUID() // Generate client-side ID
-		// All new stories go to icebox (iterationId: 'null')
 		fetcher.submit(
 			jsonToFormData({
 				type: 'create',
@@ -47,7 +57,8 @@ export function AddStoryDialog({ open, onOpenChange }: AddStoryDialogProps) {
 				storyType,
 				points,
 				deadline: storyType === 'release' ? deadline : '',
-				iterationId: 'null', // Always icebox
+				// Any non-null id means Current; the server picks the iteration and makes it unstarted
+				iterationId: target === 'current' ? 'current' : 'null',
 			}),
 			{ method: 'POST' },
 		)
@@ -56,7 +67,8 @@ export function AddStoryDialog({ open, onOpenChange }: AddStoryDialogProps) {
 		setStoryType('feature')
 		setPoints('unestimated')
 		setDeadline('')
-		onOpenChange(false)
+		onAdded?.(target)
+		onClose()
 	}
 
 	return (
@@ -88,6 +100,12 @@ export function AddStoryDialog({ open, onOpenChange }: AddStoryDialogProps) {
 							id='description'
 							value={description}
 							onChange={e => setDescription(e.target.value)}
+							onKeyDown={e => {
+								if ((e.metaKey || e.ctrlKey) && e.key === 'Enter') {
+									e.preventDefault()
+									e.currentTarget.form?.requestSubmit()
+								}
+							}}
 							placeholder='Additional details...'
 							className='bg-slate-800 border-slate-700 text-slate-200'
 							rows={3}
@@ -146,19 +164,12 @@ export function AddStoryDialog({ open, onOpenChange }: AddStoryDialogProps) {
 						</div>
 					)}
 
-					<p className='text-xs text-slate-500'>New stories are added to Icebox. Drag to Current to start working.</p>
-
 					<div className='flex justify-end gap-2 pt-2'>
-						<Button
-							type='button'
-							variant='ghost'
-							onClick={() => onOpenChange(false)}
-							className='text-slate-400 hover:text-slate-200'
-						>
+						<Button type='button' variant='ghost' onClick={onClose} className='text-slate-400 hover:text-slate-200'>
 							Cancel
 						</Button>
 						<Button type='submit' className='bg-blue-600 hover:bg-blue-500'>
-							Add Story
+							{target === 'current' ? 'Add to Current' : 'Add to Icebox'}
 						</Button>
 					</div>
 				</form>

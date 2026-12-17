@@ -37,7 +37,7 @@ import {
 	MobileDrawer,
 	VelocityView,
 } from '~/components/tracker'
-import type { Story, StoryState, TrackerLoaderData } from '~/components/tracker'
+import type { AddStoryDestination, Story, StoryState, TrackerLoaderData } from '~/components/tracker'
 import { groupStoriesIntoIterations, calculateReleaseRisk, findReleaseIteration } from '~/utils/iteration-planning'
 import type { ReleaseRisk } from '~/utils/iteration-planning'
 import {
@@ -438,8 +438,7 @@ function usePendingCreates() {
 		})
 		.map(f => {
 			const data = formDataToJson(f.formData!)
-			const iterationId =
-				typeof data.iterationId === 'string' && data.iterationId !== 'null' ? parseInt(data.iterationId, 10) : null
+			const toCurrent = typeof data.iterationId === 'string' && data.iterationId !== 'null'
 			const storyType = data.storyType as 'feature' | 'bug' | 'chore' | 'release'
 			return {
 				id: data.id as string,
@@ -448,8 +447,8 @@ function usePendingCreates() {
 				description: (data.description as string) || '',
 				type: storyType,
 				points: typeof data.points === 'string' ? parseInt(data.points, 10) : null,
-				iteration: iterationId,
-				state: iterationId ? ('unstarted' as const) : ('unscheduled' as const),
+				iteration: null, // Server assigns the current iteration
+				state: toCurrent ? ('unstarted' as const) : ('unscheduled' as const),
 				labels: [],
 				comments: [],
 				commentCount: 0,
@@ -744,7 +743,7 @@ export default function Tracker() {
 	// Keyboard shortcut: 'A' to add new story (like Pivotal Tracker)
 	useKeyboardShortcut(
 		'a',
-		useCallback(() => setShowAddDialog(true), []),
+		useCallback(() => setAddStoryTo('icebox'), []),
 	)
 
 	// Group current stories into iterations based on velocity
@@ -801,7 +800,7 @@ export default function Tracker() {
 	}
 	const [selectedStories, setSelectedStories] = useState<Set<string>>(new Set())
 	const [copyButtonText, setCopyButtonText] = useState('Copy for LLM')
-	const [showAddDialog, setShowAddDialog] = useState(false)
+	const [addStoryTo, setAddStoryTo] = useState<AddStoryDestination | null>(null)
 	const [searchQuery, setSearchQuery] = useState('')
 	const [activeStory, setActiveStory] = useState<Story | null>(null)
 
@@ -1093,7 +1092,7 @@ export default function Tracker() {
 						projectName={project.name}
 						activeView={activeView}
 						onViewChange={setActiveView}
-						onAddStory={() => setShowAddDialog(true)}
+						onAddStory={() => setAddStoryTo('icebox')}
 						onVelocityClick={() => setShowVelocityView(true)}
 						stats={stats}
 					/>
@@ -1105,7 +1104,7 @@ export default function Tracker() {
 						projectName={project.name}
 						activeView={activeView}
 						onViewChange={setActiveView}
-						onAddStory={() => setShowAddDialog(true)}
+						onAddStory={() => setAddStoryTo('icebox')}
 						onVelocityClick={() => setShowVelocityView(true)}
 						stats={stats}
 						onNavigate={() => setDrawerOpen(false)}
@@ -1165,8 +1164,8 @@ export default function Tracker() {
 										<span className='text-xs text-slate-500'>Pts: {stats.currentPoints}</span>
 										<Plus
 											className='h-4 w-4 text-slate-500 cursor-pointer hover:text-slate-300'
-											onClick={() => setShowAddDialog(true)}
-											aria-label='Add story'
+											onClick={() => setAddStoryTo('current')}
+											aria-label='Add story to Current'
 										/>
 									</div>
 
@@ -1270,8 +1269,8 @@ export default function Tracker() {
 										</div>
 										<Plus
 											className='h-4 w-4 text-slate-500 cursor-pointer hover:text-slate-300'
-											onClick={() => setShowAddDialog(true)}
-											aria-label='Add story'
+											onClick={() => setAddStoryTo('icebox')}
+											aria-label='Add story to Icebox'
 										/>
 									</div>
 
@@ -1322,8 +1321,8 @@ export default function Tracker() {
 									</div>
 									<Plus
 										className='h-4 w-4 text-slate-500 cursor-pointer hover:text-slate-300'
-										onClick={() => setShowAddDialog(true)}
-										aria-label='Add story'
+										onClick={() => setAddStoryTo('icebox')}
+										aria-label='Add story to Icebox'
 									/>
 								</div>
 
@@ -1397,8 +1396,8 @@ export default function Tracker() {
 					</div>
 				</div>
 
-				{/* Add Story Dialog - stories go to icebox by default */}
-				<AddStoryDialog open={showAddDialog} onOpenChange={setShowAddDialog} />
+				{/* Current's "+" adds to Current; everything else adds to the Icebox */}
+				<AddStoryDialog destination={addStoryTo} onClose={() => setAddStoryTo(null)} onAdded={setMobileTab} />
 			</div>
 
 			{/* Drag Overlay - shows dragged item */}

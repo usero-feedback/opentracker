@@ -97,7 +97,7 @@ async function captureScreenshots() {
 
 	// 7. Add story dialog
 	console.log('7. Add story dialog...')
-	const addButton = page.locator('button[aria-label="Add story"]').first()
+	const addButton = page.locator('[aria-label="Add story to Icebox"]:visible').first()
 	await addButton.click()
 	await page.waitForSelector('input#title', { state: 'visible' })
 	await page.waitForTimeout(500)
