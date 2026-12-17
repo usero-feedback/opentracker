@@ -52,7 +52,10 @@ export async function resolveLabels(
 	const found = new Set(rows.map(l => l.name))
 	const missing = unique.filter(n => !found.has(n))
 	if (missing.length > 0) {
-		return { ok: false, error: `Unknown label(s): ${missing.join(', ')}. Call list_labels for the labels in this project.` }
+		return {
+			ok: false,
+			error: `Unknown label(s): ${missing.join(', ')}. Call list_labels for the labels in this project, or create_label to add one.`,
+		}
 	}
 	return { ok: true, labels: rows }
 }

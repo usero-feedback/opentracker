@@ -43,10 +43,11 @@ when the client asks for `text/event-stream` (there is no server push). No sessi
 | `list_projects` | yes       | Projects the key can access, with story counts per state and the board URL. Call first for a projectId.                                          |
 | `list_stories`  | yes       | Stories in board order. Filters: state, type, label name, text search, limit/offset. Accepted excluded by default.                               |
 | `get_story`     | yes       | One story with labels and every comment.                                                                                                         |
-| `create_story`  | no        | New story into the icebox (unscheduled). Title, description, type, points (1/2/4/8), labels, deadline.                                           |
-| `update_story`  | no        | Patch title, description, type, points, labels (full set) and state. State changes use the board's transition logic, so position matches the UI. |
+| `create_story` | no | New story. Title, description, type, points (1/2/4/8), labels, deadline, and an optional state: unscheduled (default, icebox) or any other state straight into the current iteration. Safe to call in parallel. |
+| `update_story` | no | Patch title, description, type, points, labels (full set) and state. State changes use the board's transition logic, so column and position match the UI (out of the icebox into the current iteration, unscheduled back to the icebox). |
 | `add_comment`   | no        | Add a markdown comment to a story.                                                                                                               |
 | `list_labels`   | yes       | The project's labels; label arguments elsewhere take these names exactly.                                                                        |
+| `create_label` | no | Add a label (name, optional hex colour). Returns the existing one with `created: false` if the name is taken. |
 
 Rate limit: 120 tool calls per minute per key, per Worker isolate.
 
@@ -57,6 +58,9 @@ curl -s http://localhost:5173/mcp -H "Authorization: Bearer lt_..." -H "Content-
   -d '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"curl","version":"0"}}}'
 ```
 
+`node scripts/mcp-smoke.mjs http://localhost:5173/mcp <key> <projectId>` runs every write tool end to end against a local project
+(it writes test data, so never a real board); setup in [DOGFOOD.md](DOGFOOD.md).
+
 Code lives in `app/mcp/` (registry, types, one file per tool under `tools/`) and `app/routes/mcp.tsx`. `app/mcp/registry.test.ts`
 fails if a tool is registered without a row in the table above, or documented without being registered.
 
@@ -64,4 +68,5 @@ fails if a tool is registered without a row in the table above, or documented wi
 
 | Version | Change                                                                                                       |
 | ------- | ------------------------------------------------------------------------------------------------------------ |
+| v1.1.0 | New `create_label`. `create_story` takes `state` and no longer fails on parallel calls. State changes out of the icebox now set the current iteration (they left it empty, so accepted stories skipped velocity), and passing a story's current state repairs it. |
 | v1.0.0  | First release: list_projects, list_stories, get_story, create_story, update_story, add_comment, list_labels. |

@@ -104,7 +104,8 @@ curl -X POST https://tracker.usero.io/api/projects/clxyz123abc/stories \
 **Notes:**
 
 - Stories created via API are placed in the **Icebox** (unscheduled state)
-- Labels that don't exist in the project will be ignored
+- Labels that don't exist in the project will be ignored; create them with the MCP `create_label` tool
+- To create a story straight into a state other than the icebox, use the MCP `create_story` tool with `state`
 - Story numbers are auto-incremented per project
 
 ## Error Responses

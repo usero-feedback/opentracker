@@ -1,5 +1,5 @@
 import { z } from 'zod'
-import { createTrackerDb, type StoryState } from '~/utils/tracker-db.server'
+import { createTrackerDb } from '~/utils/tracker-db.server'
 import {
 	labelNamesArg,
 	pointsArg,
@@ -11,12 +11,13 @@ import {
 	storyStateArg,
 	storyTypeArg,
 } from '../access'
+import { applyStoryState } from '../storyState'
 import { defineTool } from '../types'
 
 export const updateStory = defineTool({
 	name: 'update_story',
 	description:
-		'Edit a story: any subset of title, description, type, points, labels (replaces the full set) and state. A state change uses the same transition the board buttons use, so the story moves to the same column position the UI would give it: started, finished, delivered and rejected go to the top of their group, accepted goes to Done. Intermediate states are not required (unstarted to finished is fine). Returns the updated story.',
+		'Edit a story: any subset of title, description, type, points, labels (replaces the full set) and state. A state change uses the same transition the board buttons use, so the story moves to the same column position the UI would give it: out of the icebox into the current iteration, started, finished, delivered and rejected to the top of their group, accepted to Done, unscheduled back to the icebox. Intermediate states are not required (unstarted to finished is fine). Returns the updated story.',
 	inputSchema: {
 		projectId: projectIdArg,
 		storyId: storyIdArg,
@@ -28,7 +29,7 @@ export const updateStory = defineTool({
 		state: storyStateArg
 			.optional()
 			.describe(
-				'Target state. started = work begun, finished = done, delivered = ready for review, accepted/rejected = reviewed.',
+				'Target state. unscheduled = icebox, unstarted = current iteration not begun, started = work begun, finished = done, delivered = ready for review, accepted/rejected = reviewed.',
 			),
 	},
 	readOnly: false,
@@ -61,35 +62,10 @@ export const updateStory = defineTool({
 		}
 		if (Object.keys(updates).length > 0) await db.updateStory(storyId, updates)
 
-		if (state !== undefined && state !== current.state) await transition(db, storyId, state)
+		if (state !== undefined) await applyStoryState(db, storyId, current, state)
 
 		const story = await db.getStoryById(storyId)
 		if (!story) return { error: `Story ${storyId} disappeared during update.` }
 		return { ok: serializeStory(ctx, projectId, story, false) }
 	},
 })
-
-/** Same methods the board's transition action calls; unscheduled/unstarted are set directly, as the edit form does. */
-async function transition(db: ReturnType<typeof createTrackerDb>, storyId: string, state: StoryState): Promise<void> {
-	switch (state) {
-		case 'started':
-			await db.startStory(storyId)
-			return
-		case 'finished':
-			await db.finishStory(storyId)
-			return
-		case 'delivered':
-			await db.deliverStory(storyId)
-			return
-		case 'accepted':
-			await db.acceptStory(storyId)
-			return
-		case 'rejected':
-			await db.rejectStory(storyId)
-			return
-		case 'unstarted':
-		case 'unscheduled':
-			await db.updateStory(storyId, { state })
-			return
-	}
-}

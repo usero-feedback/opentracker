@@ -58,7 +58,7 @@ describe('MCP tool definitions', () => {
 			MCP_TOOLS.filter(t => !t.readOnly)
 				.map(t => t.name)
 				.sort(),
-		).toEqual(['add_comment', 'create_story', 'update_story'])
+		).toEqual(['add_comment', 'create_label', 'create_story', 'update_story'])
 	})
 
 	it('instructions name every tool', () => {
@@ -97,7 +97,18 @@ describe('MCP tool definitions', () => {
 			type: 'feature',
 			description: '',
 			labels: [],
+			state: 'unscheduled',
 		})
+		expect(schema('create_story').safeParse({ projectId: 'p', title: 'x', state: 'started' }).success).toBe(true)
+		expect(schema('create_story').safeParse({ projectId: 'p', title: 'x', state: 'done' }).success).toBe(false)
+	})
+
+	it('create_label takes a name and an optional hex colour', () => {
+		expect(schema('create_label').safeParse({ projectId: 'p', name: 'onboarding' }).success).toBe(true)
+		expect(schema('create_label').safeParse({ projectId: 'p', name: '  ' }).success).toBe(false)
+		expect(schema('create_label').safeParse({ projectId: 'p', name: 'ux', color: '#60a5fa' }).success).toBe(true)
+		expect(schema('create_label').safeParse({ projectId: 'p', name: 'ux', color: 'blue' }).success).toBe(false)
+		expect(schema('create_label').safeParse({ name: 'ux' }).success).toBe(false)
 	})
 
 	it('update_story takes a partial patch with the schema state enum', () => {
