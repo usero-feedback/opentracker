@@ -54,8 +54,8 @@ when the client asks for `text/event-stream` (there is no server push). No sessi
 | `update_project` | no | Rename a project or set `isPublic`. A public board is viewable read-only by anyone with its URL; only the owner can change it. |
 
 Every story returns `startedAt` and `startedBy` (the name of the API key that started it, or null when a person did; a key named
-like an email shows only the part before the @), `proofUrl` and `rejectionReason` (set on rejected stories where comments are
-loaded: `get_story`, `next_story`, `update_story`). Starting a story through `update_story`, `create_story` or `next_story` puts the
+like an email shows only the part before the @), `proofUrl` and `rejectionReason` (on a rejected story, the newest "Rejected: " comment
+without the prefix, from every tool including `list_stories`; null when the reviewer gave none). Starting a story through `update_story`, `create_story` or `next_story` puts the
 key's name on its card; going back to unstarted or the icebox clears it.
 
 Rate limit: 120 tool calls per minute per key, per Worker isolate.

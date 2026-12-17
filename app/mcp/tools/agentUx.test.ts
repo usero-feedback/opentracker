@@ -5,6 +5,7 @@ import { errorOf, mcpContext, okOf, runTool } from '~/test/mcp'
 import { applyStoryState } from '~/utils/story-state'
 import { createTrackerDb } from '~/utils/tracker-db.server'
 import type { McpContext } from '../types'
+import { addComment } from './addComment'
 import { createProject } from './createProject'
 import { createStory } from './createStory'
 import { getStory } from './getStory'
@@ -131,6 +132,26 @@ describe('reject reason', () => {
 		await update(p, id, { state: 'rejected', reason: 'Copy is wrong' })
 		const picked = okOf(await runTool(nextStory, { projectId: p, start: false }, me))
 		expect(picked.story).toMatchObject({ id, rejectionReason: 'Copy is wrong' })
+	})
+
+	it('list_stories returns the newest reason for each rejected story, and null where there is none', async () => {
+		const p = await project()
+		const twice = String((await create(p, 'delivered')).id)
+		await update(p, twice, { state: 'rejected', reason: 'First pass' })
+		await update(p, twice, { state: 'delivered' })
+		await new Promise(resolve => setTimeout(resolve, 5))
+		await update(p, twice, { state: 'rejected', reason: 'Still wrong on Safari' })
+		const silent = String((await create(p, 'delivered')).id)
+		await update(p, silent, { state: 'rejected' })
+		await okOf(await runTool(addComment, { projectId: p, storyId: silent, content: 'Looks fine to me' }, me))
+
+		const listed = okOf(await runTool(listStories, { projectId: p, state: 'rejected' }, me))
+		expect(listed.stories).toEqual(
+			expect.arrayContaining([
+				expect.objectContaining({ id: twice, rejectionReason: 'Still wrong on Safari' }),
+				expect.objectContaining({ id: silent, rejectionReason: null }),
+			]),
+		)
 	})
 
 	it('a reject without a reason leaves no comment, and a reason needs state rejected', async () => {

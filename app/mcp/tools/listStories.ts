@@ -1,7 +1,8 @@
 import type { Prisma } from '@prisma/client'
 import { z } from 'zod'
 import { keyDisplayName } from '~/utils/agent-presence'
-import type { StoryState, StoryType } from '~/utils/tracker-db.server'
+import { REJECTION_PREFIX } from '~/utils/rejection'
+import type { Comment, StoryState, StoryType } from '~/utils/tracker-db.server'
 import { projectIdArg, requireProjectAccess, serializeStory, storyStateArg, storyTypeArg } from '../access'
 import { defineTool } from '../types'
 
@@ -61,6 +62,18 @@ export const listStories = defineTool({
 		])
 		const rows = [...scheduledRows, ...iceboxRows]
 
+		// One query for every rejected story's "Rejected: " comments, so rejectionReason is real without loading all comments
+		const rejectedIds = rows.filter(r => r.state === 'rejected').map(r => r.id)
+		const rejectionComments =
+			rejectedIds.length === 0
+				? []
+				: await ctx.prisma.comment.findMany({
+						where: { storyId: { in: rejectedIds }, content: { startsWith: REJECTION_PREFIX } },
+						select: { id: true, storyId: true, content: true, createdAt: true },
+					})
+		const commentsByStory = new Map<string, Comment[]>()
+		for (const c of rejectionComments) commentsByStory.set(c.storyId, [...(commentsByStory.get(c.storyId) ?? []), c])
+
 		const nextOffset = args.offset + rows.length
 		const hasMore = nextOffset < totalCount
 		return {
@@ -76,6 +89,7 @@ export const listStories = defineTool({
 							labels: r.labels.map(sl => sl.label),
 							commentCount: r._count.comments,
 							startedBy: r.startedByKey ? keyDisplayName(r.startedByKey.name) : null,
+							comments: commentsByStory.get(r.id) ?? [],
 						},
 						false,
 					),

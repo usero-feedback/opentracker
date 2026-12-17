@@ -110,7 +110,7 @@ export function serializeStory(ctx: McpContext, projectId: string, story: Story,
 		startedAt: story.startedAt?.toISOString() ?? null,
 		startedBy: story.startedBy,
 		proofUrl: story.proofUrl,
-		// Only known where comments are loaded (get_story, next_story, update_story)
+		// Every caller loads at least the "Rejected: " comments of a rejected story
 		rejectionReason: story.state === 'rejected' ? latestRejectionReason(story.comments ?? []) : null,
 		labels: story.labels.map(l => l.name),
 		commentCount: story.commentCount,
