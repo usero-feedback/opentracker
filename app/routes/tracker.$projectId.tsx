@@ -30,6 +30,8 @@ import { getLoginRedirectString, getUser } from '~/utils/session.server'
 import { boardAccess, canRunIntent } from '~/utils/board-access'
 import { deserialise, jsonToFormData, formDataToJson } from '~/utils/deserialise'
 import { parseStoryParam } from '~/utils/story-link'
+import { useLiveBoard } from '~/hooks/use-live-board'
+import { projectChanged, revokeViewersLater } from '~/live/notify.server'
 import { parsePoints } from '~/components/tracker/story-update'
 import {
 	StoryCard,
@@ -447,10 +449,12 @@ export const action = async ({ params, request, context }: ActionFunctionArgs) =
 			}
 			case 'setVelocity': {
 				await prisma.project.update({ where: { id: projectId }, data: { velocityOverride: actionData.velocity } })
+				projectChanged(prisma, projectId)
 				break
 			}
 			case 'setPublic': {
 				await prisma.project.update({ where: { id: projectId }, data: { isPublic: actionData.isPublic } })
+				if (!actionData.isPublic) revokeViewersLater(context, projectId)
 				break
 			}
 			case 'setBlocked': {
@@ -933,6 +937,7 @@ export default function Tracker() {
 	const [addStoryTo, setAddStoryTo] = useState<AddStoryDestination | null>(null)
 	const [searchQuery, setSearchQuery] = useState('')
 	const [activeStory, setActiveStory] = useState<Story | null>(null)
+	useLiveBoard({ paused: activeStory !== null })
 
 	// Ref for story elements
 	const storyRefs = useRef<Map<string, HTMLDivElement>>(new Map())
