@@ -1,12 +1,13 @@
 import { useState, useEffect } from 'react'
 import { useFetcher } from 'react-router'
-import { Plus, X, Link2, Copy, Trash2, Calendar, Pencil, Eye } from 'lucide-react'
+import { Plus, X, Link2, Copy, Check, Trash2, Calendar, Pencil, Eye } from 'lucide-react'
 import { cn } from '~/lib/utils'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '~/components/ui/select'
 import { Textarea } from '~/components/ui/textarea'
 import { Input } from '~/components/ui/input'
 import { Markdown } from '~/components/ui/markdown'
 import { jsonToFormData } from '~/utils/deserialise'
+import { storyLink } from '~/utils/story-link'
 import { storyTypeConfig, storyStateConfig } from './constants'
 import { CommentSection } from './CommentSection'
 import { StoryLabels } from './StoryLabels'
@@ -30,6 +31,13 @@ export function ExpandedStoryDetails({ story, allLabels, onClose }: ExpandedStor
 	const [isDirty, setIsDirty] = useState(false)
 	const [isEditingDescription, setIsEditingDescription] = useState(false)
 	const requesterEmail = useCurrentUserEmail()
+	const [copied, setCopied] = useState<'id' | 'link' | null>(null)
+
+	const copy = async (kind: 'id' | 'link', text: string) => {
+		await navigator.clipboard.writeText(text)
+		setCopied(kind)
+		setTimeout(() => setCopied(current => (current === kind ? null : current)), 1500)
+	}
 
 	const config = storyTypeConfig[storyType]
 	const Icon = config.icon
@@ -126,24 +134,30 @@ export function ExpandedStoryDetails({ story, allLabels, onClose }: ExpandedStor
 						TR-{story.number}
 					</span>
 					<button
-						onClick={() => navigator.clipboard.writeText(`TR-${story.number}`)}
+						type='button'
+						onClick={() => copy('id', `TR-${story.number}`)}
 						className='p-2 hover:bg-slate-700 rounded transition-colors'
-						title='Copy ID'
+						title={copied === 'id' ? 'Copied' : 'Copy ID'}
 						aria-label='Copy story ID'
 					>
-						<Copy className='h-3.5 w-3.5 text-slate-500' />
+						{copied === 'id' ? (
+							<Check className='h-3.5 w-3.5 text-emerald-400' />
+						) : (
+							<Copy className='h-3.5 w-3.5 text-slate-500' />
+						)}
 					</button>
 					<button
-						onClick={() => {
-							const url = new URL(window.location.href)
-							url.searchParams.set('story', story.id)
-							navigator.clipboard.writeText(url.toString())
-						}}
+						type='button'
+						onClick={() => copy('link', storyLink(window.location.href, story.number))}
 						className='p-2 hover:bg-slate-700 rounded transition-colors'
-						title='Copy link to story'
+						title={copied === 'link' ? 'Copied' : 'Copy link to story'}
 						aria-label='Copy link to story'
 					>
-						<Link2 className='h-3.5 w-3.5 text-slate-500' />
+						{copied === 'link' ? (
+							<Check className='h-3.5 w-3.5 text-emerald-400' />
+						) : (
+							<Link2 className='h-3.5 w-3.5 text-slate-500' />
+						)}
 					</button>
 					<button
 						onClick={handleDelete}

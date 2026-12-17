@@ -25,6 +25,7 @@ import { ACTION_TO_STATE, applyStoryState } from '~/utils/story-state'
 import { getPrisma } from '~/utils/db.server'
 import { requireUser } from '~/utils/session.server'
 import { deserialise, jsonToFormData, formDataToJson } from '~/utils/deserialise'
+import { parseStoryParam } from '~/utils/story-link'
 import {
 	StoryCard,
 	Sidebar,
@@ -60,11 +61,7 @@ export const loader = async ({ params, request, context }: LoaderFunctionArgs) =
 	// Require authentication
 	const user = await requireUser(request, context)
 
-	// Parse ?story param for initial expanded story
-	const url = new URL(request.url)
-	const storyParam = url.searchParams.get('story')
-	const parsedStory = storyParam ? parseInt(storyParam, 10) : null
-	const initialExpandedStory = parsedStory !== null && !isNaN(parsedStory) ? parsedStory : null
+	const storyParam = parseStoryParam(new URL(request.url).searchParams.get('story'))
 
 	// Get projectId from URL params
 	const projectId = params.projectId
@@ -94,6 +91,14 @@ export const loader = async ({ params, request, context }: LoaderFunctionArgs) =
 	if (project.userId !== user.id) {
 		throw new Response('Unauthorized', { status: 403 })
 	}
+
+	// Old links carry the story id; resolve it to the number the board expands by
+	const initialExpandedStory =
+		storyParam === null
+			? null
+			: 'number' in storyParam
+				? storyParam.number
+				: ((await prisma.story.findFirst({ where: { id: storyParam.id, projectId }, select: { number: true } }))?.number ?? null)
 
 	try {
 		const trackerDb = createTrackerDb(prisma, projectId)
