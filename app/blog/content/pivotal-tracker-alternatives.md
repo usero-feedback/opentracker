@@ -86,7 +86,8 @@ couldn't find velocity-based planning in either.
 This one's mine, so read this part with that in mind. [opentracker](https://github.com/usero-feedback/opentracker) is MIT licensed
 and copies Tracker's board: icebox, backlog, current iteration and done. Stories are 1, 2, 4 or 8 points, the backlog splits into
 iterations at your velocity, and stories go started, finished, delivered, then accepted or rejected. There's a free hosted version
-at [tracker.usero.io](https://tracker.usero.io), and an MCP server so coding agents can pick up stories.
+at [tracker.usero.io](https://tracker.usero.io), and an MCP server so coding agents can pick up stories. If you kept your Tracker
+CSV export, it can [start a project from it](/blog/pivotal-tracker-csv-import).
 
 It has real limits. It only runs on Cloudflare Workers with a D1 database, so there's no Docker image and no Postgres. Velocity
 averages your accepted points over the last three iterations like Tracker's did, but there's no team strength setting. A project

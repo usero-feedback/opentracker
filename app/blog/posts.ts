@@ -12,6 +12,15 @@ export type BlogPost = {
 // Newest first. The body of each post is app/blog/content/<slug>.md.
 export const posts: BlogPost[] = [
 	{
+		slug: 'pivotal-tracker-csv-import',
+		title: 'Moving off Pivotal Tracker: importing your CSV export',
+		description:
+			'opentracker can start a project from a Pivotal Tracker CSV export. What comes across, what changes, and what gets left behind.',
+		publishDate: '2026-12-17',
+		readMinutes: 3,
+		author: 'Will Smith',
+	},
+	{
 		slug: 'pivotal-tracker-alternatives',
 		title: 'Pivotal Tracker alternatives in 2026',
 		description:
