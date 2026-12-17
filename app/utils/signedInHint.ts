@@ -15,8 +15,12 @@ export function hasSignedInHint(cookieHeader: string | null): boolean {
 // Runs in <head> of the prerendered home page, before anything paints.
 export const HOME_REDIRECT_SCRIPT = `if(document.cookie.split(/;\\s*/).indexOf('${SIGNED_IN_HINT}=1')>-1)location.replace('/tracker')`
 
-// Keeps the hint in step with the session: set on a board load, cleared when the board bounces to login.
-export function withSignedInHint(request: Request, response: Response): Response {
+// Keeps the hint in step with the session on board loads; a public board 200s for signed-out visitors too.
+export async function withSignedInHint(
+	request: Request,
+	response: Response,
+	isSignedIn: () => Promise<boolean>,
+): Promise<Response> {
 	const url = new URL(request.url)
 	if (!/^\/tracker(\.data$|\/|$)/.test(url.pathname)) return response
 	const secure = url.protocol === 'https:'
@@ -24,7 +28,10 @@ export function withSignedInHint(request: Request, response: Response): Response
 	const location = response.headers.get('Location') ?? ''
 	const toLogin = response.status >= 300 && response.status < 400 && location.startsWith('/login')
 	if (toLogin && hinted) return appendCookie(response, signedInHintCookie(false, secure))
-	if (response.status === 200 && !hinted) return appendCookie(response, signedInHintCookie(true, secure))
+	if (response.status !== 200) return response
+	const signedIn = await isSignedIn()
+	if (signedIn && !hinted) return appendCookie(response, signedInHintCookie(true, secure))
+	if (!signedIn && hinted) return appendCookie(response, signedInHintCookie(false, secure))
 	return response
 }
 
