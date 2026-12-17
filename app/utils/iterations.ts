@@ -23,10 +23,7 @@ export function iterationNumberAt(projectStart: Date, lengthDays: number, at: Da
 
 export const VELOCITY_WINDOW = 3
 
-/**
- * Pivotal-style velocity: mean points accepted over the last 3 completed iterations, counted from the first iteration with an
- * accept on or after the project start. Falls back to the project's initial velocity until one such iteration has completed.
- */
+// Mean points accepted over the last 3 completed iterations; the initial velocity before any, or when those had no accepts.
 export function computeVelocity(
 	accepted: ReadonlyArray<{ points: number | null; acceptedAt: Date }>,
 	options: { projectStart: Date; lengthDays: number; now: Date; initialVelocity: number },
@@ -39,7 +36,13 @@ export function computeVelocity(
 	if (!Number.isFinite(first) || first > lastCompleted) return initialVelocity
 	const from = Math.max(first, lastCompleted - VELOCITY_WINDOW + 1)
 	let total = 0
-	for (let i = from; i <= lastCompleted; i++) total += byIteration.get(i) ?? 0
+	let anyAccepts = false
+	for (let i = from; i <= lastCompleted; i++) {
+		const points = byIteration.get(i)
+		if (points !== undefined) anyAccepts = true
+		total += points ?? 0
+	}
+	if (!anyAccepts) return initialVelocity
 	return Math.max(1, Math.round(total / (lastCompleted - from + 1)))
 }
 

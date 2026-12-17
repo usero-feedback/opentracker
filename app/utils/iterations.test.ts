@@ -47,7 +47,13 @@ describe('computeVelocity', () => {
 
 	it('counts empty iterations once work has been accepted, and never drops below 1', () => {
 		expect(computeVelocity([accepted(6, day(1))], options(day(15)))).toBe(3) // (6 + 0) / 2
-		expect(computeVelocity([accepted(1, day(1))], options(day(60)))).toBe(1)
+		expect(computeVelocity([accepted(1, day(43))], options(day(60)))).toBe(1) // (0 + 1 + 0) / 3
+	})
+
+	it('falls back to the initial velocity when the last 3 completed iterations had no accepts', () => {
+		const dormant = [accepted(30, day(1)), accepted(30, day(8))]
+		expect(computeVelocity(dormant, options(day(60)))).toBe(10)
+		expect(computeVelocity([...dormant, accepted(0, day(50))], options(day(60)))).toBe(1)
 	})
 })
 

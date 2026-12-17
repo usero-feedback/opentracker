@@ -65,8 +65,9 @@ Points are 1, 2, 4 or 8, Tracker's powers of 2 without the 0. There's a velocity
 your average over the last three.
 
 The number comes from the same place as Tracker's: the points you accepted, averaged over your last three finished iterations. A
-new project plans at 10, same as Tracker, until its first iteration with accepted work is over. You can also type your own
-velocity on the board. Unlike Tracker's override, that one saves, and clearing it goes back to the average.
+new project plans at 10, same as Tracker, until its first iteration with accepted work is over. If three finished iterations in a
+row have nothing accepted, it goes back to that starting number instead of 1. You can also type your own velocity on the board.
+Unlike Tracker's override, that one saves, and clearing it goes back to the average.
 
 What's still missing is team strength, and the average always covers three iterations where Tracker let you pick one to four. If
 you used Tracker's velocity heavily and have opinions on how it should work, the
