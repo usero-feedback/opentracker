@@ -12,6 +12,7 @@ import { z } from 'zod'
 import { getRedirectToFromSearchParams, redirectToKey } from '~/types'
 import { contextToBackendConfig } from '~/utils/backendConfig'
 import { routes } from '~/utils/routes'
+import { signedInHintCookie } from '~/utils/signedInHint'
 import { BackendToastConfig } from '~/utils/ToasterTypes'
 
 export const sessionMaxAge = 60 * 60 * 24 * 360
@@ -20,7 +21,7 @@ export const createSessionCookie = (context: AppLoadContext) => {
 	const config = contextToBackendConfig(context)
 	return createCookie('__sessionTracker', {
 		// Local dev runs over plain http, so the Secure flag would make the browser drop the cookie.
-		secure: !['dev', 'local'].includes(config.environment),
+		secure: isSecureEnvironment(context),
 		secrets: [config.sessionSecret],
 		sameSite: 'lax',
 		path: '/',
@@ -68,11 +69,10 @@ export async function logout(request: Request, context: AppLoadContext) {
 	const redirectTo = getRedirectToFromRequest(request)
 	const session = await getUserSession(request, context)
 	const storage = createStorage(context)
-	return redirect(redirectTo, {
-		headers: {
-			'Set-Cookie': await storage.destroySession(session),
-		},
-	})
+	const headers = new Headers()
+	headers.append('Set-Cookie', await storage.destroySession(session))
+	headers.append('Set-Cookie', signedInHintCookie(false, isSecureEnvironment(context)))
+	return redirect(redirectTo, { headers })
 }
 
 export type SessionMutator = (s: Session<SessionData, SessionData>) => void
@@ -84,7 +84,13 @@ export async function createUserSessionAndRedirect(
 	request?: Request,
 ) {
 	const session = await createUserSession(user, context, request)
-	return updateSessionAndRedirect(context, session, () => {}, redirectTo)
+	const response = await updateSessionAndRedirect(context, session, () => {}, redirectTo)
+	response.headers.append('Set-Cookie', signedInHintCookie(true, isSecureEnvironment(context)))
+	return response
+}
+
+function isSecureEnvironment(context: AppLoadContext): boolean {
+	return !['dev', 'local'].includes(contextToBackendConfig(context).environment)
 }
 export async function createUserSession(user: UserSessionInfo, context: AppLoadContext, request?: Request) {
 	const storage = createStorage(context)

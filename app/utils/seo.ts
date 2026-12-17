@@ -1,0 +1,64 @@
+import type { MetaDescriptor } from 'react-router'
+
+// Canonical origin for every public page, self-hosted copies included, so search engines index one copy.
+export const SITE_URL = 'https://tracker.usero.io'
+export const SITE_NAME = 'opentracker'
+export const DEFAULT_OG_IMAGE = {
+	url: `${SITE_URL}/imgs/both-devices-without-background.png`,
+	width: 2000,
+	height: 901,
+	alt: 'opentracker board with the current iteration and the icebox',
+}
+
+type PageMeta = {
+	title: string
+	description: string
+	path: string
+	type?: 'website' | 'article'
+	publishedTime?: string
+	modifiedTime?: string
+}
+
+export function pageMeta({
+	title,
+	description,
+	path,
+	type = 'website',
+	publishedTime,
+	modifiedTime,
+}: PageMeta): MetaDescriptor[] {
+	const url = `${SITE_URL}${path}`
+	const meta: MetaDescriptor[] = [
+		{ title },
+		{ name: 'description', content: description },
+		{ tagName: 'link', rel: 'canonical', href: url },
+		{ name: 'robots', content: 'index, follow' },
+		{ property: 'og:site_name', content: SITE_NAME },
+		{ property: 'og:type', content: type },
+		{ property: 'og:title', content: title },
+		{ property: 'og:description', content: description },
+		{ property: 'og:url', content: url },
+		{ property: 'og:image', content: DEFAULT_OG_IMAGE.url },
+		{ property: 'og:image:width', content: String(DEFAULT_OG_IMAGE.width) },
+		{ property: 'og:image:height', content: String(DEFAULT_OG_IMAGE.height) },
+		{ property: 'og:image:alt', content: DEFAULT_OG_IMAGE.alt },
+		{ name: 'twitter:card', content: 'summary_large_image' },
+		{ name: 'twitter:title', content: title },
+		{ name: 'twitter:description', content: description },
+		{ name: 'twitter:image', content: DEFAULT_OG_IMAGE.url },
+		{ name: 'theme-color', content: '#0a0a0b' },
+	]
+	if (publishedTime) meta.push({ property: 'article:published_time', content: publishedTime })
+	if (modifiedTime) meta.push({ property: 'article:modified_time', content: modifiedTime })
+	return meta
+}
+
+export function feedLink(): MetaDescriptor {
+	return {
+		tagName: 'link',
+		rel: 'alternate',
+		type: 'application/rss+xml',
+		title: 'opentracker blog',
+		href: `${SITE_URL}/blog/rss.xml`,
+	}
+}

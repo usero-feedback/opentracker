@@ -1,5 +1,6 @@
 import { useEffect } from 'react'
-import { Links, LinksFunction, Meta, Outlet, Scripts, ScrollRestoration, useLoaderData } from 'react-router'
+import { Links, LinksFunction, Meta, Outlet, Scripts, ScrollRestoration, useLoaderData, useMatches } from 'react-router'
+import { HOME_REDIRECT_SCRIPT } from '~/utils/signedInHint'
 
 import { Route } from '.react-router/types/app/routes/+types/_'
 import { UseroFeedbackWidget } from '@usero/sdk/react'
@@ -36,6 +37,8 @@ export const links: LinksFunction = () => [
 
 export default function App() {
 	const data = useLoaderData<typeof loader>()
+	// The home page is a static file, so the signed-in redirect has to happen in the browser.
+	const isHome = useMatches().some(match => match.id === 'routes/_._index')
 
 	// Set Google Analytics user ID when user is logged in
 	useEffect(() => {
@@ -56,6 +59,7 @@ export default function App() {
 			<head>
 				<meta charSet='utf-8' />
 				<meta name='viewport' content='width=device-width, initial-scale=1' />
+				{isHome && <script id='home-signed-in-redirect' dangerouslySetInnerHTML={{ __html: HOME_REDIRECT_SCRIPT }} />}
 				<Meta />
 				<Links />
 				<link rel='manifest' href='/resources/manifest.json?v=2' />
