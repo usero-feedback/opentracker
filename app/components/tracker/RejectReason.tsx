@@ -2,7 +2,7 @@ import { X } from 'lucide-react'
 import { useState } from 'react'
 import { REJECTION_REASON_MAX } from '~/utils/rejection'
 
-// Opens on Reject: Enter rejects with the reason, Esc or an empty reason rejects without one
+// Opens on Reject: Enter rejects (an empty box rejects without a reason), Esc cancels
 export function RejectReason({ onReject, onCancel }: { onReject: (reason: string) => void; onCancel: () => void }) {
 	const [reason, setReason] = useState('')
 	return (
@@ -23,7 +23,7 @@ export function RejectReason({ onReject, onCancel }: { onReject: (reason: string
 				onKeyDown={e => {
 					if (e.key !== 'Escape') return
 					e.preventDefault()
-					onReject('')
+					onCancel()
 				}}
 				maxLength={REJECTION_REASON_MAX}
 				placeholder='Reason (optional)'

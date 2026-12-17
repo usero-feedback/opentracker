@@ -54,7 +54,7 @@ test.describe('Agents on the board', () => {
 		await expect(page.getByText('Rejected: Last four digits missing on Safari')).toBeVisible()
 	})
 
-	test('Esc rejects without a reason and the cancel button keeps it delivered', async ({ page }) => {
+	test('Esc and the cancel button keep it delivered, Enter on an empty box rejects without a reason', async ({ page }) => {
 		await deliver(page, 'Guest basket')
 		const card = story(page, 'Guest basket')
 		await card.getByRole('button', { name: 'Reject story' }).click()
@@ -62,10 +62,19 @@ test.describe('Agents on the board', () => {
 		await expect(card.getByRole('button', { name: 'Accept story' })).toBeVisible()
 
 		await card.getByRole('button', { name: 'Reject story' }).click()
-		const done = saved(page, 'transition')
+		await page.getByLabel('Reason for rejecting').fill('Half typed')
 		await page.getByLabel('Reason for rejecting').press('Escape')
+		await expect(page.getByLabel('Reason for rejecting')).toBeHidden()
+		await expect(card.getByRole('button', { name: 'Accept story' })).toBeVisible()
+
+		await card.getByRole('button', { name: 'Reject story' }).click()
+		await expect(page.getByLabel('Reason for rejecting')).toHaveValue('')
+		const done = saved(page, 'transition')
+		await page.getByLabel('Reason for rejecting').press('Enter')
 		await done
 		await expect(card.getByRole('button', { name: 'Restart story' })).toBeVisible()
+		await card.click()
+		await expect(page.getByText(/^Rejected:/)).toHaveCount(0)
 	})
 
 	test('a proof link set on the card shows beside Accept on a delivered story and opens in a new tab', async ({ page }) => {
