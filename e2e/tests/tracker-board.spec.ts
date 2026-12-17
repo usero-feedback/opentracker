@@ -64,6 +64,8 @@ test.describe('Tracker board', () => {
 			await addStory(page, title)
 			await transition(page, title, 'Start')
 			await expect(story(page, title).getByRole('button', { name: 'Finish story' })).toBeVisible()
+			// Presence is for agents; a person's start adds nothing to the card
+			await expect(story(page, title).getByTestId('started-by')).toHaveCount(0)
 		})
 
 		test('finish shows Deliver', async ({ page }) => {

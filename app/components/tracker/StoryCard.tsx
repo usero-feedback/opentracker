@@ -293,7 +293,9 @@ export function StoryCard({
 							)}
 						</div>
 					)}
-					{story.state === 'started' && story.startedAt && <StartedBy startedAt={story.startedAt} startedBy={story.startedBy} />}
+					{story.state === 'started' && story.startedAt && story.startedBy && (
+						<StartedBy startedAt={story.startedAt} startedBy={story.startedBy} />
+					)}
 				</div>
 
 				{/* State buttons */}
