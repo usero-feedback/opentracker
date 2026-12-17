@@ -58,7 +58,7 @@ describe('MCP tool definitions', () => {
 			MCP_TOOLS.filter(t => !t.readOnly)
 				.map(t => t.name)
 				.sort(),
-		).toEqual(['add_comment', 'create_label', 'create_story', 'update_story'])
+		).toEqual(['add_comment', 'create_label', 'create_project', 'create_story', 'move_story', 'update_project', 'update_story'])
 	})
 
 	it('instructions name every tool', () => {
@@ -128,6 +128,18 @@ describe('MCP tool definitions', () => {
 		expect(schema('add_comment').safeParse({ projectId: 'p', storyId: 's', content: 'Shipped in abc123' }).success).toBe(true)
 		expect(schema('list_labels').safeParse({ projectId: 'p' }).success).toBe(true)
 		expect(schema('list_labels').safeParse({}).success).toBe(false)
+	})
+})
+
+describe('project and move tools', () => {
+	it('create_project needs a name; update_project a projectId; move_story both project ids', () => {
+		expect(schema('create_project').safeParse({}).success).toBe(false)
+		expect(schema('create_project').parse({ name: 'x' })).toMatchObject({ iterationLengthDays: 7, velocity: 10, isPublic: false })
+		expect(schema('update_project').safeParse({ name: 'x' }).success).toBe(false)
+		expect(schema('update_project').safeParse({ projectId: 'p', isPublic: 'yes' }).success).toBe(false)
+		expect(schema('update_project').safeParse({ projectId: 'p', isPublic: true }).success).toBe(true)
+		expect(schema('move_story').safeParse({ projectId: 'p', storyId: 's' }).success).toBe(false)
+		expect(schema('move_story').safeParse({ projectId: 'p', storyId: 's', toProjectId: 'q' }).success).toBe(true)
 	})
 })
 

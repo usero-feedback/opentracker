@@ -1,15 +1,16 @@
+import { PROJECT_SELECT, serializeProject } from '../access'
 import { defineTool } from '../types'
 
 export const listProjects = defineTool({
 	name: 'list_projects',
 	description:
-		'List the tracker projects this API key can access, newest first, with story counts per state and the board URL. Call this first to get a projectId for the other tools.',
+		'List the tracker projects this API key can access, newest first, with story counts per state, whether the board is public, and the board URL. Call this first to get a projectId for the other tools.',
 	inputSchema: {},
 	readOnly: true,
 	handler: async (_args, ctx) => {
 		const projects = await ctx.prisma.project.findMany({
 			where: { userId: ctx.user.id },
-			select: { id: true, name: true, velocity: true, iterationLength: true, createdAt: true },
+			select: PROJECT_SELECT,
 			orderBy: { createdAt: 'desc' },
 		})
 		const ids = projects.map(p => p.id)
@@ -25,15 +26,7 @@ export const listProjects = defineTool({
 		}
 		return {
 			ok: {
-				projects: projects.map(p => ({
-					id: p.id,
-					name: p.name,
-					velocity: p.velocity,
-					iterationLengthDays: p.iterationLength,
-					storiesByState: byProject.get(p.id) ?? {},
-					createdAt: p.createdAt.toISOString(),
-					url: `${ctx.dashboardUrl}/tracker/${p.id}`,
-				})),
+				projects: projects.map(p => ({ ...serializeProject(ctx, p), storiesByState: byProject.get(p.id) ?? {} })),
 				totalCount: projects.length,
 			},
 		}

@@ -33,6 +33,33 @@ export async function requireProjectAccess(
 	return { ok: true }
 }
 
+export const projectNameArg = z.string().trim().min(1).max(200)
+export const isPublicArg = z.boolean().describe('true: anyone with the board URL can view it read-only. Only you can change it.')
+
+export const PROJECT_SELECT = {
+	id: true,
+	name: true,
+	isPublic: true,
+	velocity: true,
+	iterationLength: true,
+	createdAt: true,
+} as const
+
+export function serializeProject(
+	ctx: McpContext,
+	project: { id: string; name: string; isPublic: boolean; velocity: number; iterationLength: number; createdAt: Date },
+) {
+	return {
+		id: project.id,
+		name: project.name,
+		isPublic: project.isPublic,
+		velocity: project.velocity,
+		iterationLengthDays: project.iterationLength,
+		createdAt: project.createdAt.toISOString(),
+		url: `${ctx.dashboardUrl}/tracker/${project.id}`,
+	}
+}
+
 export function storyUrl(ctx: McpContext, projectId: string, number: number): string {
 	return `${ctx.dashboardUrl}/tracker/${projectId}?story=${number}`
 }

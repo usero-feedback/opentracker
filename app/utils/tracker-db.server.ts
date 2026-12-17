@@ -5,7 +5,7 @@ import type { PrismaClient } from '@prisma/client'
 import { iterationNumberAt } from './iterations'
 import { defaultLabelColor, findLabelByName, normaliseLabelName } from './label-colors'
 import { CURRENT_COLUMN_STATES, endPosition, isCurrentColumnState, transitionPosition } from './story-position'
-import { createWithRetry } from './story-number'
+import { createWithRetry, reserveStoryNumber } from './story-number'
 
 export type StoryType = 'feature' | 'bug' | 'chore' | 'release'
 export type StoryState = 'unscheduled' | 'unstarted' | 'started' | 'finished' | 'delivered' | 'accepted' | 'rejected'
@@ -309,7 +309,7 @@ export function createTrackerDb(prisma: PrismaClient, projectId: string) {
 		async createStory(data: NewStory): Promise<Story> {
 			const id = data.id ?? crypto.randomUUID()
 			return createWithRetry(async () => {
-				const [column, counter, newest] = await Promise.all([
+				const [column, number] = await Promise.all([
 					prisma.story.findMany({
 						where: {
 							projectId,
@@ -317,19 +317,8 @@ export function createTrackerDb(prisma: PrismaClient, projectId: string) {
 						},
 						select: { position: true },
 					}),
-					prisma.project.update({
-						where: { id: projectId },
-						data: { nextStoryNumber: { increment: 1 } },
-						select: { nextStoryNumber: true },
-					}),
-					prisma.story.findFirst({ where: { projectId }, orderBy: { number: 'desc' }, select: { number: true } }),
+					reserveStoryNumber(prisma, projectId),
 				])
-				let number = counter.nextStoryNumber - 1
-				// Rows written around the counter (seed data) leave it behind; catch it up
-				if (newest && newest.number >= number) {
-					number = newest.number + 1
-					await prisma.project.update({ where: { id: projectId }, data: { nextStoryNumber: number + 1 } })
-				}
 
 				const story = await prisma.story.create({
 					data: {

@@ -1,0 +1,101 @@
+import type { PrismaClient } from '@prisma/client'
+import { iterationNumberAt } from './iterations'
+import { applyStoryState } from './story-state'
+import { createWithRetry, reserveStoryNumber } from './story-number'
+import { createTrackerDb, type Label, type Story, type StoryState } from './tracker-db.server'
+
+type InProgressState = Extract<StoryState, 'started' | 'finished' | 'delivered' | 'rejected'>
+
+export type MovePlacement =
+	| { column: 'icebox' }
+	| { column: 'current'; state: InProgressState }
+	| { column: 'done'; acceptedAt: Date }
+
+/** Work in flight keeps its state, accepted work stays accepted, everything else is re-planned from the icebox. */
+export function movePlacement(story: { state: StoryState; acceptedAt: Date | null }, now = new Date()): MovePlacement {
+	switch (story.state) {
+		case 'accepted':
+			return { column: 'done', acceptedAt: story.acceptedAt ?? now }
+		case 'started':
+		case 'finished':
+		case 'delivered':
+		case 'rejected':
+			return { column: 'current', state: story.state }
+		case 'unscheduled':
+		case 'unstarted':
+			return { column: 'icebox' }
+	}
+}
+
+/** Label ids in the target project for these names, creating any that are missing with the source colour. */
+async function labelsInTarget(prisma: PrismaClient, projectId: string, labels: Label[]): Promise<string[]> {
+	if (labels.length === 0) return []
+	const existing = await prisma.label.findMany({
+		where: { projectId, name: { in: labels.map(l => l.name) } },
+		select: { id: true, name: true },
+	})
+	const byName = new Map(existing.map(l => [l.name, l.id]))
+	const ids: string[] = []
+	for (const label of labels) {
+		const id =
+			byName.get(label.name) ??
+			(await prisma.label.create({ data: { projectId, name: label.name, color: label.color }, select: { id: true } })).id
+		byName.set(label.name, id)
+		ids.push(id)
+	}
+	return [...new Set(ids)]
+}
+
+/** Moves a story, its comments and its labels to another project. The caller checks both projects belong to the user. */
+export async function moveStory(
+	prisma: PrismaClient,
+	storyId: string,
+	fromProjectId: string,
+	toProjectId: string,
+): Promise<Story | undefined> {
+	const story = await createTrackerDb(prisma, fromProjectId).getStoryById(storyId)
+	if (!story) return undefined
+	const target = createTrackerDb(prisma, toProjectId)
+	const placement = movePlacement(story)
+	const [labelIds, project] = await Promise.all([
+		labelsInTarget(prisma, toProjectId, story.labels),
+		prisma.project.findUniqueOrThrow({ where: { id: toProjectId }, select: { createdAt: true, iterationLength: true } }),
+	])
+	const currentIteration = iterationNumberAt(project.createdAt, project.iterationLength, new Date())
+
+	const fields =
+		placement.column === 'icebox'
+			? { state: 'unscheduled' as const, iteration: null, acceptedAt: null }
+			: placement.column === 'current'
+				? { state: 'unstarted' as const, iteration: currentIteration, acceptedAt: null }
+				: {
+						state: 'accepted' as const,
+						iteration: iterationNumberAt(project.createdAt, project.iterationLength, placement.acceptedAt),
+						acceptedAt: placement.acceptedAt,
+					}
+
+	await createWithRetry(async () => {
+		const [number, position] = await Promise.all([
+			reserveStoryNumber(prisma, toProjectId),
+			target.endOfColumn(placement.column === 'icebox' ? 'icebox' : 'current', storyId),
+		])
+		await prisma.story.update({
+			where: { id: storyId },
+			data: {
+				state: fields.state,
+				iteration: fields.iteration,
+				acceptedAt: fields.acceptedAt,
+				projectId: toProjectId,
+				number,
+				position,
+				labels: { deleteMany: {}, create: labelIds.map(id => ({ label: { connect: { id } } })) },
+			},
+		})
+	})
+
+	// Same placement the board gives a story entering that state
+	if (placement.column === 'current') {
+		await applyStoryState(target, storyId, { state: 'unstarted', iteration: currentIteration }, placement.state)
+	}
+	return target.getStoryById(storyId)
+}

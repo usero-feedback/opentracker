@@ -12,6 +12,9 @@ Runs on Cloudflare Workers with a D1 database, free tier is enough. Hosted versi
 
 It also has an MCP server.
 
+A board can be public: anyone with its link can view it read-only, and only the owner can change it. Turn it on under Sharing in
+the board sidebar, or with `update_project`.
+
 ## Connect an agent (optional)
 
 Sign in, open `/profile`, create an API key (`lt_...`, shown once, one per machine or agent), then:
@@ -21,10 +24,10 @@ claude mcp add --transport http tracker https://your-tracker.example.com/mcp --h
 ```
 
 Any MCP client that speaks streamable HTTP works the same way (Cursor, OpenCode). The tools are `list_projects`, `list_stories`,
-`get_story`, `create_story`, `update_story`, `add_comment`, `list_labels` and `create_label`. `update_story` handles the state
-changes: `started` when the agent begins, `finished` when the work is done, and the agent leaves its notes and PR links with
-`add_comment`. Delivered, accepted and rejected are the review steps a human usually takes on the board. Details, transport and
-the env var config in [docs/mcp.md](docs/mcp.md).
+`get_story`, `create_story`, `update_story`, `add_comment`, `list_labels`, `create_label`, `move_story`, `create_project` and
+`update_project`. `update_story` handles the state changes: `started` when the agent begins, `finished` when the work is done, and
+the agent leaves its notes and PR links with `add_comment`. Delivered, accepted and rejected are the review steps a human usually
+takes on the board. Details, transport and the env var config in [docs/mcp.md](docs/mcp.md).
 
 A REST API is also available, see `API.md`.
 

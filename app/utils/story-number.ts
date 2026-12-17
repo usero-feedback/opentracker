@@ -1,6 +1,23 @@
-import { Prisma } from '@prisma/client'
+import { Prisma, type PrismaClient } from '@prisma/client'
 
 export const CREATE_ATTEMPTS = 6
+
+/** Takes the project's next story number. Call inside createWithRetry: two callers can still race to the same number. */
+export async function reserveStoryNumber(prisma: PrismaClient, projectId: string): Promise<number> {
+	const [counter, newest] = await Promise.all([
+		prisma.project.update({
+			where: { id: projectId },
+			data: { nextStoryNumber: { increment: 1 } },
+			select: { nextStoryNumber: true },
+		}),
+		prisma.story.findFirst({ where: { projectId }, orderBy: { number: 'desc' }, select: { number: true } }),
+	])
+	const number = counter.nextStoryNumber - 1
+	if (!newest || newest.number < number) return number
+	// Rows written around the counter (seed data, moved stories) leave it behind; catch it up
+	await prisma.project.update({ where: { id: projectId }, data: { nextStoryNumber: newest.number + 2 } })
+	return newest.number + 1
+}
 
 /** Parallel creates can race for the next story number; the loser retries and gets a fresh one. */
 export async function createWithRetry<T>(create: () => Promise<T>): Promise<T> {

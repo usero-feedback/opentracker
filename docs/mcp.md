@@ -40,7 +40,7 @@ when the client asks for `text/event-stream` (there is no server push). No sessi
 
 | Tool            | Read-only | What it does                                                                                                                                     |
 | --------------- | --------- | ------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `list_projects` | yes       | Projects the key can access, with story counts per state and the board URL. Call first for a projectId.                                          |
+| `list_projects` | yes       | Projects the key can access, with story counts per state, `isPublic` and the board URL. Call first for a projectId.                              |
 | `list_stories`  | yes       | Stories in board order: current iteration and backlog top to bottom, then the icebox. Filters: state, type, label name, text search, limit/offset. Accepted excluded by default. |
 | `get_story`     | yes       | One story with labels and every comment.                                                                                                         |
 | `create_story` | no | New story. Title, description, type, points (1/2/4/8), labels, deadline, and an optional state: unscheduled (default, icebox) or any other state straight into the current iteration. Safe to call in parallel. |
@@ -48,6 +48,9 @@ when the client asks for `text/event-stream` (there is no server push). No sessi
 | `add_comment`   | no        | Add a markdown comment to a story.                                                                                                               |
 | `list_labels`   | yes       | The project's labels; label arguments elsewhere take these names exactly.                                                                        |
 | `create_label` | no | Add a label (name, optional hex colour). Returns the existing one with `created: false` if the name is taken. |
+| `move_story` | no | Move a story with its comments and labels to another project the key owns (`projectId`, `storyId`, `toProjectId`). It takes the target's next story number; labels are matched by name or created. Unscheduled and unstarted land in the icebox, started to rejected keep their state in the current iteration, accepted stays in Done with its `acceptedAt`. |
+| `create_project` | no | New project: name, optional `iterationLengthDays` (1 to 30, default 7), `velocity` (default 10) and `isPublic` (default false). |
+| `update_project` | no | Rename a project or set `isPublic`. A public board is viewable read-only by anyone with its URL; only the owner can change it. |
 
 Rate limit: 120 tool calls per minute per key, per Worker isolate.
 
@@ -68,6 +71,7 @@ fails if a tool is registered without a row in the table above, or documented wi
 
 | Version | Change                                                                                                       |
 | ------- | ------------------------------------------------------------------------------------------------------------ |
+| v1.3.0 | New `create_project`, `update_project` (rename, public or private) and `move_story` (to another project you own, with comments and labels). `list_projects` returns `isPublic`. |
 | v1.2.0 | `list_stories` returns board order (current iteration and backlog, then icebox); it returned the icebox first. Stories carry `acceptedAt`, which drives velocity. Every iteration a story gets is the real current iteration, not 1. |
 | v1.1.0 | New `create_label`. `create_story` takes `state` and no longer fails on parallel calls. State changes out of the icebox now set the current iteration (they left it empty, so accepted stories skipped velocity), and passing a story's current state repairs it. |
 | v1.0.0  | First release: list_projects, list_stories, get_story, create_story, update_story, add_comment, list_labels. |

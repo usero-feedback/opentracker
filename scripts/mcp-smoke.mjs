@@ -111,5 +111,59 @@ check(
 const unknown = await call('create_story', { projectId, title: 'x', labels: ['nope'] })
 check('unknown label is a readable error', typeof unknown.error === 'string' && unknown.error.includes('create_label'), unknown)
 
+// Projects and moves: a scratch project per run, so the board under test only loses the stories moved out of it
+const scratch = await call('create_project', { name: `smoke ${Date.now()}`, iterationLengthDays: 14 })
+check(
+	'create_project is private with the given iteration length',
+	scratch.isPublic === false && scratch.iterationLengthDays === 14 && scratch.url?.endsWith(`/tracker/${scratch.id}`),
+	scratch,
+)
+const madePublic = await call('update_project', { projectId: scratch.id, isPublic: true, name: `${scratch.name} public` })
+check('update_project renames and makes public', madePublic.isPublic === true && madePublic.name.endsWith('public'), madePublic)
+const listed = await call('list_projects', {})
+check(
+	'list_projects shows isPublic',
+	listed.projects?.some(p => p.id === scratch.id && p.isPublic === true),
+	listed,
+)
+const boardUrl = `${new URL(BASE).origin}/tracker/${scratch.id}`
+const publicPage = await fetch(boardUrl)
+const publicHtml = await publicPage.text()
+check(
+	'public board renders for a signed-out visitor, indexable and read-only',
+	publicPage.status === 200 && publicHtml.includes('index, follow') && !publicHtml.includes('Add Story'),
+	publicPage.status,
+)
+const empty = await call('update_project', { projectId: scratch.id })
+check('update_project with nothing to change is an error', typeof empty.error === 'string', empty)
+
+await call('add_comment', { projectId, storyId: finished.id, content: 'Moving this' })
+const moved = await call('move_story', { projectId, storyId: finished.id, toProjectId: scratch.id })
+check(
+	'move_story keeps a finished story finished, with labels, comments and a new number',
+	moved.id === finished.id &&
+		moved.state === 'finished' &&
+		moved.number === 1 &&
+		moved.labels.includes(labelName) &&
+		moved.commentCount === 1 &&
+		moved.url.includes(scratch.id),
+	moved,
+)
+const targetLabels = await call('list_labels', { projectId: scratch.id })
+check(
+	'move_story creates the missing label in the target',
+	targetLabels.labels?.some(l => l.name === labelName),
+	targetLabels,
+)
+const gone = await call('get_story', { projectId, storyId: finished.id })
+check('moved story is gone from the source', typeof gone.error === 'string', gone)
+const movedUnstarted = await call('move_story', { projectId, storyId: release.id, toProjectId: scratch.id })
+check('move_story sends unstarted work to the icebox', movedUnstarted.state === 'unscheduled' && movedUnstarted.number === 2, movedUnstarted)
+const sameProject = await call('move_story', { projectId: scratch.id, storyId: moved.id, toProjectId: scratch.id })
+check('move_story into the same project is an error', typeof sameProject.error === 'string', sameProject)
+await call('update_project', { projectId: scratch.id, isPublic: false })
+const privateBoard = await fetch(boardUrl, { redirect: 'manual' })
+check('private board sends a signed-out visitor to log in', privateBoard.status === 302, privateBoard.status)
+
 console.log(failures === 0 ? '\nALL PASSED' : `\n${failures} FAILED`)
 process.exit(failures === 0 ? 0 : 1)
