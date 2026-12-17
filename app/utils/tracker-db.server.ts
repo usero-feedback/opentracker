@@ -6,6 +6,9 @@ import { iterationNumberAt } from './iterations'
 import { defaultLabelColor, findLabelByName, normaliseLabelName } from './label-colors'
 import { CURRENT_COLUMN_STATES, endPosition, isCurrentColumnState, transitionPosition } from './story-position'
 import { createWithRetry, reserveStoryNumber } from './story-number'
+import { parseTasks, setTaskDone } from './tasks'
+
+export type TaskToggleResult = { status: 'ok'; description: string } | { status: 'conflict' } | { status: 'notFound' }
 
 export type StoryType = 'feature' | 'bug' | 'chore' | 'release'
 export type StoryState = 'unscheduled' | 'unstarted' | 'started' | 'finished' | 'delivered' | 'accepted' | 'rejected'
@@ -407,6 +410,24 @@ export function createTrackerDb(prisma: PrismaClient, projectId: string) {
 
 			// Fetch and return the updated story
 			return this.getStoryById(id)
+		},
+
+		// Compare-and-swap on the stored description, so concurrent ticks and edits never overwrite each other
+		async toggleTask(id: string, line: number, done: boolean, text: string): Promise<TaskToggleResult> {
+			for (let attempt = 0; attempt < 3; attempt++) {
+				const story = await prisma.story.findFirst({ where: { id, projectId }, select: { description: true } })
+				if (!story) return { status: 'notFound' }
+				const task = parseTasks(story.description).find(t => t.line === line)
+				if (!task || task.text !== text) return { status: 'conflict' }
+				if (task.done === done) return { status: 'ok', description: story.description }
+				const description = setTaskDone(story.description, line, done)
+				const result = await prisma.story.updateMany({
+					where: { id, projectId, description: story.description },
+					data: { description, updatedAt: new Date() },
+				})
+				if (result.count > 0) return { status: 'ok', description }
+			}
+			return { status: 'conflict' }
 		},
 
 		async deleteStory(id: string): Promise<boolean> {

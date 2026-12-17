@@ -95,7 +95,8 @@ export function StoryCard({
 	}
 
 	const handleCardClick = () => {
-		if (!isDragging) {
+		// A story still being created has number 0 until the server saves it, so it can't open yet
+		if (!isDragging && story.number !== 0) {
 			if (isExpanded) {
 				onExpand?.(null) // Close
 			} else {

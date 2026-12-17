@@ -1,14 +1,15 @@
-import { useState, useEffect } from 'react'
-import { useFetcher } from 'react-router'
+import { useState, useEffect, useRef } from 'react'
+import { useFetcher, useFetchers, useRevalidator, useSubmit } from 'react-router'
+import { z } from 'zod'
 import { Plus, X, Link2, Copy, Check, Trash2, Calendar, Pencil, Eye, OctagonX } from 'lucide-react'
 import { cn } from '~/lib/utils'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '~/components/ui/select'
 import { Textarea } from '~/components/ui/textarea'
 import { Input } from '~/components/ui/input'
 import { Markdown } from '~/components/ui/markdown'
-import { jsonToFormData } from '~/utils/deserialise'
+import { formDataToJson, jsonToFormData } from '~/utils/deserialise'
 import { storyLink } from '~/utils/story-link'
-import { setTaskDone } from '~/utils/tasks'
+import { parseTasks, setTaskDone } from '~/utils/tasks'
 import { storyTypeConfig, storyStateConfig } from './constants'
 import { inDialog } from './BoardAccess'
 import { BlockedBanner, BlockedForm, confirmAcceptBlocked, useBlockedReason } from './Blocked'
@@ -17,6 +18,35 @@ import { StoryLabels } from './StoryLabels'
 import { changedStoryFields } from './story-update'
 import { UserAvatar, useCurrentUserEmail } from './UserAvatar'
 import type { Story, StoryType, StoryState, Label } from './types'
+
+const TaskTick = z.object({ type: z.literal('toggleTask'), storyId: z.string(), line: z.number(), done: z.boolean() })
+const taskFetcherKey = (storyId: string, line: number) => `task-${storyId}-${line}`
+
+// Each line ticks on its own fetcher; the server applies it to the saved description, the card overlays it until then
+function useTaskTicks(storyId: string) {
+	const fetchers = useFetchers().filter(f => f.key.startsWith(`task-${storyId}-`))
+	const pending = new Map<number, boolean>()
+	for (const f of fetchers) {
+		if (f.state === 'idle' || !f.formData) continue
+		const tick = TaskTick.safeParse(formDataToJson(f.formData))
+		if (tick.success && tick.data.storyId === storyId) pending.set(tick.data.line, tick.data.done)
+	}
+	// A refused tick (409) skips revalidation, so reload once to show what the server has
+	const revalidator = useRevalidator()
+	const handled = useRef(new WeakSet<object>())
+	const unhandled: object[] = []
+	for (const f of fetchers) {
+		const response: unknown = f.data
+		if (f.state !== 'idle' || typeof response !== 'object' || response === null) continue
+		if ('error' in response && !handled.current.has(response)) unhandled.push(response)
+	}
+	useEffect(() => {
+		if (unhandled.length === 0) return
+		for (const response of unhandled) handled.current.add(response)
+		void revalidator.revalidate()
+	})
+	return pending
+}
 
 interface ExpandedStoryDetailsProps {
 	story: Story
@@ -27,8 +57,8 @@ interface ExpandedStoryDetailsProps {
 export function ExpandedStoryDetails({ story, allLabels, onClose }: ExpandedStoryDetailsProps) {
 	const fetcher = useFetcher()
 	const deleteFetcher = useFetcher()
-	// Its own fetcher, so ticking a task saves without closing the card
-	const taskFetcher = useFetcher()
+	const submit = useSubmit()
+	const pendingTicks = useTaskTicks(story.id)
 	const [description, setDescription] = useState(story.description)
 	const [storyType, setStoryType] = useState<StoryType>(story.type)
 	const [state, setState] = useState<StoryState>(story.state)
@@ -59,7 +89,7 @@ export function ExpandedStoryDetails({ story, allLabels, onClose }: ExpandedStor
 		}
 	}, [fetcher.state, fetcher.data, onClose])
 
-	// Sync local state when story prop changes (if not dirty)
+	// Follow saved changes (an agent's edit, a revalidation) unless there are unsaved edits
 	useEffect(() => {
 		if (!isDirty) {
 			setDescription(story.description)
@@ -68,7 +98,7 @@ export function ExpandedStoryDetails({ story, allLabels, onClose }: ExpandedStor
 			setPoints(story.points?.toString() ?? 'unestimated')
 			setDeadline(story.deadline ?? '')
 		}
-	}, [story, isDirty])
+	}, [story.description, story.type, story.state, story.points, story.deadline, isDirty])
 
 	// ESC key to close expanded card
 	useEffect(() => {
@@ -122,11 +152,26 @@ export function ExpandedStoryDetails({ story, allLabels, onClose }: ExpandedStor
 
 	const markDirty = () => setIsDirty(true)
 
+	// Saved text with in-flight ticks applied; unsaved edits show as typed
+	const shownDescription = isDirty
+		? description
+		: [...pendingTicks].reduce((text, [line, done]) => setTaskDone(text, line, done), story.description)
+
 	const toggleTask = (line: number, done: boolean) => {
-		const next = setTaskDone(description, line, done)
-		if (next === description) return
-		setDescription(next)
-		taskFetcher.submit(jsonToFormData({ type: 'update', storyId: story.id, description: next }), { method: 'POST' })
+		// Unsaved edits: the tick is part of the edit and saves with it
+		if (isDirty) {
+			setDescription(setTaskDone(description, line, done))
+			return
+		}
+		const task = parseTasks(story.description).find(t => t.line === line)
+		if (!task || pendingTicks.has(line)) return
+		submit(jsonToFormData({ type: 'toggleTask', storyId: story.id, line, text: task.text, done }), {
+			method: 'POST',
+			navigate: false,
+			fetcherKey: taskFetcherKey(story.id, line),
+			// Render the tick in this event, so the controlled checkbox doesn't flick back
+			flushSync: true,
+		})
 	}
 
 	return (
@@ -397,13 +442,13 @@ export function ExpandedStoryDetails({ story, allLabels, onClose }: ExpandedStor
 							className='min-h-[200px] text-sm bg-slate-700 border-slate-700 focus:border-blue-400'
 							rows={8}
 						/>
-					) : description ? (
+					) : shownDescription ? (
 						<div
 							className='min-h-[80px] p-3 bg-slate-700/50 rounded-md border border-slate-700 cursor-pointer hover:border-slate-600 transition-colors'
 							onClick={() => setIsEditingDescription(true)}
 						>
 							<Markdown gfm onToggleTask={toggleTask}>
-								{description}
+								{shownDescription}
 							</Markdown>
 						</div>
 					) : (

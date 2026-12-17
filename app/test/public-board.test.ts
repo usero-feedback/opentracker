@@ -92,6 +92,7 @@ function payloads(): Record<string, Record<string, unknown>> {
 		create: { type: 'create', title: 'Injected', storyType: 'feature' },
 		delete: { type: 'delete', storyId },
 		update: { type: 'update', storyId, title: 'Hacked' },
+		toggleTask: { type: 'toggleTask', storyId, line: 0, text: 'Ship it', done: true },
 		addLabel: { type: 'addLabel', storyId, labelId: ids.label },
 		removeLabel: { type: 'removeLabel', storyId, labelId: ids.label },
 		createLabel: { type: 'createLabel', storyId, name: 'injected' },
@@ -195,6 +196,27 @@ describe('public board action', () => {
 		expect(await owner.text()).toContain('Original title')
 		expect((await exportCsv(strangerCookie)).status).toBe(404)
 		expect((await exportCsv(null)).status).toBe(302)
+	})
+
+	it('lets the owner tick a task on the saved description, and 404s writes to a missing story', async () => {
+		const projectId = ids.privateProject
+		const { id: storyId } = await prisma.story.create({
+			data: { projectId, number: 1, title: 'Tasks', type: 'feature', description: '- [ ] Ship it\n- [ ] Tell people' },
+		})
+		const tick = (line: number, text: string, done: boolean) =>
+			act(projectId, ownerCookie, { type: 'toggleTask', storyId, line, text, done })
+		expect(await tick(1, 'Tell people', true)).toEqual({
+			status: 200,
+			data: { success: true, description: '- [ ] Ship it\n- [x] Tell people' },
+		})
+		expect((await tick(1, 'Ship it', false)).status).toBe(409)
+		expect(
+			(await act(projectId, ownerCookie, { type: 'toggleTask', storyId: 'gone', line: 0, text: 'Ship it', done: true })).status,
+		).toBe(404)
+		expect((await act(projectId, ownerCookie, { type: 'update', storyId: 'gone', title: 'Lost' })).status).toBe(404)
+		expect((await prisma.story.findUniqueOrThrow({ where: { id: storyId } })).description).toBe(
+			'- [ ] Ship it\n- [x] Tell people',
+		)
 	})
 
 	it('lets the owner make the board private and public again', async () => {

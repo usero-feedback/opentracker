@@ -230,6 +230,14 @@ const ActionSchema = z.discriminatedUnion('type', [
 		deadline: z.string().optional(), // ISO date for releases
 	}),
 	z.object({
+		type: z.literal('toggleTask'),
+		storyId: z.string(),
+		// Zero-based line in the saved description, and the task's text there, so a shifted line is refused
+		line: z.number().int().min(0),
+		text: z.string(),
+		done: z.boolean(),
+	}),
+	z.object({
 		type: z.literal('addLabel'),
 		storyId: z.string(),
 		labelId: z.string(),
@@ -395,12 +403,22 @@ export const action = async ({ params, request, context }: ActionFunctionArgs) =
 				if (actionData.deadline !== undefined) {
 					updates.deadline = actionData.deadline === '' ? null : actionData.deadline
 				}
-				await trackerDb.updateStory(actionData.storyId, updates)
+				const updated = await trackerDb.updateStory(actionData.storyId, updates)
+				if (!updated) return data({ error: 'Story not found' }, { status: 404 })
 				if (actionData.state !== undefined) {
 					const from = await trackerDb.getStoryState(actionData.storyId)
 					if (from) await applyStoryState(trackerDb, actionData.storyId, from, actionData.state)
 				}
 				break
+			}
+			case 'toggleTask': {
+				const { storyId, line, done, text } = actionData
+				const result = await trackerDb.toggleTask(storyId, line, done, text)
+				if (result.status === 'notFound') return data({ error: 'Story not found' }, { status: 404 })
+				if (result.status === 'conflict') {
+					return data({ error: 'That task has changed. Showing the latest version.' }, { status: 409 })
+				}
+				return data({ success: true, description: result.description })
 			}
 			case 'addLabel': {
 				await trackerDb.addLabelToStory(actionData.storyId, actionData.labelId)

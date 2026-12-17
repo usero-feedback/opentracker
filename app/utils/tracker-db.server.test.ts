@@ -45,6 +45,50 @@ afterAll(async () => {
 	await dispose()
 })
 
+describe('toggleTask', () => {
+	const tasks = 'Intro\n\n- [ ] One\n- [ ] Two\n- [x] Three'
+	// Its own project, so the loader counts below don't see these stories
+	let tasksProjectId: string
+	beforeAll(async () => {
+		const { userId } = await prisma.project.findUniqueOrThrow({ where: { id: projectId } })
+		tasksProjectId = (await prisma.project.create({ data: { name: 'Tasks', userId } })).id
+	})
+	const newStory = async (number: number) =>
+		(
+			await prisma.story.create({
+				data: { projectId: tasksProjectId, number, title: 'Tasks', type: 'feature', description: tasks },
+			})
+		).id
+	const saved = async (id: string) => (await prisma.story.findUniqueOrThrow({ where: { id } })).description
+
+	it('keeps both of two concurrent ticks', async () => {
+		const db = createTrackerDb(prisma, tasksProjectId)
+		const id = await newStory(101)
+		const results = await Promise.all([db.toggleTask(id, 2, true, 'One'), db.toggleTask(id, 3, true, 'Two')])
+		expect(results.map(r => r.status)).toEqual(['ok', 'ok'])
+		expect(await saved(id)).toBe('Intro\n\n- [x] One\n- [x] Two\n- [x] Three')
+	})
+
+	it('treats a tick that is already applied as done, and unticks', async () => {
+		const db = createTrackerDb(prisma, tasksProjectId)
+		const id = await newStory(102)
+		expect(await db.toggleTask(id, 4, true, 'Three')).toEqual({ status: 'ok', description: tasks })
+		expect(await db.toggleTask(id, 4, false, 'Three')).toEqual({
+			status: 'ok',
+			description: tasks.replace('[x] Three', '[ ] Three'),
+		})
+	})
+
+	it('refuses a line that is not that task any more, and a story outside the project', async () => {
+		const db = createTrackerDb(prisma, tasksProjectId)
+		const id = await newStory(103)
+		expect(await db.toggleTask(id, 2, true, 'Two')).toEqual({ status: 'conflict' })
+		expect(await db.toggleTask(id, 0, true, 'Intro')).toEqual({ status: 'conflict' })
+		expect(await saved(id)).toBe(tasks)
+		expect(await createTrackerDb(prisma, 'other-project').toggleTask(id, 2, true, 'One')).toEqual({ status: 'notFound' })
+	})
+})
+
 describe('board loader queries', () => {
 	it('counts and sums each column with one aggregate', async () => {
 		expect(await createTrackerDb(prisma, projectId).getStats()).toEqual({

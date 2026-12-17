@@ -15,9 +15,15 @@ async function addStory(page: Page, title: string, description: string) {
 	const dialog = page.getByRole('dialog', { name: 'Add Story' })
 	await dialog.locator('#title').fill(title)
 	await dialog.locator('#description').fill(description)
+	const created = posted(page, 'create')
 	await dialog.getByRole('button', { name: 'Add to Icebox' }).click()
 	await expect(dialog).toBeHidden()
-	await expect(story(page, title)).toBeVisible()
+	await created
+	// A story opens once the server has given it a number
+	await expect(page.locator('[data-story-number]').filter({ has: story(page, title) })).not.toHaveAttribute(
+		'data-story-number',
+		'0',
+	)
 }
 
 async function open(page: Page, title: string): Promise<Locator> {
@@ -35,9 +41,9 @@ test.describe('Tasks, blockers, CSV export and shortcuts', () => {
 		await addStory(page, title, 'Pay sellers daily.\n\n- [ ] Payout job\n- [ ] Email the seller')
 		await expect(story(page, title).getByLabel('0 of 2 tasks done')).toBeVisible()
 
-		// Ticking a task saves the description straight away
+		// Ticking a task saves it straight away
 		let card = await open(page, title)
-		const saved = posted(page, 'update')
+		const saved = posted(page, 'toggleTask')
 		await card.locator('.task-list-item input[type="checkbox"]').first().check()
 		await saved
 		await page.keyboard.press('Escape')
