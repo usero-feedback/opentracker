@@ -1,24 +1,18 @@
 import type { ReactNode } from 'react'
 import { formatIterationDate } from '~/utils/iteration-planning'
-import { iterationEndDate, iterationStartDate } from '~/utils/iterations'
+import { iterationEndDate, iterationStartDate, unclampedIterationAt } from '~/utils/iterations'
 import type { Story } from './types'
 
-const DAY_MS = 24 * 60 * 60 * 1000
-const utcDay = (date: Date) => Date.UTC(date.getUTCFullYear(), date.getUTCMonth(), date.getUTCDate())
-
 type DoneIteration = { iteration: number; start: Date; end: Date; points: number; stories: Story[] }
-
-// Unclamped, so imported history before the project start keeps its own weeks
-function iterationOf(acceptedAt: Date, projectStart: Date, lengthDays: number): number {
-	return Math.floor((utcDay(acceptedAt) - utcDay(projectStart)) / DAY_MS / lengthDays) + 1
-}
 
 export function groupDoneByIteration(stories: Story[], projectStart: Date, lengthDays: number): DoneIteration[] {
 	const acceptedAt = (s: Story) => new Date(s.acceptedAt ?? s.updatedAt)
 	const groups = new Map<number, Story[]>()
 	for (const story of stories) {
-		const n = iterationOf(acceptedAt(story), new Date(projectStart), lengthDays)
-		groups.set(n, [...(groups.get(n) ?? []), story])
+		const n = unclampedIterationAt(projectStart, lengthDays, acceptedAt(story))
+		const group = groups.get(n)
+		if (group) group.push(story)
+		else groups.set(n, [story])
 	}
 	return [...groups.entries()]
 		.sort(([a], [b]) => b - a)
