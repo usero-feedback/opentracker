@@ -25,10 +25,10 @@ import { BLOCKED_REASON_MAX } from '~/utils/blocked'
 import { normaliseLabelName } from '~/utils/label-colors'
 import {
 	compareCurrentOrder,
+	currentDropPosition,
 	dropPosition,
 	endPosition,
 	isCurrentColumnState,
-	keepWorkInProgressFirst,
 	sameColumnPlacement,
 	type DropPlacement,
 } from '~/utils/story-position'
@@ -1161,27 +1161,25 @@ export default function Tracker() {
 		if (!fromColumn || !toColumn) return
 
 		const target = toColumn === 'icebox' ? optimisticIceboxStories : optimisticCurrentStories
+		const currentStory = [...optimisticCurrentStories, ...optimisticIceboxStories].find(s => s.id === storyId)
+		const onColumn = overId === 'current-column' || overId === 'icebox-column'
+		// Same column: the sortable preview decides. Across columns there is none, so the pointer's half of the target card does
+		const dragged = event.active.rect.current.translated
+		const placement: DropPlacement =
+			fromColumn === toColumn
+				? sameColumnPlacement(target, storyId, overId)
+				: dragged && dragged.top + dragged.height / 2 > over.rect.top + over.rect.height / 2
+					? 'after'
+					: 'before'
 		let order: number | null
-		if (overId === 'current-column' || overId === 'icebox-column') {
-			order = endPosition(target.filter(s => s.id !== storyId))
+		if (toColumn === 'current') {
+			const state = fromColumn === 'icebox' || !currentStory ? 'unstarted' : currentStory.state
+			order = currentDropPosition(target, storyId, state, onColumn ? null : overId, placement)
 		} else {
-			let placement: DropPlacement
-			if (fromColumn === toColumn) {
-				placement = sameColumnPlacement(target, storyId, overId)
-			} else {
-				// No sortable preview across columns, so the pointer's half of the target card decides
-				const dragged = event.active.rect.current.translated
-				placement = dragged && dragged.top + dragged.height / 2 > over.rect.top + over.rect.height / 2 ? 'after' : 'before'
-			}
-			order = dropPosition(target, storyId, overId, placement)
+			order = onColumn ? endPosition(target.filter(s => s.id !== storyId)) : dropPosition(target, storyId, overId, placement)
 		}
 		if (order === null) return
 
-		const currentStory = [...optimisticCurrentStories, ...optimisticIceboxStories].find(s => s.id === storyId)
-		if (toColumn === 'current' && currentStory) {
-			const state = fromColumn === 'icebox' ? 'unstarted' : currentStory.state
-			order = keepWorkInProgressFirst(target, storyId, state, order)
-		}
 		if (currentStory && currentStory.position === order && fromColumn === toColumn) return
 
 		// Store in state-based map BEFORE submitting (survives formData clearing)

@@ -1,4 +1,5 @@
 import { test, expect, type Locator, type Page, type Request } from '@playwright/test'
+import { z } from 'zod'
 import { boardActionSaved as saved, createProject, signupFreshUser, waitForHydration } from '../utils/fixtures'
 
 type Column = 'current-column' | 'icebox-column'
@@ -73,6 +74,32 @@ async function reload(page: Page) {
 	await waitForHydration(page)
 }
 
+async function createApiKey(page: Page): Promise<string> {
+	const back = page.url()
+	await page.goto('/profile')
+	await waitForHydration(page)
+	await page.getByLabel('Key name').fill('board e2e')
+	await page.getByRole('button', { name: 'Create key' }).click()
+	const command = page.getByLabel('Command to connect Claude Code')
+	await expect(command).toContainText('Bearer lt_')
+	const key = z.string().parse(/Bearer (lt_[\w-]+)/.exec((await command.textContent()) ?? '')?.[1])
+	await page.goto(back)
+	return key
+}
+
+const McpReply = z.object({ result: z.object({ content: z.array(z.object({ text: z.string() })).nonempty() }) })
+
+// Files a story through the MCP and returns its id
+async function mcpStoryId(page: Page, key: string, args: Record<string, unknown>): Promise<string> {
+	const res = await page.request.post('/mcp', {
+		headers: { Authorization: `Bearer ${key}`, Accept: 'application/json, text/event-stream' },
+		data: { jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'create_story', arguments: args } },
+	})
+	expect(res.ok()).toBe(true)
+	const text = McpReply.parse(await res.json()).result.content[0].text
+	return z.object({ id: z.string() }).parse(JSON.parse(text)).id
+}
+
 test.describe('Board logic', () => {
 	test.beforeEach(async ({ page }) => {
 		await signupFreshUser(page)
@@ -125,6 +152,42 @@ test.describe('Board logic', () => {
 
 		await reload(page)
 		await expectColumn(page, 'current-column', ['B', 'A', 'C'])
+	})
+
+	test('drags follow the board order where older positions put an unstarted story above work in progress', async ({ page }) => {
+		const boardUrl = page.url()
+		const projectId = new URL(boardUrl).pathname.split('/').pop() ?? ''
+		const key = await createApiKey(page)
+		const ids = new Map<string, string>()
+		for (const [title, state] of [
+			['W1', 'started'],
+			['U1', 'unstarted'],
+			['U2', 'unstarted'],
+			['W2', 'started'],
+		] as const)
+			ids.set(title, await mcpStoryId(page, key, { projectId, title, state, type: 'chore' }))
+		// Seed the stored positions an older board can have: U1 above W1, W2 above everything
+		for (const [title, order] of [
+			['W1', 10],
+			['U1', 5],
+			['U2', 20],
+			['W2', 3],
+		] as const) {
+			const json = JSON.stringify({ type: 'reorder', storyId: ids.get(title), order, column: 'current' })
+			expect((await page.request.post(boardUrl, { multipart: { json } })).ok()).toBe(true)
+		}
+		await page.goto(boardUrl)
+		await waitForHydration(page)
+		await expectColumn(page, 'current-column', ['W2', 'W1', 'U1', 'U2'])
+
+		await drag(page, story(page, 'U2'), story(page, 'U1'), 'top')
+		await expectColumn(page, 'current-column', ['W2', 'W1', 'U2', 'U1'])
+		await page.waitForTimeout(500)
+		await drag(page, story(page, 'W2'), story(page, 'W1'), 'bottom')
+		await expectColumn(page, 'current-column', ['W1', 'W2', 'U2', 'U1'])
+
+		await reload(page)
+		await expectColumn(page, 'current-column', ['W1', 'W2', 'U2', 'U1'])
 	})
 
 	test('two quick drags both persist', async ({ page }) => {

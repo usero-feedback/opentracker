@@ -112,13 +112,13 @@ describe('groupStoriesIntoIterations', () => {
 		expect(groups[0]).toMatchObject({ isCurrent: true, totalPoints: 15 })
 	})
 
-	it('fills what work in progress leaves with unstarted stories, in priority order', () => {
-		const first = story(2)
+	it('fills what work in progress leaves with unstarted stories, in priority order, shown below the work in progress', () => {
+		const first = story(2) // stored above the started story, as older boards can have it
 		const started = story(4, 'started')
 		const second = story(2)
 		const third = story(4)
 		const [current, next] = groupStoriesIntoIterations([first, started, second, third], { ...options, velocity: 8 })
-		expect(current.stories).toEqual([first, started, second])
+		expect(current.stories).toEqual([started, first, second])
 		expect(next.stories).toEqual([third])
 	})
 

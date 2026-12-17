@@ -1,5 +1,6 @@
 import type { Story } from './tracker-db.server'
 import { iterationEndDate, iterationNumberAt, iterationStartDate } from './iterations'
+import { compareCurrentOrder } from './story-position'
 
 export type ReleaseRisk = 'on-track' | 'at-risk' | 'overdue'
 
@@ -28,7 +29,7 @@ export function groupStoriesIntoIterations(stories: Story[], options: IterationP
 	const acceptedPoints = options.acceptedPoints ?? 0
 	const currentNumber = iterationNumberAt(projectStartDate, iterationLengthDays, options.now ?? new Date())
 
-	const sortedStories = [...stories].sort((a, b) => a.position - b.position)
+	const sortedStories = [...stories].sort(compareCurrentOrder)
 	const inProgress = sortedStories.filter(s => s.state !== 'unstarted')
 	const unstarted = sortedStories.filter(s => s.state === 'unstarted')
 
@@ -44,8 +45,8 @@ export function groupStoriesIntoIterations(stories: Story[], options: IterationP
 			startDate: iterationStartDate(projectStartDate, iterationLengthDays, number),
 			endDate: iterationEndDate(projectStartDate, iterationLengthDays, number),
 			isCurrent,
-			// Board order within the iteration stays priority order
-			stories: isCurrent ? group.sort((a, b) => a.position - b.position) : group,
+			// Already board order: work in progress, then unstarted, each by position
+			stories: group,
 			totalPoints: points,
 			acceptedPoints: isCurrent ? acceptedPoints : 0,
 		})

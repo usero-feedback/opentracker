@@ -1,11 +1,12 @@
 import { describe, expect, it } from 'vitest'
 import {
 	compareCurrentOrder,
+	currentDropPosition,
 	dropPosition,
 	endPosition,
-	keepWorkInProgressFirst,
 	sameColumnPlacement,
 	transitionPosition,
+	type DropPlacement,
 } from './story-position'
 import type { StoryState } from './tracker-db.server'
 
@@ -77,13 +78,18 @@ describe('dropPosition', () => {
 	})
 })
 
-describe('keepWorkInProgressFirst', () => {
+describe('currentDropPosition', () => {
+	type Card = { id: string; position: number; state: StoryState }
+	// Drop, then read the column back in the board's display order
+	const drop = (column: Card[], id: string, state: StoryState, overId: string | null, placement: DropPlacement) => {
+		const position = currentDropPosition(column, id, state, overId, placement)
+		if (position === null) throw new Error('not a drop target')
+		return [...column.filter(s => s.id !== id), { id, position, state }].sort(compareCurrentOrder).map(s => s.id)
+	}
 	const current = col(['invoice', 0, 'started'], ['invite', 1, 'finished'], ['csv', 2, 'rejected'], ['audit', 3], ['usage', 4])
-	const placed = (id: string, position: number) => order([...current.filter(s => s.id !== id), { id, position }])
 
 	it('lands an unstarted story dropped among work in progress just below it (audit B1)', () => {
-		const dropped = dropPosition(current, 'search', 'invite', 'before') ?? NaN
-		expect(placed('search', keepWorkInProgressFirst(current, 'search', 'unstarted', dropped))).toEqual([
+		expect(drop(current, 'search', 'unstarted', 'invite', 'before')).toEqual([
 			'invoice',
 			'invite',
 			'csv',
@@ -94,21 +100,30 @@ describe('keepWorkInProgressFirst', () => {
 	})
 
 	it('lands work in progress dragged below unstarted stories just above them', () => {
-		const dropped = dropPosition(current, 'invoice', 'usage', 'after') ?? NaN
-		expect(placed('invoice', keepWorkInProgressFirst(current, 'invoice', 'started', dropped))).toEqual([
-			'invite',
-			'csv',
-			'invoice',
-			'audit',
-			'usage',
-		])
+		expect(drop(current, 'invoice', 'started', 'usage', 'after')).toEqual(['invite', 'csv', 'invoice', 'audit', 'usage'])
 	})
 
-	it('leaves a drop alone when it stays on its own side', () => {
-		expect(keepWorkInProgressFirst(current, 'usage', 'unstarted', 3.5)).toBe(3.5)
-		expect(keepWorkInProgressFirst(current, 'csv', 'rejected', 0.5)).toBe(0.5)
-		expect(keepWorkInProgressFirst(col(['a', 0], ['b', 1]), 'x', 'unstarted', -1)).toBe(-1)
-		expect(keepWorkInProgressFirst(col(['a', 0, 'started']), 'x', 'started', 5)).toBe(5)
+	it('moves within a group as dropped', () => {
+		expect(drop(current, 'usage', 'unstarted', 'audit', 'before')).toEqual(['invoice', 'invite', 'csv', 'usage', 'audit'])
+		expect(drop(current, 'csv', 'rejected', 'invoice', 'before')).toEqual(['csv', 'invoice', 'invite', 'audit', 'usage'])
+		expect(drop(current, 'search', 'unstarted', null, 'after')).toEqual(['invoice', 'invite', 'csv', 'audit', 'usage', 'search'])
+	})
+
+	// Older rows store an unstarted story above work in progress; the board still shows the work in progress first
+	const legacy = col(['s', 10, 'started'], ['u1', 5], ['u2', 20])
+
+	it('moves an unstarted story above another when stored positions disagree with the display', () => {
+		expect(drop(legacy, 'u2', 'unstarted', 'u1', 'before')).toEqual(['s', 'u2', 'u1'])
+	})
+
+	it('drops a started story below another started story when an unstarted one is stored above both', () => {
+		const column = [...legacy, { id: 's2', position: 3, state: 'started' as const }]
+		expect([...column].sort(compareCurrentOrder).map(s => s.id)).toEqual(['s2', 's', 'u1', 'u2'])
+		expect(drop(column, 's2', 'started', 's', 'after')).toEqual(['s', 's2', 'u1', 'u2'])
+	})
+
+	it('is null for a target outside the column', () => {
+		expect(currentDropPosition(legacy, 'u2', 'unstarted', 'gone', 'before')).toBeNull()
 	})
 })
 
