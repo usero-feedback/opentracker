@@ -7,8 +7,9 @@ export function defaultLabelColor(name: string): string {
 	return LABEL_COLORS[hash % LABEL_COLORS.length]
 }
 
+// No commas: the CSV export joins labels with ", " and the import splits on them, as Pivotal does
 export function normaliseLabelName(name: string): string {
-	return name.trim().replace(/\s+/g, ' ')
+	return name.replace(/,/g, ' ').trim().replace(/\s+/g, ' ')
 }
 
 export function findLabelByName<T extends { name: string }>(labels: T[], name: string): T | undefined {

@@ -22,6 +22,7 @@ import { z } from 'zod'
 import { Button } from '~/components/ui/button'
 import { createTrackerDb, type NewStory } from '~/utils/tracker-db.server'
 import { BLOCKED_REASON_MAX } from '~/utils/blocked'
+import { normaliseLabelName } from '~/utils/label-colors'
 import { dropPosition, endPosition, sameColumnPlacement, type DropPlacement } from '~/utils/story-position'
 import { ACTION_TO_STATE, applyStoryState, isTransitionAction } from '~/utils/story-state'
 import { getPrisma } from '~/utils/db.server'
@@ -247,7 +248,7 @@ const ActionSchema = z.discriminatedUnion('type', [
 	z.object({
 		type: z.literal('createLabel'),
 		storyId: z.string(),
-		name: z.string().trim().min(1).max(50),
+		name: z.string().transform(normaliseLabelName).pipe(z.string().min(1).max(50)),
 	}),
 	z.object({
 		type: z.literal('reorder'),

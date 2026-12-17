@@ -14,6 +14,8 @@ describe('applyLabelOps', () => {
 	it('shows a created label as pending until the server has it', () => {
 		const [label] = applyLabelOps([], all, [{ type: 'createLabel', storyId: 's', name: '  Needs   design ' }])
 		expect(label).toMatchObject({ id: 'pending:needs design', name: 'Needs design' })
+		// The CSV export joins labels with commas, so a name can't hold one
+		expect(applyLabelOps([], all, [{ type: 'createLabel', storyId: 's', name: 'q1,launch' }])[0].name).toBe('q1 launch')
 	})
 
 	it('reuses a label whose name only differs by case', () => {

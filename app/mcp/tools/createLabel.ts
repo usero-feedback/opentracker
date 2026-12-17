@@ -11,7 +11,13 @@ export const createLabel = defineTool({
 		'Create a label in a project so create_story and update_story can apply it. Idempotent: if a label with this exact name exists it is returned unchanged with created: false.',
 	inputSchema: {
 		projectId: projectIdArg,
-		name: z.string().trim().min(1).max(50).describe('Label name, e.g. "onboarding". Matched exactly elsewhere.'),
+		name: z
+			.string()
+			.trim()
+			.min(1)
+			.max(50)
+			.regex(/^[^,]+$/, 'Label names cannot contain commas')
+			.describe('Label name, e.g. "onboarding", no commas. Matched exactly elsewhere.'),
 		color: z
 			.string()
 			.regex(/^#[0-9a-fA-F]{6}$/)
