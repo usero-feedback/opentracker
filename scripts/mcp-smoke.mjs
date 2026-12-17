@@ -165,5 +165,34 @@ await call('update_project', { projectId: scratch.id, isPublic: false })
 const privateBoard = await fetch(boardUrl, { redirect: 'manual' })
 check('private board sends a signed-out visitor to log in', privateBoard.status === 302, privateBoard.status)
 
+// next_story on its own scratch project, so the queue is known
+const loop = await call('create_project', { name: `smoke loop ${Date.now()}` })
+const queued = await call('create_story', { projectId: loop.id, title: 'Queued', state: 'unstarted' })
+const bounced = await call('create_story', { projectId: loop.id, title: 'Bounced', state: 'rejected' })
+await call('add_comment', { projectId: loop.id, storyId: bounced.id, content: 'Review note' })
+await call('create_story', { projectId: loop.id, title: 'Iced' })
+const peek = await call('next_story', { projectId: loop.id, start: false })
+check(
+	'next_story peeks the rejected story first, with its review note, without starting it',
+	peek.story?.id === bounced.id && peek.story.state === 'rejected' && peek.started === false && peek.story.comments[0]?.content === 'Review note',
+	peek,
+)
+const claims = await Promise.all([1, 2, 3].map(() => call('next_story', { projectId: loop.id })))
+const claimed = claims.filter(r => r.story).map(r => r.story.id)
+check(
+	'3 parallel next_story calls claim the 2 stories once each, as started',
+	claimed.length === 2 &&
+		new Set(claimed).size === 2 &&
+		claimed.includes(queued.id) &&
+		claims.every(r => r.story === null || r.story.state === 'started'),
+	claims,
+)
+const none = claims.find(r => r.story === null)
+check(
+	'next_story with nothing left returns a message and counts, not an error',
+	typeof none?.message === 'string' && none.counts.started === 2 && none.counts.icebox === 1,
+	none,
+)
+
 console.log(failures === 0 ? '\nALL PASSED' : `\n${failures} FAILED`)
 process.exit(failures === 0 ? 0 : 1)
