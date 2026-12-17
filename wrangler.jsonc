@@ -6,7 +6,8 @@
 	"$schema": "node_modules/wrangler/config-schema.json",
 	"name": "leantracker",
 	"compatibility_date": "2025-04-04",
-	"main": "./build/server/index.js",
+	// The source entry, for the dev server and binding types. Deploys pass the built ./build/server/index.js instead.
+	"main": "./workers/app.ts",
 	// Self-hosters: replace with your own route (or drop it and use the workers.dev URL).
 	// Custom domain tracker.usero.io is set in the dashboard. The explicit route is needed too:
 	// the zone's */* route to the main Usero app otherwise wins over the custom domain.
@@ -40,8 +41,13 @@
 			"d1_databases": [
 				{ "binding": "DB", "database_name": "leantracker-preview", "database_id": "464a0f1b-dab2-4f2b-8c28-5aeffbce1724" },
 			],
+			"durable_objects": { "bindings": [{ "name": "BOARD_LIVE", "class_name": "BoardLive" }] },
 		},
 	},
+	// One per project: holds the open boards' WebSockets and tells them when a story changes.
+	"durable_objects": { "bindings": [{ "name": "BOARD_LIVE", "class_name": "BoardLive" }] },
+	// SQLite-backed so it runs on the free plan too.
+	"migrations": [{ "tag": "v1", "new_sqlite_classes": ["BoardLive"] }],
 	"observability": {
 		"enabled": true,
 		"head_sampling_rate": 1,

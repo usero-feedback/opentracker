@@ -121,6 +121,8 @@ async function render(target) {
 	const args = [
 		'wrangler',
 		'dev',
+		// wrangler.jsonc's main is the source entry the dev server runs; this is the built Worker
+		'build/server/index.js',
 		'--config',
 		'wrangler.jsonc',
 		...(target === 'prod' ? [] : ['--env', target]),

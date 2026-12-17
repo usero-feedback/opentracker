@@ -11,6 +11,8 @@ declare module 'react-router' {
 	}
 }
 
+export { BoardLive } from '../app/live/BoardLive'
+
 const requestHandler = createRequestHandler(() => import('virtual:react-router/server-build'), import.meta.env.MODE)
 
 export default {
