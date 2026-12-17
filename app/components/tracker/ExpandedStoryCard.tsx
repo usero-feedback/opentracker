@@ -10,6 +10,7 @@ import { jsonToFormData } from '~/utils/deserialise'
 import { storyLink } from '~/utils/story-link'
 import { setTaskDone } from '~/utils/tasks'
 import { storyTypeConfig, storyStateConfig } from './constants'
+import { inDialog } from './BoardAccess'
 import { BlockedBanner, BlockedForm, confirmAcceptBlocked, useBlockedReason } from './Blocked'
 import { CommentSection } from './CommentSection'
 import { StoryLabels } from './StoryLabels'
@@ -72,7 +73,7 @@ export function ExpandedStoryDetails({ story, allLabels, onClose }: ExpandedStor
 	// ESC key to close expanded card
 	useEffect(() => {
 		const handleKeyDown = (e: KeyboardEvent) => {
-			if (e.key === 'Escape') {
+			if (e.key === 'Escape' && !inDialog(e.target)) {
 				// Check for unsaved changes before closing
 				if (isDirty && !confirm('You have unsaved changes. Discard them?')) {
 					return

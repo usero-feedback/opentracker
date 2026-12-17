@@ -42,6 +42,7 @@ import {
 	VelocityView,
 	BoardViewerProvider,
 	ShareDialog,
+	ShortcutsDialog,
 	usePublicBoard,
 } from '~/components/tracker'
 import { Wordmark } from '~/components/Wordmark'
@@ -827,12 +828,26 @@ export default function Tracker() {
 	// Velocity report view state
 	const [showVelocityView, setShowVelocityView] = useState(false)
 
-	// Keyboard shortcut: 'A' to add new story (like Pivotal Tracker)
+	// Pivotal's keys: a adds a story, / searches, ? lists them all
 	useKeyboardShortcut(
 		'a',
 		useCallback(() => {
 			if (!readOnly) setAddStoryTo('icebox')
 		}, [readOnly]),
+	)
+	const [showShortcuts, setShowShortcuts] = useState(false)
+	useKeyboardShortcut(
+		'?',
+		useCallback(() => setShowShortcuts(true), []),
+	)
+	const searchRef = useRef<HTMLInputElement>(null)
+	useKeyboardShortcut(
+		'/',
+		useCallback(() => {
+			// On a phone the board's search sits on the Icebox tab
+			if (searchRef.current?.offsetParent === null) setMobileTab('icebox')
+			requestAnimationFrame(() => searchRef.current?.focus())
+		}, []),
 	)
 
 	// Group current stories into iterations based on velocity
@@ -1195,6 +1210,7 @@ export default function Tracker() {
 							isPublic={isPublic}
 							onShareClick={() => setShowShareDialog(true)}
 							exportHref={exportHref}
+							onShortcutsClick={() => setShowShortcuts(true)}
 						/>
 					</div>
 
@@ -1385,6 +1401,7 @@ export default function Tracker() {
 												<input
 													type='text'
 													placeholder='Search'
+													ref={searchRef}
 													value={searchQuery}
 													onChange={e => setSearchQuery(e.target.value)}
 													className='w-full sm:w-36 pl-7 pr-2 py-1 text-xs bg-slate-800 border border-slate-700 rounded text-slate-200 placeholder-slate-500 focus:outline-none focus:border-slate-600'
@@ -1439,6 +1456,7 @@ export default function Tracker() {
 											<input
 												type='text'
 												placeholder='Search icebox'
+												ref={searchRef}
 												value={searchQuery}
 												onChange={e => setSearchQuery(e.target.value)}
 												className='w-full sm:w-48 pl-7 pr-2 py-1 text-xs bg-slate-800 border border-slate-700 rounded text-slate-200 placeholder-slate-500 focus:outline-none focus:border-slate-600'
@@ -1492,6 +1510,7 @@ export default function Tracker() {
 											<input
 												type='text'
 												placeholder='Search done'
+												ref={searchRef}
 												value={searchQuery}
 												onChange={e => setSearchQuery(e.target.value)}
 												className='w-full sm:w-48 pl-7 pr-2 py-1 text-xs bg-slate-800 border border-slate-700 rounded text-slate-200 placeholder-slate-500 focus:outline-none focus:border-slate-600'
@@ -1540,6 +1559,8 @@ export default function Tracker() {
 					open={showVelocityView}
 					onOpenChange={setShowVelocityView}
 				/>
+
+				<ShortcutsDialog open={showShortcuts} onOpenChange={setShowShortcuts} />
 
 				{!readOnly && (
 					<ShareDialog open={showShareDialog} onOpenChange={setShowShareDialog} isPublic={project.isPublic} url={project.url} />

@@ -16,6 +16,7 @@ import { Wordmark } from '~/components/Wordmark'
 import { cn } from '~/lib/utils'
 import { Button } from '~/components/ui/button'
 import { useBoardViewer } from './BoardAccess'
+import { Kbd } from './ShortcutsDialog'
 
 type ViewType = 'current' | 'icebox' | 'done'
 
@@ -61,6 +62,7 @@ interface SidebarProps {
 	onShareClick?: () => void
 	/** Owner only: downloads the project as a Pivotal-format CSV */
 	exportHref?: string
+	onShortcutsClick?: () => void
 }
 
 // Where the owner's Add Story button sits, a visitor gets a way to their own board
@@ -86,6 +88,7 @@ export function Sidebar({
 	isPublic,
 	onShareClick,
 	exportHref,
+	onShortcutsClick,
 }: SidebarProps) {
 	const { readOnly, signedIn } = useBoardViewer()
 	const handleViewChange = (view: ViewType) => {
@@ -201,6 +204,18 @@ export function Sidebar({
 				</div>
 				<SidebarItem icon={TrendingUp} label='Velocity' onClick={handleVelocityClick} />
 			</nav>
+
+			{/* Keyboards are a desktop thing; the mobile drawer leaves this out */}
+			{onShortcutsClick && (
+				<button
+					type='button'
+					onClick={onShortcutsClick}
+					className='hidden md:flex items-center justify-between gap-2 mx-2 mb-2 px-3 py-2 rounded-sm text-xs text-slate-500 hover:bg-slate-800 hover:text-slate-300 transition-colors'
+				>
+					Shortcuts
+					<Kbd>?</Kbd>
+				</button>
+			)}
 		</div>
 	)
 }

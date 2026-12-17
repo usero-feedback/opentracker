@@ -18,6 +18,12 @@ describe('matchesShortcut', () => {
 		expect(matchesShortcut(press('A'), 'a')).toBe(true)
 	})
 
+	it('takes ? and / as typed, Shift included', () => {
+		expect(matchesShortcut(press('?'), '?')).toBe(true)
+		expect(matchesShortcut(press('/'), '/')).toBe(true)
+		expect(matchesShortcut(press('/', { metaKey: true }), '/')).toBe(false)
+	})
+
 	it('ignores Cmd+A, Ctrl+A, Alt+A and held keys', () => {
 		expect(matchesShortcut(press('a', { metaKey: true }), 'a')).toBe(false)
 		expect(matchesShortcut(press('a', { ctrlKey: true }), 'a')).toBe(false)

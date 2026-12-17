@@ -3,6 +3,7 @@ import { Check, Link2, X } from 'lucide-react'
 import { cn } from '~/lib/utils'
 import { Markdown } from '~/components/ui/markdown'
 import { storyStateConfig, storyTypeConfig } from './constants'
+import { inDialog } from './BoardAccess'
 import { BlockedBanner } from './Blocked'
 import { CommentSection } from './CommentSection'
 import type { Story } from './types'
@@ -18,7 +19,7 @@ export function ReadOnlyStoryDetails({ story, onClose }: { story: Story; onClose
 
 	useEffect(() => {
 		const onKeyDown = (e: KeyboardEvent) => {
-			if (e.key === 'Escape') onClose()
+			if (e.key === 'Escape' && !inDialog(e.target)) onClose()
 		}
 		document.addEventListener('keydown', onKeyDown)
 		return () => document.removeEventListener('keydown', onKeyDown)
