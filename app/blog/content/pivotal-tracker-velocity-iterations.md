@@ -61,14 +61,14 @@ The splitting works the same way. Stories in the current iteration and backlog f
 would go over velocity. Unestimated stories count as 0. A story bigger than your velocity gets an iteration to itself. Iterations
 are 7 days by default, and you can pick anything from 1 to 30 days when you create the project.
 
-Points are 1, 2, 4 or 8, Tracker's powers of 2 without the 0. You can try a different velocity on the board and watch the
-iterations move, and like Tracker's override, it doesn't save. There's a velocity report with accepted points per iteration and
-your average over the last six.
+Points are 1, 2, 4 or 8, Tracker's powers of 2 without the 0. There's a velocity report with accepted points per iteration and
+your average over the last three.
 
-The big difference is where the number comes from. In opentracker you set velocity per project (10 by default, same as Tracker),
-and it doesn't recalculate itself from what you accepted. There's no team strength either. So if your last few iterations in the
-report average 14 and the project says 10, the backlog plans at 10 until you change it.
+The number comes from the same place as Tracker's: the points you accepted, averaged over your last three finished iterations. A
+new project plans at 10, same as Tracker, until its first iteration with accepted work is over. You can also type your own
+velocity on the board. Unlike Tracker's override, that one saves, and clearing it goes back to the average.
 
-That's the gap I'd most like to close. If you used Tracker's velocity heavily and have opinions on how it should work, the
+What's still missing is team strength, and the average always covers three iterations where Tracker let you pick one to four. If
+you used Tracker's velocity heavily and have opinions on how it should work, the
 [issues on GitHub](https://github.com/usero-feedback/opentracker/issues) are open. You can also see the splitting for yourself on
 the [home page](/), or try it on a free board at [tracker.usero.io](https://tracker.usero.io).

@@ -47,9 +47,10 @@ Releases can have a deadline, and the marker says At Risk or Overdue when the it
 [release markers](https://web.archive.org/web/2025/https://www.pivotaltracker.com/help/articles/organizing_releases) turned red
 for the same reason.
 
-The part I missed most is there: you set a velocity and the backlog splits itself into iterations that fit it. Drag a story up and
-the ones below it can slip into the next iteration. There's a velocity report with your accepted points per iteration, and you can
-try a different velocity on the board without saving it, like Tracker's override. I wrote more about
+The part I missed most is there. Velocity is the points you accepted, averaged over your last three iterations, and the backlog
+splits itself into iterations that fit it. Drag a story up and the ones below it can slip into the next iteration. There's a
+velocity report with your accepted points per iteration, and you can type your own velocity on the board if the average is off.
+I wrote more about
 [how Tracker's velocity worked](/blog/pivotal-tracker-velocity-iterations) and where opentracker differs.
 
 ## What's different?
@@ -62,8 +63,7 @@ how opentracker itself gets built. There's a REST API too.
 
 A fair bit, and I'd rather say it up front.
 
-Velocity is a number you set. Tracker worked it out from your last three iterations. opentracker's report shows your average over
-the last six, but you still type the number in yourself.
+There's no team strength setting, and velocity always averages three iterations. Tracker let you pick anywhere from one to four.
 
 A project has one owner, with no team members, story owners or requesters. There are no epics, file attachments or project history
 either.

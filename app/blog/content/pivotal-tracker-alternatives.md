@@ -88,9 +88,9 @@ and copies Tracker's board: icebox, backlog, current iteration and done. Stories
 iterations at your velocity, and stories go started, finished, delivered, then accepted or rejected. There's a free hosted version
 at [tracker.usero.io](https://tracker.usero.io), and an MCP server so coding agents can pick up stories.
 
-It has real limits. It only runs on Cloudflare Workers with a D1 database, so there's no Docker image and no Postgres. You set
-velocity per project; the velocity report shows your average of accepted points, but Tracker's automatic recalculation isn't there
-yet. A project has one owner, no team members. And it's young. The public repo started in September 2026 and I'm the main user.
+It has real limits. It only runs on Cloudflare Workers with a D1 database, so there's no Docker image and no Postgres. Velocity
+averages your accepted points over the last three iterations like Tracker's did, but there's no team strength setting. A project
+has one owner, no team members. And it's young. The public repo started in September 2026 and I'm the main user.
 More on running it in [the self-hosting post](/blog/open-source-pivotal-tracker).
 
 ## Side by side
@@ -102,7 +102,7 @@ More on running it in [the self-hosting post](/blog/open-source-pivotal-tracker)
 | Linear          | Shows capacity, you fill the cycle    | No, triage and backlog | No                 | No            | 250 issues, 2 teams  |
 | Jira            | Auto-scheduler on Premium, Enterprise | No                     | Custom workflow    | No            | Up to 10 users       |
 | GitHub Projects | No                                    | No                     | No                 | No            | Yes                  |
-| opentracker     | Yes, at a velocity you set            | Yes                    | Yes                | MIT           | Hosted, or self-host |
+| opentracker     | Yes, automatically                    | Yes                    | Yes                | MIT           | Hosted, or self-host |
 
 Prices and plans checked on 17 December 2026.
 
