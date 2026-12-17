@@ -10,8 +10,10 @@ import {
 	Globe,
 	Lock,
 	Download,
+	LogOut,
+	Terminal,
 } from 'lucide-react'
-import { Link } from 'react-router'
+import { Link, useFetcher } from 'react-router'
 import { Wordmark } from '~/components/Wordmark'
 import { cn } from '~/lib/utils'
 import { Button } from '~/components/ui/button'
@@ -93,6 +95,7 @@ export function Sidebar({
 	className,
 }: SidebarProps) {
 	const { readOnly, signedIn } = useBoardViewer()
+	const logoutFetcher = useFetcher()
 	const handleViewChange = (view: ViewType) => {
 		onViewChange(view)
 		onNavigate?.()
@@ -211,6 +214,26 @@ export function Sidebar({
 					Shortcuts
 					<Kbd>?</Kbd>
 				</button>
+			)}
+			{!readOnly && (
+				<div className='p-2 border-t border-slate-800 space-y-0.5'>
+					<Link
+						to='/profile#api-keys'
+						className='w-full flex items-center gap-3 px-3 py-2 rounded-sm text-sm text-slate-400 transition-colors hover:bg-slate-800 hover:text-slate-200'
+					>
+						<Terminal className='h-4 w-4 shrink-0' />
+						Connect an agent
+					</Link>
+					<button
+						type='button'
+						onClick={() => logoutFetcher.submit({}, { action: '/logout', method: 'post' })}
+						disabled={logoutFetcher.state !== 'idle'}
+						className='w-full flex items-center gap-3 px-3 py-2 rounded-sm text-left text-sm text-slate-400 transition-colors hover:bg-slate-800 hover:text-slate-200 disabled:opacity-60'
+					>
+						<LogOut className='h-4 w-4 shrink-0' />
+						Log out
+					</button>
+				</div>
 			)}
 		</div>
 	)

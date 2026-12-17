@@ -30,7 +30,11 @@ function ago(iso: string) {
 	return formatDistanceToNow(new Date(iso), { addSuffix: true })
 }
 
-export function ApiKeysSection({ apiKeys, dashboardUrl }: { apiKeys: ApiKeySummary[]; dashboardUrl: string }) {
+export function mcpAddCommand(mcpUrl: string, key: string): string {
+	return `claude mcp add --transport http tracker ${mcpUrl} --header "Authorization: Bearer ${key}"`
+}
+
+export function ApiKeysSection({ apiKeys, mcpUrl }: { apiKeys: ApiKeySummary[]; mcpUrl: string }) {
 	const createFetcher = useFetcher()
 	const revokeFetcher = useFetcher()
 	const [name, setName] = useState('')
@@ -60,18 +64,13 @@ export function ApiKeysSection({ apiKeys, dashboardUrl }: { apiKeys: ApiKeySumma
 	}
 
 	return (
-		<Card>
+		<Card id='api-keys' className='scroll-mt-6'>
 			<CardHeader>
-				<CardTitle>API keys</CardTitle>
-				<CardDescription>
-					Connect Claude Code or any MCP client at{' '}
-					<code className='font-mono text-[0.8em] text-foreground'>{`${dashboardUrl}/mcp`}</code>, or call the API directly. Send
-					a key as <code className='font-mono text-[0.8em] text-foreground'>Authorization: Bearer lt_...</code>. A key acts as you
-					across every project you own.
-				</CardDescription>
+				<CardTitle>Connect an agent</CardTitle>
+				<CardDescription>Create a key for Claude Code or any MCP client. It can change every project you own.</CardDescription>
 			</CardHeader>
 			<CardContent className='space-y-5'>
-				{created && <NewKeyPanel created={created} onDismiss={() => setCreated(null)} />}
+				{created && <NewKeyPanel created={created} mcpUrl={mcpUrl} onDismiss={() => setCreated(null)} />}
 
 				{apiKeys.length === 0 ? (
 					<div className='flex items-center gap-3 rounded-lg border border-dashed px-4 py-5 text-sm text-muted-foreground'>
@@ -130,9 +129,10 @@ export function ApiKeysSection({ apiKeys, dashboardUrl }: { apiKeys: ApiKeySumma
 	)
 }
 
-function NewKeyPanel({ created, onDismiss }: { created: CreatedKey; onDismiss: () => void }) {
+function NewKeyPanel({ created, mcpUrl, onDismiss }: { created: CreatedKey; mcpUrl: string; onDismiss: () => void }) {
 	const [copied, setCopied] = useState(false)
-	const inputRef = useRef<HTMLInputElement>(null)
+	const commandRef = useRef<HTMLElement>(null)
+	const command = mcpAddCommand(mcpUrl, created.key)
 
 	useEffect(() => {
 		if (!copied) return
@@ -142,11 +142,12 @@ function NewKeyPanel({ created, onDismiss }: { created: CreatedKey; onDismiss: (
 
 	const copy = async () => {
 		try {
-			await navigator.clipboard.writeText(created.key)
+			await navigator.clipboard.writeText(command)
 			setCopied(true)
 		} catch {
 			// Clipboard blocked (permissions, insecure context): select the text so Cmd+C still works.
-			inputRef.current?.select()
+			const el = commandRef.current
+			if (el) window.getSelection()?.selectAllChildren(el)
 		}
 	}
 
@@ -155,7 +156,7 @@ function NewKeyPanel({ created, onDismiss }: { created: CreatedKey; onDismiss: (
 			<div className='flex items-start justify-between gap-4'>
 				<div>
 					<p className='font-medium text-amber-100'>Key created for {created.name}</p>
-					<p className='mt-0.5 text-xs text-amber-200/80'>Shown once. Copy it now, it disappears when you close this.</p>
+					<p className='mt-0.5 text-xs text-amber-200/80'>Run this in your project. The key is shown once.</p>
 				</div>
 				<Button
 					type='button'
@@ -167,16 +168,15 @@ function NewKeyPanel({ created, onDismiss }: { created: CreatedKey; onDismiss: (
 					Done
 				</Button>
 			</div>
-			<div className='mt-3 flex gap-2'>
-				<Input
-					ref={inputRef}
-					readOnly
-					value={created.key}
-					aria-label='New API key'
-					onFocus={e => e.currentTarget.select()}
-					className='bg-background font-mono text-xs'
-				/>
-				<Button type='button' variant='outline' onClick={copy} className='w-24 shrink-0'>
+			<div className='mt-3 flex flex-col gap-2 sm:flex-row sm:items-start'>
+				<code
+					ref={commandRef}
+					aria-label='Command to connect Claude Code'
+					className='min-w-0 flex-1 select-all rounded-md border bg-background px-3 py-2 font-mono text-xs leading-relaxed break-all text-foreground'
+				>
+					{command}
+				</code>
+				<Button type='button' variant='outline' onClick={copy} className='w-24 shrink-0 self-end sm:self-start'>
 					{copied ? (
 						<>
 							<Check className='h-4 w-4' aria-hidden /> Copied

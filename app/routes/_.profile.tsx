@@ -14,7 +14,6 @@ import { Label } from '~/components/ui/label'
 import { passwordService } from '~/backend/passwordService'
 import { EmailSchema, PasswordSchema } from '~/types'
 import { apiKeyStorageFields, generateApiKey } from '~/utils/api-auth.server'
-import { contextToBackendConfig } from '~/utils/backendConfig'
 import { getPrisma } from '~/utils/db.server'
 import { deserialise, jsonToFormData } from '~/utils/deserialise'
 import { createUserSessionAndRedirect, requireUser } from '~/utils/session.server'
@@ -74,7 +73,8 @@ export const loader = async ({ request, context }: LoaderFunctionArgs) => {
 	}
 
 	return {
-		dashboardUrl: contextToBackendConfig(context).dashboardUrl,
+		// The origin this page was served from, so a local or self-hosted copy never points agents at another server
+		mcpUrl: `${new URL(request.url).origin}/mcp`,
 		user: {
 			id: dbUser.id,
 			email: dbUser.email,
@@ -140,7 +140,7 @@ export const action = ({ request, context }: ActionFunctionArgs) =>
 	)
 
 export default function ProfilePage() {
-	const { user, apiKeys, dashboardUrl } = useLoaderData<typeof loader>()
+	const { user, apiKeys, mcpUrl } = useLoaderData<typeof loader>()
 	const [searchParams] = useSearchParams()
 	const fetcher = useFetcher()
 	const logoutFetcher = useFetcher()
@@ -164,10 +164,7 @@ export default function ProfilePage() {
 
 	return (
 		<div className='container max-w-2xl mx-auto flex flex-col gap-6  px-4'>
-			<div>
-				<h1 className='text-3xl font-bold'>Profile Settings</h1>
-				<p className='text-muted-foreground'>Manage your account settings and preferences</p>
-			</div>
+			<h1 className='text-3xl font-bold'>Profile</h1>
 
 			{/* Success Message */}
 			{searchParams.get('updated') === 'true' && (
@@ -178,7 +175,7 @@ export default function ProfilePage() {
 				</Card>
 			)}
 
-			<ApiKeysSection apiKeys={apiKeys} dashboardUrl={dashboardUrl} />
+			<ApiKeysSection apiKeys={apiKeys} mcpUrl={mcpUrl} />
 
 			{/* Profile Form */}
 			<Card>
