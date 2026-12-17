@@ -26,6 +26,7 @@ import { getPrisma } from '~/utils/db.server'
 import { requireUser } from '~/utils/session.server'
 import { deserialise, jsonToFormData, formDataToJson } from '~/utils/deserialise'
 import { parseStoryParam } from '~/utils/story-link'
+import { parsePoints } from '~/components/tracker/story-update'
 import {
 	StoryCard,
 	Sidebar,
@@ -307,7 +308,7 @@ export const action = async ({ params, request, context }: ActionFunctionArgs) =
 			}
 			case 'create': {
 				// Releases don't have points
-				const points = actionData.storyType === 'release' ? null : actionData.points ? parseInt(actionData.points, 10) : null
+				const points = actionData.storyType === 'release' ? null : parsePoints(actionData.points)
 				// Any iteration id means Current; the server picks the real iteration number
 				const toCurrent = actionData.iterationId !== undefined && actionData.iterationId !== 'null'
 				const iterationId = toCurrent ? await trackerDb.currentIteration() : null
@@ -446,7 +447,7 @@ function usePendingCreates() {
 				title: data.title as string,
 				description: (data.description as string) || '',
 				type: storyType,
-				points: typeof data.points === 'string' ? parseInt(data.points, 10) : null,
+				points: parsePoints(data.points),
 				iteration: null, // Server assigns the current iteration
 				state: toCurrent ? ('unstarted' as const) : ('unscheduled' as const),
 				labels: [],
@@ -605,26 +606,17 @@ export default function Tracker() {
 	// Error feedback for failed requests
 	const { toast } = useToast()
 	const allFetchers = useFetchers()
-	const shownErrorsRef = useRef<Set<string>>(new Set())
+	// Keyed by response object: each failed response toasts once, however long its fetcher keeps the data
+	const shownErrorsRef = useRef<WeakSet<object>>(new WeakSet())
 
 	useEffect(() => {
 		for (const f of allFetchers) {
-			// Check for error in fetcher data
-			const errorData = f.data as { error?: string } | undefined
-			if (f.state === 'idle' && errorData?.error) {
-				if (!shownErrorsRef.current.has(errorData.error)) {
-					shownErrorsRef.current.add(errorData.error)
-					toast({
-						title: 'Error',
-						description: errorData.error,
-						variant: 'destructive',
-					})
-					// Clear from shown errors after a delay to allow showing same error again later
-					setTimeout(() => {
-						shownErrorsRef.current.delete(errorData.error!)
-					}, 5000)
-				}
-			}
+			const response: unknown = f.data
+			if (f.state !== 'idle' || typeof response !== 'object' || response === null) continue
+			if (!('error' in response) || typeof response.error !== 'string') continue
+			if (shownErrorsRef.current.has(response)) continue
+			shownErrorsRef.current.add(response)
+			toast({ title: 'Error', description: response.error, variant: 'destructive' })
 		}
 	}, [allFetchers, toast])
 

@@ -1,21 +1,31 @@
 import { useEffect } from 'react'
 
-/**
- * Simple keyboard shortcut hook.
- * Ignores keypresses when focus is in input/textarea/contenteditable.
- */
+type ShortcutEvent = Pick<KeyboardEvent, 'key' | 'metaKey' | 'ctrlKey' | 'altKey' | 'repeat' | 'defaultPrevented'> & {
+	target: EventTarget | null
+}
+
+function isTypingTarget(target: EventTarget | null): boolean {
+	if (typeof HTMLElement === 'undefined' || !(target instanceof HTMLElement)) return false
+	return (
+		target.isContentEditable ||
+		['INPUT', 'TEXTAREA', 'SELECT'].includes(target.tagName) ||
+		target.closest('[role="dialog"]') !== null
+	)
+}
+
+// Plain key only: Cmd+A must still select all, and typing anywhere must never trigger it
+export function matchesShortcut(e: ShortcutEvent, key: string): boolean {
+	if (e.defaultPrevented || e.repeat || e.metaKey || e.ctrlKey || e.altKey) return false
+	if (isTypingTarget(e.target)) return false
+	return e.key.toLowerCase() === key.toLowerCase()
+}
+
 export function useKeyboardShortcut(key: string, callback: () => void) {
 	useEffect(() => {
 		const handleKeyDown = (e: KeyboardEvent) => {
-			const target = e.target as HTMLElement
-			if (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.isContentEditable) {
-				return
-			}
-
-			if (e.key.toLowerCase() === key.toLowerCase()) {
-				e.preventDefault()
-				callback()
-			}
+			if (!matchesShortcut(e, key)) return
+			e.preventDefault()
+			callback()
 		}
 
 		window.addEventListener('keydown', handleKeyDown)

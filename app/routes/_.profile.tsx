@@ -229,7 +229,15 @@ export default function ProfilePage() {
 						</div>
 						<div className='flex justify-between'>
 							<span className='text-muted-foreground'>Member since:</span>
-							<span>{new Date(user.createdAt).toLocaleDateString()}</span>
+							{/* Fixed locale and zone so server and browser render the same text */}
+							<span>
+								{new Date(user.createdAt).toLocaleDateString('en-GB', {
+									day: 'numeric',
+									month: 'short',
+									year: 'numeric',
+									timeZone: 'UTC',
+								})}
+							</span>
 						</div>
 						<Button onClick={() => logoutFetcher.submit({}, { action: '/logout', method: 'post' })}>Log out</Button>
 					</div>
