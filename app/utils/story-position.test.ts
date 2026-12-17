@@ -1,5 +1,12 @@
 import { describe, expect, it } from 'vitest'
-import { dropPosition, endPosition, keepWorkInProgressFirst, sameColumnPlacement, transitionPosition } from './story-position'
+import {
+	compareCurrentOrder,
+	dropPosition,
+	endPosition,
+	keepWorkInProgressFirst,
+	sameColumnPlacement,
+	transitionPosition,
+} from './story-position'
 import type { StoryState } from './tracker-db.server'
 
 const col = (...stories: Array<[string, number, StoryState?]>) =>
@@ -102,5 +109,12 @@ describe('keepWorkInProgressFirst', () => {
 		expect(keepWorkInProgressFirst(current, 'csv', 'rejected', 0.5)).toBe(0.5)
 		expect(keepWorkInProgressFirst(col(['a', 0], ['b', 1]), 'x', 'unstarted', -1)).toBe(-1)
 		expect(keepWorkInProgressFirst(col(['a', 0, 'started']), 'x', 'started', 5)).toBe(5)
+	})
+})
+
+describe('compareCurrentOrder', () => {
+	it('puts work in progress above unstarted stories stored above it, each group by position', () => {
+		const current = col(['old', 0], ['done', 1, 'finished'], ['next', 2], ['back', 3, 'rejected'], ['tie', 2])
+		expect([...current].sort(compareCurrentOrder).map(s => s.id)).toEqual(['done', 'back', 'old', 'next', 'tie'])
 	})
 })

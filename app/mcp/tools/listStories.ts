@@ -2,6 +2,7 @@ import type { Prisma } from '@prisma/client'
 import { z } from 'zod'
 import { keyDisplayName } from '~/utils/agent-presence'
 import { REJECTION_PREFIX } from '~/utils/rejection'
+import { WORK_IN_PROGRESS_STATES } from '~/utils/story-position'
 import type { Comment, StoryState, StoryType } from '~/utils/tracker-db.server'
 import { projectIdArg, requireProjectAccess, serializeStory, storyStateArg, storyTypeArg } from '../access'
 import { defineTool } from '../types'
@@ -11,7 +12,7 @@ export const LIST_STORIES_MAX_LIMIT = 200
 
 export const listStories = defineTool({
 	name: 'list_stories',
-	description: `List stories in a project in board order, without comments: the current iteration and backlog top to bottom, then the icebox top to bottom. Filter by state, type, label name or text; accepted stories are excluded unless you ask for state "accepted". Pages of ${LIST_STORIES_DEFAULT_LIMIT} (max ${LIST_STORIES_MAX_LIMIT}); when hasMore is true call again with offset = nextOffset. Use get_story for one story with its comments.`,
+	description: `List stories in a project in board order, without comments: the current iteration and backlog top to bottom (work in progress first, then unstarted), then the icebox top to bottom. Filter by state, type, label name or text; accepted stories are excluded unless you ask for state "accepted". Pages of ${LIST_STORIES_DEFAULT_LIMIT} (max ${LIST_STORIES_MAX_LIMIT}); when hasMore is true call again with offset = nextOffset. Use get_story for one story with its comments.`,
 	inputSchema: {
 		projectId: projectIdArg,
 		state: storyStateArg.optional().describe('Only stories in this state.'),
@@ -33,19 +34,24 @@ export const listStories = defineTool({
 		if (args.label) where.labels = { some: { label: { name: args.label } } }
 		if (args.search) where.OR = [{ title: { contains: args.search } }, { description: { contains: args.search } }]
 
-		// Board order: scheduled stories by position, then the icebox by position, paged across both
-		const scheduled: Prisma.StoryWhereInput = { AND: [where, { state: { not: 'unscheduled' } }] }
-		const icebox: Prisma.StoryWhereInput = { AND: [where, { state: 'unscheduled' }] }
-		const [scheduledCount, iceboxCount] = await Promise.all([
-			ctx.prisma.story.count({ where: scheduled }),
-			ctx.prisma.story.count({ where: icebox }),
-		])
-		const totalCount = scheduledCount + iceboxCount
-		const page = (where: Prisma.StoryWhereInput, skip: number, take: number) =>
-			take <= 0
+		// Board order, paged across segments: work in progress, then the rest of Current, then the icebox, each by position
+		const segments: Prisma.StoryWhereInput[] = [
+			{ AND: [where, { state: { in: [...WORK_IN_PROGRESS_STATES] } }] },
+			{ AND: [where, { state: { notIn: [...WORK_IN_PROGRESS_STATES, 'unscheduled'] } }] },
+			{ AND: [where, { state: 'unscheduled' }] },
+		]
+		const counts = await Promise.all(segments.map(segment => ctx.prisma.story.count({ where: segment })))
+		const totalCount = counts.reduce((sum, count) => sum + count, 0)
+		let skipBefore = 0
+		const pages = segments.map((segment, i) => {
+			const skip = Math.max(0, args.offset - skipBefore)
+			const takenBefore = Math.max(0, Math.min(skipBefore - args.offset, args.limit))
+			const take = Math.min(args.limit - takenBefore, counts[i] - skip)
+			skipBefore += counts[i]
+			return take <= 0
 				? Promise.resolve([])
 				: ctx.prisma.story.findMany({
-						where,
+						where: segment,
 						include: {
 							labels: { include: { label: true } },
 							startedByKey: { select: { name: true } },
@@ -55,12 +61,8 @@ export const listStories = defineTool({
 						skip,
 						take,
 					})
-		const fromScheduled = Math.max(0, Math.min(args.limit, scheduledCount - args.offset))
-		const [scheduledRows, iceboxRows] = await Promise.all([
-			page(scheduled, args.offset, fromScheduled),
-			page(icebox, Math.max(0, args.offset - scheduledCount), args.limit - fromScheduled),
-		])
-		const rows = [...scheduledRows, ...iceboxRows]
+		})
+		const rows = (await Promise.all(pages)).flat()
 
 		// One query for every rejected story's "Rejected: " comments, so rejectionReason is real without loading all comments
 		const rejectedIds = rows.filter(r => r.state === 'rejected').map(r => r.id)

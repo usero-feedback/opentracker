@@ -192,7 +192,18 @@ describe('burnupSeries', () => {
 })
 
 describe('nextReleaseScope', () => {
-	const row = (title: string, position: number, points: number | null, type = 'feature') => ({ title, type, position, points })
+	const row = (title: string, position: number, points: number | null, type = 'feature', state = 'unstarted') => ({
+		title,
+		type,
+		state,
+		position,
+		points,
+	})
+
+	it('counts work in progress as ahead of a release stored above it', () => {
+		const scheduled = [row('v1', 1, null, 'release'), row('Begun', 2, 3, 'feature', 'started'), row('Later', 3, 5)]
+		expect(nextReleaseScope(scheduled, 0)).toEqual({ title: 'v1', points: 3 })
+	})
 
 	it('is null without a scheduled release', () => {
 		expect(nextReleaseScope([row('A', 1, 3)], 10)).toBeNull()

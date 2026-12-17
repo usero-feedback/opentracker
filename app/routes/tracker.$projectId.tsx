@@ -24,8 +24,10 @@ import { createTrackerDb, type NewStory } from '~/utils/tracker-db.server'
 import { BLOCKED_REASON_MAX } from '~/utils/blocked'
 import { normaliseLabelName } from '~/utils/label-colors'
 import {
+	compareCurrentOrder,
 	dropPosition,
 	endPosition,
+	isCurrentColumnState,
 	keepWorkInProgressFirst,
 	sameColumnPlacement,
 	type DropPlacement,
@@ -796,13 +798,7 @@ export default function Tracker() {
 
 		const updated = Array.from(byId.values())
 
-		// Sort current stories by position, then by ID for stability when positions are equal
-		const currentFiltered = updated.filter(s => ['unstarted', 'started', 'finished', 'delivered', 'rejected'].includes(s.state))
-		const currentSorted = currentFiltered.sort((a, b) => {
-			const posDiff = a.position - b.position
-			if (posDiff !== 0) return posDiff
-			return a.id.localeCompare(b.id) // Stable secondary sort
-		})
+		const currentSorted = updated.filter(s => isCurrentColumnState(s.state)).sort(compareCurrentOrder)
 
 		// Accepted in the current iteration: shown via the toggle and counted in its points; a pending accept counts as now
 		const now = new Date()
@@ -818,7 +814,7 @@ export default function Tracker() {
 			.sort((a, b) => acceptedAt(b).getTime() - acceptedAt(a).getTime())
 
 		return {
-			// Current: sorted by state priority, then position
+			// Current: work in progress first, then position
 			optimisticCurrentStories: currentSorted,
 			// Icebox: unscheduled only, sorted by position (with stable secondary sort by ID)
 			optimisticIceboxStories: updated

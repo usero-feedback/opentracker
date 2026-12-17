@@ -1,5 +1,6 @@
 // Burndown and burnup series on the iteration calendar: whole UTC days, as in ./iterations.
 import { isOwnAccept, iterationNumberAt, iterationStartDate } from './iterations'
+import { isWorkInProgress } from './story-position'
 
 const DAY_MS = 24 * 60 * 60 * 1000
 
@@ -132,10 +133,13 @@ export interface ReleaseScope {
 
 // The first release still to ship; its scope is what is done plus every story above it in Current and Backlog.
 export function nextReleaseScope(
-	scheduled: ReadonlyArray<{ title: string; type: string; position: number; points: number | null }>,
+	scheduled: ReadonlyArray<{ title: string; type: string; state: string; position: number; points: number | null }>,
 	acceptedPoints: number,
 ): ReleaseScope | null {
-	const ordered = [...scheduled].sort((a, b) => a.position - b.position)
+	// Board order: work in progress first, then position
+	const ordered = [...scheduled].sort(
+		(a, b) => Number(!isWorkInProgress(a.state)) - Number(!isWorkInProgress(b.state)) || a.position - b.position,
+	)
 	const index = ordered.findIndex(story => story.type === 'release')
 	if (index === -1) return null
 	const ahead = ordered.slice(0, index).reduce((sum, story) => sum + (story.points ?? 0), 0)

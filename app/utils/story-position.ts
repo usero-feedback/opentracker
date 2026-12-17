@@ -13,6 +13,22 @@ export function isCurrentColumnState(state: StoryState): boolean {
 	return (CURRENT_COLUMN_STATES as readonly StoryState[]).includes(state)
 }
 
+export const WORK_IN_PROGRESS_STATES = ['started', 'finished', 'delivered', 'rejected'] as const satisfies readonly StoryState[]
+
+export function isWorkInProgress(state: string): boolean {
+	return (WORK_IN_PROGRESS_STATES as readonly string[]).includes(state)
+}
+
+// Current shows work in progress above unstarted stories whatever the stored positions say, then position order
+export function compareCurrentOrder(
+	a: Positioned & { state: StoryState; id: string },
+	b: Positioned & { state: StoryState; id: string },
+): number {
+	const group = Number(!isWorkInProgress(a.state)) - Number(!isWorkInProgress(b.state))
+	if (group !== 0) return group
+	return a.position - b.position || a.id.localeCompare(b.id)
+}
+
 // Order within Current after a transition: delivered, finished, started, rejected, then unstarted
 const STATE_PRIORITY: Record<StoryState, number> = {
 	delivered: 0,
