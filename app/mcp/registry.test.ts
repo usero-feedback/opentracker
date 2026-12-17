@@ -58,7 +58,23 @@ describe('MCP tool definitions', () => {
 			MCP_TOOLS.filter(t => !t.readOnly)
 				.map(t => t.name)
 				.sort(),
-		).toEqual(['add_comment', 'create_label', 'create_project', 'create_story', 'move_story', 'update_project', 'update_story'])
+		).toEqual([
+			'add_comment',
+			'create_label',
+			'create_project',
+			'create_story',
+			'move_story',
+			'next_story',
+			'update_project',
+			'update_story',
+		])
+	})
+
+	it('next_story starts by default and filters by work type only', () => {
+		expect(schema('next_story').parse({ projectId: 'p' })).toEqual({ projectId: 'p', start: true })
+		expect(schema('next_story').safeParse({ projectId: 'p', start: false, type: 'bug' }).success).toBe(true)
+		expect(schema('next_story').safeParse({ projectId: 'p', type: 'release' }).success).toBe(false)
+		expect(schema('next_story').safeParse({}).success).toBe(false)
 	})
 
 	it('instructions name every tool', () => {

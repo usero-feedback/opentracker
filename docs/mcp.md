@@ -43,6 +43,7 @@ when the client asks for `text/event-stream` (there is no server push). No sessi
 | `list_projects` | yes       | Projects the key can access, with story counts per state, `isPublic` and the board URL. Call first for a projectId.                              |
 | `list_stories`  | yes       | Stories in board order: current iteration and backlog top to bottom, then the icebox. Filters: state, type, label name, text search, limit/offset. Accepted excluded by default. |
 | `get_story`     | yes       | One story with labels and every comment.                                                                                                         |
+| `next_story` | no | Pick up the next story for an agent working the board in a loop (`next_story`, do it, `update_story` finished). Rejected stories first, then the top unstarted story in board order (current iteration, then backlog); never in-flight work, the icebox or releases. Optional `type` (feature, bug, chore) and `start` (default true: moves it to started, and parallel callers never get the same story). Returns the story with labels and comments newest first, or `story: null` with a message and counts when nothing is left. |
 | `create_story` | no | New story. Title, description, type, points (1/2/4/8), labels, deadline, and an optional state: unscheduled (default, icebox) or any other state straight into the current iteration. Safe to call in parallel. |
 | `update_story` | no | Patch title, description, type, points, labels (full set) and state. State changes use the board's transition logic, so column and position match the UI (out of the icebox into the current iteration, unscheduled back to the icebox). |
 | `add_comment`   | no        | Add a markdown comment to a story.                                                                                                               |
@@ -71,6 +72,7 @@ fails if a tool is registered without a row in the table above, or documented wi
 
 | Version | Change                                                                                                       |
 | ------- | ------------------------------------------------------------------------------------------------------------ |
+| v1.4.0 | New `next_story`: picks rejected work first, then the top of the queue, and claims it as started so parallel agents never share a story. The server instructions describe the loop. |
 | v1.3.0 | New `create_project`, `update_project` (rename, public or private) and `move_story` (to another project you own, with comments and labels). `list_projects` returns `isPublic`. |
 | v1.2.0 | `list_stories` returns board order (current iteration and backlog, then icebox); it returned the icebox first. Stories carry `acceptedAt`, which drives velocity. Every iteration a story gets is the real current iteration, not 1. |
 | v1.1.0 | New `create_label`. `create_story` takes `state` and no longer fails on parallel calls. State changes out of the icebox now set the current iteration (they left it empty, so accepted stories skipped velocity), and passing a story's current state repairs it. |

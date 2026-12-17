@@ -24,9 +24,11 @@ claude mcp add --transport http tracker https://your-tracker.example.com/mcp --h
 ```
 
 Any MCP client that speaks streamable HTTP works the same way (Cursor, OpenCode). The tools are `list_projects`, `list_stories`,
-`get_story`, `create_story`, `update_story`, `add_comment`, `list_labels`, `create_label`, `move_story`, `create_project` and
-`update_project`. `update_story` handles the state changes: `started` when the agent begins, `finished` when the work is done, and
-the agent leaves its notes and PR links with `add_comment`. Delivered, accepted and rejected are the review steps a human usually
+`get_story`, `next_story`, `create_story`, `update_story`, `add_comment`, `list_labels`, `create_label`, `move_story`,
+`create_project` and `update_project`. `update_story` handles the state changes: `started` when the agent begins, `finished` when
+the work is done, and the agent leaves its notes and PR links with `add_comment`. To work the board in a loop, the agent calls
+`next_story` (rejected stories first, then the top of the queue, started for it so two agents never take the same one), does the
+work, marks it `finished` and calls `next_story` again. Delivered, accepted and rejected are the review steps a human usually
 takes on the board. Details, transport and the env var config in [docs/mcp.md](docs/mcp.md).
 
 A REST API is also available, see `API.md`.

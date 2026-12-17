@@ -10,18 +10,19 @@ import { listLabels } from './tools/listLabels'
 import { listProjects } from './tools/listProjects'
 import { listStories } from './tools/listStories'
 import { moveStory } from './tools/moveStory'
+import { nextStory } from './tools/nextStory'
 import { updateProject } from './tools/updateProject'
 import { updateStory } from './tools/updateStory'
 import type { McpContext, McpToolDefinition, McpToolResult } from './types'
 
 export const MCP_SERVER_NAME = 'tracker'
 /** Bump on every tool change and add a changelog row to docs/mcp.md. */
-export const MCP_SERVER_VERSION = '1.3.0'
+export const MCP_SERVER_VERSION = '1.4.0'
 
 /** Sent in the initialize result; Claude Code shows the model only tool names until it loads one, so this routes the workflow. */
 export const MCP_SERVER_INSTRUCTIONS = `Tracker is a lightweight story board (icebox, backlog, current iteration, done). Auth is an API key from https://tracker.usero.io/profile sent as "Authorization: Bearer lt_...". If a call returns 401, ask the user for a key; there is no signup flow here.
 
-Workflow: list_projects for the projectId, then list_stories (filter by state, type, label or search) to read the board in board order (current iteration, backlog, then icebox, so the first unstarted story is the top of the queue) and get_story for one story with its comments. When you begin work on a story call update_story with state "started"; when the work is done, state "finished" (delivered/accepted/rejected are the review steps a human usually takes). create_story files a new story into the icebox, or straight into the current iteration in any state when you pass state; add_comment leaves progress notes or PR links on a story; list_labels gives the exact label names update_story and create_story accept, and create_label adds a missing one. move_story moves a story with its comments and labels to another project you own.
+Workflow: list_projects for the projectId, then list_stories (filter by state, type, label or search) to read the board in board order (current iteration, backlog, then icebox, so the first unstarted story is the top of the queue) and get_story for one story with its comments. When you begin work on a story call update_story with state "started"; when the work is done, state "finished" (delivered/accepted/rejected are the review steps a human usually takes). create_story files a new story into the icebox, or straight into the current iteration in any state when you pass state; add_comment leaves progress notes or PR links on a story; list_labels gives the exact label names update_story and create_story accept, and create_label adds a missing one. To work the board in a loop, call next_story (it takes rejected stories first, then the top unstarted one, and starts it so parallel agents never get the same story), do the work, update_story state "finished", and repeat until it returns story: null. move_story moves a story with its comments and labels to another project you own.
 
 Projects: create_project makes a new board (private unless isPublic); update_project renames one or makes it public (anyone with the URL can view it read-only, only the owner can change it) or private again.
 
@@ -32,6 +33,7 @@ export const MCP_TOOLS: readonly McpToolDefinition[] = [
 	listProjects,
 	listStories,
 	getStory,
+	nextStory,
 	createStory,
 	updateStory,
 	addComment,
