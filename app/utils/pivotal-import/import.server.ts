@@ -4,6 +4,7 @@ import { defaultLabelColor } from '~/mcp/tools/createLabel'
 import { boardAccess } from '../board-access'
 import { iterationNumberAt, iterationStartDate } from '../iterations'
 import { reserveStoryNumbers } from '../story-number'
+import { createImportToken, isValidImportToken } from './import-token'
 import {
 	COMMENT_ROWS_PER_INSERT,
 	insertCount,
@@ -51,31 +52,45 @@ export const ImportRequestSchema = z.discriminatedUnion('type', [
 	z.object({
 		type: z.literal('stories'),
 		projectId: z.string().min(1),
+		importToken: z.string().min(1),
 		stories: z
 			.array(ImportStorySchema)
 			.min(1)
 			.refine(stories => insertCount(stories) <= MAX_INSERTS_PER_REQUEST, 'Too many stories in one request'),
 	}),
-	z.object({ type: z.literal('abort'), projectId: z.string().min(1) }),
+	z.object({ type: z.literal('abort'), projectId: z.string().min(1), importToken: z.string().min(1) }),
 ])
 export type ImportRequest = z.infer<typeof ImportRequestSchema>
 type ImportStoryInput = z.infer<typeof ImportStorySchema>
 
 export class ImportNotFoundError extends Error {}
 
+// What a chunk or abort must carry: the token startImport handed out for this project
+export interface ImportAuth {
+	secret: string
+	token: string
+}
+
+async function requireImportToken(userId: string, projectId: string, auth: ImportAuth, now: Date): Promise<void> {
+	if (!(await isValidImportToken(auth.secret, userId, projectId, auth.token, now))) {
+		throw new ImportNotFoundError('Import not found. Start the import again.')
+	}
+}
+
 /** Creates the project with Pivotal's calendar and velocity, plus every label the export uses. */
 export async function startImport(
 	prisma: PrismaClient,
 	userId: string,
 	input: Extract<ImportRequest, { type: 'start' }>,
+	secret: string,
 	now = new Date(),
-): Promise<{ projectId: string }> {
+): Promise<{ projectId: string; importToken: string }> {
 	const project = await prisma.project.create({
 		data: { ...importedProjectFields(input, now), name: input.name, userId },
 		select: { id: true },
 	})
 	await createLabels(prisma, project.id, [...new Set(input.labels)])
-	return { projectId: project.id }
+	return { projectId: project.id, importToken: await createImportToken(secret, userId, project.id, now) }
 }
 
 /**
@@ -115,8 +130,10 @@ export async function importStories(
 	userId: string,
 	projectId: string,
 	stories: ImportStoryInput[],
+	auth: ImportAuth,
 	now = new Date(),
 ): Promise<{ imported: number }> {
+	await requireImportToken(userId, projectId, auth, now)
 	const project = await prisma.project.findUnique({
 		where: { id: projectId },
 		select: { userId: true, isPublic: true, createdAt: true, iterationLength: true },
@@ -180,8 +197,15 @@ export async function importStories(
 	return { imported: stories.length }
 }
 
-/** Removes a half-imported project after a failed chunk. */
-export async function abortImport(prisma: PrismaClient, userId: string, projectId: string): Promise<void> {
+/** Removes a half-imported project after a failed chunk; only the import that created it, while it is still running. */
+export async function abortImport(
+	prisma: PrismaClient,
+	userId: string,
+	projectId: string,
+	auth: ImportAuth,
+	now = new Date(),
+): Promise<void> {
+	await requireImportToken(userId, projectId, auth, now)
 	await prisma.project.deleteMany({ where: { id: projectId, userId } })
 }
 

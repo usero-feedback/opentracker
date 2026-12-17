@@ -1,5 +1,6 @@
 import type { ActionFunctionArgs } from 'react-router'
 import { z } from 'zod'
+import { contextToBackendConfig } from '~/utils/backendConfig'
 import { getPrisma } from '~/utils/db.server'
 import { deserialise } from '~/utils/deserialise'
 import {
@@ -27,14 +28,17 @@ export const action = async ({ request, context }: ActionFunctionArgs) => {
 	}
 
 	const prisma = getPrisma({ context })
+	const secret = contextToBackendConfig(context).sessionSecret
 	try {
 		switch (input.type) {
 			case 'start':
-				return Response.json(await startImport(prisma, user.id, input))
+				return Response.json(await startImport(prisma, user.id, input, secret))
 			case 'stories':
-				return Response.json(await importStories(prisma, user.id, input.projectId, input.stories))
+				return Response.json(
+					await importStories(prisma, user.id, input.projectId, input.stories, { secret, token: input.importToken }),
+				)
 			case 'abort':
-				await abortImport(prisma, user.id, input.projectId)
+				await abortImport(prisma, user.id, input.projectId, { secret, token: input.importToken })
 				return Response.json({ ok: true })
 		}
 	} catch (error) {

@@ -43,7 +43,7 @@ export async function readPivotalFile(file: File): Promise<PivotalFile> {
 }
 
 const ErrorResponse = z.object({ error: z.string() })
-const StartResponse = z.object({ projectId: z.string() })
+const StartResponse = z.object({ projectId: z.string(), importToken: z.string() })
 
 async function post(body: Record<string, unknown>): Promise<unknown> {
 	const response = await fetch(IMPORT_URL, { method: 'POST', body: jsonToFormData(body) })
@@ -57,7 +57,7 @@ async function post(body: Record<string, unknown>): Promise<unknown> {
 
 /** Creates the project, then sends stories in D1-sized chunks; a failed chunk deletes the half-made project. */
 export async function runPivotalImport(name: string, plan: ImportPlan, onProgress: (done: number) => void): Promise<string> {
-	const { projectId } = StartResponse.parse(
+	const { projectId, importToken } = StartResponse.parse(
 		await post({
 			type: 'start',
 			name,
@@ -70,12 +70,12 @@ export async function runPivotalImport(name: string, plan: ImportPlan, onProgres
 	try {
 		let done = 0
 		for (const stories of chunkStories(plan.stories)) {
-			await post({ type: 'stories', projectId, stories })
+			await post({ type: 'stories', projectId, importToken, stories })
 			done += stories.length
 			onProgress(done)
 		}
 	} catch (error) {
-		await post({ type: 'abort', projectId }).catch(() => undefined)
+		await post({ type: 'abort', projectId, importToken }).catch(() => undefined)
 		throw error
 	}
 	sessionStorage.setItem(importResultKey(projectId), resultLine(plan.summary))

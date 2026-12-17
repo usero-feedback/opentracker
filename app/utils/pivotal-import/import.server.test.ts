@@ -77,8 +77,11 @@ describe('ImportRequestSchema', () => {
 		}
 		expect(ImportRequestSchema.safeParse(start).success).toBe(true)
 		for (const stories of chunkStories(plan.stories)) {
-			expect(ImportRequestSchema.safeParse({ type: 'stories', projectId: 'p1', stories }).success).toBe(true)
+			expect(ImportRequestSchema.safeParse({ type: 'stories', projectId: 'p1', importToken: 't', stories }).success).toBe(true)
+			expect(ImportRequestSchema.safeParse({ type: 'stories', projectId: 'p1', stories }).success).toBe(false)
 		}
+		expect(ImportRequestSchema.safeParse({ type: 'abort', projectId: 'p1', importToken: 't' }).success).toBe(true)
+		expect(ImportRequestSchema.safeParse({ type: 'abort', projectId: 'p1' }).success).toBe(false)
 	})
 
 	it('rejects a release with points, an unknown state and an empty chunk', () => {
@@ -88,12 +91,16 @@ describe('ImportRequestSchema', () => {
 			{ ...story, state: 'doing' },
 		]
 		for (const s of bad)
-			expect(ImportRequestSchema.safeParse({ type: 'stories', projectId: 'p1', stories: [s] }).success).toBe(false)
-		expect(ImportRequestSchema.safeParse({ type: 'stories', projectId: 'p1', stories: [] }).success).toBe(false)
+			expect(ImportRequestSchema.safeParse({ type: 'stories', projectId: 'p1', importToken: 't', stories: [s] }).success).toBe(
+				false,
+			)
+		expect(ImportRequestSchema.safeParse({ type: 'stories', projectId: 'p1', importToken: 't', stories: [] }).success).toBe(false)
 	})
 
 	it('rejects a chunk over the D1 query budget', () => {
 		const many = Array.from({ length: 3000 }, () => plan.stories[0])
-		expect(ImportRequestSchema.safeParse({ type: 'stories', projectId: 'p1', stories: many }).success).toBe(false)
+		expect(ImportRequestSchema.safeParse({ type: 'stories', projectId: 'p1', importToken: 't', stories: many }).success).toBe(
+			false,
+		)
 	})
 })
