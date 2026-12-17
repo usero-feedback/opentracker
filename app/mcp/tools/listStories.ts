@@ -31,9 +31,9 @@ export const listStories = defineTool({
 		if (args.label) where.labels = { some: { label: { name: args.label } } }
 		if (args.search) where.OR = [{ title: { contains: args.search } }, { description: { contains: args.search } }]
 
-		// Board order: scheduled stories by position, then the icebox (no iteration) by position, paged across both
-		const scheduled: Prisma.StoryWhereInput = { AND: [where, { iteration: { not: null } }] }
-		const icebox: Prisma.StoryWhereInput = { AND: [where, { iteration: null }] }
+		// Board order: scheduled stories by position, then the icebox by position, paged across both
+		const scheduled: Prisma.StoryWhereInput = { AND: [where, { state: { not: 'unscheduled' } }] }
+		const icebox: Prisma.StoryWhereInput = { AND: [where, { state: 'unscheduled' }] }
 		const [scheduledCount, iceboxCount] = await Promise.all([
 			ctx.prisma.story.count({ where: scheduled }),
 			ctx.prisma.story.count({ where: icebox }),

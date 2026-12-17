@@ -15,7 +15,7 @@ type WorkType = (typeof WORK_TYPES)[number]
 export interface Candidate {
 	id: string
 	state: (typeof PICKABLE_STATES)[number]
-	iteration: number
+	iteration: number | null
 }
 
 /** The next story in pick order, skipping ids another caller already claimed. */
@@ -25,13 +25,14 @@ export async function pickNext(
 	type: WorkType | undefined,
 	skip: string[],
 ): Promise<Candidate | null> {
+	// State alone decides the icebox; claiming repairs a missing iteration
 	for (const state of PICKABLE_STATES) {
 		const row = await prisma.story.findFirst({
-			where: { projectId, state, iteration: { not: null }, type: type ?? { not: 'release' }, id: { notIn: skip } },
+			where: { projectId, state, type: type ?? { not: 'release' }, id: { notIn: skip } },
 			orderBy: [{ position: 'asc' }, { number: 'asc' }],
 			select: { id: true, iteration: true },
 		})
-		if (row && row.iteration !== null) return { id: row.id, state, iteration: row.iteration }
+		if (row) return { id: row.id, state, iteration: row.iteration }
 	}
 	return null
 }

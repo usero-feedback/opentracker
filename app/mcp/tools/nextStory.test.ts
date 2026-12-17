@@ -132,6 +132,19 @@ describe('next_story', () => {
 		expect(states.every(s => s.state === 'started')).toBe(true)
 	})
 
+	it('decides the icebox by state, so a scheduled story missing its iteration is still picked and repaired', async () => {
+		const p = await project('Invariant')
+		const iced = await story(p, 'Iced with an iteration', 'unscheduled', 0)
+		await prisma.story.update({ where: { id: iced }, data: { iteration: 1 } })
+		const orphan = await story(p, 'No iteration', 'unstarted', 1)
+		await prisma.story.update({ where: { id: orphan }, data: { iteration: null } })
+
+		expect(Picked.parse(await next(p)).story).toMatchObject({ id: orphan, state: 'started' })
+		const repaired = await prisma.story.findUniqueOrThrow({ where: { id: orphan }, select: { iteration: true } })
+		expect(repaired.iteration).not.toBeNull()
+		expect(Empty.parse(await next(p)).counts.icebox).toBe(1)
+	})
+
 	it("refuses another user's project", async () => {
 		const p = await project('Private')
 		expect(errorOf(await runTool(nextStory, { projectId: p }, other))).toContain('not found')
