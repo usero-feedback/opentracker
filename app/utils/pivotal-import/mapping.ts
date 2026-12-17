@@ -92,7 +92,20 @@ export function importProofUrl(story: Pick<PivotalStory, 'pullRequests'>): strin
 }
 
 /** The story body plus a short section with what has no field of its own here. */
-export function buildDescription(story: PivotalStory, originalEstimate: number | null): string {
+/** Rewrites Pivotal ids ("#187000109") in blocker text to the story numbers they get here; other ids stay as written. */
+export type StoryRefs = (text: string) => string
+
+export function storyRefs(numberByPivotalId: ReadonlyMap<string, number>): StoryRefs {
+	return text =>
+		text.replace(/#(\d+)\b/g, (match, id: string) => {
+			const number = numberByPivotalId.get(id)
+			return number === undefined ? match : `TR-${number}`
+		})
+}
+
+const keepRefs: StoryRefs = text => text
+
+export function buildDescription(story: PivotalStory, originalEstimate: number | null, refs = keepRefs): string {
 	const facts: string[] = []
 	// A file opentracker exported links back to itself, so there is no Pivotal story to point at
 	const fromPivotal = !story.url || /pivotaltracker\.com/i.test(story.url)
@@ -113,7 +126,7 @@ export function buildDescription(story: PivotalStory, originalEstimate: number |
 		sections.push(['**Tasks**', ...story.tasks.map(t => `- [${t.done ? 'x' : ' '}] ${t.text}`)].join('\n'))
 	// Open blockers become the story's blocked reason; resolved ones are kept here as history
 	const resolved = story.blockers.filter(b => b.resolved)
-	if (resolved.length > 0) sections.push(['**Blockers**', ...resolved.map(b => `- ${b.text} (resolved)`)].join('\n'))
+	if (resolved.length > 0) sections.push(['**Blockers**', ...resolved.map(b => `- ${refs(b.text)} (resolved)`)].join('\n'))
 	const proofUrl = importProofUrl(story)
 	const otherPullRequests = story.pullRequests.filter(p => p !== proofUrl)
 	if (otherPullRequests.length > 0) sections.push(['**Pull requests**', ...otherPullRequests.map(p => `- ${p}`)].join('\n'))
@@ -125,8 +138,8 @@ export function buildDescription(story: PivotalStory, originalEstimate: number |
 }
 
 /** Unresolved Pivotal blockers, joined into one reason; null when nothing blocks the story. */
-export function blockedReason(story: Pick<PivotalStory, 'blockers'>): string | null {
-	const open = story.blockers.filter(b => !b.resolved).map(b => b.text)
+export function blockedReason(story: Pick<PivotalStory, 'blockers'>, refs = keepRefs): string | null {
+	const open = story.blockers.filter(b => !b.resolved).map(b => refs(b.text))
 	if (open.length === 0) return null
 	const reason = open.join('; ')
 	return reason.length > BLOCKED_REASON_MAX ? `${reason.slice(0, BLOCKED_REASON_MAX - 3)}...` : reason
@@ -187,6 +200,15 @@ export function buildImportPlan(pivotal: PivotalStory[], now = new Date()): Impo
 		return false
 	})
 
+	// A new project numbers stories from 1 in this order, so blockers can name them before they exist
+	const byCreated = (a: { story: PivotalStory; fileIndex: number }, b: { story: PivotalStory; fileIndex: number }) =>
+		(a.story.createdAt?.getTime() ?? Infinity) - (b.story.createdAt?.getTime() ?? Infinity) || a.fileIndex - b.fileIndex
+	const refs = storyRefs(
+		new Map(
+			[...storyRows].sort(byCreated).flatMap(({ story }, i): Array<[string, number]> => (story.id ? [[story.id, i + 1]] : [])),
+		),
+	)
+
 	const mapped = storyRows.map(({ story, fileIndex }) => {
 		const type: StoryType = story.type === 'epic' ? 'feature' : story.type
 		const { points, change } = mapEstimate(story.estimate, type)
@@ -203,7 +225,7 @@ export function buildImportPlan(pivotal: PivotalStory[], now = new Date()): Impo
 		summary.comments += comments.length
 		const importStory: ImportStory = {
 			title: story.title,
-			description: buildDescription(story, change === 'none' ? null : story.estimate),
+			description: buildDescription(story, change === 'none' ? null : story.estimate, refs),
 			type,
 			state: story.state,
 			points,
@@ -212,7 +234,7 @@ export function buildImportPlan(pivotal: PivotalStory[], now = new Date()): Impo
 			deadline: type === 'release' && story.deadline ? story.deadline.toISOString().slice(0, 10) : null,
 			createdAt: story.createdAt?.toISOString() ?? null,
 			acceptedAt: acceptedAt?.toISOString() ?? null,
-			blockedReason: blockedReason(story),
+			blockedReason: blockedReason(story, refs),
 			proofUrl: importProofUrl(story),
 			labels: story.labels,
 			comments,
@@ -231,10 +253,7 @@ export function buildImportPlan(pivotal: PivotalStory[], now = new Date()): Impo
 	)
 	for (const list of [byColumn('icebox'), current, done]) list.forEach((m, i) => (m.importStory.position = i))
 
-	const numbered = [...mapped].sort(
-		(a, b) =>
-			(a.story.createdAt?.getTime() ?? Infinity) - (b.story.createdAt?.getTime() ?? Infinity) || a.fileIndex - b.fileIndex,
-	)
+	const numbered = [...mapped].sort(byCreated)
 
 	const calendar = pivotalCalendar(pivotal, now)
 	const velocity = pivotalVelocity(

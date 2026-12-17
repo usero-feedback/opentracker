@@ -12,6 +12,7 @@ import {
 	pivotalCalendar,
 	pivotalVelocity,
 	projectNameFromFileName,
+	storyRefs,
 } from './mapping'
 import { parsePivotalCsv, type PivotalStory } from './pivotal'
 
@@ -254,13 +255,24 @@ describe('buildImportPlan on a full export', () => {
 		])
 	})
 
+	it('points a blocker at the story number its Pivotal id gets here (audit B3)', () => {
+		const csvExport = plan.stories.findIndex(s => s.title === 'CSV export of invoices') + 1
+		expect(byTitle('Invoice PDF export').blockedReason).toBe(`TR-${csvExport}`)
+	})
+
+	it('keeps the text of a blocker naming a story outside the file', () => {
+		const refs = storyRefs(new Map([['187000109', 13]]))
+		expect(refs('#187000109 and #999 first')).toBe('TR-13 and #999 first')
+		expect(blockedReason({ blockers: [{ text: '#5012345', resolved: false }] }, refs)).toBe('#5012345')
+	})
+
 	it('keeps accept dates for Done', () => {
 		expect(byTitle('Sign up with Google').acceptedAt).toBe('2025-02-27T00:00:00.000Z')
 		expect(byTitle('Invoice PDF export').acceptedAt).toBeNull()
 	})
 
 	it('marks stories with an open blocker as blocked', () => {
-		expect(byTitle('Invoice PDF export').blockedReason).toBe('#187000109')
+		expect(byTitle('Invoice PDF export').blockedReason).toBe('TR-13')
 		expect(byTitle('Sign up with Google').blockedReason).toBeNull()
 	})
 

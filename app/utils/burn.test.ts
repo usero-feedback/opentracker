@@ -144,7 +144,8 @@ describe('burnupSeries', () => {
 
 	it('starts an imported project at the scope it was imported with, not 0 (audit B5)', () => {
 		const imported = new Date(start.getTime() + 5_000)
-		const stories = [story(4, imported, day(3)), story(2, imported), story(8, imported), story(1, day(4))]
+		const pivotalCreated = new Date('2025-03-01T00:00:00Z')
+		const stories = [story(4, imported, day(3)), story(2, pivotalCreated), story(8, imported), story(1, day(4))]
 		const series = burnupSeries(stories, options(day(5)))
 		expect(series.map(p => [p.iteration, p.accepted, p.scope])).toEqual([
 			[0, 0, 14],
