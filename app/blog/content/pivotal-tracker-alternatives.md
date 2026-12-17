@@ -91,8 +91,8 @@ CSV export, it can [start a project from it](/blog/pivotal-tracker-csv-import).
 
 It has real limits. It only runs on Cloudflare Workers with a D1 database, so there's no Docker image and no Postgres. Velocity
 averages your accepted points over the last three iterations like Tracker's did, but there's no team strength setting. A project
-has one owner, no team members. And it's young. The public repo started in September 2026 and I'm the main user.
-More on running it in [the self-hosting post](/blog/open-source-pivotal-tracker).
+has one owner, no team members. And it's young. The public repo started in September 2026 and I'm the main user. More on running
+it in [the self-hosting post](/blog/open-source-pivotal-tracker).
 
 ## Side by side
 

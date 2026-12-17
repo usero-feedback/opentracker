@@ -261,55 +261,55 @@ export function StoryCard({
 				{readOnly ? (
 					<ReadOnlyState state={story.state} />
 				) : (
-				<div className='flex items-center gap-1 shrink-0' onClick={e => e.stopPropagation()}>
-					{story.state === 'delivered' ? (
-						<>
+					<div className='flex items-center gap-1 shrink-0' onClick={e => e.stopPropagation()}>
+						{story.state === 'delivered' ? (
+							<>
+								<button
+									onClick={() => handleStateTransition('accept')}
+									disabled={fetcher.state !== 'idle'}
+									className='px-3 py-1.5 text-xs font-medium rounded bg-emerald-600 hover:bg-emerald-500 text-white transition-colors'
+									aria-label='Accept story'
+								>
+									Accept
+								</button>
+								<button
+									onClick={() => handleStateTransition('reject')}
+									disabled={fetcher.state !== 'idle'}
+									className='px-3 py-1.5 text-xs font-medium rounded bg-red-600 hover:bg-red-500 text-white transition-colors'
+									aria-label='Reject story'
+								>
+									Reject
+								</button>
+							</>
+						) : stateButton ? (
 							<button
-								onClick={() => handleStateTransition('accept')}
+								onClick={() => handleStateTransition(stateButton.action)}
 								disabled={fetcher.state !== 'idle'}
-								className='px-3 py-1.5 text-xs font-medium rounded bg-emerald-600 hover:bg-emerald-500 text-white transition-colors'
-								aria-label='Accept story'
+								className={cn(
+									'px-3 py-1.5 text-xs font-medium rounded transition-colors',
+									stateButton.variant === 'start' && 'bg-slate-600 hover:bg-slate-500 text-white',
+									stateButton.variant === 'finish' && 'bg-blue-600 hover:bg-blue-500 text-white',
+									stateButton.variant === 'deliver' && 'bg-amber-600 hover:bg-amber-500 text-white',
+									stateButton.variant === 'restart' && 'bg-slate-600 hover:bg-slate-500 text-white',
+								)}
+								aria-label={`${stateButton.label} story`}
 							>
-								Accept
+								{stateButton.label}
 							</button>
-							<button
-								onClick={() => handleStateTransition('reject')}
-								disabled={fetcher.state !== 'idle'}
-								className='px-3 py-1.5 text-xs font-medium rounded bg-red-600 hover:bg-red-500 text-white transition-colors'
-								aria-label='Reject story'
-							>
-								Reject
-							</button>
-						</>
-					) : stateButton ? (
-						<button
-							onClick={() => handleStateTransition(stateButton.action)}
-							disabled={fetcher.state !== 'idle'}
-							className={cn(
-								'px-3 py-1.5 text-xs font-medium rounded transition-colors',
-								stateButton.variant === 'start' && 'bg-slate-600 hover:bg-slate-500 text-white',
-								stateButton.variant === 'finish' && 'bg-blue-600 hover:bg-blue-500 text-white',
-								stateButton.variant === 'deliver' && 'bg-amber-600 hover:bg-amber-500 text-white',
-								stateButton.variant === 'restart' && 'bg-slate-600 hover:bg-slate-500 text-white',
-							)}
-							aria-label={`${stateButton.label} story`}
-						>
-							{stateButton.label}
-						</button>
-					) : null}
+						) : null}
 
-					{/* Checkbox for selection - Issue #15: Use onChange instead of onClick with readOnly */}
-					<input
-						type='checkbox'
-						checked={isSelected}
-						onChange={() => {
-							onSelect?.(story.id, true)
-						}}
-						onClick={e => e.stopPropagation()}
-						className='ml-1 h-3.5 w-3.5 rounded border-slate-600 bg-slate-700 text-blue-500 focus:ring-blue-500 focus:ring-offset-0'
-						aria-label='Select story'
-					/>
-				</div>
+						{/* Checkbox for selection - Issue #15: Use onChange instead of onClick with readOnly */}
+						<input
+							type='checkbox'
+							checked={isSelected}
+							onChange={() => {
+								onSelect?.(story.id, true)
+							}}
+							onClick={e => e.stopPropagation()}
+							className='ml-1 h-3.5 w-3.5 rounded border-slate-600 bg-slate-700 text-blue-500 focus:ring-blue-500 focus:ring-offset-0'
+							aria-label='Select story'
+						/>
+					</div>
 				)}
 			</div>
 
@@ -319,7 +319,7 @@ export function StoryCard({
 					{readOnly ? (
 						<ReadOnlyStoryDetails story={story} onClose={() => onExpand?.(null)} />
 					) : (
-					<ExpandedStoryDetails story={story} allLabels={allLabels ?? []} onClose={() => onExpand?.(null)} />
+						<ExpandedStoryDetails story={story} allLabels={allLabels ?? []} onClose={() => onExpand?.(null)} />
 					)}
 				</div>
 			)}

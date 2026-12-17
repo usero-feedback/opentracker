@@ -90,9 +90,7 @@ export function importedProjectFields(
 	const pivotalStart = input.projectStart ? new Date(input.projectStart) : null
 	const length = iterationLength ?? DEFAULT_ITERATION_LENGTH
 	return {
-		createdAt: pivotalStart
-			? iterationStartDate(pivotalStart, length, iterationNumberAt(pivotalStart, length, now))
-			: undefined,
+		createdAt: pivotalStart ? iterationStartDate(pivotalStart, length, iterationNumberAt(pivotalStart, length, now)) : undefined,
 		iterationLength,
 		velocity: input.velocity ?? undefined,
 	}

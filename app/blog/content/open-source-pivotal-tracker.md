@@ -50,9 +50,8 @@ for the same reason.
 
 The part I missed most is there. Velocity is the points you accepted, averaged over your last three iterations, and the backlog
 splits itself into iterations that fit it. Drag a story up and the ones below it can slip into the next iteration. There's a
-velocity report with your accepted points per iteration, and you can type your own velocity on the board if the average is off.
-I wrote more about
-[how Tracker's velocity worked](/blog/pivotal-tracker-velocity-iterations) and where opentracker differs.
+velocity report with your accepted points per iteration, and you can type your own velocity on the board if the average is off. I
+wrote more about [how Tracker's velocity worked](/blog/pivotal-tracker-velocity-iterations) and where opentracker differs.
 
 ## What's different?
 

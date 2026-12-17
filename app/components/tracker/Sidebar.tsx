@@ -1,15 +1,4 @@
-import {
-	Plus,
-	Archive,
-	CheckCircle2,
-	LayoutList,
-	TrendingUp,
-	FolderOpen,
-	ChevronRight,
-	Eye,
-	Globe,
-	Lock,
-} from 'lucide-react'
+import { Plus, Archive, CheckCircle2, LayoutList, TrendingUp, FolderOpen, ChevronRight, Eye, Globe, Lock } from 'lucide-react'
 import { Link } from 'react-router'
 import { Wordmark } from '~/components/Wordmark'
 import { cn } from '~/lib/utils'
