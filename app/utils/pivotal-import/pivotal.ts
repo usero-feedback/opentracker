@@ -83,7 +83,8 @@ export function parsePivotalCsv(text: string): PivotalStory[] {
 	const headers = rows[0].map(h => h.trim().toLowerCase())
 	const missing = REQUIRED.filter(name => !headers.includes(name))
 	if (missing.length > 0) {
-		const names = missing.map(name => `"${name.replace(/\b\w/g, c => c.toUpperCase())}"`).join(', ')
+		const quoted = missing.map(name => `"${name.replace(/\b\w/g, c => c.toUpperCase())}"`)
+		const names = quoted.length > 1 ? `${quoted.slice(0, -1).join(', ')} or ${quoted[quoted.length - 1]}` : quoted[0]
 		throw new PivotalImportError(`This doesn't look like a Pivotal Tracker export. It has no ${names} column.`)
 	}
 

@@ -2,6 +2,7 @@ import { useState, useEffect, useRef, useMemo, useCallback } from 'react'
 import type { ActionFunctionArgs, LoaderFunctionArgs, MetaFunction } from 'react-router'
 import { data, useFetcher, useFetchers, useLoaderData, useSubmit } from 'react-router'
 import { useToast } from '~/hooks/use-toast'
+import { ImportResultBanner } from '~/components/ImportResultBanner'
 import { useKeyboardShortcut } from '~/hooks/use-keyboard-shortcut'
 import {
 	DndContext,
@@ -1105,6 +1106,7 @@ export default function Tracker() {
 
 				{/* Main Content */}
 				<div className='flex-1 flex flex-col overflow-hidden'>
+					<ImportResultBanner />
 					{/* Mobile Header with hamburger */}
 					<div className='md:hidden flex items-center gap-3 px-3 py-2 border-b border-slate-700 bg-slate-900'>
 						<button

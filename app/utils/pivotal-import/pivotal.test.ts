@@ -130,7 +130,7 @@ describe('parsePivotalCsv validation', () => {
 
 	const cases: Array<[string, string, RegExp]> = [
 		['an empty file', '', /empty/],
-		['a file without the needed columns', 'Name,Status\nA,done\n', /no "Title", "Type", "Current State" column/],
+		['a file without the needed columns', 'Name,Status\nA,done\n', /no "Title", "Type" or "Current State" column/],
 		['a header with no rows', 'Title,Type,Current State\n', /no stories/],
 		['a row without a title', 'Title,Type,Current State\n,feature,started\n', /Row 2 has no title/],
 		['an unknown type', 'Title,Type,Current State\nA,spike,started\n', /Row 2 \("A"\) has an unknown type "spike"/],

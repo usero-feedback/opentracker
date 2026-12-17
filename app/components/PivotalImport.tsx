@@ -1,0 +1,187 @@
+import { FileText, Upload, X } from 'lucide-react'
+import { useState, type DragEvent } from 'react'
+import { z } from 'zod'
+import { importResultKey } from '~/components/ImportResultBanner'
+import { cn } from '~/lib/utils'
+import { jsonToFormData } from '~/utils/deserialise'
+import { chunkStories } from '~/utils/pivotal-import/chunks'
+import { buildImportPlan, type ImportPlan, type ImportSummary } from '~/utils/pivotal-import/mapping'
+import { parsePivotalCsv, PivotalImportError } from '~/utils/pivotal-import/pivotal'
+
+const MAX_FILE_BYTES = 50 * 1024 * 1024
+const IMPORT_URL = '/tracker/import'
+
+export type PivotalFile = { status: 'ready'; name: string; plan: ImportPlan } | { status: 'invalid'; name: string; error: string }
+
+export type ImportProgress = { done: number; total: number } | null
+
+const count = (n: number, one: string, many: string) => `${n.toLocaleString('en-US')} ${n === 1 ? one : many}`
+
+export function summaryLine(summary: ImportSummary): string {
+	return [
+		count(summary.stories, 'story', 'stories'),
+		count(summary.labels, 'label', 'labels'),
+		count(summary.comments, 'comment', 'comments'),
+	].join(', ')
+}
+
+/** The one line shown on the board after an import. */
+export function resultLine(summary: ImportSummary): string {
+	const changed = summary.estimatesAdjusted + summary.estimatesCleared
+	const estimates = changed > 0 ? ` ${count(changed, 'estimate', 'estimates')} changed to fit 1, 2, 4, 8.` : ''
+	return `Imported ${summaryLine(summary)}.${estimates}`
+}
+
+export async function readPivotalFile(file: File): Promise<PivotalFile> {
+	if (file.size > MAX_FILE_BYTES) return { status: 'invalid', name: file.name, error: 'This file is over 50 MB.' }
+	try {
+		return { status: 'ready', name: file.name, plan: buildImportPlan(parsePivotalCsv(await file.text())) }
+	} catch (error) {
+		if (error instanceof PivotalImportError) return { status: 'invalid', name: file.name, error: error.message }
+		return { status: 'invalid', name: file.name, error: "This file couldn't be read as a Pivotal Tracker CSV export." }
+	}
+}
+
+const ErrorResponse = z.object({ error: z.string() })
+const StartResponse = z.object({ projectId: z.string() })
+
+async function post(body: Record<string, unknown>): Promise<unknown> {
+	const response = await fetch(IMPORT_URL, { method: 'POST', body: jsonToFormData(body) })
+	const json: unknown = await response.json().catch(() => null)
+	if (!response.ok) {
+		const parsed = ErrorResponse.safeParse(json)
+		throw new Error(parsed.success ? parsed.data.error : 'Saving the import failed. Try again.')
+	}
+	return json
+}
+
+/** Creates the project, then sends stories in D1-sized chunks; a failed chunk deletes the half-made project. */
+export async function runPivotalImport(name: string, plan: ImportPlan, onProgress: (done: number) => void): Promise<string> {
+	const { projectId } = StartResponse.parse(
+		await post({
+			type: 'start',
+			name,
+			projectStart: plan.projectStart,
+			iterationLength: plan.iterationLength,
+			velocity: plan.velocity,
+			labels: plan.labels,
+		}),
+	)
+	try {
+		let done = 0
+		for (const stories of chunkStories(plan.stories)) {
+			await post({ type: 'stories', projectId, stories })
+			done += stories.length
+			onProgress(done)
+		}
+	} catch (error) {
+		await post({ type: 'abort', projectId }).catch(() => undefined)
+		throw error
+	}
+	sessionStorage.setItem(importResultKey(projectId), resultLine(plan.summary))
+	return projectId
+}
+
+export function PivotalDropZone({ onFile }: { onFile: (file: File) => void }) {
+	const [dragging, setDragging] = useState(false)
+
+	const onDrop = (event: DragEvent<HTMLLabelElement>) => {
+		event.preventDefault()
+		setDragging(false)
+		const file = event.dataTransfer.files[0]
+		if (file) onFile(file)
+	}
+
+	return (
+		<label
+			onDragOver={event => {
+				event.preventDefault()
+				setDragging(true)
+			}}
+			onDragLeave={() => setDragging(false)}
+			onDrop={onDrop}
+			className={cn(
+				'group flex cursor-pointer items-center gap-3 rounded-lg border border-dashed px-4 py-3.5 transition-colors',
+				'has-[:focus-visible]:ring-2 has-[:focus-visible]:ring-blue-500 has-[:focus-visible]:ring-offset-2 has-[:focus-visible]:ring-offset-slate-900',
+				dragging ? 'border-blue-400 bg-blue-500/10' : 'border-slate-700 hover:border-slate-500 hover:bg-slate-800/40',
+			)}
+		>
+			<span
+				className={cn(
+					'flex h-9 w-9 shrink-0 items-center justify-center rounded-md transition-colors',
+					dragging ? 'bg-blue-500/20 text-blue-300' : 'bg-slate-800 text-slate-400 group-hover:text-slate-200',
+				)}
+			>
+				<Upload className='h-4 w-4' />
+			</span>
+			<span className='flex-1 text-sm text-slate-200'>Start from a Pivotal Tracker export</span>
+			<span className='text-xs text-slate-500'>.csv</span>
+			<input
+				type='file'
+				accept='.csv,text/csv'
+				className='sr-only'
+				onChange={event => {
+					const file = event.target.files?.[0]
+					if (file) onFile(file)
+					event.target.value = ''
+				}}
+			/>
+		</label>
+	)
+}
+
+export function PivotalFileSummary({
+	file,
+	progress,
+	error,
+	onRemove,
+}: {
+	file: PivotalFile
+	progress: ImportProgress
+	error: string | null
+	onRemove: () => void
+}) {
+	const message = file.status === 'invalid' ? file.error : error
+	const percent = progress && progress.total > 0 ? Math.round((progress.done / progress.total) * 100) : 0
+
+	return (
+		<div className={cn('overflow-hidden rounded-lg border bg-slate-900/60', message ? 'border-red-500/50' : 'border-slate-700')}>
+			<div className='flex items-start gap-3 px-3.5 py-3'>
+				<FileText className={cn('mt-0.5 h-4 w-4 shrink-0', message ? 'text-red-400' : 'text-blue-400')} />
+				<div className='min-w-0 flex-1'>
+					<p className='truncate text-sm text-slate-200' title={file.name}>
+						{file.name}
+					</p>
+					{file.status === 'ready' && <p className='mt-0.5 text-xs text-slate-400'>{summaryLine(file.plan.summary)}</p>}
+					{message && (
+						<p role='alert' className='mt-1 text-xs leading-relaxed text-red-300'>
+							{message}
+						</p>
+					)}
+				</div>
+				{!progress && (
+					<button
+						type='button'
+						onClick={onRemove}
+						aria-label='Remove file'
+						className='-m-1 rounded p-1 text-slate-500 transition-colors hover:bg-slate-800 hover:text-slate-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500'
+					>
+						<X className='h-4 w-4' />
+					</button>
+				)}
+			</div>
+			{progress && (
+				<div
+					className='h-1 bg-slate-800'
+					role='progressbar'
+					aria-label='Import progress'
+					aria-valuemin={0}
+					aria-valuemax={progress.total}
+					aria-valuenow={progress.done}
+				>
+					<div className='h-full bg-blue-500 transition-[width] duration-300 ease-out' style={{ width: `${percent}%` }} />
+				</div>
+			)}
+		</div>
+	)
+}
