@@ -1,7 +1,8 @@
-import { createContext, useContext } from 'react'
+import { createContext, useContext, useMemo } from 'react'
 import ReactMarkdown, { type Components } from 'react-markdown'
 import remarkGfm from 'remark-gfm'
 import { cn } from '~/lib/utils'
+import { parseTasks } from '~/utils/tasks'
 
 interface MarkdownProps {
 	children: string
@@ -13,19 +14,21 @@ interface MarkdownProps {
 }
 
 const TaskToggleContext = createContext<MarkdownProps['onToggleTask']>(undefined)
+const TaskLinesContext = createContext<ReadonlySet<number>>(new Set())
 const TaskLineContext = createContext<number | null>(null)
 
 function TaskCheckbox({ checked }: { checked: boolean }) {
 	const onToggle = useContext(TaskToggleContext)
+	const taskLines = useContext(TaskLinesContext)
 	const line = useContext(TaskLineContext)
+	// Only lines parseTasks counts and setTaskDone can tick get a checkbox; others (1. [ ], > - [ ]) stay as typed
+	if (line === null || !taskLines.has(line)) return <span>{checked ? '[x]' : '[ ]'}</span>
 	return (
 		<input
 			type='checkbox'
 			checked={checked}
-			disabled={!onToggle || line === null}
-			onChange={e => {
-				if (line !== null) onToggle?.(line, e.target.checked)
-			}}
+			disabled={!onToggle}
+			onChange={e => onToggle?.(line, e.target.checked)}
 			onClick={e => e.stopPropagation()}
 			className='mr-2 h-4 w-4 align-[-3px] accent-emerald-500 cursor-pointer disabled:cursor-default'
 		/>
@@ -48,6 +51,7 @@ const taskComponents: Components = {
 }
 
 export function Markdown({ children, className, gfm, onToggleTask }: MarkdownProps) {
+	const taskLines = useMemo(() => new Set(parseTasks(children).map(t => t.line)), [children])
 	return (
 		<div
 			className={cn(
@@ -77,9 +81,11 @@ export function Markdown({ children, className, gfm, onToggleTask }: MarkdownPro
 		>
 			{gfm ? (
 				<TaskToggleContext.Provider value={onToggleTask}>
-					<ReactMarkdown remarkPlugins={[remarkGfm]} components={taskComponents}>
-						{children}
-					</ReactMarkdown>
+					<TaskLinesContext.Provider value={taskLines}>
+						<ReactMarkdown remarkPlugins={[remarkGfm]} components={taskComponents}>
+							{children}
+						</ReactMarkdown>
+					</TaskLinesContext.Provider>
 				</TaskToggleContext.Provider>
 			) : (
 				<ReactMarkdown>{children}</ReactMarkdown>
