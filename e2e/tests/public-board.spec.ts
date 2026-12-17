@@ -4,11 +4,11 @@ import { createProject, signupFreshUser, waitForHydration } from '../utils/fixtu
 const story = (page: Page, title: string): Locator => page.getByRole('button', { name: `Story: ${title}` })
 
 async function addStory(page: Page, title: string, description: string) {
-	await page.locator('[aria-label="Add story"]:visible').first().click()
+	await page.locator('[aria-label="Add story to Icebox"]:visible').first().click()
 	const dialog = page.getByRole('dialog', { name: 'Add Story' })
 	await dialog.locator('#title').fill(title)
 	await dialog.locator('#description').fill(description)
-	await dialog.getByRole('button', { name: 'Add Story' }).click()
+	await dialog.getByRole('button', { name: 'Add to Icebox' }).click()
 	await expect(dialog).toBeHidden()
 	await expect(story(page, title)).toBeVisible()
 }
@@ -74,7 +74,7 @@ test.describe('Public boards', () => {
 			await expect(guest.page.getByText('View only').first()).toBeVisible()
 			await expect(guest.page.getByRole('link', { name: 'Make your own board' }).first()).toHaveAttribute('href', '/signup')
 			await expect(guest.page.getByRole('button', { name: 'Add Story' })).toHaveCount(0)
-			await expect(guest.page.locator('[aria-label="Add story"]')).toHaveCount(0)
+			await expect(guest.page.locator('[aria-label^="Add story"]')).toHaveCount(0)
 			await expect(guest.page.getByRole('button', { name: /^Sharing/ })).toHaveCount(0)
 			await expect(story(guest.page, 'Ship public boards').getByRole('button', { name: /story$/ })).toHaveCount(0)
 			await expect(guest.page.getByRole('checkbox', { name: 'Select story' })).toHaveCount(0)
