@@ -1,5 +1,5 @@
 import type { StoryState } from '../tracker-db.server'
-import { CsvError, parseCsv } from './csv'
+import { CsvError, parseCsv, unescapeFormula } from './csv'
 
 export class PivotalImportError extends Error {}
 
@@ -80,7 +80,7 @@ export function parsePivotalComment(value: string): PivotalComment {
 
 function readRows(text: string): string[][] {
 	try {
-		return parseCsv(text)
+		return parseCsv(text).map(row => row.map(unescapeFormula))
 	} catch (error) {
 		if (error instanceof CsvError) throw new PivotalImportError(error.message)
 		throw error

@@ -1,5 +1,11 @@
 export class CsvError extends Error {}
 
+// Cells starting with = + - @ tab or CR run as formulas in Excel or Sheets, so the export prefixes them with '.
+// One already starting with ' and one of those gets a second ', so the import's strip of one ' gives it back.
+export const escapeFormula = (value: string) => (/^'?[=+\-@\t\r]/.test(value) ? `'${value}` : value)
+
+export const unescapeFormula = (value: string) => (/^''?[=+\-@\t\r]/.test(value) ? value.slice(1) : value)
+
 /** RFC 4180 CSV: quoted cells may hold commas, quotes ("") and line breaks; CRLF, LF or CR line endings; leading BOM ignored. */
 export function parseCsv(text: string): string[][] {
 	const input = text.charCodeAt(0) === 0xfeff ? text.slice(1) : text

@@ -1,6 +1,7 @@
 import type { PrismaClient } from '@prisma/client'
 import { iterationEndDate, iterationStartDate } from '../iterations'
 import { storyLink } from '../story-link'
+import { escapeFormula } from './csv'
 
 export interface ExportStory {
 	number: number
@@ -28,7 +29,10 @@ export interface ExportProject {
 	iterationLength: number
 }
 
-const csvCell = (value: string) => (/[",\r\n]/.test(value) ? `"${value.replace(/"/g, '""')}"` : value)
+const csvCell = (raw: string) => {
+	const value = escapeFormula(raw)
+	return /[",\r\n]/.test(value) ? `"${value.replace(/"/g, '""')}"` : value
+}
 
 export function toCsv(rows: string[][]): string {
 	return rows.map(row => row.map(csvCell).join(',')).join('\r\n') + '\r\n'

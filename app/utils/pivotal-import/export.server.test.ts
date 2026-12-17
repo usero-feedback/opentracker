@@ -3,6 +3,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { createTestDb } from '~/test/d1'
 import { createTrackerDb, type Story } from '../tracker-db.server'
 import { chunkStories } from './chunks'
+import { parseCsv, unescapeFormula } from './csv'
 import { exportFileName, exportPivotalCsv, loadExportStories, toCsv } from './export.server'
 import { importStories, startImport } from './import.server'
 import { buildImportPlan, projectNameFromFileName } from './mapping'
@@ -120,6 +121,14 @@ describe('CSV export', () => {
 			{ title: 'Release 1.0', state: 'unstarted', type: 'release', position: 4, deadline: '2027-01-15' },
 			{ title: 'Dark mode', state: 'unscheduled', type: 'chore', position: 1, labels: ['ui'] },
 			{ title: 'Someday', state: 'unscheduled', position: 0, description: 'Multi\nline' },
+			{
+				title: '=HYPERLINK("http://evil.example")',
+				state: 'unscheduled',
+				position: 2,
+				description: '- [ ] First task\n- [x] Second task',
+				labels: ['@team'],
+				comments: ['+1 from me', '-1, not yet'],
+			},
 			{ title: 'Sign up', state: 'accepted', position: 0, points: 4, acceptedAt: daysAgo(10), comments: ['Shipped'] },
 			{ title: 'Log in', state: 'accepted', position: 9, points: 1, acceptedAt: daysAgo(3) },
 		])
@@ -130,7 +139,9 @@ describe('CSV export', () => {
 		)
 		const fileName = exportFileName(name, now)
 		const plan = buildImportPlan(parsePivotalCsv(csv), now)
-		expect(plan.summary).toMatchObject({ stories: 8, estimatesAdjusted: 0, estimatesCleared: 0 })
+		expect(plan.summary).toMatchObject({ stories: 9, estimatesAdjusted: 0, estimatesCleared: 0 })
+		expect(csv).toContain(`"'=HYPERLINK(""http://evil.example"")"`)
+		expect(csv).toContain(`"'- [ ] First task\n- [x] Second task"`)
 
 		const secret = 'export-test-secret'
 		const { projectId: copy, importToken } = await startImport(
@@ -168,5 +179,11 @@ describe('CSV export', () => {
 
 	it('quotes cells with commas, quotes and line breaks', () => {
 		expect(toCsv([['a', 'b,c', 'say "hi"', 'two\nlines']])).toBe('a,"b,c","say ""hi""","two\nlines"\r\n')
+	})
+
+	it("prefixes cells that would run as a formula with '", () => {
+		const cells = ['=1+1', '+1', '-x', '@me', '\tx', 'a=b', "'=quoted", "'plain"]
+		expect(toCsv([cells])).toBe(`'=1+1,'+1,'-x,'@me,'\tx,a=b,''=quoted,'plain\r\n`)
+		expect(parseCsv(toCsv([cells]))[0].map(unescapeFormula)).toEqual(cells)
 	})
 })
