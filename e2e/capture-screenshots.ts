@@ -108,7 +108,7 @@ async function captureScreenshots() {
 	console.log('\nCreating test story...')
 	await page.fill('input#title', 'Sample Feature Story')
 	await page.fill('textarea#description', 'This is a sample description for the story.')
-	await page.click('button[type="submit"]:has-text("Add Story")')
+	await page.click('button[type="submit"]:has-text("Add to Icebox")')
 	await page.waitForTimeout(1000)
 
 	// 8. Story card in board

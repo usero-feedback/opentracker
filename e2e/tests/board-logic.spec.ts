@@ -19,7 +19,7 @@ async function expectColumn(page: Page, id: Column, expected: string[]) {
 }
 
 async function addStory(page: Page, title: string, points?: '1' | '2' | '4' | '8') {
-	await page.locator('[aria-label="Add story"]:visible').first().click()
+	await page.locator('[aria-label="Add story to Icebox"]:visible').first().click()
 	const dialog = page.getByRole('dialog', { name: 'Add Story' })
 	await dialog.locator('#title').fill(title)
 	if (points) {
@@ -27,7 +27,7 @@ async function addStory(page: Page, title: string, points?: '1' | '2' | '4' | '8
 		await page.getByRole('option', { name: points, exact: true }).click()
 	}
 	const done = saved(page, 'create')
-	await dialog.getByRole('button', { name: 'Add Story' }).click()
+	await dialog.getByRole('button', { name: 'Add to Icebox' }).click()
 	await done
 	await expect(dialog).toBeHidden()
 	await expect(story(page, title)).toBeVisible()
