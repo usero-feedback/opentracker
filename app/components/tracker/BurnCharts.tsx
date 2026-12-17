@@ -61,10 +61,14 @@ function Burndown({ currentIteration, acceptedStories, projectStart, iterationLe
 		<Panel
 			title='Burndown'
 			testId='burndown-chart'
-			legend={[
-				{ label: 'Remaining', variant: 'accent' },
-				{ label: 'Ideal', variant: 'reference' },
-			]}
+			legend={
+				isEmpty
+					? []
+					: [
+							{ label: 'Remaining', variant: 'accent' },
+							{ label: 'Ideal', variant: 'reference' },
+						]
+			}
 			summary={isEmpty ? null : <Summary value={burn.remaining} rest={`of ${burn.scope} points left`} />}
 		>
 			<BurnChart
@@ -110,7 +114,9 @@ function Burnup({ open, projectStart, iterationLength }: { open: boolean; projec
 	const data = state.status === 'error' ? null : state.data
 	const points = data?.burnup ?? []
 	const latest = points.at(-1)
+	// The first point is the baseline, the end of the iteration before the first accept
 	const first = points[0]
+	const startOf = (iteration: number) => iterationStartDate(projectStart, iterationLength, iteration)
 	const release = data?.release ?? null
 	const isEmpty = data !== null && points.length === 0
 
@@ -118,10 +124,14 @@ function Burnup({ open, projectStart, iterationLength }: { open: boolean; projec
 		<Panel
 			title='Burnup'
 			testId='burnup-chart'
-			legend={[
-				{ label: 'Done', variant: 'accent' },
-				{ label: 'Scope', variant: 'context' },
-			]}
+			legend={
+				latest
+					? [
+							{ label: 'Done', variant: 'accent' },
+							{ label: 'Scope', variant: 'context' },
+						]
+					: []
+			}
 			summary={latest ? <Summary value={latest.accepted} rest={`of ${latest.scope} points done`} /> : null}
 		>
 			<BurnChart
@@ -133,10 +143,11 @@ function Burnup({ open, projectStart, iterationLength }: { open: boolean; projec
 				marker={release && latest ? { label: release.title, value: release.points } : null}
 				tooltipTitle={i => {
 					const iteration = points[i]?.iteration ?? 0
-					return `Iteration ${iteration}, ${shortDate(iterationStartDate(projectStart, iterationLength, iteration))}`
+					if (i === 0) return `Start of iteration ${iteration + 1}, ${shortDate(startOf(iteration + 1))}`
+					return i === points.length - 1 ? `Iteration ${iteration} so far` : `End of iteration ${iteration}`
 				}}
-				axisStart={first ? `Iteration ${first.iteration}` : ''}
-				axisEnd={latest && latest !== first ? `Iteration ${latest.iteration}` : ''}
+				axisStart={first ? shortDate(startOf(first.iteration + 1)) : ''}
+				axisEnd={first ? 'Today' : ''}
 				loading={state.status === 'loading'}
 				empty={state.status === 'error' ? 'Burnup did not load' : isEmpty ? 'Nothing accepted yet' : null}
 			/>

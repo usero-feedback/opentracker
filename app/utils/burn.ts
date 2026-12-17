@@ -81,15 +81,15 @@ export function burndownSeries(
 }
 
 export interface BurnupPoint {
+	/** The first point is the iteration before the first accept, which may be 0, the project's start */
 	iteration: number
-	startDate: Date
 	/** Points accepted by the end of this iteration, cumulative */
 	accepted: number
 	/** Points of every accepted or scheduled story that existed by the end of this iteration */
 	scope: number
 }
 
-// One point per iteration from the first accept to now. Pass accepted stories plus estimated stories outside the
+// One point per iteration end from just before the first accept to now. Pass accepted stories plus estimated stories outside the
 // icebox; imported accepts dated before the project began are left out, as velocity leaves them out.
 export function burnupSeries(
 	stories: ReadonlyArray<BurnStory>,
@@ -110,15 +110,16 @@ export function burnupSeries(
 	const current = iterationAt(now)
 	const first = Math.min(current, ...acceptIterations)
 
-	return Array.from({ length: current - first + 1 }, (_, i) => {
-		const iteration = first + i
+	// Starts from the baseline at the end of the iteration before the first accept, so even one iteration draws a line
+	return Array.from({ length: current - first + 2 }, (_, i) => {
+		const iteration = first - 1 + i
 		let accepted = 0
 		let scope = 0
 		for (const s of tracked) {
 			if (s.scopeIteration <= iteration) scope += s.points
 			if (s.accepted !== null && s.accepted <= iteration) accepted += s.points
 		}
-		return { iteration, startDate: iterationStartDate(projectStart, lengthDays, iteration), accepted, scope }
+		return { iteration, accepted, scope }
 	})
 }
 

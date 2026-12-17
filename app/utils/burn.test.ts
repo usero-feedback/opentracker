@@ -128,16 +128,24 @@ describe('burnupSeries', () => {
 			story(1, day(15)),
 		]
 		const series = burnupSeries(stories, options(day(22)))
-		expect(series.map(p => p.iteration)).toEqual([2, 3, 4])
-		expect(series.map(p => p.accepted)).toEqual([3, 10, 10])
-		// Stories that existed before the first accepted iteration are its baseline
-		expect(series.map(p => p.scope)).toEqual([18, 19, 19])
-		expect(series[0].startDate.toISOString()).toBe('2026-12-08T00:00:00.000Z')
+		// Iteration 1 is the baseline: the scope that existed before anything was accepted
+		expect(series.map(p => p.iteration)).toEqual([1, 2, 3, 4])
+		expect(series.map(p => p.accepted)).toEqual([0, 3, 10, 10])
+		expect(series.map(p => p.scope)).toEqual([8, 18, 19, 19])
+	})
+
+	it('draws a line from the project start when the first accept is in iteration 1', () => {
+		const series = burnupSeries([story(2, day(0), day(1)), story(3, day(1))], options(day(2)))
+		expect(series).toEqual([
+			{ iteration: 0, accepted: 0, scope: 0 },
+			{ iteration: 1, accepted: 2, scope: 5 },
+		])
 	})
 
 	it('keeps scope at or above accepted even when a story claims a later creation date', () => {
 		const series = burnupSeries([story(4, day(20), day(3))], options(day(22)))
 		expect(series.map(p => [p.accepted, p.scope])).toEqual([
+			[0, 0],
 			[4, 4],
 			[4, 4],
 			[4, 4],
@@ -147,25 +155,28 @@ describe('burnupSeries', () => {
 
 	it('includes empty iterations so the x axis stays even', () => {
 		const series = burnupSeries([story(2, day(0), day(1)), story(3, day(0), day(29))], options(day(29)))
-		expect(series.map(p => p.accepted)).toEqual([2, 2, 2, 2, 5])
-		expect(series.map(p => p.scope)).toEqual([5, 5, 5, 5, 5])
+		expect(series.map(p => p.accepted)).toEqual([0, 2, 2, 2, 2, 5])
+		expect(series.map(p => p.scope)).toEqual([0, 5, 5, 5, 5, 5])
 	})
 
 	it('leaves out imported accepts dated before the project began', () => {
 		const imported = story(8, new Date('2026-10-01T00:00:00Z'), new Date('2026-11-01T00:00:00Z'))
 		const series = burnupSeries([imported, story(2, day(0), day(8))], options(day(8)))
-		expect(series.map(p => [p.iteration, p.accepted, p.scope])).toEqual([[2, 2, 2]])
+		expect(series.map(p => [p.iteration, p.accepted, p.scope])).toEqual([
+			[1, 0, 2],
+			[2, 2, 2],
+		])
 	})
 
 	it('counts stories created before the project began from its first iteration', () => {
 		const series = burnupSeries([story(5, new Date('2026-11-20T00:00:00Z')), story(1, day(0), day(0, 23))], options(day(0, 23)))
-		expect(series).toEqual([{ iteration: 1, startDate: new Date('2026-12-01T00:00:00.000Z'), accepted: 1, scope: 6 }])
+		expect(series.at(-1)).toEqual({ iteration: 1, accepted: 1, scope: 6 })
 	})
 
 	it('puts an accept at 23:59 UTC on the last day in that iteration', () => {
 		const series = burnupSeries([story(3, day(0), new Date('2026-12-07T23:59:00Z'))], options(day(8)))
-		expect(series.map(p => p.accepted)).toEqual([3, 3])
-		expect(series.map(p => p.iteration)).toEqual([1, 2])
+		expect(series.map(p => p.accepted)).toEqual([0, 3, 3])
+		expect(series.map(p => p.iteration)).toEqual([0, 1, 2])
 	})
 })
 
