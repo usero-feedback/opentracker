@@ -388,10 +388,18 @@ export function createTrackerDb(
 							projectId,
 							state: data.state === 'unscheduled' ? 'unscheduled' : { in: [...CURRENT_COLUMN_STATES] },
 						},
-						select: { position: true },
+						select: { position: true, state: true },
 					}),
 					reserveStoryNumber(prisma, projectId),
 				])
+				// Work in progress goes where a transition would put it; unstarted and icebox stories join the end
+				const position =
+					data.state !== 'unstarted' && isCurrentColumnState(data.state)
+						? transitionPosition(
+								column.map(s => ({ position: s.position, state: s.state as StoryState })),
+								data.state,
+							)
+						: endPosition(column)
 
 				const story = await prisma.story.create({
 					data: {
@@ -405,7 +413,7 @@ export function createTrackerDb(
 						points: data.points,
 						priority: data.priority,
 						iteration: data.iteration,
-						position: endPosition(column),
+						position,
 						deadline: data.deadline,
 						labels: {
 							create: data.labels.map(label => ({ label: { connect: { id: label.id } } })),

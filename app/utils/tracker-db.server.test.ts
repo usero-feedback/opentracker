@@ -130,3 +130,33 @@ describe('board loader queries', () => {
 		])
 	})
 })
+
+describe('createStory', () => {
+	it('places a story created in progress where a transition would, not at the end of Current', async () => {
+		const owner = await prisma.user.create({ data: { email: 'create@example.com', password: 'x' } })
+		const project = await prisma.project.create({ data: { name: 'Create', userId: owner.id } })
+		const db = createTrackerDb(prisma, project.id)
+		const add = (title: string, state: 'unstarted' | 'started' | 'finished' | 'unscheduled') =>
+			db.createStory({
+				title,
+				description: '',
+				type: 'feature',
+				state,
+				points: null,
+				priority: false,
+				iteration: state === 'unscheduled' ? null : 1,
+				deadline: null,
+				labels: [],
+			})
+		await add('Finished', 'finished')
+		await add('Waiting', 'unstarted')
+		await add('Also waiting', 'unstarted')
+		await add('Begun', 'started')
+		await add('Iced', 'unscheduled')
+		await add('Later', 'unstarted')
+
+		const current = await db.getCurrentStories()
+		expect(current.map(s => s.title)).toEqual(['Finished', 'Begun', 'Waiting', 'Also waiting', 'Later'])
+		expect((await db.getIceboxStories()).map(s => s.title)).toEqual(['Iced'])
+	})
+})
