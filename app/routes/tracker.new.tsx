@@ -6,7 +6,7 @@ import type { ActionFunctionArgs, LoaderFunctionArgs, MetaFunction } from 'react
 import { Link, redirect, useFetcher, useLoaderData, useNavigate } from 'react-router'
 import { z } from 'zod'
 import { RHFError } from '~/components/ErrorText'
-import { GeneralErrorBoundary } from '~/components/GeneralErrorBoundary'
+import { RootErrorBoundary } from '~/components/GeneralErrorBoundary'
 import {
 	type ImportProgress,
 	PivotalDropZone,
@@ -270,4 +270,5 @@ export default function NewProject() {
 	)
 }
 
-export const ErrorBoundary = GeneralErrorBoundary
+// Not under _, so its error page brings its own wordmark
+export const ErrorBoundary = RootErrorBoundary
