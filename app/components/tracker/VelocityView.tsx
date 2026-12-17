@@ -4,16 +4,14 @@ import type { VelocityDataPoint } from './types'
 
 interface VelocityViewProps {
 	data: VelocityDataPoint[]
+	/** Mean of the last 3 completed iterations */
+	averageVelocity: number
 	targetVelocity: number
 	open: boolean
 	onOpenChange: (open: boolean) => void
 }
 
-export function VelocityView({ data, targetVelocity, open, onOpenChange }: VelocityViewProps) {
-	// Calculate stats
-	const recentData = data.slice(-6) // Last 6 iterations
-	const average = recentData.length > 0 ? Math.round(recentData.reduce((sum, d) => sum + d.points, 0) / recentData.length) : 0
-
+export function VelocityView({ data, averageVelocity: average, targetVelocity, open, onOpenChange }: VelocityViewProps) {
 	const currentIteration = data[data.length - 1]
 	const currentPoints = currentIteration?.points ?? 0
 
@@ -30,7 +28,7 @@ export function VelocityView({ data, targetVelocity, open, onOpenChange }: Veloc
 
 	// Format date for display
 	const formatDate = (date: Date): string => {
-		return date.toLocaleDateString('en-GB', { day: 'numeric', month: 'short' })
+		return date.toLocaleDateString('en-GB', { day: 'numeric', month: 'short', timeZone: 'UTC' })
 	}
 
 	return (
@@ -48,7 +46,7 @@ export function VelocityView({ data, targetVelocity, open, onOpenChange }: Veloc
 					<div className='bg-slate-800/50 rounded-lg p-4 border border-slate-700/50'>
 						<div className='text-xs text-slate-500 mb-1'>Average Velocity</div>
 						<div className='text-2xl font-bold text-slate-100'>{average}</div>
-						<div className='text-xs text-slate-400 mt-1'>Last 6 iterations</div>
+						<div className='text-xs text-slate-400 mt-1'>Last 3 iterations</div>
 					</div>
 
 					<div className='bg-slate-800/50 rounded-lg p-4 border border-slate-700/50'>

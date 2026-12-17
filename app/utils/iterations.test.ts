@@ -1,0 +1,93 @@
+import { describe, expect, it } from 'vitest'
+import { groupStoriesIntoIterations } from './iteration-planning'
+import { computeVelocity, iterationNumberAt, iterationStartDate } from './iterations'
+import type { Story, StoryState } from './tracker-db.server'
+
+// Created 22:30 UTC on Mon 1 Dec, which is already Tue 2 Dec in Sydney
+const start = new Date('2026-12-01T22:30:00Z')
+const day = (n: number, hour = 12) => new Date(Date.UTC(2026, 11, 1 + n, hour))
+
+describe('iteration calendar', () => {
+	it('runs in whole UTC days from the creation date, whatever the time of day', () => {
+		expect(iterationStartDate(start, 7, 1).toISOString()).toBe('2026-12-01T00:00:00.000Z')
+		expect(iterationStartDate(start, 7, 3).toISOString()).toBe('2026-12-15T00:00:00.000Z')
+		expect(iterationNumberAt(start, 7, day(0, 1))).toBe(1)
+		expect(iterationNumberAt(start, 7, day(6, 23))).toBe(1)
+		expect(iterationNumberAt(start, 7, day(7, 0))).toBe(2)
+		expect(iterationNumberAt(start, 7, day(-3))).toBe(1)
+	})
+})
+
+describe('computeVelocity', () => {
+	const options = (now: Date) => ({ projectStart: start, lengthDays: 7, now, initialVelocity: 10 })
+	const accepted = (points: number, at: Date) => ({ points, acceptedAt: at })
+
+	it('uses the initial velocity until an iteration with accepted work has completed', () => {
+		expect(computeVelocity([], options(day(30)))).toBe(10)
+		expect(computeVelocity([accepted(8, day(1))], options(day(2)))).toBe(10)
+	})
+
+	it('averages the last 3 completed iterations, ignoring the one in progress', () => {
+		const stories = [
+			accepted(20, day(1)), // iteration 1, outside the window
+			accepted(4, day(8)), // 2
+			accepted(2, day(9)), // 2
+			accepted(3, day(15)), // 3
+			accepted(9, day(22)), // 4
+			accepted(50, day(29)), // 5, in progress
+		]
+		expect(computeVelocity(stories, options(day(30)))).toBe(6) // (6 + 3 + 9) / 3
+	})
+
+	it('counts empty iterations once work has been accepted, and never drops below 1', () => {
+		expect(computeVelocity([accepted(6, day(1))], options(day(15)))).toBe(3) // (6 + 0) / 2
+		expect(computeVelocity([accepted(1, day(1))], options(day(60)))).toBe(1)
+	})
+})
+
+describe('groupStoriesIntoIterations', () => {
+	let n = 0
+	const story = (points: number, state: StoryState = 'unstarted'): Story => ({
+		id: `s${++n}`,
+		number: n,
+		title: `Story ${n}`,
+		description: '',
+		type: 'feature',
+		state,
+		points,
+		labels: [],
+		commentCount: 0,
+		priority: false,
+		iteration: 1,
+		position: n,
+		deadline: null,
+		acceptedAt: null,
+		createdAt: start,
+		updatedAt: start,
+	})
+	const options = { velocity: 10, iterationLengthDays: 7, projectStartDate: start, now: day(8) }
+
+	it('counts points accepted this iteration toward its capacity and header', () => {
+		const stories = [story(4), story(4)]
+		const [current, next] = groupStoriesIntoIterations(stories, { ...options, acceptedPoints: 8 })
+		expect(current).toMatchObject({ index: 2, isCurrent: true, acceptedPoints: 8, totalPoints: 8 })
+		expect(current.stories).toEqual([])
+		expect(next.stories).toEqual(stories)
+	})
+
+	it('keeps work in progress in the current iteration even past velocity', () => {
+		const started = [story(8, 'started'), story(8, 'finished')]
+		const unstarted = story(1)
+		const [current, next] = groupStoriesIntoIterations([...started, unstarted], options)
+		expect(current.stories).toEqual(started)
+		expect(current.totalPoints).toBe(16)
+		expect(next.stories).toEqual([unstarted])
+	})
+
+	it('shows the current iteration when everything in it is accepted', () => {
+		const groups = groupStoriesIntoIterations([], { ...options, acceptedPoints: 3 })
+		expect(groups).toHaveLength(1)
+		expect(groups[0]).toMatchObject({ isCurrent: true, acceptedPoints: 3, totalPoints: 3 })
+		expect(groupStoriesIntoIterations([], options)).toEqual([])
+	})
+})

@@ -3,7 +3,8 @@ import { cn } from '~/lib/utils'
 
 interface VelocityControlProps {
 	velocity: number
-	onChange: (velocity: number) => void
+	/** null clears a manual velocity */
+	onChange: (velocity: number | null) => void
 }
 
 export function VelocityControl({ velocity, onChange }: VelocityControlProps) {
@@ -45,7 +46,9 @@ export function VelocityControl({ velocity, onChange }: VelocityControlProps) {
 
 	const commitValue = () => {
 		const parsed = parseInt(inputValue, 10)
-		if (!isNaN(parsed) && parsed > 0) {
+		if (inputValue.trim() === '') {
+			onChange(null)
+		} else if (!isNaN(parsed) && parsed > 0 && parsed !== velocity) {
 			onChange(parsed)
 		} else {
 			setInputValue(velocity.toString())
@@ -81,7 +84,7 @@ export function VelocityControl({ velocity, onChange }: VelocityControlProps) {
 				'text-xs font-mono text-slate-400 hover:text-slate-200 hover:bg-slate-700/50',
 				'border border-transparent hover:border-slate-600',
 			)}
-			title='Click to change velocity (simulation only, resets on refresh)'
+			title='Velocity. Click to set it; clear it to use the last 3 iterations.'
 		>
 			<span className='text-slate-500'>∨</span>
 			<span>{velocity}</span>

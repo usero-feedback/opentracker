@@ -22,7 +22,10 @@ export interface TrackerLoaderData {
 	}
 	project: {
 		name: string
+		/** Manual velocity if set, else the 3-iteration average */
 		velocity: number
+		velocityOverride: number | null
+		computedVelocity: number
 		iterationLength: number
 		startDate: Date
 	}

@@ -1,6 +1,6 @@
 import { useState, useEffect, useRef, useMemo, useCallback } from 'react'
 import type { ActionFunctionArgs, LoaderFunctionArgs, MetaFunction } from 'react-router'
-import { data, useFetchers, useLoaderData, useSubmit } from 'react-router'
+import { data, useFetcher, useFetchers, useLoaderData, useSubmit } from 'react-router'
 import { useToast } from '~/hooks/use-toast'
 import { useKeyboardShortcut } from '~/hooks/use-keyboard-shortcut'
 import {
@@ -39,6 +39,13 @@ import {
 import type { Story, StoryState, TrackerLoaderData } from '~/components/tracker'
 import { groupStoriesIntoIterations, calculateReleaseRisk, findReleaseIteration } from '~/utils/iteration-planning'
 import type { ReleaseRisk } from '~/utils/iteration-planning'
+import {
+	acceptedPointsByIteration,
+	computeVelocity,
+	iterationEndDate,
+	iterationNumberAt,
+	iterationStartDate,
+} from '~/utils/iterations'
 
 export const meta: MetaFunction<typeof loader> = ({ data }) => {
 	const projectName = data?.project?.name ?? 'Project'
@@ -74,6 +81,7 @@ export const loader = async ({ params, request, context }: LoaderFunctionArgs) =
 			userId: true,
 			name: true,
 			velocity: true,
+			velocityOverride: true,
 			iterationLength: true,
 			createdAt: true,
 		},
@@ -90,50 +98,36 @@ export const loader = async ({ params, request, context }: LoaderFunctionArgs) =
 	try {
 		const trackerDb = createTrackerDb(prisma, projectId)
 
-		const [currentStories, iceboxStories, doneStories, labels, stats, allAcceptedStories] = await Promise.all([
+		const [currentStories, iceboxStories, doneStories, labels, stats] = await Promise.all([
 			trackerDb.getCurrentStories(),
 			trackerDb.getIceboxStories(),
 			trackerDb.getDoneStories(),
 			trackerDb.getAllLabels(),
 			trackerDb.getStats(),
-			prisma.story.findMany({
-				where: {
-					projectId,
-					state: 'accepted',
-					iteration: { not: null },
-				},
-				select: {
-					iteration: true,
-					points: true,
-				},
-			}),
 		])
 
-		// Group by iteration and sum points
-		const velocityByIteration = new Map<number, number>()
-		for (const story of allAcceptedStories) {
-			if (story.iteration !== null) {
-				const current = velocityByIteration.get(story.iteration) ?? 0
-				velocityByIteration.set(story.iteration, current + (story.points ?? 0))
+		const accepted = doneStories.map(s => ({ points: s.points, acceptedAt: s.acceptedAt ?? s.updatedAt }))
+		const now = new Date()
+		const computedVelocity = computeVelocity(accepted, {
+			projectStart: project.createdAt,
+			lengthDays: project.iterationLength,
+			now,
+			initialVelocity: project.velocity,
+		})
+
+		// One bar per iteration from the first accept to the current one, empty iterations included
+		const byIteration = acceptedPointsByIteration(accepted, project.createdAt, project.iterationLength)
+		const currentIteration = iterationNumberAt(project.createdAt, project.iterationLength, now)
+		const firstIteration = Math.min(currentIteration, ...byIteration.keys())
+		const velocityData = Array.from({ length: currentIteration - firstIteration + 1 }, (_, i) => {
+			const iteration = firstIteration + i
+			return {
+				iteration,
+				points: byIteration.get(iteration) ?? 0,
+				startDate: iterationStartDate(project.createdAt, project.iterationLength, iteration),
+				endDate: iterationEndDate(project.createdAt, project.iterationLength, iteration),
 			}
-		}
-
-		// Convert to array and calculate iteration dates
-		const velocityData = Array.from(velocityByIteration.entries())
-			.map(([iteration, points]) => {
-				const startDate = new Date(project.createdAt)
-				startDate.setDate(startDate.getDate() + (iteration - 1) * project.iterationLength)
-				const endDate = new Date(startDate)
-				endDate.setDate(endDate.getDate() + project.iterationLength - 1)
-
-				return {
-					iteration,
-					points,
-					startDate,
-					endDate,
-				}
-			})
-			.sort((a, b) => a.iteration - b.iteration)
+		})
 
 		return data<TrackerLoaderData>({
 			currentStories,
@@ -143,7 +137,9 @@ export const loader = async ({ params, request, context }: LoaderFunctionArgs) =
 			stats,
 			project: {
 				name: project.name,
-				velocity: project.velocity,
+				velocity: project.velocityOverride ?? computedVelocity,
+				velocityOverride: project.velocityOverride,
+				computedVelocity,
 				iterationLength: project.iterationLength,
 				startDate: project.createdAt,
 			},
@@ -205,6 +201,11 @@ const ActionSchema = z.discriminatedUnion('type', [
 		storyId: z.string(),
 		order: z.number(),
 		column: z.enum(['current', 'icebox']),
+	}),
+	z.object({
+		type: z.literal('setVelocity'),
+		// null goes back to the average of the last 3 iterations
+		velocity: z.number().int().min(1).max(100).nullable(),
 	}),
 	z.object({
 		type: z.literal('addComment'),
@@ -361,6 +362,10 @@ export const action = async ({ params, request, context }: ActionFunctionArgs) =
 					return data({ error: 'Story not found' }, { status: 404 })
 				}
 				await trackerDb.addComment(actionData.storyId, actionData.content)
+				break
+			}
+			case 'setVelocity': {
+				await prisma.project.update({ where: { id: projectId }, data: { velocityOverride: actionData.velocity } })
 				break
 			}
 			case 'getComments': {
@@ -663,9 +668,17 @@ export default function Tracker() {
 			return a.id.localeCompare(b.id) // Stable secondary sort
 		})
 
-		// Accepted stories (from current iteration) - shown via toggle
-		const acceptedFiltered = updated.filter(s => s.state === 'accepted' && s.iteration !== null)
-		const acceptedSorted = acceptedFiltered.sort((a, b) => new Date(b.updatedAt).getTime() - new Date(a.updatedAt).getTime()) // Most recent first
+		// Accepted in the current iteration: shown via the toggle and counted in its points; a pending accept counts as now
+		const now = new Date()
+		const acceptedAt = (s: Story) => new Date(s.acceptedAt ?? now)
+		const currentIteration = iterationNumberAt(project.startDate, project.iterationLength, now)
+		const acceptedSorted = updated
+			.filter(
+				s =>
+					s.state === 'accepted' &&
+					iterationNumberAt(project.startDate, project.iterationLength, acceptedAt(s)) === currentIteration,
+			)
+			.sort((a, b) => acceptedAt(b).getTime() - acceptedAt(a).getTime())
 
 		return {
 			// Current: sorted by state priority, then position
@@ -681,13 +694,28 @@ export default function Tracker() {
 			// Accepted: for the "Show X accepted stories" toggle
 			optimisticAcceptedStories: acceptedSorted,
 		}
-	}, [currentStories, iceboxStories, doneStories, pendingCreates, pendingReorders, pendingDeletes, pendingTransitions])
+	}, [
+		currentStories,
+		iceboxStories,
+		doneStories,
+		pendingCreates,
+		pendingReorders,
+		pendingDeletes,
+		pendingTransitions,
+		project.startDate,
+		project.iterationLength,
+	])
 
 	const [activeView, setActiveView] = useState<'current' | 'icebox' | 'done'>('current')
 	// Mobile tab for switching between Current and Icebox
 	const [mobileTab, setMobileTab] = useState<'current' | 'icebox'>('current')
-	// Velocity for iteration planning (React state only - resets on refresh)
-	const [velocity, setVelocity] = useState(project.velocity)
+	// Saved on the project; show the submitted value while it saves. null clears the override.
+	const velocityFetcher = useFetcher({ key: 'set-velocity' })
+	const pendingVelocity = velocityFetcher.formData ? formDataToJson(velocityFetcher.formData).velocity : undefined
+	const velocity =
+		typeof pendingVelocity === 'number' ? pendingVelocity : pendingVelocity === null ? project.computedVelocity : project.velocity
+	const setVelocity = (value: number | null) =>
+		velocityFetcher.submit(jsonToFormData({ type: 'setVelocity', velocity: value }), { method: 'POST' })
 	// Mobile drawer state
 	const [drawerOpen, setDrawerOpen] = useState(false)
 	// Collapsed iterations
@@ -709,8 +737,9 @@ export default function Tracker() {
 			velocity,
 			iterationLengthDays: project.iterationLength,
 			projectStartDate: project.startDate,
+			acceptedPoints: optimisticAcceptedStories.reduce((sum, s) => sum + (s.points ?? 0), 0),
 		})
-	}, [optimisticCurrentStories, velocity, project.iterationLength, project.startDate])
+	}, [optimisticCurrentStories, optimisticAcceptedStories, velocity, project.iterationLength, project.startDate])
 
 	// Flatten visible iterations into a list for SortableContext and drag calculations
 	// This ensures dnd-kit's item order matches DOM order (skipping collapsed iterations)
@@ -1366,7 +1395,8 @@ export default function Tracker() {
 			{/* Velocity View Modal */}
 			<VelocityView
 				data={velocityData}
-				targetVelocity={project.velocity}
+				averageVelocity={project.computedVelocity}
+				targetVelocity={velocity}
 				open={showVelocityView}
 				onOpenChange={setShowVelocityView}
 			/>

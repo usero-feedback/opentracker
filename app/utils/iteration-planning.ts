@@ -1,4 +1,5 @@
 import type { Story } from './tracker-db.server'
+import { iterationEndDate, iterationNumberAt, iterationStartDate } from './iterations'
 
 export type ReleaseRisk = 'on-track' | 'at-risk' | 'overdue'
 
@@ -16,74 +17,51 @@ interface IterationPlanningOptions {
 	velocity: number
 	iterationLengthDays: number
 	projectStartDate: Date
+	/** Points already accepted in the current iteration; they use up its capacity. */
+	acceptedPoints?: number
+	now?: Date
 }
 
 /**
- * Groups stories into iterations based on velocity and position order.
- * Stories auto-group into iterations when their cumulative points exceed velocity.
+ * Groups the Current column (in position order) into iterations: the current one is filled to velocity, counting points already
+ * accepted in it, and the rest spill into the backlog. Work in progress never spills out of the current iteration.
  */
 export function groupStoriesIntoIterations(stories: Story[], options: IterationPlanningOptions): IterationGroup[] {
 	const { velocity, iterationLengthDays, projectStartDate } = options
-	const today = new Date()
-	today.setHours(0, 0, 0, 0)
-
-	// Find current iteration index (how many iterations have passed since project start)
-	let iterationStart = new Date(projectStartDate)
-	iterationStart.setHours(0, 0, 0, 0)
-	let currentIterationIndex = 0
-
-	while (addDays(iterationStart, iterationLengthDays) <= today) {
-		iterationStart = addDays(iterationStart, iterationLengthDays)
-		currentIterationIndex++
-	}
+	const acceptedPoints = options.acceptedPoints ?? 0
+	const currentNumber = iterationNumberAt(projectStartDate, iterationLengthDays, options.now ?? new Date())
 
 	const iterations: IterationGroup[] = []
-	let iterationPoints = 0
-	let iterationStories: Story[] = []
-	let iterationIndex = currentIterationIndex
+	let number = currentNumber
+	let points = acceptedPoints
+	let group: Story[] = []
 
-	// Sort stories by position (they should already be sorted, but ensure)
+	const close = () => {
+		const isCurrent = number === currentNumber
+		iterations.push({
+			index: number,
+			startDate: iterationStartDate(projectStartDate, iterationLengthDays, number),
+			endDate: iterationEndDate(projectStartDate, iterationLengthDays, number),
+			isCurrent,
+			stories: group,
+			totalPoints: points,
+			acceptedPoints: isCurrent ? acceptedPoints : 0,
+		})
+		number++
+		points = 0
+		group = []
+	}
+
 	const sortedStories = [...stories].sort((a, b) => a.position - b.position)
-
 	for (const story of sortedStories) {
 		const storyPoints = story.points ?? 0 // Unestimated = 0 for planning
-
-		// If adding this story exceeds velocity, start new iteration
-		// (unless this is the first story in the iteration)
-		if (iterationPoints + storyPoints > velocity && iterationStories.length > 0) {
-			const startDate = addDays(projectStartDate, iterationIndex * iterationLengthDays)
-			iterations.push({
-				index: iterationIndex,
-				startDate,
-				endDate: addDays(startDate, iterationLengthDays - 1),
-				isCurrent: iterationIndex === currentIterationIndex,
-				stories: iterationStories,
-				totalPoints: iterationPoints,
-				acceptedPoints: iterationStories.filter(s => s.state === 'accepted').reduce((sum, s) => sum + (s.points ?? 0), 0),
-			})
-			iterationPoints = 0
-			iterationStories = []
-			iterationIndex++
-		}
-
-		iterationPoints += storyPoints
-		iterationStories.push(story)
+		const inProgress = number === currentNumber && story.state !== 'unstarted'
+		if (!inProgress && (group.length > 0 || points > 0) && points + storyPoints > velocity) close()
+		points += storyPoints
+		group.push(story)
 	}
 
-	// Don't forget the last iteration
-	if (iterationStories.length > 0) {
-		const startDate = addDays(projectStartDate, iterationIndex * iterationLengthDays)
-		iterations.push({
-			index: iterationIndex,
-			startDate,
-			endDate: addDays(startDate, iterationLengthDays - 1),
-			isCurrent: iterationIndex === currentIterationIndex,
-			stories: iterationStories,
-			totalPoints: iterationPoints,
-			acceptedPoints: iterationStories.filter(s => s.state === 'accepted').reduce((sum, s) => sum + (s.points ?? 0), 0),
-		})
-	}
-
+	if (group.length > 0 || (iterations.length === 0 && acceptedPoints > 0)) close()
 	return iterations
 }
 
@@ -145,18 +123,5 @@ function addDays(date: Date, days: number): Date {
  * Shows "2 Dec" format.
  */
 export function formatIterationDate(date: Date): string {
-	return date.toLocaleDateString('en-GB', { day: 'numeric', month: 'short' })
-}
-
-/**
- * Get default project start date (Monday of the current week).
- */
-export function getDefaultProjectStartDate(): Date {
-	const today = new Date()
-	const dayOfWeek = today.getDay()
-	const mondayOffset = dayOfWeek === 0 ? -6 : 1 - dayOfWeek
-	const monday = new Date(today)
-	monday.setDate(today.getDate() + mondayOffset)
-	monday.setHours(0, 0, 0, 0)
-	return monday
+	return date.toLocaleDateString('en-GB', { day: 'numeric', month: 'short', timeZone: 'UTC' })
 }
