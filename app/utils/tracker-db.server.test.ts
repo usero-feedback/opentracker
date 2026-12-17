@@ -1,5 +1,6 @@
 import type { PrismaClient } from '@prisma/client'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+import { notifyWritesThrough } from '~/live/notify.server'
 import { createTestDb } from '~/test/d1'
 import { createTrackerDb } from './tracker-db.server'
 
@@ -86,6 +87,26 @@ describe('toggleTask', () => {
 		expect(await db.toggleTask(id, 0, true, 'Intro')).toEqual({ status: 'conflict' })
 		expect(await saved(id)).toBe(tasks)
 		expect(await createTrackerDb(prisma, 'other-project').toggleTask(id, 2, true, 'One')).toEqual({ status: 'notFound' })
+	})
+
+	it('tells open boards about a tick that changed the story, and only then', async () => {
+		const pinged: string[] = []
+		notifyWritesThrough(prisma, {
+			env: {
+				BOARD_LIVE: {
+					idFromName: name => name,
+					get: name => ({ changed: async () => pinged.push(name), revokeViewers: async () => 0 }),
+				},
+			},
+			ctx: { waitUntil: () => {} },
+		})
+		const db = createTrackerDb(prisma, tasksProjectId)
+		const id = await newStory(104)
+		await db.toggleTask(id, 4, true, 'Three')
+		await db.toggleTask(id, 2, true, 'Two')
+		expect(pinged).toEqual([])
+		await db.toggleTask(id, 2, true, 'One')
+		expect(pinged).toEqual([tasksProjectId])
 	})
 })
 
