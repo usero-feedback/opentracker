@@ -12,7 +12,10 @@ export interface VelocityDataPoint {
 export interface TrackerLoaderData {
 	currentStories: Story[]
 	iceboxStories: Story[]
-	doneStories: Story[]
+	/** Accepted in the current iteration */
+	acceptedStories: Story[]
+	/** Every accepted story, loaded only with ?view=done */
+	doneStories: Story[] | null
 	labels: Label[]
 	stats: {
 		currentCount: number

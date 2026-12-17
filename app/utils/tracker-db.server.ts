@@ -1,7 +1,7 @@
 // Tracker database client with Prisma data access layer
 // Multi-tenant aware - all operations scoped by projectId
 
-import type { PrismaClient } from '@prisma/client'
+import type { Prisma, PrismaClient } from '@prisma/client'
 import { iterationNumberAt } from './iterations'
 import { defaultLabelColor, findLabelByName, normaliseLabelName } from './label-colors'
 import { CURRENT_COLUMN_STATES, endPosition, isCurrentColumnState, transitionPosition } from './story-position'
@@ -208,12 +208,12 @@ export function createTrackerDb(prisma: PrismaClient, projectId: string) {
 			return stories.map(mapStoryWithoutComments)
 		},
 
-		async getDoneStories(): Promise<Story[]> {
+		// All accepted stories, or only those accepted since a date (a null acceptedAt falls back to updatedAt)
+		async getDoneStories(since?: Date): Promise<Story[]> {
+			const where: Prisma.StoryWhereInput = { projectId, state: 'accepted' }
+			if (since) where.OR = [{ acceptedAt: { gte: since } }, { acceptedAt: null, updatedAt: { gte: since } }]
 			const stories = await prisma.story.findMany({
-				where: {
-					projectId,
-					state: 'accepted',
-				},
+				where,
 				include: {
 					labels: {
 						include: {
@@ -229,6 +229,15 @@ export function createTrackerDb(prisma: PrismaClient, projectId: string) {
 			})
 
 			return stories.map(mapStoryWithoutComments)
+		},
+
+		// Just what velocity needs from every accepted story
+		async getAcceptedPoints(): Promise<Array<{ points: number | null; acceptedAt: Date }>> {
+			const rows = await prisma.story.findMany({
+				where: { projectId, state: 'accepted' },
+				select: { points: true, acceptedAt: true, updatedAt: true },
+			})
+			return rows.map(r => ({ points: r.points, acceptedAt: r.acceptedAt ?? r.updatedAt }))
 		},
 
 		async getStoryById(id: string): Promise<Story | undefined> {
@@ -625,29 +634,29 @@ export function createTrackerDb(prisma: PrismaClient, projectId: string) {
 			iceboxCount: number
 			doneCount: number
 		}> {
-			const stories = await prisma.story.findMany({
+			const groups = await prisma.story.groupBy({
+				by: ['state'],
 				where: { projectId },
-				select: {
-					state: true,
-					iteration: true,
-					points: true,
-				},
+				_count: { _all: true },
+				_sum: { points: true },
 			})
-
-			const current = stories.filter(s => isCurrentColumnState(s.state as StoryState))
-			const backlog = stories.filter(s => s.state === 'unstarted')
-			const icebox = stories.filter(s => s.state === 'unscheduled')
-			const done = stories.filter(s => s.state === 'accepted')
-
-			const totalPoints = (arr: typeof stories) => arr.filter(s => s.points !== null).reduce((sum, s) => sum + (s.points ?? 0), 0)
+			const sum = (match: (state: StoryState) => boolean) => {
+				const matching = groups.filter(g => match(g.state as StoryState))
+				return {
+					count: matching.reduce((total, g) => total + g._count._all, 0),
+					points: matching.reduce((total, g) => total + (g._sum.points ?? 0), 0),
+				}
+			}
+			const current = sum(isCurrentColumnState)
+			const backlog = sum(state => state === 'unstarted')
 
 			return {
-				currentCount: current.length,
-				currentPoints: totalPoints(current),
-				backlogCount: backlog.length,
-				backlogPoints: totalPoints(backlog),
-				iceboxCount: icebox.length,
-				doneCount: done.length,
+				currentCount: current.count,
+				currentPoints: current.points,
+				backlogCount: backlog.count,
+				backlogPoints: backlog.points,
+				iceboxCount: sum(state => state === 'unscheduled').count,
+				doneCount: sum(state => state === 'accepted').count,
 			}
 		},
 	}

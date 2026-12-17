@@ -1,6 +1,6 @@
 import { useState, useEffect, useRef, useMemo, useCallback } from 'react'
 import type { ActionFunctionArgs, LoaderFunctionArgs, MetaFunction } from 'react-router'
-import { data, Link, redirect, useFetcher, useFetchers, useLoaderData, useSubmit } from 'react-router'
+import { data, Link, redirect, useFetcher, useFetchers, useLoaderData, useSearchParams, useSubmit } from 'react-router'
 import { useToast } from '~/hooks/use-toast'
 import { ImportResultBanner } from '~/components/ImportResultBanner'
 import { useKeyboardShortcut } from '~/hooks/use-keyboard-shortcut'
@@ -125,16 +125,19 @@ export const loader = async ({ params, request, context }: LoaderFunctionArgs) =
 	try {
 		const trackerDb = createTrackerDb(prisma, projectId)
 
-		const [currentStories, iceboxStories, doneStories, labels, stats] = await Promise.all([
+		const now = new Date()
+		const currentIteration = iterationNumberAt(project.createdAt, project.iterationLength, now)
+		const currentIterationStart = iterationStartDate(project.createdAt, project.iterationLength, currentIteration)
+		const [currentStories, iceboxStories, acceptedStories, doneStories, accepted, labels, stats] = await Promise.all([
 			trackerDb.getCurrentStories(),
 			trackerDb.getIceboxStories(),
-			trackerDb.getDoneStories(),
+			trackerDb.getDoneStories(currentIterationStart),
+			url.searchParams.get('view') === 'done' ? trackerDb.getDoneStories() : null,
+			trackerDb.getAcceptedPoints(),
 			trackerDb.getAllLabels(),
 			trackerDb.getStats(),
 		])
 
-		const accepted = doneStories.map(s => ({ points: s.points, acceptedAt: s.acceptedAt ?? s.updatedAt }))
-		const now = new Date()
 		const computedVelocity = computeVelocity(accepted, {
 			projectStart: project.createdAt,
 			lengthDays: project.iterationLength,
@@ -144,7 +147,6 @@ export const loader = async ({ params, request, context }: LoaderFunctionArgs) =
 
 		// One bar per iteration from the first accept to the current one, empty iterations included
 		const byIteration = acceptedPointsByIteration(accepted, project.createdAt, project.iterationLength)
-		const currentIteration = iterationNumberAt(project.createdAt, project.iterationLength, now)
 		const firstIteration = Math.min(currentIteration, ...byIteration.keys())
 		const velocityData = Array.from({ length: accepted.length > 0 ? currentIteration - firstIteration + 1 : 0 }, (_, i) => {
 			const iteration = firstIteration + i
@@ -159,6 +161,7 @@ export const loader = async ({ params, request, context }: LoaderFunctionArgs) =
 		return data<TrackerLoaderData>({
 			currentStories,
 			iceboxStories,
+			acceptedStories,
 			doneStories,
 			labels,
 			stats,
@@ -548,13 +551,15 @@ interface PendingReorder {
 }
 
 type BoardColumn = 'current' | 'icebox'
+type BoardView = BoardColumn | 'done'
 
 // Main Tracker Component
 export default function Tracker() {
 	const {
 		currentStories,
 		iceboxStories,
-		doneStories,
+		acceptedStories,
+		doneStories: allDoneStories,
 		labels,
 		stats,
 		project,
@@ -563,6 +568,8 @@ export default function Tracker() {
 		readOnly,
 		signedIn,
 	} = useLoaderData<typeof loader>()
+	// This iteration's accepts, or every accepted story once the Done view has loaded them
+	const doneStories = allDoneStories ?? acceptedStories
 	const viewer = useMemo(() => ({ readOnly, signedIn }), [readOnly, signedIn])
 	const { isPublic } = usePublicBoard(project.isPublic)
 	const [showShareDialog, setShowShareDialog] = useState(false)
@@ -761,7 +768,22 @@ export default function Tracker() {
 		project.iterationLength,
 	])
 
-	const [activeView, setActiveView] = useState<'current' | 'icebox' | 'done'>('current')
+	const [searchParams, setSearchParams] = useSearchParams()
+	const [activeView, setActiveView] = useState<BoardView>(searchParams.get('view') === 'done' ? 'done' : 'current')
+	// ?view=done makes the loader send every accepted story; the board view only needs this iteration's
+	const changeView = (view: BoardView) => {
+		setActiveView(view)
+		if ((view === 'done') === (searchParams.get('view') === 'done')) return
+		setSearchParams(
+			prev => {
+				const next = new URLSearchParams(prev)
+				if (view === 'done') next.set('view', 'done')
+				else next.delete('view')
+				return next
+			},
+			{ replace: true, preventScrollReset: true },
+		)
+	}
 	// Mobile tab for switching between Current and Icebox
 	const [mobileTab, setMobileTab] = useState<'current' | 'icebox'>('current')
 	// Saved on the project; show the submitted value while it saves. null clears the override.
@@ -1140,7 +1162,7 @@ export default function Tracker() {
 						<Sidebar
 							projectName={project.name}
 							activeView={activeView}
-							onViewChange={setActiveView}
+							onViewChange={changeView}
 							onAddStory={() => setAddStoryTo('icebox')}
 							onVelocityClick={() => setShowVelocityView(true)}
 							stats={stats}
@@ -1154,7 +1176,7 @@ export default function Tracker() {
 						<Sidebar
 							projectName={project.name}
 							activeView={activeView}
-							onViewChange={setActiveView}
+							onViewChange={changeView}
 							onAddStory={() => setAddStoryTo('icebox')}
 							onVelocityClick={() => setShowVelocityView(true)}
 							stats={stats}
@@ -1435,7 +1457,7 @@ export default function Tracker() {
 								<div className='flex-1 flex flex-col bg-slate-900/30 overflow-hidden'>
 									<div className='flex items-center gap-2 px-3 py-2 border-b border-slate-700 bg-slate-900'>
 										<span className='text-sm font-semibold text-slate-200'>Done</span>
-										<span className='text-xs text-slate-500'>{doneStories.length}</span>
+										<span className='text-xs text-slate-500'>{stats.doneCount}</span>
 										<div className='flex-1' />
 										<div className='relative'>
 											<Search className='absolute left-2 top-1/2 -translate-y-1/2 h-3.5 w-3.5 text-slate-500' />
@@ -1463,7 +1485,7 @@ export default function Tracker() {
 													/>
 												</div>
 											))}
-											{doneStories.length === 0 && (
+											{allDoneStories !== null && allDoneStories.length === 0 && (
 												<div className='p-4 text-center text-sm text-slate-500'>No completed stories</div>
 											)}
 										</DroppableColumn>
