@@ -26,10 +26,11 @@ export function summaryLine(summary: ImportSummary): string {
 }
 
 /** The one line shown on the board after an import. */
-export function resultLine(summary: ImportSummary): string {
+export function resultLine(summary: ImportSummary, blockersLinked = true): string {
 	const changed = summary.estimatesAdjusted + summary.estimatesCleared
 	const estimates = changed > 0 ? ` ${count(changed, 'estimate', 'estimates')} changed to fit 1, 2, 4, 8.` : ''
-	return `Imported ${summaryLine(summary)}.${estimates}`
+	const blockers = blockersLinked ? '' : ' Blockers still name Pivotal ids.'
+	return `Imported ${summaryLine(summary)}.${estimates}${blockers}`
 }
 
 export async function readPivotalFile(file: File): Promise<PivotalFile> {
@@ -69,21 +70,26 @@ export async function runPivotalImport(name: string, plan: ImportPlan, onProgres
 			labels: plan.labels,
 		}),
 	)
+	const numbers: Array<z.infer<typeof PivotalNumber>> = []
 	try {
 		let done = 0
-		const numbers: Array<z.infer<typeof PivotalNumber>> = []
 		for (const stories of chunkStories(plan.stories)) {
 			numbers.push(...ChunkResponse.parse(await post({ type: 'stories', projectId, importToken, stories })).numbers)
 			done += stories.length
 			onProgress(done)
 		}
-		// Blockers can name stories from any chunk, so they are linked once every story has its number
-		if (numbers.length > 0) await post({ type: 'links', projectId, importToken, numbers })
 	} catch (error) {
 		await post({ type: 'abort', projectId, importToken }).catch(() => undefined)
 		throw error
 	}
-	sessionStorage.setItem(importResultKey(projectId), resultLine(plan.summary))
+	// Blockers can name stories from any chunk, so they are linked once every story has its number; the import stands either way
+	const linked =
+		numbers.length === 0 ||
+		(await post({ type: 'links', projectId, importToken, numbers }).then(
+			() => true,
+			() => false,
+		))
+	sessionStorage.setItem(importResultKey(projectId), resultLine(plan.summary, linked))
 	return projectId
 }
 

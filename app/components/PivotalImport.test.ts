@@ -1,0 +1,53 @@
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import { z } from 'zod'
+import fixture from '../../e2e/fixtures/acme_web_20250320_0915.csv?raw'
+import { importResultKey } from '~/components/ImportResultBanner'
+import { buildImportPlan } from '~/utils/pivotal-import/mapping'
+import { parsePivotalCsv } from '~/utils/pivotal-import/pivotal'
+import { runPivotalImport } from './PivotalImport'
+
+const Body = z.object({ type: z.string() })
+
+// Answers the import endpoint like the server, except that `failing` request types fail
+function stubImportServer(failing: string[]) {
+	const sent: string[] = []
+	const stored = new Map<string, string>()
+	vi.stubGlobal('sessionStorage', { setItem: (key: string, value: string) => stored.set(key, value) })
+	vi.stubGlobal('fetch', async (_url: string, init: { body: FormData }) => {
+		const { type } = Body.parse(JSON.parse(String(init.body.get('json'))))
+		sent.push(type)
+		if (failing.includes(type)) return Response.json({ error: 'Nope' }, { status: 500 })
+		if (type === 'start') return Response.json({ projectId: 'p1', importToken: 't' })
+		if (type === 'stories') return Response.json({ imported: 1, numbers: [{ pivotalId: '187000109', number: 7 }] })
+		return Response.json({ ok: true })
+	})
+	return { sent, stored }
+}
+
+afterEach(() => {
+	vi.unstubAllGlobals()
+})
+
+describe('runPivotalImport', () => {
+	const plan = buildImportPlan(parsePivotalCsv(fixture))
+
+	it('links blockers after the last chunk', async () => {
+		const { sent, stored } = stubImportServer([])
+		expect(await runPivotalImport('Acme', plan, () => undefined)).toBe('p1')
+		expect(sent.at(-1)).toBe('links')
+		expect(stored.get(importResultKey('p1'))).not.toContain('Blockers')
+	})
+
+	it('keeps a finished import when linking blockers fails, and says so quietly', async () => {
+		const { sent, stored } = stubImportServer(['links'])
+		expect(await runPivotalImport('Acme', plan, () => undefined)).toBe('p1')
+		expect(sent).not.toContain('abort')
+		expect(stored.get(importResultKey('p1'))).toContain('Blockers still name Pivotal ids.')
+	})
+
+	it('still deletes the half-made project when a chunk fails', async () => {
+		const { sent } = stubImportServer(['stories'])
+		await expect(runPivotalImport('Acme', plan, () => undefined)).rejects.toThrow('Nope')
+		expect(sent).toEqual(['start', 'stories', 'abort'])
+	})
+})
