@@ -492,10 +492,7 @@ export function createTrackerDb(prisma: PrismaClient, projectId: string) {
 			return this.updateStoryFields(id, { state: 'unstarted', iteration, position })
 		},
 
-		/**
-		 * Drag and drop. Into the icebox resets the story to unscheduled (Pivotal does the same); out of it schedules the story in
-		 * the current iteration. Accepted stories are locked.
-		 */
+		// Into the icebox resets to unscheduled, as Pivotal does; out of it schedules into the current iteration. Accepted is locked.
 		async reorderStory(
 			id: string,
 			position: number,

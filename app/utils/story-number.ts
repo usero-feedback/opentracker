@@ -37,7 +37,11 @@ export async function createWithRetry<T>(create: () => Promise<T>): Promise<T> {
 	}
 }
 
+// Only a story-number collision is worth a retry; a duplicate id would fail every attempt
 export function isUniqueViolation(error: unknown): boolean {
-	if (error instanceof Prisma.PrismaClientKnownRequestError) return error.code === 'P2002'
-	return error instanceof Error && error.message.includes('UNIQUE constraint failed')
+	if (error instanceof Prisma.PrismaClientKnownRequestError) {
+		const target = error.meta?.target
+		return error.code === 'P2002' && Array.isArray(target) && target.includes('number')
+	}
+	return error instanceof Error && /UNIQUE constraint failed: .*\.number\b/.test(error.message)
 }

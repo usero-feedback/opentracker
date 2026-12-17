@@ -22,10 +22,7 @@ interface IterationPlanningOptions {
 	now?: Date
 }
 
-/**
- * Groups the Current column (in position order) into iterations: the current one is filled to velocity, counting points already
- * accepted in it, and the rest spill into the backlog. Work in progress never spills out of the current iteration.
- */
+// Fills the current iteration to velocity (accepted points included) and spills the rest; work in progress never spills.
 export function groupStoriesIntoIterations(stories: Story[], options: IterationPlanningOptions): IterationGroup[] {
 	const { velocity, iterationLengthDays, projectStartDate } = options
 	const acceptedPoints = options.acceptedPoints ?? 0
@@ -76,18 +73,16 @@ export function groupStoriesIntoIterations(stories: Story[], options: IterationP
 export function calculateReleaseRisk(release: Story, releaseIterationEndDate: Date, iterationLengthDays: number): ReleaseRisk {
 	if (!release.deadline) return 'on-track' // No deadline = always fine
 
-	// Parse as local timezone by appending time
-	const deadline = new Date(release.deadline + 'T00:00:00')
-	deadline.setHours(23, 59, 59, 999) // End of deadline day
+	// UTC calendar days, like the iteration dates
+	const deadline = new Date(release.deadline + 'T23:59:59.999Z')
 	const today = new Date()
-	today.setHours(0, 0, 0, 0)
+	today.setUTCHours(0, 0, 0, 0)
 
 	// Already past deadline
 	if (deadline < today) return 'overdue'
 
-	// Normalize releaseIterationEndDate
 	const iterationEnd = new Date(releaseIterationEndDate)
-	iterationEnd.setHours(23, 59, 59, 999)
+	iterationEnd.setUTCHours(23, 59, 59, 999)
 
 	// Won't finish in time based on velocity - at risk, not overdue yet
 	if (iterationEnd > deadline) return 'at-risk'
@@ -113,9 +108,7 @@ export function findReleaseIteration(releaseStory: Story, iterations: IterationG
 
 // Helper function to add days to a date
 function addDays(date: Date, days: number): Date {
-	const result = new Date(date)
-	result.setDate(result.getDate() + days)
-	return result
+	return new Date(date.getTime() + days * 24 * 60 * 60 * 1000)
 }
 
 /**

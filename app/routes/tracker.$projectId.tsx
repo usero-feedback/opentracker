@@ -22,7 +22,7 @@ import { z } from 'zod'
 import { Button } from '~/components/ui/button'
 import { createTrackerDb, type NewStory } from '~/utils/tracker-db.server'
 import { dropPosition, endPosition, sameColumnPlacement, type DropPlacement } from '~/utils/story-position'
-import { ACTION_TO_STATE, applyStoryState } from '~/utils/story-state'
+import { ACTION_TO_STATE, applyStoryState, isTransitionAction } from '~/utils/story-state'
 import { getPrisma } from '~/utils/db.server'
 import { getLoginRedirectString, getUser } from '~/utils/session.server'
 import { boardAccess, canRunIntent } from '~/utils/board-access'
@@ -695,16 +695,6 @@ export default function Tracker() {
 		}
 	}, [allFetchers, toast])
 
-	// Map action to resulting state for optimistic transitions
-	const ACTION_TO_STATE: Record<string, StoryState> = {
-		start: 'started',
-		finish: 'finished',
-		deliver: 'delivered',
-		accept: 'accepted',
-		reject: 'rejected',
-		restart: 'started',
-	}
-
 	// Map-based optimistic merge
 	const { optimisticCurrentStories, optimisticIceboxStories, optimisticAcceptedStories } = useMemo(() => {
 		// Include doneStories so accepted stories can be shown via the toggle
@@ -731,7 +721,7 @@ export default function Tracker() {
 		// Apply pending state transitions optimistically (keep position unchanged)
 		for (const pending of pendingTransitions) {
 			const story = byId.get(pending.storyId)
-			const newState = ACTION_TO_STATE[pending.action]
+			const newState = isTransitionAction(pending.action) ? ACTION_TO_STATE[pending.action] : undefined
 			if (story && newState) {
 				byId.set(pending.storyId, {
 					...story,

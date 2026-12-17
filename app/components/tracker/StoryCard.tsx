@@ -78,6 +78,9 @@ export function StoryCard({
 	})
 
 	const style = isDragOverlay ? undefined : { transform: CSS.Transform.toString(transform), transition }
+	// The overlay copy and viewers get no drag wiring; role and tabIndex stay the card's own
+	const dragAttributes = isDragOverlay || readOnly ? undefined : attributes
+	const dragListeners = isDragOverlay ? undefined : listeners
 
 	const handleStateTransition = (action: string) => {
 		// A double click lands both clicks before the disabled state renders
@@ -156,7 +159,10 @@ export function StoryCard({
 				isDragging && 'invisible',
 				isDragOverlay && 'shadow-2xl ring-2 ring-blue-400',
 			)}
-			{...(isDragOverlay || readOnly ? {} : attributes)}
+			aria-roledescription={dragAttributes?.['aria-roledescription']}
+			aria-describedby={dragAttributes?.['aria-describedby']}
+			aria-disabled={dragAttributes?.['aria-disabled']}
+			aria-pressed={dragAttributes?.['aria-pressed']}
 			onClick={handleCardClick}
 			onKeyDown={handleKeyDown}
 			tabIndex={0}
@@ -166,7 +172,7 @@ export function StoryCard({
 			{/* Drag handle - only this area initiates drag */}
 			<div
 				ref={isDragOverlay ? undefined : setActivatorNodeRef}
-				{...(isDragOverlay ? {} : listeners)}
+				{...dragListeners}
 				className={cn('flex items-start gap-2 px-3 py-2', readOnly ? 'cursor-pointer' : 'cursor-grab active:cursor-grabbing')}
 			>
 				{/* Story type icon */}

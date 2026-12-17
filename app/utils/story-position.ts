@@ -46,10 +46,7 @@ export function endPosition(column: ReadonlyArray<Positioned>): number {
 
 export type DropPlacement = 'before' | 'after'
 
-/**
- * Position for a story dropped before or after `overId` in a column (display order). The dragged story is ignored if it is in
- * the column already. Returns null when the target is not in the column.
- */
+// Position for a drop before or after `overId` (the dragged story itself ignored); null when the target is not in the column.
 export function dropPosition(
 	column: ReadonlyArray<Positioned & { id: string }>,
 	draggedId: string,

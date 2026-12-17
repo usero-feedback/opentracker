@@ -1,6 +1,6 @@
 import type { Prisma, PrismaClient } from '@prisma/client'
 import { z } from 'zod'
-import { defaultLabelColor } from '~/mcp/tools/createLabel'
+import { defaultLabelColor } from '../label-colors'
 import { boardAccess } from '../board-access'
 import { iterationNumberAt, iterationStartDate } from '../iterations'
 import { reserveStoryNumbers } from '../story-number'
@@ -93,10 +93,7 @@ export async function startImport(
 	return { projectId: project.id, importToken: await createImportToken(secret, userId, project.id, now) }
 }
 
-/**
- * Pivotal's average becomes the initial velocity, used until the project has finished iterations of its own. The project starts
- * on Pivotal's current iteration, so the weekday carries over and older accepts stay out of its velocity.
- */
+// Pivotal's average is the initial velocity; starting on Pivotal's current iteration keeps the weekday and older accepts out.
 export function importedProjectFields(
 	input: Pick<Extract<ImportRequest, { type: 'start' }>, 'projectStart' | 'iterationLength' | 'velocity'>,
 	now: Date,

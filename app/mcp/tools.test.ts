@@ -5,11 +5,22 @@ import { CREATE_ATTEMPTS, createWithRetry, isUniqueViolation } from '~/utils/sto
 import { defaultLabelColor, LABEL_COLORS } from './tools/createLabel'
 
 describe('create_story retry', () => {
-	const unique = new Prisma.PrismaClientKnownRequestError('Unique constraint failed', { code: 'P2002', clientVersion: 'test' })
+	const unique = new Prisma.PrismaClientKnownRequestError('Unique constraint failed', {
+		code: 'P2002',
+		clientVersion: 'test',
+		meta: { modelName: 'Story', target: ['projectId', 'number'] },
+	})
+	const duplicateId = new Prisma.PrismaClientKnownRequestError('Unique constraint failed', {
+		code: 'P2002',
+		clientVersion: 'test',
+		meta: { modelName: 'Story', target: ['id'] },
+	})
 
-	it('recognises unique violations from Prisma and from the D1 driver message', () => {
+	it('recognises story-number collisions from Prisma and from the D1 driver message, not duplicate ids', () => {
 		expect(isUniqueViolation(unique)).toBe(true)
+		expect(isUniqueViolation(duplicateId)).toBe(false)
 		expect(isUniqueViolation(new Error('D1_ERROR: UNIQUE constraint failed: Story.projectId, Story.number'))).toBe(true)
+		expect(isUniqueViolation(new Error('D1_ERROR: UNIQUE constraint failed: Story.id: SQLITE_CONSTRAINT'))).toBe(false)
 		expect(isUniqueViolation(new Error('no such table'))).toBe(false)
 		expect(isUniqueViolation('P2002')).toBe(false)
 	})

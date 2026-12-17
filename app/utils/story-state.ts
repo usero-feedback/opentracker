@@ -13,11 +13,7 @@ export type StateDb = Pick<
 	| 'rejectStory'
 >
 
-/**
- * The one state change path for the board buttons, the edit form and MCP. Keeps the invariant icebox = unscheduled = no
- * iteration: leaving the icebox puts the story in the current iteration, unscheduled sends it back. Passing the story's current
- * state repairs a story that broke the invariant and is otherwise a no-op.
- */
+// The one state change path (board, edit form, MCP); keeps icebox = unscheduled = no iteration and repairs a story that broke it.
 export async function applyStoryState(
 	db: StateDb,
 	storyId: string,
@@ -69,3 +65,7 @@ export const ACTION_TO_STATE = {
 } as const satisfies Record<string, StoryState>
 
 export type TransitionAction = keyof typeof ACTION_TO_STATE
+
+export function isTransitionAction(action: unknown): action is TransitionAction {
+	return typeof action === 'string' && Object.hasOwn(ACTION_TO_STATE, action)
+}
