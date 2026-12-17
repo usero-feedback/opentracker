@@ -105,7 +105,11 @@ test.describe('Tracker board', () => {
 			await transition(page, title, 'Start')
 			await transition(page, title, 'Finish')
 			await transition(page, title, 'Deliver')
-			await transition(page, title, 'Reject')
+			// Reject asks for an optional reason; Enter on an empty one rejects without it
+			await story(page, title).getByRole('button', { name: 'Reject story' }).click()
+			const done = boardActionSaved(page, 'transition')
+			await page.getByLabel('Reason for rejecting').press('Enter')
+			await done
 			await expect(story(page, title).getByRole('button', { name: 'Restart story' })).toBeVisible()
 		})
 

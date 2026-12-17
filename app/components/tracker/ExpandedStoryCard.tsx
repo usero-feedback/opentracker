@@ -8,6 +8,7 @@ import { Textarea } from '~/components/ui/textarea'
 import { Input } from '~/components/ui/input'
 import { Markdown } from '~/components/ui/markdown'
 import { formDataToJson, jsonToFormData } from '~/utils/deserialise'
+import { isProofUrl } from '~/utils/proof-url'
 import { storyLink } from '~/utils/story-link'
 import { parseTasks, setTaskDone } from '~/utils/tasks'
 import { storyTypeConfig, storyStateConfig } from './constants'
@@ -64,6 +65,8 @@ export function ExpandedStoryDetails({ story, allLabels, onClose }: ExpandedStor
 	const [state, setState] = useState<StoryState>(story.state)
 	const [points, setPoints] = useState<string>(story.points?.toString() ?? 'unestimated')
 	const [deadline, setDeadline] = useState<string>(story.deadline ?? '')
+	const [proofUrl, setProofUrl] = useState<string>(story.proofUrl ?? '')
+	const [proofUrlInvalid, setProofUrlInvalid] = useState(false)
 	const [isDirty, setIsDirty] = useState(false)
 	const [isEditingDescription, setIsEditingDescription] = useState(false)
 	const requesterEmail = useCurrentUserEmail()
@@ -97,8 +100,9 @@ export function ExpandedStoryDetails({ story, allLabels, onClose }: ExpandedStor
 			setState(story.state)
 			setPoints(story.points?.toString() ?? 'unestimated')
 			setDeadline(story.deadline ?? '')
+			setProofUrl(story.proofUrl ?? '')
 		}
-	}, [story.description, story.type, story.state, story.points, story.deadline, isDirty])
+	}, [story.description, story.type, story.state, story.points, story.deadline, story.proofUrl, isDirty])
 
 	// ESC key to close expanded card
 	useEffect(() => {
@@ -122,7 +126,11 @@ export function ExpandedStoryDetails({ story, allLabels, onClose }: ExpandedStor
 	}
 
 	const handleSave = () => {
-		const changes = changedStoryFields(story, { description, storyType, state, points, deadline })
+		if (proofUrl.trim() && !isProofUrl(proofUrl.trim())) {
+			setProofUrlInvalid(true)
+			return
+		}
+		const changes = changedStoryFields(story, { description, storyType, state, points, deadline, proofUrl })
 		if (changes.state === 'accepted' && !confirmAcceptBlocked(blocked.reason)) return
 		fetcher.submit(jsonToFormData({ type: 'update', storyId: story.id, ...changes }), { method: 'POST' })
 		// Don't set isDirty(false) here - wait for success in useEffect
@@ -138,6 +146,7 @@ export function ExpandedStoryDetails({ story, allLabels, onClose }: ExpandedStor
 		setState(story.state)
 		setPoints(story.points?.toString() ?? 'unestimated')
 		setDeadline(story.deadline ?? '')
+		setProofUrl(story.proofUrl ?? '')
 		setIsDirty(false)
 		onClose()
 	}
@@ -393,6 +402,63 @@ export function ExpandedStoryDetails({ story, allLabels, onClose }: ExpandedStor
 							</Select>
 						</div>
 					</div>
+
+					{storyType !== 'release' && (
+						<div className='flex items-start px-3 py-2 border-b border-slate-700'>
+							<label
+								htmlFor={`proof-${story.id}`}
+								className='w-32 shrink-0 pt-2.5 text-xs text-slate-400 uppercase tracking-wide'
+							>
+								Proof
+							</label>
+							<div className='flex-1 min-w-0'>
+								<div className='flex items-center gap-2'>
+									<Input
+										id={`proof-${story.id}`}
+										type='url'
+										inputMode='url'
+										value={proofUrl}
+										onChange={e => {
+											setProofUrl(e.target.value)
+											setProofUrlInvalid(false)
+											markDirty()
+										}}
+										onKeyDown={e => {
+											if (e.key !== 'Enter') return
+											e.preventDefault()
+											handleSave()
+										}}
+										placeholder='PR or preview URL'
+										aria-invalid={proofUrlInvalid}
+										aria-describedby={proofUrlInvalid ? `proof-error-${story.id}` : undefined}
+										className={cn(
+											'h-9 text-base md:text-xs bg-slate-700 border-slate-700',
+											proofUrlInvalid && 'border-red-400 focus-visible:ring-red-400',
+										)}
+									/>
+									{proofUrl && (
+										<button
+											type='button'
+											onClick={() => {
+												setProofUrl('')
+												setProofUrlInvalid(false)
+												markDirty()
+											}}
+											className='p-2 hover:bg-slate-600 rounded text-slate-400 hover:text-slate-200'
+											aria-label='Clear proof link'
+										>
+											<X className='h-3.5 w-3.5' />
+										</button>
+									)}
+								</div>
+								{proofUrlInvalid && (
+									<p id={`proof-error-${story.id}`} role='alert' className='mt-1 text-xs text-red-300'>
+										Use an http or https link.
+									</p>
+								)}
+							</div>
+						</div>
+					)}
 
 					{/* Requester */}
 					<div className='flex items-center px-3 py-2 border-b border-slate-700'>

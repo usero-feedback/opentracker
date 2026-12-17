@@ -32,6 +32,8 @@ import { deserialise, jsonToFormData, formDataToJson } from '~/utils/deserialise
 import { parseStoryParam } from '~/utils/story-link'
 import { useLiveBoard } from '~/hooks/use-live-board'
 import { projectChanged, revokeViewersLater } from '~/live/notify.server'
+import { proofUrlArg } from '~/utils/proof-url'
+import { REJECTION_REASON_MAX, rejectionComment } from '~/utils/rejection'
 import { parsePoints } from '~/components/tracker/story-update'
 import {
 	StoryCard,
@@ -200,6 +202,8 @@ const ActionSchema = z.discriminatedUnion('type', [
 		type: z.literal('transition'),
 		storyId: z.string(),
 		action: z.enum(['start', 'finish', 'deliver', 'accept', 'reject', 'restart']),
+		// Reject only: saved as a "Rejected: " comment
+		reason: z.string().max(REJECTION_REASON_MAX).optional(),
 	}),
 	z.object({
 		type: z.literal('togglePriority'),
@@ -228,6 +232,8 @@ const ActionSchema = z.discriminatedUnion('type', [
 		state: z.enum(['unscheduled', 'unstarted', 'started', 'finished', 'delivered', 'accepted', 'rejected']).optional(),
 		points: z.string().optional(),
 		deadline: z.string().optional(), // ISO date for releases
+		// '' clears it
+		proofUrl: z.union([z.literal(''), proofUrlArg]).optional(),
 	}),
 	z.object({
 		type: z.literal('toggleTask'),
@@ -356,6 +362,8 @@ export const action = async ({ params, request, context }: ActionFunctionArgs) =
 				}
 
 				await applyStoryState(trackerDb, storyId, storyState, ACTION_TO_STATE[action])
+				const comment = action === 'reject' ? rejectionComment(actionData.reason) : null
+				if (comment) await trackerDb.addComment(storyId, comment)
 				break
 			}
 			case 'togglePriority': {
@@ -403,6 +411,7 @@ export const action = async ({ params, request, context }: ActionFunctionArgs) =
 				if (actionData.deadline !== undefined) {
 					updates.deadline = actionData.deadline === '' ? null : actionData.deadline
 				}
+				if (actionData.proofUrl !== undefined) updates.proofUrl = actionData.proofUrl === '' ? null : actionData.proofUrl
 				const updated = await trackerDb.updateStory(actionData.storyId, updates)
 				if (!updated) return data({ error: 'Story not found' }, { status: 404 })
 				if (actionData.state !== undefined) {
@@ -535,6 +544,9 @@ function usePendingCreates() {
 				deadline: storyType === 'release' && data.deadline ? (data.deadline as string) : null,
 				acceptedAt: null,
 				blockedReason: null,
+				startedAt: null,
+				startedBy: null,
+				proofUrl: null,
 				createdAt: new Date(),
 				updatedAt: new Date(),
 			} as Story
@@ -768,6 +780,8 @@ export default function Tracker() {
 				byId.set(pending.storyId, {
 					...story,
 					state: newState,
+					startedAt: newState === 'started' ? new Date() : story.startedAt,
+					startedBy: newState === 'started' ? null : story.startedBy,
 				})
 			}
 		}

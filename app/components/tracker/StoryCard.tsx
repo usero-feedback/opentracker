@@ -12,7 +12,10 @@ import { BlockedMark, confirmAcceptBlocked, useBlockedReason } from './Blocked'
 import { getStateButton, releaseRiskStyles, storyStateConfig, storyTypeConfig } from './constants'
 import { EstimateButtons, needsEstimate } from './EstimateButtons'
 import { ExpandedStoryDetails } from './ExpandedStoryCard'
+import { ProofLink } from './ProofLink'
 import { ReadOnlyStoryDetails } from './ReadOnlyStoryDetails'
+import { RejectReason } from './RejectReason'
+import { StartedBy } from './StartedBy'
 import type { Label, Story, StoryState } from './types'
 
 // Viewers see where a story is instead of the button that would move it on
@@ -87,11 +90,14 @@ export function StoryCard({
 	const dragAttributes = isDragOverlay || readOnly ? undefined : attributes
 	const dragListeners = isDragOverlay ? undefined : listeners
 
-	const handleStateTransition = (action: string) => {
+	const [rejecting, setRejecting] = useState(false)
+	const proofUrl = story.state === 'finished' || story.state === 'delivered' ? story.proofUrl : null
+
+	const handleStateTransition = (action: string, reason = '') => {
 		// A double click lands both clicks before the disabled state renders
 		if (busy || submittingRef.current) return
 		submittingRef.current = true
-		fetcher.submit(jsonToFormData({ type: 'transition', storyId: story.id, action }), { method: 'POST' })
+		fetcher.submit(jsonToFormData({ type: 'transition', storyId: story.id, action, reason }), { method: 'POST' })
 	}
 
 	const handleCardClick = () => {
@@ -152,7 +158,7 @@ export function StoryCard({
 			ref={isDragOverlay ? undefined : setNodeRef}
 			style={style}
 			className={cn(
-				'group relative border-b select-none transition-colors duration-150 touch-manipulation',
+				'@container group relative border-b select-none transition-colors duration-150 touch-manipulation',
 				// Default styling for non-release stories
 				!isRelease && 'border-slate-700/50 bg-slate-800/80 hover:bg-slate-700/80',
 				// Release story styling based on risk
@@ -287,14 +293,19 @@ export function StoryCard({
 							)}
 						</div>
 					)}
+					{story.state === 'started' && story.startedAt && <StartedBy startedAt={story.startedAt} startedBy={story.startedBy} />}
 				</div>
 
 				{/* State buttons */}
 				{readOnly ? (
-					<ReadOnlyState state={story.state} />
+					<div className='flex items-center gap-1 shrink-0'>
+						{proofUrl && <ProofLink url={proofUrl} />}
+						<ReadOnlyState state={story.state} />
+					</div>
 				) : (
 					<div className='flex items-center gap-1 shrink-0' onClick={e => e.stopPropagation()}>
-						{story.state === 'delivered' ? (
+						{proofUrl && !rejecting && <ProofLink url={proofUrl} />}
+						{rejecting ? null : story.state === 'delivered' ? (
 							<>
 								<button
 									onClick={() => {
@@ -307,7 +318,7 @@ export function StoryCard({
 									Accept
 								</button>
 								<button
-									onClick={() => handleStateTransition('reject')}
+									onClick={() => setRejecting(true)}
 									disabled={busy}
 									className='px-3 py-1.5 text-xs font-medium rounded bg-red-600 hover:bg-red-500 text-white transition-colors'
 									aria-label='Reject story'
@@ -348,6 +359,16 @@ export function StoryCard({
 					</div>
 				)}
 			</div>
+
+			{rejecting && story.state === 'delivered' && !readOnly && (
+				<RejectReason
+					onReject={reason => {
+						setRejecting(false)
+						handleStateTransition('reject', reason)
+					}}
+					onCancel={() => setRejecting(false)}
+				/>
+			)}
 
 			{/* Expandable details section */}
 			{isExpanded && !isDragOverlay && (

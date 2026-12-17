@@ -18,6 +18,9 @@ const story: Story = {
 	deadline: null,
 	acceptedAt: null,
 	blockedReason: null,
+	startedAt: null,
+	startedBy: null,
+	proofUrl: null,
 	createdAt: new Date(),
 	updatedAt: new Date(),
 }
@@ -27,6 +30,7 @@ const unchanged: StoryDraft = {
 	state: 'unstarted',
 	points: '2',
 	deadline: '',
+	proofUrl: '',
 }
 
 describe('changedStoryFields', () => {
@@ -47,6 +51,15 @@ describe('changedStoryFields', () => {
 			points: '',
 			deadline: '2027-01-31',
 		})
+	})
+
+	it('sends a new proof link trimmed, and an empty string to clear one', () => {
+		expect(changedStoryFields(story, { ...unchanged, proofUrl: ' https://github.com/o/r/pull/1 ' })).toEqual({
+			proofUrl: 'https://github.com/o/r/pull/1',
+		})
+		const linked = { ...story, proofUrl: 'https://preview.example.com' }
+		expect(changedStoryFields(linked, { ...unchanged, proofUrl: 'https://preview.example.com' })).toEqual({})
+		expect(changedStoryFields(linked, unchanged)).toEqual({ proofUrl: '' })
 	})
 })
 

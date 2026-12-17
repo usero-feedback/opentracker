@@ -1,0 +1,112 @@
+import { test, expect, type Locator, type Page } from '@playwright/test'
+import { boardActionSaved as saved, createProject, signupFreshUser, waitForHydration } from '../utils/fixtures'
+
+const story = (page: Page, title: string): Locator => page.getByRole('button', { name: `Story: ${title}` })
+
+async function addStory(page: Page, title: string) {
+	await page.locator('[aria-label="Add story to Icebox"]:visible').first().click()
+	const dialog = page.getByRole('dialog', { name: 'Add Story' })
+	await dialog.locator('#title').fill(title)
+	const done = saved(page, 'create')
+	await dialog.getByRole('button', { name: 'Add to Icebox' }).click()
+	await done
+	await expect(story(page, title)).toBeVisible()
+}
+
+async function transition(page: Page, title: string, action: string) {
+	const button = story(page, title).getByRole('button', { name: `${action} story` })
+	const done = saved(page, 'transition')
+	await button.click()
+	await done
+	await expect(button).toBeHidden()
+}
+
+async function deliver(page: Page, title: string) {
+	await addStory(page, title)
+	for (const action of ['Start', 'Finish', 'Deliver']) await transition(page, title, action)
+}
+
+test.describe('Agents on the board', () => {
+	let projectId = ''
+	test.beforeEach(async ({ page }) => {
+		await signupFreshUser(page)
+		projectId = await createProject(page, `Agent UX ${Date.now()}`)
+		await waitForHydration(page)
+	})
+
+	test('rejecting with a reason leaves a "Rejected: " comment', async ({ page }) => {
+		await deliver(page, 'Saved cards')
+		await story(page, 'Saved cards').getByRole('button', { name: 'Reject story' }).click()
+		const reason = page.getByLabel('Reason for rejecting')
+		await expect(reason).toBeFocused()
+		await reason.fill('Last four digits missing on Safari')
+		const done = saved(page, 'transition')
+		await reason.press('Enter')
+		await done
+		await expect(story(page, 'Saved cards').getByRole('button', { name: 'Restart story' })).toBeVisible()
+		await story(page, 'Saved cards').click()
+		await expect(page.getByText('Rejected: Last four digits missing on Safari')).toBeVisible()
+	})
+
+	test('Esc rejects without a reason and the cancel button keeps it delivered', async ({ page }) => {
+		await deliver(page, 'Guest basket')
+		const card = story(page, 'Guest basket')
+		await card.getByRole('button', { name: 'Reject story' }).click()
+		await page.getByRole('button', { name: 'Cancel reject' }).click()
+		await expect(card.getByRole('button', { name: 'Accept story' })).toBeVisible()
+
+		await card.getByRole('button', { name: 'Reject story' }).click()
+		const done = saved(page, 'transition')
+		await page.getByLabel('Reason for rejecting').press('Escape')
+		await done
+		await expect(card.getByRole('button', { name: 'Restart story' })).toBeVisible()
+	})
+
+	test('a proof link set on the card shows beside Accept on a delivered story and opens in a new tab', async ({ page }) => {
+		await deliver(page, 'Order email')
+		await story(page, 'Order email').click()
+		const proof = page.getByRole('textbox', { name: 'Proof' })
+		await proof.fill('not a link')
+		await page.getByRole('button', { name: 'Save' }).click()
+		await expect(page.getByText('Use an http or https link.')).toBeVisible()
+		await proof.fill('https://github.com/acme/shop/pull/409')
+		const done = saved(page, 'update')
+		await page.getByRole('button', { name: 'Save' }).click()
+		await done
+
+		const link = story(page, 'Order email').getByRole('link', { name: 'Open github.com/acme/shop/pull/409' })
+		await expect(link).toHaveAttribute('href', 'https://github.com/acme/shop/pull/409')
+		await expect(link).toHaveAttribute('target', '_blank')
+		await expect(link).toHaveAttribute('rel', /noopener/)
+		await expect(story(page, 'Order email').getByRole('button', { name: 'Accept story' })).toBeVisible()
+	})
+
+	test('a story an agent starts through the MCP shows the key name on its card', async ({ page }) => {
+		await page.goto('/profile')
+		await waitForHydration(page)
+		await page.getByLabel('Key name').fill('claude-laptop')
+		await page.getByRole('button', { name: 'Create key' }).click()
+		const key = await page.getByLabel('New API key').inputValue()
+
+		const res = await page.request.post('/mcp', {
+			headers: { Authorization: `Bearer ${key}`, Accept: 'application/json, text/event-stream' },
+			data: {
+				jsonrpc: '2.0',
+				id: 1,
+				method: 'tools/call',
+				params: { name: 'create_story', arguments: { projectId, title: 'Apple Pay', state: 'started' } },
+			},
+		})
+		expect(res.ok()).toBe(true)
+
+		await page.goto(`/tracker/${projectId}`)
+		await waitForHydration(page)
+		const presence = story(page, 'Apple Pay').getByTestId('started-by')
+		await expect(presence).toContainText('claude-laptop')
+		await expect(presence).toContainText('now')
+		await expect(presence).toHaveAttribute('aria-label', 'Started by claude-laptop just now')
+
+		await transition(page, 'Apple Pay', 'Finish')
+		await expect(story(page, 'Apple Pay').getByTestId('started-by')).toHaveCount(0)
+	})
+})

@@ -6,6 +6,7 @@ export interface StoryDraft {
 	state: StoryState
 	points: string // '1' | '2' | '4' | '8' | 'unestimated'
 	deadline: string
+	proofUrl: string
 }
 
 export interface StoryUpdate {
@@ -14,6 +15,7 @@ export interface StoryUpdate {
 	state?: StoryState
 	points?: string
 	deadline?: string
+	proofUrl?: string
 }
 
 // Only the fields the user changed, so a concurrent title save (or any other edit) isn't overwritten
@@ -26,6 +28,8 @@ export function changedStoryFields(story: Story, draft: StoryDraft): StoryUpdate
 	if (points !== (story.points?.toString() ?? '')) update.points = points
 	const deadline = draft.storyType === 'release' ? draft.deadline : ''
 	if (deadline !== (story.deadline ?? '')) update.deadline = deadline
+	const proofUrl = draft.proofUrl.trim()
+	if (proofUrl !== (story.proofUrl ?? '')) update.proofUrl = proofUrl
 	return update
 }
 

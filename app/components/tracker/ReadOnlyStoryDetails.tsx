@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react'
 import { Check, Link2, X } from 'lucide-react'
 import { cn } from '~/lib/utils'
 import { Markdown } from '~/components/ui/markdown'
+import { proofUrlLabel } from '~/utils/proof-url'
 import { storyStateConfig, storyTypeConfig } from './constants'
 import { inDialog } from './BoardAccess'
 import { BlockedBanner } from './Blocked'
@@ -85,6 +86,21 @@ export function ReadOnlyStoryDetails({ story, onClose }: { story: Story; onClose
 								month: 'short',
 								year: 'numeric',
 							})}
+						</dd>
+					</div>
+				)}
+				{story.proofUrl && (
+					<div className='flex items-center px-3 py-2 border-b border-slate-700'>
+						<dt className={rowLabel}>Proof</dt>
+						<dd className='min-w-0'>
+							<a
+								href={story.proofUrl}
+								target='_blank'
+								rel='noopener noreferrer'
+								className='block truncate text-xs text-sky-300 hover:text-sky-200 underline underline-offset-2'
+							>
+								{proofUrlLabel(story.proofUrl)}
+							</a>
 						</dd>
 					</div>
 				)}
