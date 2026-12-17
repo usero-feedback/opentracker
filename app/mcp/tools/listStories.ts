@@ -9,7 +9,7 @@ export const LIST_STORIES_MAX_LIMIT = 200
 
 export const listStories = defineTool({
 	name: 'list_stories',
-	description: `List stories in a project in board order (iteration, then position), without comments. Filter by state, type, label name or text; accepted stories are excluded unless you ask for state "accepted". Pages of ${LIST_STORIES_DEFAULT_LIMIT} (max ${LIST_STORIES_MAX_LIMIT}); when hasMore is true call again with offset = nextOffset. Use get_story for one story with its comments.`,
+	description: `List stories in a project in board order, without comments: the current iteration and backlog top to bottom, then the icebox top to bottom. Filter by state, type, label name or text; accepted stories are excluded unless you ask for state "accepted". Pages of ${LIST_STORIES_DEFAULT_LIMIT} (max ${LIST_STORIES_MAX_LIMIT}); when hasMore is true call again with offset = nextOffset. Use get_story for one story with its comments.`,
 	inputSchema: {
 		projectId: projectIdArg,
 		state: storyStateArg.optional().describe('Only stories in this state.'),
@@ -31,16 +31,30 @@ export const listStories = defineTool({
 		if (args.label) where.labels = { some: { label: { name: args.label } } }
 		if (args.search) where.OR = [{ title: { contains: args.search } }, { description: { contains: args.search } }]
 
-		const [rows, totalCount] = await Promise.all([
-			ctx.prisma.story.findMany({
-				where,
-				include: { labels: { include: { label: true } }, _count: { select: { comments: true } } },
-				orderBy: [{ iteration: 'asc' }, { position: 'asc' }],
-				skip: args.offset,
-				take: args.limit,
-			}),
-			ctx.prisma.story.count({ where }),
+		// Board order: scheduled stories by position, then the icebox (no iteration) by position, paged across both
+		const scheduled: Prisma.StoryWhereInput = { AND: [where, { iteration: { not: null } }] }
+		const icebox: Prisma.StoryWhereInput = { AND: [where, { iteration: null }] }
+		const [scheduledCount, iceboxCount] = await Promise.all([
+			ctx.prisma.story.count({ where: scheduled }),
+			ctx.prisma.story.count({ where: icebox }),
 		])
+		const totalCount = scheduledCount + iceboxCount
+		const page = (where: Prisma.StoryWhereInput, skip: number, take: number) =>
+			take <= 0
+				? Promise.resolve([])
+				: ctx.prisma.story.findMany({
+						where,
+						include: { labels: { include: { label: true } }, _count: { select: { comments: true } } },
+						orderBy: [{ position: 'asc' }, { number: 'asc' }],
+						skip,
+						take,
+					})
+		const fromScheduled = Math.max(0, Math.min(args.limit, scheduledCount - args.offset))
+		const [scheduledRows, iceboxRows] = await Promise.all([
+			page(scheduled, args.offset, fromScheduled),
+			page(icebox, Math.max(0, args.offset - scheduledCount), args.limit - fromScheduled),
+		])
+		const rows = [...scheduledRows, ...iceboxRows]
 
 		const nextOffset = args.offset + rows.length
 		const hasMore = nextOffset < totalCount
