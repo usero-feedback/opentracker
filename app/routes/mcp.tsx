@@ -1,21 +1,21 @@
 import { WebStandardStreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/webStandardStreamableHttp.js'
-import type { ActionFunctionArgs, AppLoadContext, LoaderFunctionArgs } from 'react-router'
+import type { ActionFunctionArgs, LoaderFunctionArgs } from 'react-router'
 import { buildMcpServer, MCP_SERVER_NAME, MCP_SERVER_VERSION, MCP_TOOLS } from '~/mcp/registry'
 import type { McpContext } from '~/mcp/types'
 import { getApiUser } from '~/utils/api-auth.server'
-import { contextToBackendConfig } from '~/utils/backendConfig'
 import { getPrisma } from '~/utils/db.server'
 
 // Tracker MCP server at /mcp: streamable HTTP, stateless, JSON responses, bearer API key only.
 
 const JSON_HEADERS = { 'Content-Type': 'application/json' }
 
-function dashboardUrl(context: AppLoadContext): string {
-	return contextToBackendConfig(context).dashboardUrl
+// The origin the agent called, as the profile's connect command does, so local and self-hosted copies link to themselves
+function dashboardUrl(request: Request): string {
+	return new URL(request.url).origin
 }
 
-function unauthorizedMessage(context: AppLoadContext): string {
-	return `Unauthorized. Send "Authorization: Bearer lt_..." with an API key from ${dashboardUrl(context)}/profile (sign in, then Connect an agent).`
+function unauthorizedMessage(request: Request): string {
+	return `Unauthorized. Send "Authorization: Bearer lt_..." with an API key from ${dashboardUrl(request)}/profile (sign in, then Connect an agent).`
 }
 
 function jsonRpcError(status: number, code: number, message: string, extraHeaders: Record<string, string> = {}): Response {
@@ -38,7 +38,7 @@ export async function loader({ request, context }: LoaderFunctionArgs) {
 				name: MCP_SERVER_NAME,
 				version: MCP_SERVER_VERSION,
 				protocol: 'Model Context Protocol, streamable HTTP (POST JSON-RPC 2.0 to this URL)',
-				auth: `Authorization: Bearer lt_... (an API key from ${dashboardUrl(context)}/profile)`,
+				auth: `Authorization: Bearer lt_... (an API key from ${dashboardUrl(request)}/profile)`,
 				tools: MCP_TOOLS.map(t => t.name),
 			},
 			null,
@@ -54,7 +54,7 @@ export async function action({ request, context }: ActionFunctionArgs) {
 	}
 	const user = await getApiUser(request, context)
 	if (!user) {
-		return jsonRpcError(401, -32001, unauthorizedMessage(context), {
+		return jsonRpcError(401, -32001, unauthorizedMessage(request), {
 			'WWW-Authenticate': 'Bearer realm="tracker"',
 		})
 	}
@@ -64,7 +64,7 @@ export async function action({ request, context }: ActionFunctionArgs) {
 		prisma: getPrisma({ context }),
 		request,
 		user,
-		dashboardUrl: dashboardUrl(context),
+		dashboardUrl: dashboardUrl(request),
 	}
 	const transport = new WebStandardStreamableHTTPServerTransport({
 		sessionIdGenerator: undefined, // stateless

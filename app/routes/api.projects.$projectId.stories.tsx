@@ -95,8 +95,8 @@ export async function action({ params, request, context }: ActionFunctionArgs) {
 			deadline: null,
 		})
 
-		// Get the dashboard URL from environment
-		const dashboardUrl = context.cloudflare.env.DASHBOARD_URL || 'http://localhost:5173'
+		// The origin the caller used, like the MCP server's story links
+		const dashboardUrl = new URL(request.url).origin
 
 		// Build response
 		const response: CreateStoryResponse = {

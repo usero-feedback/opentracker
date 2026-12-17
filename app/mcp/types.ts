@@ -9,7 +9,7 @@ export interface McpContext {
 	prisma: PrismaClient
 	request: Request
 	user: ApiUser
-	/** DASHBOARD_URL, for absolute story links. */
+	/** The request's origin, for absolute story links. */
 	dashboardUrl: string
 }
 
