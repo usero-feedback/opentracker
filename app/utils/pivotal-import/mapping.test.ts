@@ -1,5 +1,5 @@
-import { readFileSync } from 'node:fs'
 import { describe, expect, it } from 'vitest'
+import fixture from '../../../e2e/fixtures/acme_web_20250320_0915.csv?raw'
 import { chunkStories, insertCount, MAX_INSERTS_PER_REQUEST } from './chunks'
 import {
 	buildDescription,
@@ -13,7 +13,6 @@ import {
 } from './mapping'
 import { parsePivotalCsv, type PivotalStory } from './pivotal'
 
-const fixture = readFileSync(new URL('../../../e2e/fixtures/acme_web_20250320_0915.csv', import.meta.url), 'utf8')
 const NOW = new Date('2026-12-17T00:00:00Z')
 
 function pivotal(overrides: Partial<PivotalStory>): PivotalStory {

@@ -5,6 +5,7 @@ const BIND_LIMIT = 98
 export const STORY_ROWS_PER_INSERT = Math.floor(BIND_LIMIT / 15)
 export const COMMENT_ROWS_PER_INSERT = Math.floor(BIND_LIMIT / 5)
 export const LABEL_ROWS_PER_INSERT = Math.floor(BIND_LIMIT / 2)
+export const NEW_LABEL_ROWS_PER_INSERT = Math.floor(BIND_LIMIT / 5)
 
 // A Worker invocation may run 1000 D1 queries; one request stays far below that
 export const MAX_INSERTS_PER_REQUEST = 300

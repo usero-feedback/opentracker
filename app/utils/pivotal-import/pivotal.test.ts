@@ -1,9 +1,7 @@
-import { readFileSync } from 'node:fs'
 import { describe, expect, it } from 'vitest'
+import fixture from '../../../e2e/fixtures/acme_web_20250320_0915.csv?raw'
 import { parseCsv } from './csv'
 import { parsePivotalComment, parsePivotalCsv, parsePivotalDate, PivotalImportError } from './pivotal'
-
-const fixture = readFileSync(new URL('../../../e2e/fixtures/acme_web_20250320_0915.csv', import.meta.url), 'utf8')
 
 const HEADER = 'Id,Title,Labels,Type,Estimate,Current State,Comment,Comment,Task,Task Status,Task,Task Status'
 

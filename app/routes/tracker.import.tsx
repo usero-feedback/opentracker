@@ -1,0 +1,45 @@
+import type { ActionFunctionArgs } from 'react-router'
+import { z } from 'zod'
+import { getPrisma } from '~/utils/db.server'
+import { deserialise } from '~/utils/deserialise'
+import {
+	abortImport,
+	ImportNotFoundError,
+	type ImportRequest,
+	ImportRequestSchema,
+	importStories,
+	startImport,
+} from '~/utils/pivotal-import/import.server'
+import { getUser } from '~/utils/session.server'
+
+// Resource route: /tracker/new posts a Pivotal import here one chunk at a time, since one Worker invocation can't insert thousands of stories
+export const action = async ({ request, context }: ActionFunctionArgs) => {
+	const user = await getUser(request, context)
+	if (!user) return Response.json({ error: 'Your session ended. Log in and import again.' }, { status: 401 })
+
+	let input: ImportRequest
+	try {
+		input = await deserialise(request, ImportRequestSchema)
+	} catch (error) {
+		const issue = error instanceof z.ZodError ? error.issues[0] : undefined
+		const message = issue ? `${issue.path.join('.') || 'request'}: ${issue.message}` : 'The import request could not be read.'
+		return Response.json({ error: message }, { status: 400 })
+	}
+
+	const prisma = getPrisma({ context })
+	try {
+		switch (input.type) {
+			case 'start':
+				return Response.json(await startImport(prisma, user.id, input))
+			case 'stories':
+				return Response.json(await importStories(prisma, user.id, input.projectId, input.stories))
+			case 'abort':
+				await abortImport(prisma, user.id, input.projectId)
+				return Response.json({ ok: true })
+		}
+	} catch (error) {
+		if (error instanceof ImportNotFoundError) return Response.json({ error: error.message }, { status: 404 })
+		console.error('Pivotal import failed', error)
+		return Response.json({ error: 'Saving the import failed. Try again.' }, { status: 500 })
+	}
+}
