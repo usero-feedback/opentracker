@@ -1,0 +1,8 @@
+User-agent: *
+Allow: /
+Disallow: /tracker
+Disallow: /profile
+Disallow: /api/
+Disallow: /mcp
+
+Sitemap: https://tracker.usero.io/sitemap.xml
