@@ -23,7 +23,13 @@ import { Button } from '~/components/ui/button'
 import { createTrackerDb, type NewStory } from '~/utils/tracker-db.server'
 import { BLOCKED_REASON_MAX } from '~/utils/blocked'
 import { normaliseLabelName } from '~/utils/label-colors'
-import { dropPosition, endPosition, sameColumnPlacement, type DropPlacement } from '~/utils/story-position'
+import {
+	dropPosition,
+	endPosition,
+	keepWorkInProgressFirst,
+	sameColumnPlacement,
+	type DropPlacement,
+} from '~/utils/story-position'
 import { ACTION_TO_STATE, applyStoryState, isTransitionAction } from '~/utils/story-state'
 import { getPrisma } from '~/utils/db.server'
 import { getLoginRedirectString, getUser } from '~/utils/session.server'
@@ -1176,6 +1182,10 @@ export default function Tracker() {
 		if (order === null) return
 
 		const currentStory = [...optimisticCurrentStories, ...optimisticIceboxStories].find(s => s.id === storyId)
+		if (toColumn === 'current' && currentStory) {
+			const state = fromColumn === 'icebox' ? 'unstarted' : currentStory.state
+			order = keepWorkInProgressFirst(target, storyId, state, order)
+		}
 		if (currentStory && currentStory.position === order && fromColumn === toColumn) return
 
 		// Store in state-based map BEFORE submitting (survives formData clearing)

@@ -62,6 +62,26 @@ export function dropPosition(
 	return prev === undefined || prev >= over ? over - 1 : (prev + over) / 2
 }
 
+// Current keeps work in progress above unstarted stories, as Pivotal does, so a drop across that line lands at its edge.
+export function keepWorkInProgressFirst(
+	column: ReadonlyArray<Positioned & { id: string; state: StoryState }>,
+	draggedId: string,
+	draggedState: StoryState,
+	order: number,
+): number {
+	const list = column.filter(s => s.id !== draggedId).sort((a, b) => a.position - b.position)
+	if (draggedState === 'unstarted') {
+		const lastIndex = list.reduce((found, s, i) => (s.state === 'unstarted' ? found : i), -1)
+		const last = list[lastIndex]
+		return last && order <= last.position ? between(last.position, list[lastIndex + 1]?.position) : order
+	}
+	const firstIndex = list.findIndex(s => s.state === 'unstarted')
+	const first = list[firstIndex]
+	if (!first || order < first.position) return order
+	const prev = list[firstIndex - 1]?.position
+	return prev === undefined || prev >= first.position ? first.position - 1 : (prev + first.position) / 2
+}
+
 /** Same column: the sortable list shows the card taking the target's slot, so moving down lands after it. */
 export function sameColumnPlacement(column: ReadonlyArray<{ id: string }>, draggedId: string, overId: string): DropPlacement {
 	const from = column.findIndex(s => s.id === draggedId)

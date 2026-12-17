@@ -100,6 +100,38 @@ describe('groupStoriesIntoIterations', () => {
 		expect(next.stories).toEqual([unstarted])
 	})
 
+	it('never pushes work in progress out of Current when an unstarted story is dragged above it (audit B1)', () => {
+		const invoice = story(4, 'started')
+		const search = story(1) // dropped between Invoice and Invite
+		const invite = story(2, 'finished')
+		const darkMode = story(8, 'rejected')
+		const csv = story(1, 'rejected')
+		const audit = story(4)
+		const groups = groupStoriesIntoIterations([invoice, search, invite, darkMode, csv, audit], { ...options, velocity: 4 })
+		expect(groups.map(g => g.stories)).toEqual([[invoice, invite, darkMode, csv], [search], [audit]])
+		expect(groups[0]).toMatchObject({ isCurrent: true, totalPoints: 15 })
+	})
+
+	it('fills what work in progress leaves with unstarted stories, in priority order', () => {
+		const first = story(2)
+		const started = story(4, 'started')
+		const second = story(2)
+		const third = story(4)
+		const [current, next] = groupStoriesIntoIterations([first, started, second, third], { ...options, velocity: 8 })
+		expect(current.stories).toEqual([first, started, second])
+		expect(next.stories).toEqual([third])
+	})
+
+	it('keeps priority order once an unstarted story overflows, even if a later one would fit', () => {
+		const started = story(3, 'delivered')
+		const big = story(4)
+		const small = story(1)
+		const [current, next] = groupStoriesIntoIterations([started, big, small], { ...options, velocity: 4 })
+		expect(current.stories).toEqual([started])
+		expect(next.stories).toEqual([big])
+		expect(groupStoriesIntoIterations([started, big, small], { ...options, velocity: 4 })[2].stories).toEqual([small])
+	})
+
 	it('shows the current iteration when everything in it is accepted', () => {
 		const groups = groupStoriesIntoIterations([], { ...options, acceptedPoints: 3 })
 		expect(groups).toHaveLength(1)

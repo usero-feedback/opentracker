@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { dropPosition, endPosition, sameColumnPlacement, transitionPosition } from './story-position'
+import { dropPosition, endPosition, keepWorkInProgressFirst, sameColumnPlacement, transitionPosition } from './story-position'
 import type { StoryState } from './tracker-db.server'
 
 const col = (...stories: Array<[string, number, StoryState?]>) =>
@@ -67,5 +67,40 @@ describe('dropPosition', () => {
 	it('ends a column one past its last card', () => {
 		expect(endPosition(column)).toBe(3)
 		expect(endPosition([])).toBe(0)
+	})
+})
+
+describe('keepWorkInProgressFirst', () => {
+	const current = col(['invoice', 0, 'started'], ['invite', 1, 'finished'], ['csv', 2, 'rejected'], ['audit', 3], ['usage', 4])
+	const placed = (id: string, position: number) => order([...current.filter(s => s.id !== id), { id, position }])
+
+	it('lands an unstarted story dropped among work in progress just below it (audit B1)', () => {
+		const dropped = dropPosition(current, 'search', 'invite', 'before') ?? NaN
+		expect(placed('search', keepWorkInProgressFirst(current, 'search', 'unstarted', dropped))).toEqual([
+			'invoice',
+			'invite',
+			'csv',
+			'search',
+			'audit',
+			'usage',
+		])
+	})
+
+	it('lands work in progress dragged below unstarted stories just above them', () => {
+		const dropped = dropPosition(current, 'invoice', 'usage', 'after') ?? NaN
+		expect(placed('invoice', keepWorkInProgressFirst(current, 'invoice', 'started', dropped))).toEqual([
+			'invite',
+			'csv',
+			'invoice',
+			'audit',
+			'usage',
+		])
+	})
+
+	it('leaves a drop alone when it stays on its own side', () => {
+		expect(keepWorkInProgressFirst(current, 'usage', 'unstarted', 3.5)).toBe(3.5)
+		expect(keepWorkInProgressFirst(current, 'csv', 'rejected', 0.5)).toBe(0.5)
+		expect(keepWorkInProgressFirst(col(['a', 0], ['b', 1]), 'x', 'unstarted', -1)).toBe(-1)
+		expect(keepWorkInProgressFirst(col(['a', 0, 'started']), 'x', 'started', 5)).toBe(5)
 	})
 })

@@ -22,16 +22,20 @@ interface IterationPlanningOptions {
 	now?: Date
 }
 
-// Fills the current iteration to velocity (accepted points included) and spills the rest; work in progress never spills.
+// Work in progress always belongs to the current iteration, as in Pivotal; unstarted stories fill what velocity leaves, in order.
 export function groupStoriesIntoIterations(stories: Story[], options: IterationPlanningOptions): IterationGroup[] {
 	const { velocity, iterationLengthDays, projectStartDate } = options
 	const acceptedPoints = options.acceptedPoints ?? 0
 	const currentNumber = iterationNumberAt(projectStartDate, iterationLengthDays, options.now ?? new Date())
 
+	const sortedStories = [...stories].sort((a, b) => a.position - b.position)
+	const inProgress = sortedStories.filter(s => s.state !== 'unstarted')
+	const unstarted = sortedStories.filter(s => s.state === 'unstarted')
+
 	const iterations: IterationGroup[] = []
 	let number = currentNumber
-	let points = acceptedPoints
-	let group: Story[] = []
+	let points = acceptedPoints + inProgress.reduce((sum, s) => sum + (s.points ?? 0), 0)
+	let group: Story[] = [...inProgress]
 
 	const close = () => {
 		const isCurrent = number === currentNumber
@@ -40,7 +44,8 @@ export function groupStoriesIntoIterations(stories: Story[], options: IterationP
 			startDate: iterationStartDate(projectStartDate, iterationLengthDays, number),
 			endDate: iterationEndDate(projectStartDate, iterationLengthDays, number),
 			isCurrent,
-			stories: group,
+			// Board order within the iteration stays priority order
+			stories: isCurrent ? group.sort((a, b) => a.position - b.position) : group,
 			totalPoints: points,
 			acceptedPoints: isCurrent ? acceptedPoints : 0,
 		})
@@ -49,11 +54,9 @@ export function groupStoriesIntoIterations(stories: Story[], options: IterationP
 		group = []
 	}
 
-	const sortedStories = [...stories].sort((a, b) => a.position - b.position)
-	for (const story of sortedStories) {
+	for (const story of unstarted) {
 		const storyPoints = story.points ?? 0 // Unestimated = 0 for planning
-		const inProgress = number === currentNumber && story.state !== 'unstarted'
-		if (!inProgress && (group.length > 0 || points > 0) && points + storyPoints > velocity) close()
+		if ((group.length > 0 || points > 0) && points + storyPoints > velocity) close()
 		points += storyPoints
 		group.push(story)
 	}
