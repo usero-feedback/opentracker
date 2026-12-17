@@ -40,6 +40,7 @@ interface Seed {
 	deadline?: string | null
 	acceptedAt?: Date | null
 	blockedReason?: string | null
+	proofUrl?: string | null
 	labels?: string[]
 	comments?: string[]
 }
@@ -65,6 +66,7 @@ async function seedProject(name: string, seeds: Seed[]): Promise<string> {
 				acceptedAt,
 				iteration: acceptedAt ? Math.floor((acceptedAt.getTime() - daysAgo(60).getTime()) / (7 * DAY)) + 1 : null,
 				blockedReason: seed.blockedReason ?? null,
+				proofUrl: seed.proofUrl ?? null,
 				createdAt: daysAgo(50 - i, i),
 				labels: { create: labels.map(l => ({ label: { connect: { id: l.id } } })) },
 			},
@@ -89,6 +91,7 @@ async function board(projectId: string) {
 		priority: s.priority,
 		deadline: s.deadline,
 		blockedReason: s.blockedReason,
+		proofUrl: s.proofUrl,
 		createdAt: s.createdAt.toISOString(),
 		acceptedAt: s.acceptedAt?.toISOString() ?? null,
 		labels: s.labels.map(l => l.name).sort(),
@@ -117,7 +120,13 @@ describe('CSV export', () => {
 				comments: ['First pass done', 'Looks off on Safari (Bob - Oct 1, 2024)'],
 			},
 			{ title: 'Payouts', state: 'unstarted', position: 3, points: 4, blockedReason: 'Waiting on "bank", keys' },
-			{ title: 'Crash on save', state: 'rejected', type: 'bug', position: 1 },
+			{
+				title: 'Crash on save',
+				state: 'rejected',
+				type: 'bug',
+				position: 1,
+				proofUrl: 'https://github.com/acme/web/pull/42?tab=files,diff',
+			},
 			{ title: 'Release 1.0', state: 'unstarted', type: 'release', position: 4, deadline: '2027-01-15' },
 			{ title: 'Dark mode', state: 'unscheduled', type: 'chore', position: 1, labels: ['ui'] },
 			{ title: 'Someday', state: 'unscheduled', position: 0, description: 'Multi\nline' },
@@ -167,6 +176,9 @@ describe('CSV export', () => {
 			prisma.project.findUniqueOrThrow({ where: { id: copy }, select: { name: true, iterationLength: true } }),
 		])
 		expect(after).toEqual(before)
+		expect(before.current.find(s => s.title === 'Crash on save')?.proofUrl).toBe(
+			'https://github.com/acme/web/pull/42?tab=files,diff',
+		)
 		expect(before.current.map(s => s.title)).toEqual(['Crash on save', 'Checkout, with "quotes"', 'Payouts', 'Release 1.0'])
 		expect(imported).toEqual({ name, iterationLength: 7 })
 	})

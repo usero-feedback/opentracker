@@ -16,6 +16,7 @@ export interface ExportStory {
 	deadline: string | null
 	acceptedAt: Date | null
 	blockedReason: string | null
+	proofUrl: string | null
 	createdAt: Date
 	labels: string[]
 	comments: Array<{ content: string; createdAt: Date }>
@@ -73,6 +74,7 @@ export function exportPivotalCsv(project: ExportProject, stories: ExportStory[])
 		'URL',
 		'Blocker',
 		'Blocker Status',
+		'Pull Request',
 		...Array.from({ length: commentColumns }, () => 'Comment'),
 	]
 	const rows = boardOrder(stories).map(story => {
@@ -97,6 +99,7 @@ export function exportPivotalCsv(project: ExportProject, stories: ExportStory[])
 			storyLink(project.url, story.number),
 			story.blockedReason ?? '',
 			story.blockedReason === null ? '' : 'unresolved',
+			story.proofUrl ?? '',
 			...comments,
 			...Array.from({ length: commentColumns - comments.length }, () => ''),
 		]
