@@ -464,6 +464,7 @@ export const action = async ({ params, request, context }: ActionFunctionArgs) =
 			}
 			case 'setPublic': {
 				await prisma.project.update({ where: { id: projectId }, data: { isPublic: actionData.isPublic } })
+				projectChanged(prisma, projectId)
 				if (!actionData.isPublic) revokeViewersLater(context, projectId)
 				break
 			}
