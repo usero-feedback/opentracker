@@ -199,5 +199,58 @@ check(
 	none,
 )
 
+// Agents on the board: who started it, the proof link and the reject reason
+const review = await call('create_project', { name: `smoke review ${Date.now()}` })
+const agentStarted = await call('create_story', { projectId: review.id, title: 'Agent work', state: 'started' })
+check(
+	'a story started through the MCP records the key name and time',
+	typeof agentStarted.startedBy === 'string' && agentStarted.startedBy.length > 0 && typeof agentStarted.startedAt === 'string',
+	agentStarted,
+)
+const proofUrl = 'https://github.com/acme/web/pull/42'
+const proven = await call('update_story', { projectId: review.id, storyId: agentStarted.id, state: 'delivered', proofUrl })
+check(
+	'update_story delivers with a proof link and keeps who started it',
+	proven.state === 'delivered' && proven.proofUrl === proofUrl && proven.startedBy === agentStarted.startedBy,
+	proven,
+)
+const badProof = await call('update_story', { projectId: review.id, storyId: agentStarted.id, proofUrl: 'javascript:alert(1)' })
+check('a non-http proof link is a readable error', typeof badProof.error === 'string', badProof)
+const strayReason = await call('update_story', { projectId: review.id, storyId: agentStarted.id, reason: 'x' })
+check('a reason without state rejected is an error', typeof strayReason.error === 'string', strayReason)
+const rejectedWithReason = await call('update_story', {
+	projectId: review.id,
+	storyId: agentStarted.id,
+	state: 'rejected',
+	reason: 'Header overlaps on phones',
+})
+check(
+	'rejecting with a reason returns rejectionReason and leaves a comment',
+	rejectedWithReason.rejectionReason === 'Header overlaps on phones' && rejectedWithReason.commentCount === 1,
+	rejectedWithReason,
+)
+const fullRejected = await call('get_story', { projectId: review.id, storyId: agentStarted.id })
+check(
+	'get_story shows the "Rejected: " comment and rejectionReason',
+	fullRejected.comments?.at(-1)?.content === 'Rejected: Header overlaps on phones' &&
+		fullRejected.rejectionReason === 'Header overlaps on phones',
+	fullRejected,
+)
+const rework = await call('next_story', { projectId: review.id })
+check(
+	'next_story claims the rejected story with its reason and the key name',
+	rework.story?.id === agentStarted.id &&
+		rework.story.state === 'started' &&
+		rework.story.rejectionReason === 'Header overlaps on phones' &&
+		rework.story.startedBy === agentStarted.startedBy,
+	rework,
+)
+const unstartedAgain = await call('update_story', { projectId: review.id, storyId: agentStarted.id, state: 'unstarted', proofUrl: null })
+check(
+	'back to unstarted clears who started it, and proofUrl null clears the link',
+	unstartedAgain.startedBy === null && unstartedAgain.startedAt === null && unstartedAgain.proofUrl === null,
+	unstartedAgain,
+)
+
 console.log(failures === 0 ? '\nALL PASSED' : `\n${failures} FAILED`)
 process.exit(failures === 0 ? 0 : 1)
