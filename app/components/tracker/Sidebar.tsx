@@ -35,11 +35,14 @@ function SidebarItem({ icon: Icon, label, count, detail, active, onClick }: Side
 	return (
 		<button
 			onClick={onClick}
+			aria-current={active ? 'page' : undefined}
 			className={cn(
-				'w-full flex items-center gap-3 px-3 py-2 text-left transition-colors rounded-sm',
-				active ? 'bg-slate-700/50 text-slate-100' : 'text-slate-400 hover:bg-slate-800 hover:text-slate-200',
+				'relative w-full flex items-center gap-3 px-3 py-2 text-left transition-colors rounded-sm',
+				active ? 'bg-slate-700/50 text-slate-100' : 'text-slate-400 hover:bg-slate-800/60 hover:text-slate-200',
 			)}
 		>
+			{/* The bar marks the open view, so a hover left behind by a closed dialog never reads as selected */}
+			{active && <span aria-hidden className='absolute inset-y-1.5 left-0 w-0.5 rounded-full bg-blue-400' />}
 			<Icon className='h-4 w-4 shrink-0' />
 			<span className='text-sm flex-1'>{label}</span>
 			{count !== undefined && <span className='text-xs text-slate-500'>{count}</span>}
