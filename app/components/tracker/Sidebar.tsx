@@ -63,6 +63,7 @@ interface SidebarProps {
 	/** Owner only: downloads the project as a Pivotal-format CSV */
 	exportHref?: string
 	onShortcutsClick?: () => void
+	className?: string
 }
 
 // Where the owner's Add Story button sits, a visitor gets a way to their own board
@@ -72,7 +73,7 @@ function VisitorAction({ signedIn }: { signedIn: boolean }) {
 			to={signedIn ? '/tracker?list' : '/signup'}
 			className='flex h-9 w-full items-center justify-center rounded-md bg-slate-100 px-3 text-sm font-medium text-slate-900 transition-colors hover:bg-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-slate-400 focus-visible:ring-offset-2 focus-visible:ring-offset-slate-900'
 		>
-			{signedIn ? 'Your boards' : 'Make your own board'}
+			{signedIn ? 'Your projects' : 'Start your own project'}
 		</Link>
 	)
 }
@@ -89,6 +90,7 @@ export function Sidebar({
 	onShareClick,
 	exportHref,
 	onShortcutsClick,
+	className,
 }: SidebarProps) {
 	const { readOnly, signedIn } = useBoardViewer()
 	const handleViewChange = (view: ViewType) => {
@@ -106,7 +108,7 @@ export function Sidebar({
 		onNavigate?.()
 	}
 	return (
-		<div className='w-52 shrink-0 bg-slate-900 border-r border-slate-800 flex flex-col'>
+		<div className={cn('w-52 h-full shrink-0 bg-slate-900 border-r border-slate-800 flex flex-col', className)}>
 			{/* Project Header */}
 			<div className='p-3 border-b border-slate-800'>
 				<Link to={readOnly ? '/' : '/tracker'} className='block mb-3'>
@@ -172,11 +174,9 @@ export function Sidebar({
 					onClick={() => handleViewChange('done')}
 				/>
 
+				<div className='pt-4' />
 				{!readOnly && onShareClick && (
 					<>
-						<div className='pt-4 pb-1'>
-							<span className='text-[10px] uppercase tracking-wider text-slate-600 px-3'>Organize</span>
-						</div>
 						<SidebarItem
 							icon={isPublic ? Globe : Lock}
 							label='Sharing'
@@ -198,10 +198,6 @@ export function Sidebar({
 						)}
 					</>
 				)}
-
-				<div className='pt-4 pb-1'>
-					<span className='text-[10px] uppercase tracking-wider text-slate-600 px-3'>Reports</span>
-				</div>
 				<SidebarItem icon={TrendingUp} label='Velocity' onClick={handleVelocityClick} />
 			</nav>
 

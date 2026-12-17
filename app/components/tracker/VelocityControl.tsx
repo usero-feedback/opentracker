@@ -60,9 +60,9 @@ export function VelocityControl({ velocity, onChange }: VelocityControlProps) {
 
 	if (readOnly) {
 		return (
-			<span className='inline-flex items-center gap-1 px-1.5 py-0.5 text-xs font-mono text-slate-400' title='Velocity'>
-				<span className='text-slate-500'>∨</span>
-				<span>{velocity}</span>
+			<span className='inline-flex items-center gap-1 px-1.5 py-0.5 text-xs text-slate-400'>
+				<span className='text-slate-500'>Velocity</span>
+				<span className='tabular-nums'>{velocity}</span>
 			</span>
 		)
 	}
@@ -97,8 +97,8 @@ export function VelocityControl({ velocity, onChange }: VelocityControlProps) {
 			)}
 			title='Velocity. Click to set it; clear it to use the last 3 iterations.'
 		>
-			<span className='text-slate-500'>∨</span>
-			<span>{velocity}</span>
+			<span className='text-slate-500'>Velocity</span>
+			<span className='tabular-nums'>{velocity}</span>
 		</button>
 	)
 }

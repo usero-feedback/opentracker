@@ -36,6 +36,12 @@ async function expandStory(page: Page, title: string): Promise<Locator> {
 
 // Waits for the POST and its revalidation so the next click sees the saved state
 async function transition(page: Page, title: string, action: string) {
+	// An unestimated feature shows 1 2 4 8 until it has points, as in Tracker
+	const estimate = story(page, title).getByRole('button', { name: 'Estimate 1 point' })
+	if (action === 'Start' && (await estimate.isVisible())) {
+		await estimate.click()
+		await expect(estimate).toBeHidden()
+	}
 	const button = story(page, title).getByRole('button', { name: `${action} story` })
 	const done = boardActionSaved(page, 'transition')
 	await button.click()
@@ -124,6 +130,23 @@ test.describe('Tracker board', () => {
 			expect(posts).toBe(1)
 			await expect(page.getByText('Invalid transition')).toHaveCount(0)
 		})
+
+		test('an unestimated feature is estimated before it can start', async ({ page }) => {
+			const title = `Estimate ${Date.now()}`
+			await addStory(page, title)
+			const card = story(page, title)
+			await expect(card.getByRole('button', { name: 'Start story' })).toHaveCount(0)
+			await expect(card.getByRole('group', { name: 'Estimate' })).toBeVisible()
+
+			await card.getByRole('button', { name: 'Estimate 2 points' }).click()
+			await expect(card.getByRole('button', { name: 'Start story' })).toBeVisible()
+			await expect(card.getByRole('group', { name: 'Estimate' })).toHaveCount(0)
+
+			// Bugs and chores carry no estimate requirement
+			const bug = `Bug start ${Date.now()}`
+			await addStory(page, bug, { type: 'Bug' })
+			await expect(story(page, bug).getByRole('button', { name: 'Start story' })).toBeVisible()
+		})
 	})
 
 	test.describe('story types', () => {
@@ -197,7 +220,7 @@ test.describe('Tracker board', () => {
 			await addStory(page, second)
 			await addStory(page, other)
 
-			const search = page.locator('input[placeholder="Search"]:visible').first()
+			const search = page.getByRole('textbox', { name: 'Search icebox' }).first()
 			await search.fill(term)
 			await expect(story(page, first)).toBeVisible()
 			await expect(story(page, second)).toBeVisible()
@@ -300,7 +323,7 @@ test.describe('Tracker board', () => {
 			await page.setViewportSize({ width: 390, height: 844 })
 			const title = `Phone add ${Date.now()}`
 			await addStory(page, title, { to: 'Current' })
-			await expect(page.getByRole('button', { name: 'Current (1)' })).toBeVisible()
+			await expect(page.getByRole('button', { name: 'Current / Backlog 1' })).toBeVisible()
 		})
 	})
 })

@@ -34,6 +34,14 @@ async function addStory(page: Page, title: string, points?: '1' | '2' | '4' | '8
 }
 
 async function transition(page: Page, title: string, action: string) {
+	// An unestimated feature shows 1 2 4 8 until it has points, as in Tracker
+	const estimate = story(page, title).getByRole('button', { name: 'Estimate 1 point' })
+	if (action === 'Start' && (await estimate.isVisible())) {
+		const estimated = saved(page, 'update')
+		await estimate.click()
+		await estimated
+		await expect(estimate).toBeHidden()
+	}
 	const button = story(page, title).getByRole('button', { name: `${action} story` })
 	const done = saved(page, 'transition')
 	await button.click()

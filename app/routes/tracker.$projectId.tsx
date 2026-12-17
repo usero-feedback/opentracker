@@ -46,6 +46,8 @@ import {
 	usePublicBoard,
 } from '~/components/tracker'
 import { Wordmark } from '~/components/Wordmark'
+import { DoneView } from '~/components/tracker/DoneView'
+import { screenReaderInstructions, storyAnnouncements } from '~/components/tracker/dnd-announcements'
 import type { AddStoryDestination, Story, StoryState, TrackerLoaderData } from '~/components/tracker'
 import { groupStoriesIntoIterations, calculateReleaseRisk, findReleaseIteration } from '~/utils/iteration-planning'
 import type { ReleaseRisk } from '~/utils/iteration-planning'
@@ -324,7 +326,7 @@ export const action = async ({ params, request, context }: ActionFunctionArgs) =
 		return data({ error: 'Project not found' }, { status: 404 })
 	}
 	if (!canRunIntent(access, actionData.type)) {
-		return data({ error: 'Only the owner can change this board' }, { status: 403 })
+		return data({ error: 'Only the owner can change this project' }, { status: 403 })
 	}
 
 	try {
@@ -1161,6 +1163,14 @@ export default function Tracker() {
 		setActiveStory(null)
 	}
 
+	const announcements = useMemo(() => {
+		const titles = new Map([...currentStories, ...iceboxStories, ...doneStories].map(s => [s.id, s.title]))
+		return storyAnnouncements(id => titles.get(id))
+	}, [currentStories, iceboxStories, doneStories])
+
+	// Search sits in the Icebox header, so it only narrows the Icebox
+	const visibleIceboxStories = filterStories(optimisticIceboxStories)
+
 	return (
 		<BoardViewerProvider value={viewer}>
 			<DndContext
@@ -1170,36 +1180,11 @@ export default function Tracker() {
 				onDragStart={handleDragStart}
 				onDragEnd={handleDragEnd}
 				onDragCancel={handleDragCancel}
+				accessibility={{ announcements, screenReaderInstructions }}
 			>
 				<div className="h-screen flex bg-slate-950 text-slate-200 overflow-hidden font-['JetBrains_Mono',_'SF_Mono',_'Fira_Code',_monospace]">
-					{/* Selection Bar */}
-					{selectedStories.size > 0 && (
-						<div className='fixed top-0 left-0 right-0 z-50 flex items-center gap-2 sm:gap-4 px-2 sm:px-4 py-2 bg-blue-900/95 border-b border-blue-700 backdrop-blur-sm'>
-							<span className='text-sm font-medium text-blue-100'>
-								{selectedStories.size} {selectedStories.size === 1 ? 'story' : 'stories'} selected
-							</span>
-							<Button
-								size='sm'
-								variant='ghost'
-								onClick={deselectAll}
-								className='text-blue-200 hover:text-white hover:bg-blue-800'
-							>
-								Deselect All
-							</Button>
-							<div className='flex-1' />
-							<Button
-								size='sm'
-								variant='ghost'
-								onClick={handleCopyForLLM}
-								className='text-blue-200 hover:text-white hover:bg-blue-800'
-							>
-								{copyButtonText}
-							</Button>
-						</div>
-					)}
-
 					{/* Left Sidebar - hidden on mobile */}
-					<div className='hidden md:block'>
+					<div className='hidden md:flex'>
 						<Sidebar
 							projectName={project.name}
 							activeView={activeView}
@@ -1227,11 +1212,37 @@ export default function Tracker() {
 							isPublic={isPublic}
 							onShareClick={() => setShowShareDialog(true)}
 							exportHref={exportHref}
+							className='w-full'
 						/>
 					</MobileDrawer>
 
 					{/* Main Content */}
 					<div className='flex-1 flex flex-col overflow-hidden'>
+						{/* Selection bar sits in the flow so it never covers the board */}
+						{selectedStories.size > 0 && (
+							<div className='flex items-center gap-2 sm:gap-4 px-2 sm:px-4 py-1.5 bg-blue-900/60 border-b border-blue-800'>
+								<span className='text-sm font-medium text-blue-100'>
+									{selectedStories.size} {selectedStories.size === 1 ? 'story' : 'stories'} selected
+								</span>
+								<Button
+									size='sm'
+									variant='ghost'
+									onClick={deselectAll}
+									className='text-blue-200 hover:text-white hover:bg-blue-800'
+								>
+									Deselect all
+								</Button>
+								<div className='flex-1' />
+								<Button
+									size='sm'
+									variant='ghost'
+									onClick={handleCopyForLLM}
+									className='text-blue-200 hover:text-white hover:bg-blue-800'
+								>
+									{copyButtonText}
+								</Button>
+							</div>
+						)}
 						<ImportResultBanner />
 						{/* Mobile Header with hamburger */}
 						<div className='md:hidden flex items-center gap-3 px-3 py-2 border-b border-slate-700 bg-slate-900'>
@@ -1258,7 +1269,7 @@ export default function Tracker() {
 									)}
 								</>
 							) : (
-								<span className='text-sm font-semibold text-slate-100'>Tracker</span>
+								<span className='min-w-0 flex-1 truncate text-sm font-semibold text-slate-100'>{project.name}</span>
 							)}
 						</div>
 
@@ -1267,19 +1278,19 @@ export default function Tracker() {
 							<div className='md:hidden flex border-b border-slate-700 bg-slate-900'>
 								<button
 									onClick={() => setMobileTab('current')}
-									className={`flex-1 px-4 py-2 text-sm font-medium transition-colors ${
+									className={`flex-1 px-2 py-2 text-sm font-medium whitespace-nowrap transition-colors ${
 										mobileTab === 'current' ? 'text-slate-100 border-b-2 border-blue-500' : 'text-slate-400 hover:text-slate-200'
 									}`}
 								>
-									Current ({optimisticCurrentStories.length})
+									Current / Backlog <span className='text-slate-500'>{optimisticCurrentStories.length}</span>
 								</button>
 								<button
 									onClick={() => setMobileTab('icebox')}
-									className={`flex-1 px-4 py-2 text-sm font-medium transition-colors ${
+									className={`flex-1 px-2 py-2 text-sm font-medium whitespace-nowrap transition-colors ${
 										mobileTab === 'icebox' ? 'text-slate-100 border-b-2 border-blue-500' : 'text-slate-400 hover:text-slate-200'
 									}`}
 								>
-									Icebox ({optimisticIceboxStories.length})
+									Icebox <span className='text-slate-500'>{visibleIceboxStories.length}</span>
 								</button>
 							</div>
 						)}
@@ -1290,12 +1301,12 @@ export default function Tracker() {
 								<>
 									{/* Current Column */}
 									<div
-										className={`flex-1 sm:flex-none sm:w-1/2 border-r-2 border-slate-700 flex flex-col bg-slate-900/50 ${
+										className={`flex-1 min-w-0 sm:flex-none sm:w-1/2 border-r-2 border-slate-700 flex flex-col bg-slate-900/50 ${
 											mobileTab === 'current' ? 'flex' : 'hidden sm:flex'
 										}`}
 									>
 										<div className='flex items-center gap-2 px-3 py-2 border-b border-slate-700 bg-slate-900'>
-											<span className='text-sm font-semibold text-slate-200'>Current</span>
+											<span className='hidden sm:inline text-sm font-semibold text-slate-200'>Current / Backlog</span>
 											<VelocityControl velocity={velocity} onChange={setVelocity} />
 											<div className='flex-1' />
 											<span className='text-xs text-slate-500'>Pts: {stats.currentPoints}</span>
@@ -1316,15 +1327,14 @@ export default function Tracker() {
 													aria-expanded={showAccepted}
 													className='w-full px-3 py-1.5 text-xs text-left text-green-400 hover:bg-green-900/20 border-b border-slate-700/50 transition-colors'
 												>
-													{showAccepted ? 'Hide' : 'Show'}{' '}
-													{searchQuery ? filterStories(optimisticAcceptedStories).length : optimisticAcceptedStories.length}{' '}
-													accepted {optimisticAcceptedStories.length === 1 ? 'story' : 'stories'}
+													{showAccepted ? 'Hide' : 'Show'} {optimisticAcceptedStories.length} accepted{' '}
+													{optimisticAcceptedStories.length === 1 ? 'story' : 'stories'}
 												</button>
 											)}
 
 											{/* Accepted stories (when expanded) */}
 											{showAccepted &&
-												filterStories(optimisticAcceptedStories).map(story => (
+												optimisticAcceptedStories.map(story => (
 													<div key={story.id} ref={getStoryRef(story.id)} data-story-number={story.number} className='opacity-75'>
 														<StoryCard
 															story={story}
@@ -1352,8 +1362,8 @@ export default function Tracker() {
 															/>
 															{!collapsedIterations.has(iteration.index) && (
 																<>
-																	{filterStories(iteration.stories).length > 0 ? (
-																		filterStories(iteration.stories).map(story => (
+																	{iteration.stories.length > 0 ? (
+																		iteration.stories.map(story => (
 																			<div key={story.id} ref={getStoryRef(story.id)} data-story-number={story.number}>
 																				<StoryCard
 																					story={story}
@@ -1378,9 +1388,7 @@ export default function Tracker() {
 														</div>
 													))
 												) : (
-													<div className='p-4 text-center text-sm text-slate-500'>
-														{readOnly ? 'Nothing in progress' : 'No stories in current. Drag from Icebox to start.'}
-													</div>
+													<div className='p-4 text-center text-sm text-slate-500'>Nothing in progress</div>
 												)}
 											</DroppableColumn>
 										</div>
@@ -1388,19 +1396,20 @@ export default function Tracker() {
 
 									{/* Icebox Column */}
 									<div
-										className={`flex-1 sm:flex-none sm:w-1/2 flex flex-col bg-slate-900/30 ${
+										className={`flex-1 min-w-0 sm:flex-none sm:w-1/2 flex flex-col bg-slate-900/30 ${
 											mobileTab === 'icebox' ? 'flex' : 'hidden sm:flex'
 										}`}
 									>
 										<div className='flex items-center gap-2 px-3 py-2 border-b border-slate-700 bg-slate-900'>
 											<span className='text-sm font-semibold text-slate-200'>Icebox</span>
-											<span className='text-xs text-slate-500'>{optimisticIceboxStories.length}</span>
+											<span className='text-xs text-slate-500'>{visibleIceboxStories.length}</span>
 											<div className='flex-1' />
 											<div className='relative'>
 												<Search className='absolute left-2 top-1/2 -translate-y-1/2 h-3.5 w-3.5 text-slate-500' />
 												<input
 													type='text'
-													placeholder='Search'
+													placeholder='Search icebox'
+													aria-label='Search icebox'
 													ref={searchRef}
 													value={searchQuery}
 													onChange={e => setSearchQuery(e.target.value)}
@@ -1418,7 +1427,7 @@ export default function Tracker() {
 
 										<div className='flex-1 overflow-y-auto'>
 											<DroppableColumn id='icebox-column' stories={optimisticIceboxStories}>
-												{filterStories(optimisticIceboxStories).map(story => (
+												{visibleIceboxStories.map(story => (
 													<div key={story.id} ref={getStoryRef(story.id)} data-story-number={story.number}>
 														<StoryCard
 															story={story}
@@ -1435,8 +1444,10 @@ export default function Tracker() {
 														/>
 													</div>
 												))}
-												{optimisticIceboxStories.length === 0 && (
-													<div className='p-4 text-center text-sm text-slate-500'>No stories in icebox</div>
+												{visibleIceboxStories.length === 0 && (
+													<div className='p-4 text-center text-sm text-slate-500'>
+														{searchQuery ? `No stories match "${searchQuery}"` : 'Nothing in the Icebox'}
+													</div>
 												)}
 											</DroppableColumn>
 										</div>
@@ -1449,7 +1460,7 @@ export default function Tracker() {
 								<div className='flex-1 flex flex-col bg-slate-900/30 overflow-hidden'>
 									<div className='flex items-center gap-2 px-3 py-2 border-b border-slate-700 bg-slate-900'>
 										<span className='text-sm font-semibold text-slate-200'>Icebox</span>
-										<span className='text-xs text-slate-500'>{optimisticIceboxStories.length}</span>
+										<span className='text-xs text-slate-500'>{visibleIceboxStories.length}</span>
 										<div className='flex-1' />
 										<div className='relative'>
 											<Search className='absolute left-2 top-1/2 -translate-y-1/2 h-3.5 w-3.5 text-slate-500' />
@@ -1473,7 +1484,7 @@ export default function Tracker() {
 
 									<div className='flex-1 overflow-y-auto'>
 										<DroppableColumn id='icebox-column' stories={optimisticIceboxStories}>
-											{filterStories(optimisticIceboxStories).map(story => (
+											{visibleIceboxStories.map(story => (
 												<div key={story.id} ref={getStoryRef(story.id)} data-story-number={story.number}>
 													<StoryCard
 														story={story}
@@ -1490,8 +1501,10 @@ export default function Tracker() {
 													/>
 												</div>
 											))}
-											{optimisticIceboxStories.length === 0 && (
-												<div className='p-4 text-center text-sm text-slate-500'>No stories in icebox</div>
+											{visibleIceboxStories.length === 0 && (
+												<div className='p-4 text-center text-sm text-slate-500'>
+													{searchQuery ? `No stories match "${searchQuery}"` : 'Nothing in the Icebox'}
+												</div>
 											)}
 										</DroppableColumn>
 									</div>
@@ -1520,18 +1533,23 @@ export default function Tracker() {
 
 									<div className='flex-1 overflow-y-auto'>
 										<DroppableColumn id='done-column' stories={doneStories}>
-											{filterStories(doneStories).map(story => (
-												<div key={story.id} ref={getStoryRef(story.id)} data-story-number={story.number}>
-													<StoryCard
-														story={story}
-														isSelected={selectedStories.has(story.id)}
-														onSelect={handleSelectStory}
-														isExpanded={expandedStoryNumber === story.number}
-														onExpand={handleExpandStory}
-														allLabels={labels}
-													/>
-												</div>
-											))}
+											<DoneView
+												stories={filterStories(doneStories)}
+												projectStart={project.startDate}
+												iterationLength={project.iterationLength}
+												renderStory={story => (
+													<div key={story.id} ref={getStoryRef(story.id)} data-story-number={story.number}>
+														<StoryCard
+															story={story}
+															isSelected={selectedStories.has(story.id)}
+															onSelect={handleSelectStory}
+															isExpanded={expandedStoryNumber === story.number}
+															onExpand={handleExpandStory}
+															allLabels={labels}
+														/>
+													</div>
+												)}
+											/>
 											{allDoneStories !== null && allDoneStories.length === 0 && (
 												<div className='p-4 text-center text-sm text-slate-500'>No completed stories</div>
 											)}

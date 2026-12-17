@@ -20,7 +20,7 @@ export const storyStateConfig: Record<
 		borderClass: string
 	}
 > = {
-	unscheduled: { label: 'Unscheduled', bgClass: 'bg-slate-700', textClass: 'text-slate-300', borderClass: 'border-slate-600' },
+	unscheduled: { label: 'Icebox', bgClass: 'bg-slate-700', textClass: 'text-slate-300', borderClass: 'border-slate-600' },
 	unstarted: { label: 'Unstarted', bgClass: 'bg-slate-700', textClass: 'text-slate-300', borderClass: 'border-slate-600' },
 	started: { label: 'Started', bgClass: 'bg-blue-600/20', textClass: 'text-blue-300', borderClass: 'border-blue-500/30' },
 	finished: { label: 'Finished', bgClass: 'bg-purple-600/20', textClass: 'text-purple-300', borderClass: 'border-purple-500/30' },

@@ -19,8 +19,11 @@ export function VelocityView({ data, averageVelocity: average, targetVelocity, o
 	const trend = average > targetVelocity ? 'up' : average < targetVelocity ? 'down' : 'stable'
 	const trendDiff = Math.abs(average - targetVelocity)
 
-	// Chart dimensions
-	const maxPoints = Math.max(...data.map(d => d.points), targetVelocity) * 1.1 // Add 10% padding
+	// The last bar is the iteration still running; until one before it exists, the average is the project's starting velocity
+	const measured = data.length > 1
+
+	// Round the top up to a multiple of 4 so every tick is a whole number
+	const maxPoints = Math.max(4, Math.ceil((Math.max(...data.map(d => d.points), targetVelocity) * 1.1) / 4) * 4)
 	const chartHeight = 280
 	const chartWidth = 600
 	const barWidth = Math.min(40, chartWidth / (data.length * 1.5))
@@ -44,9 +47,9 @@ export function VelocityView({ data, averageVelocity: average, targetVelocity, o
 				{/* Stats Cards */}
 				<div className='grid grid-cols-1 sm:grid-cols-3 gap-4 py-4 border-b border-slate-800'>
 					<div className='bg-slate-800/50 rounded-lg p-4 border border-slate-700/50'>
-						<div className='text-xs text-slate-500 mb-1'>Average Velocity</div>
+						<div className='text-xs text-slate-500 mb-1'>{measured ? 'Average velocity' : 'Starting velocity'}</div>
 						<div className='text-2xl font-bold text-slate-100'>{average}</div>
-						<div className='text-xs text-slate-400 mt-1'>Last 3 iterations</div>
+						<div className='text-xs text-slate-400 mt-1'>{measured ? 'Last 3 iterations' : 'Until an iteration finishes'}</div>
 					</div>
 
 					<div className='bg-slate-800/50 rounded-lg p-4 border border-slate-700/50'>
@@ -145,9 +148,11 @@ export function VelocityView({ data, averageVelocity: average, targetVelocity, o
 									const x = index * (barWidth + spacing) + 30
 									const y = chartHeight - barHeight
 
-									// Color bars based on comparison to target
-									const barColor =
-										point.points >= targetVelocity
+									// The running iteration isn't judged against the target yet
+									const inProgress = index === data.length - 1
+									const barColor = inProgress
+										? '#64748b'
+										: point.points >= targetVelocity
 											? '#10b981' // green
 											: point.points >= targetVelocity * 0.8
 												? '#f59e0b' // amber
@@ -181,7 +186,7 @@ export function VelocityView({ data, averageVelocity: average, targetVelocity, o
 				</div>
 
 				{/* Legend */}
-				<div className='flex items-center justify-center gap-6 text-xs pb-2'>
+				<div className='flex flex-wrap items-center justify-center gap-x-6 gap-y-2 text-xs pb-2'>
 					<div className='flex items-center gap-2'>
 						<div className='w-3 h-3 bg-green-500 rounded'></div>
 						<span className='text-slate-400'>Met target</span>
@@ -193,6 +198,10 @@ export function VelocityView({ data, averageVelocity: average, targetVelocity, o
 					<div className='flex items-center gap-2'>
 						<div className='w-3 h-3 bg-red-500 rounded'></div>
 						<span className='text-slate-400'>Below 80%</span>
+					</div>
+					<div className='flex items-center gap-2'>
+						<div className='w-3 h-3 bg-slate-500 rounded'></div>
+						<span className='text-slate-400'>In progress</span>
 					</div>
 					<div className='flex items-center gap-2'>
 						<div className='w-8 h-0.5 bg-blue-500 border-blue-500' style={{ borderTop: '2px dashed' }}></div>

@@ -28,7 +28,7 @@ async function addComment(page: Page, title: string, content: string) {
 async function setPublic(page: Page, on: boolean) {
 	await page.getByRole('button', { name: /^Sharing/ }).click()
 	const dialog = page.getByRole('dialog', { name: 'Sharing' })
-	const toggle = dialog.getByRole('switch', { name: 'Public board' })
+	const toggle = dialog.getByRole('switch', { name: 'Public project' })
 	if ((await toggle.getAttribute('aria-checked')) !== String(on)) {
 		const saved = page.waitForResponse(
 			r => r.request().method() === 'POST' && (r.request().postData() ?? '').includes('setPublic'),
@@ -72,7 +72,7 @@ test.describe('Public boards', () => {
 
 			await expect(story(guest.page, 'Ship public boards')).toBeVisible()
 			await expect(guest.page.getByText('View only').first()).toBeVisible()
-			await expect(guest.page.getByRole('link', { name: 'Make your own board' }).first()).toHaveAttribute('href', '/signup')
+			await expect(guest.page.getByRole('link', { name: 'Start your own project' }).first()).toHaveAttribute('href', '/signup')
 			await expect(guest.page.getByRole('button', { name: 'Add Story' })).toHaveCount(0)
 			await expect(guest.page.locator('[aria-label^="Add story"]')).toHaveCount(0)
 			await expect(guest.page.getByRole('button', { name: /^Sharing/ })).toHaveCount(0)

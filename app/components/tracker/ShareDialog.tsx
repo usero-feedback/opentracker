@@ -46,7 +46,7 @@ export function ShareDialog({ open, onOpenChange, isPublic: saved, url }: ShareD
 				<div className='flex items-start gap-4'>
 					<div className='flex-1 min-w-0'>
 						<label htmlFor='public-board' className='block text-sm text-slate-100 cursor-pointer'>
-							Public board
+							Public project
 						</label>
 						<p id='public-board-hint' className='mt-1 text-xs text-slate-400 leading-relaxed'>
 							Anyone with the link can view it. Only you can make changes.

@@ -27,7 +27,7 @@ test.describe('Project flow', () => {
 		await page.getByRole('button', { name: 'Create Project' }).click()
 
 		await expect(page).toHaveURL(PROJECT_URL, { timeout: 15000 })
-		await expect(page.getByText('Current', { exact: true })).toBeVisible()
+		await expect(page.getByText('Current / Backlog', { exact: true })).toBeVisible()
 		await expect(page.getByText('Icebox', { exact: true }).first()).toBeVisible()
 	})
 

@@ -10,6 +10,7 @@ import { taskProgress } from '~/utils/tasks'
 import { useBoardViewer } from './BoardAccess'
 import { BlockedMark, confirmAcceptBlocked, useBlockedReason } from './Blocked'
 import { getStateButton, releaseRiskStyles, storyStateConfig, storyTypeConfig } from './constants'
+import { EstimateButtons, needsEstimate } from './EstimateButtons'
 import { ExpandedStoryDetails } from './ExpandedStoryCard'
 import { ReadOnlyStoryDetails } from './ReadOnlyStoryDetails'
 import type { Label, Story, StoryState } from './types'
@@ -240,17 +241,17 @@ export function StoryCard({
 					{isRelease && story.deadline && (
 						<div
 							className={cn(
-								'hidden group-hover:flex items-center gap-1 mt-1 text-xs',
+								'flex items-center gap-1 mt-1 px-1 text-xs',
 								riskStyle?.text,
 								(releaseRisk === 'overdue' || releaseRisk === 'at-risk') && 'font-semibold',
 							)}
 						>
 							{releaseRisk === 'overdue' && <AlertTriangle className='h-3 w-3' />}
 							<span>
-								Due: {new Date(story.deadline + 'T00:00:00').toLocaleDateString('en-GB', { day: 'numeric', month: 'short' })}
+								{new Date(story.deadline + 'T00:00:00').toLocaleDateString('en-GB', { day: 'numeric', month: 'short' })}
 							</span>
-							{releaseRisk === 'at-risk' && <span className='uppercase text-[10px] tracking-wide'>At Risk</span>}
-							{releaseRisk === 'overdue' && <span className='uppercase text-[10px] tracking-wide'>Overdue</span>}
+							{releaseRisk === 'at-risk' && <span>at risk</span>}
+							{releaseRisk === 'overdue' && <span>overdue</span>}
 						</div>
 					)}
 					{(story.labels.length > 0 || story.commentCount > 0 || tasks || blockedReason !== null) && (
@@ -313,6 +314,8 @@ export function StoryCard({
 									Reject
 								</button>
 							</>
+						) : needsEstimate(story) ? (
+							<EstimateButtons storyId={story.id} />
 						) : stateButton ? (
 							<button
 								onClick={() => handleStateTransition(stateButton.action)}
@@ -322,7 +325,7 @@ export function StoryCard({
 									stateButton.variant === 'start' && 'bg-slate-600 hover:bg-slate-500 text-white',
 									stateButton.variant === 'finish' && 'bg-blue-600 hover:bg-blue-500 text-white',
 									stateButton.variant === 'deliver' && 'bg-amber-600 hover:bg-amber-500 text-white',
-									stateButton.variant === 'restart' && 'bg-slate-600 hover:bg-slate-500 text-white',
+									stateButton.variant === 'restart' && 'bg-red-600 hover:bg-red-500 text-white',
 								)}
 								aria-label={`${stateButton.label} story`}
 							>
