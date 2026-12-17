@@ -74,6 +74,14 @@ test.describe('Project flow', () => {
 		await expect(command).toHaveText(
 			new RegExp(`^claude mcp add --transport http tracker ${baseURL}/mcp --header "Authorization: Bearer lt_[\\w-]+"$`),
 		)
+
+		// A second key with the same name is refused in place, so presence can tell machines apart
+		await page.getByLabel('Key name').fill('claude code')
+		await page.getByRole('button', { name: 'Create key' }).click()
+		await expect(page.getByRole('alert').filter({ hasText: 'already have' })).toHaveText(
+			'You already have a key called claude code.',
+		)
+		await expect(page.getByLabel('Key name')).toHaveValue('claude code')
 	})
 
 	test('an unknown project shows the 404 page, not an error dump', async ({ page }) => {

@@ -26,6 +26,20 @@ function readCreatedKey(data: unknown): CreatedKey | null {
 	return { key: newApiKey, name: typeof newApiKeyName === 'string' ? newApiKeyName : 'API key' }
 }
 
+// Presence and the key list show names, so two keys must never share one
+export function sameKeyName(a: string, b: string): boolean {
+	return a.trim().toLowerCase() === b.trim().toLowerCase()
+}
+
+export function duplicateKeyNameMessage(name: string): string {
+	return `You already have a key called ${name.trim()}.`
+}
+
+function readKeyNameError(data: unknown): string | null {
+	if (typeof data !== 'object' || data === null || !('keyNameError' in data)) return null
+	return typeof data.keyNameError === 'string' ? data.keyNameError : null
+}
+
 function ago(iso: string) {
 	return formatDistanceToNow(new Date(iso), { addSuffix: true })
 }
@@ -41,10 +55,15 @@ export function ApiKeysSection({ apiKeys, mcpUrl }: { apiKeys: ApiKeySummary[]; 
 	// Seeded from fetcher.data, then owned here so revalidation and later submits cannot clear it.
 	const [created, setCreated] = useState<CreatedKey | null>(null)
 	const [confirmingId, setConfirmingId] = useState<string | null>(null)
+	const [nameError, setNameError] = useState<string | null>(null)
 
 	useEffect(() => {
 		const next = readCreatedKey(createFetcher.data)
-		if (next) setCreated(next)
+		if (next) {
+			setCreated(next)
+			setName('')
+		}
+		setNameError(readKeyNameError(createFetcher.data))
 	}, [createFetcher.data])
 
 	const creating = createFetcher.state !== 'idle'
@@ -54,8 +73,11 @@ export function ApiKeysSection({ apiKeys, mcpUrl }: { apiKeys: ApiKeySummary[]; 
 		e.preventDefault()
 		const trimmed = name.trim()
 		if (!trimmed || creating) return
+		if (apiKeys.some(k => sameKeyName(k.name, trimmed))) {
+			setNameError(duplicateKeyNameMessage(trimmed))
+			return
+		}
 		createFetcher.submit(jsonToFormData({ type: 'createApiKey', name: trimmed }), { method: 'post' })
-		setName('')
 	}
 
 	const handleRevoke = (id: string) => {
@@ -111,18 +133,30 @@ export function ApiKeysSection({ apiKeys, mcpUrl }: { apiKeys: ApiKeySummary[]; 
 					</ul>
 				)}
 
-				<form onSubmit={handleCreate} className='flex gap-2'>
-					<Input
-						aria-label='Key name'
-						placeholder='Name, e.g. Claude Code on laptop'
-						value={name}
-						maxLength={60}
-						disabled={creating}
-						onChange={e => setName(e.target.value)}
-					/>
-					<StatusButton type='submit' status={createFetcher.state} disabled={!name.trim() || creating} className='shrink-0'>
-						Create key
-					</StatusButton>
+				<form onSubmit={handleCreate}>
+					<div className='flex gap-2'>
+						<Input
+							aria-label='Key name'
+							placeholder='Name, e.g. Claude Code on laptop'
+							value={name}
+							maxLength={60}
+							disabled={creating}
+							aria-invalid={nameError !== null}
+							aria-describedby={nameError ? 'key-name-error' : undefined}
+							onChange={e => {
+								setName(e.target.value)
+								setNameError(null)
+							}}
+						/>
+						<StatusButton type='submit' status={createFetcher.state} disabled={!name.trim() || creating} className='shrink-0'>
+							Create key
+						</StatusButton>
+					</div>
+					{nameError && (
+						<p id='key-name-error' role='alert' className='mt-1.5 text-sm text-destructive'>
+							{nameError}
+						</p>
+					)}
 				</form>
 			</CardContent>
 		</Card>

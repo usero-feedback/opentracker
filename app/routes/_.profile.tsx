@@ -3,7 +3,7 @@ import { useForm } from 'react-hook-form'
 import type { ActionFunctionArgs, LoaderFunctionArgs, MetaFunction } from 'react-router'
 import { redirect, useFetcher, useLoaderData, useSearchParams } from 'react-router'
 import { z } from 'zod'
-import { ApiKeysSection } from '~/components/ApiKeysSection'
+import { ApiKeysSection, duplicateKeyNameMessage, sameKeyName } from '~/components/ApiKeysSection'
 import { RHFError } from '~/components/ErrorText'
 import { GeneralErrorBoundary } from '~/components/GeneralErrorBoundary'
 import { StatusButton } from '~/components/StatusButton'
@@ -99,6 +99,8 @@ export const action = ({ request, context }: ActionFunctionArgs) =>
 			const parsed = await deserialise(request, ActionSchema)
 
 			if (parsed.type === 'createApiKey') {
+				const keys = await prisma.apiKey.findMany({ where: { userId: user.id }, select: { name: true } })
+				if (keys.some(k => sameKeyName(k.name, parsed.name))) return { keyNameError: duplicateKeyNameMessage(parsed.name) }
 				const newApiKey = generateApiKey()
 				await prisma.apiKey.create({
 					data: { userId: user.id, name: parsed.name, ...(await apiKeyStorageFields(newApiKey)) },
