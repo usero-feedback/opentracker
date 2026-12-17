@@ -8,7 +8,10 @@ async function addStory(page: Page, title: string, description: string) {
 	const dialog = page.getByRole('dialog', { name: 'Add Story' })
 	await dialog.locator('#title').fill(title)
 	await dialog.locator('#description').fill(description)
+	// The optimistic card has no number yet, so wait for the real one before anyone opens it
+	const created = page.waitForResponse(r => r.request().method() === 'GET' && r.url().includes('.data'))
 	await dialog.getByRole('button', { name: 'Add to Icebox' }).click()
+	await created
 	await expect(dialog).toBeHidden()
 	await expect(story(page, title)).toBeVisible()
 }

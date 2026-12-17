@@ -322,6 +322,8 @@ test.describe('Tracker board', () => {
 		test('is visible on a phone after adding', async ({ page }) => {
 			await page.setViewportSize({ width: 390, height: 844 })
 			const title = `Phone add ${Date.now()}`
+			// An empty project opens on the Icebox tab, where its first story goes
+			await page.getByRole('button', { name: 'Current / Backlog 0' }).click()
 			await addStory(page, title, { to: 'Current' })
 			await expect(page.getByRole('button', { name: 'Current / Backlog 1' })).toBeVisible()
 		})
