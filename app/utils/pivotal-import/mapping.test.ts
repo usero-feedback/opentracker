@@ -129,6 +129,11 @@ describe('buildDescription', () => {
 		expect(blockedReason({ blockers: [{ text: 'x'.repeat(600), resolved: false }] })?.length).toBe(500)
 	})
 
+	it('adds no Pivotal link for a file opentracker exported', () => {
+		const story = pivotal({ id: '12', url: 'https://tracker.usero.io/tracker/p1?story=12', description: 'Body' })
+		expect(buildDescription(story, null)).toBe('Body')
+	})
+
 	it('still writes the section when the story has no body', () => {
 		expect(buildDescription(pivotal({ requestedBy: 'Ana Lopez' }), null)).toBe('---\n\nRequested by Ana Lopez.')
 	})

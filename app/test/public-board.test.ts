@@ -2,6 +2,7 @@ import type { PrismaClient } from '@prisma/client'
 import type { AppLoadContext } from 'react-router'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { action, ACTION_INTENTS, loader } from '~/routes/tracker.$projectId'
+import { loader as exportLoader } from '~/routes/tracker.$projectId_.export[.]csv'
 import { jsonToFormData } from '~/utils/deserialise'
 import { createTestDb } from './d1'
 import { sessionCookie, testContext } from './context'
@@ -173,6 +174,27 @@ describe('public board action', () => {
 	it('lets a visitor read comments on a public board', async () => {
 		const result = await act(ids.publicProject, null, payloads().getComments)
 		expect(result.data).toMatchObject({ success: true, comments: [{ content: 'First comment' }] })
+	})
+
+	it('lets only the owner download the CSV export', async () => {
+		const exportCsv = async (cookie: string | null) => {
+			const projectId = ids.publicProject
+			const req = new Request(`http://localhost/tracker/${projectId}/export.csv`, {
+				headers: cookie ? { Cookie: cookie } : {},
+			})
+			try {
+				return await exportLoader({ request: req, params: { projectId }, context })
+			} catch (thrown) {
+				if (thrown instanceof Response) return thrown
+				throw thrown
+			}
+		}
+		const owner = await exportCsv(ownerCookie)
+		expect(owner.status).toBe(200)
+		expect(owner.headers.get('Content-Disposition')).toMatch(/^attachment; filename="Open_board_\d{8}_\d{4}\.csv"$/)
+		expect(await owner.text()).toContain('Original title')
+		expect((await exportCsv(strangerCookie)).status).toBe(404)
+		expect((await exportCsv(null)).status).toBe(302)
 	})
 
 	it('lets the owner make the board private and public again', async () => {

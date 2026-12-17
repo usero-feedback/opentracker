@@ -588,6 +588,7 @@ export default function Tracker() {
 	const viewer = useMemo(() => ({ readOnly, signedIn }), [readOnly, signedIn])
 	const { isPublic } = usePublicBoard(project.isPublic)
 	const [showShareDialog, setShowShareDialog] = useState(false)
+	const exportHref = readOnly ? undefined : `${new URL(project.url).pathname}/export.csv`
 
 	const submit = useSubmit()
 	// Local state for instant expand/collapse (no loader revalidation)
@@ -1193,6 +1194,7 @@ export default function Tracker() {
 							stats={stats}
 							isPublic={isPublic}
 							onShareClick={() => setShowShareDialog(true)}
+							exportHref={exportHref}
 						/>
 					</div>
 
@@ -1208,6 +1210,7 @@ export default function Tracker() {
 							onNavigate={() => setDrawerOpen(false)}
 							isPublic={isPublic}
 							onShareClick={() => setShowShareDialog(true)}
+							exportHref={exportHref}
 						/>
 					</MobileDrawer>
 

@@ -86,8 +86,13 @@ export function projectNameFromFileName(fileName: string): string {
 /** The story body plus a short section with what has no field of its own here. */
 export function buildDescription(story: PivotalStory, originalEstimate: number | null): string {
 	const facts: string[] = []
-	const link =
-		story.url && story.id ? `[Pivotal #${story.id}](${story.url})` : story.url || (story.id ? `Pivotal #${story.id}` : '')
+	// A file opentracker exported links back to itself, so there is no Pivotal story to point at
+	const fromPivotal = !story.url || /pivotaltracker\.com/i.test(story.url)
+	const link = !fromPivotal
+		? ''
+		: story.url && story.id
+			? `[Pivotal #${story.id}](${story.url})`
+			: story.url || (story.id ? `Pivotal #${story.id}` : '')
 	if (link) facts.push(link)
 	if (story.requestedBy) facts.push(`requested by ${story.requestedBy}`)
 	if (story.ownedBy.length > 0) facts.push(`owned by ${joinNames(story.ownedBy)}`)

@@ -13,7 +13,13 @@ describe('parsePivotalDate', () => {
 
 	it('ignores a time after the date and accepts ISO dates', () => {
 		expect(parsePivotalDate('Oct 15, 2014 4:05 pm')?.toISOString()).toBe('2014-10-15T00:00:00.000Z')
-		expect(parsePivotalDate('2024-02-29T10:00:00Z')?.toISOString()).toBe('2024-02-29T00:00:00.000Z')
+		expect(parsePivotalDate('2024-02-29')?.toISOString()).toBe('2024-02-29T00:00:00.000Z')
+		expect(parsePivotalDate('2024-02-29 10:00')?.toISOString()).toBe('2024-02-29T00:00:00.000Z')
+	})
+
+	it('keeps the time of a full ISO timestamp, which our own export writes', () => {
+		expect(parsePivotalDate('2024-02-29T10:00:00Z')?.toISOString()).toBe('2024-02-29T10:00:00.000Z')
+		expect(parsePivotalDate('2024-02-29T10:00:00.123+02:00')?.toISOString()).toBe('2024-02-29T08:00:00.123Z')
 	})
 
 	it('returns null for blanks and nonsense', () => {
@@ -24,6 +30,12 @@ describe('parsePivotalDate', () => {
 })
 
 describe('parsePivotalComment', () => {
+	it('reads the authorless timestamp our export appends, and leaves other trailing brackets alone', () => {
+		const ours = parsePivotalComment('Fixed (see PR) (2026-12-17T09:05:00.000Z)')
+		expect(ours).toEqual({ text: 'Fixed (see PR)', author: null, date: new Date('2026-12-17T09:05:00.000Z') })
+		expect(parsePivotalComment('Fixed (see PR)')).toEqual({ text: 'Fixed (see PR)', author: null, date: null })
+	})
+
 	it('splits off the author and date Pivotal appends', () => {
 		const comment = parsePivotalComment('Looks good (on staging). (Ana Lopez - Feb 26, 2025)')
 		expect(comment.text).toBe('Looks good (on staging).')

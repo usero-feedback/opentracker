@@ -43,8 +43,9 @@ const STATES: readonly StoryState[] = ['unscheduled', 'unstarted', 'started', 'f
 const REQUIRED = ['title', 'type', 'current state'] as const
 
 const MONTHS = ['jan', 'feb', 'mar', 'apr', 'may', 'jun', 'jul', 'aug', 'sep', 'oct', 'nov', 'dec']
+const ISO_DATETIME = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2}(\.\d+)?)?(Z|[+-]\d{2}:\d{2})$/
 
-/** Pivotal writes dates as "Oct 15, 2014", sometimes with a time after; anything ISO-like is accepted too. Returns UTC midnight. */
+/** Pivotal writes dates as "Oct 15, 2014", sometimes with a time after; anything ISO-like is accepted too. Returns UTC midnight unless given a full ISO timestamp. */
 export function parsePivotalDate(value: string): Date | null {
 	const text = value.trim()
 	if (!text) return null
@@ -55,17 +56,26 @@ export function parsePivotalDate(value: string): Date | null {
 		if (month === -1 || day < 1 || day > 31) return null
 		return new Date(Date.UTC(Number(match[3]), month, day))
 	}
+	// Our own export writes full timestamps; keep the time so a round trip keeps the order
+	if (ISO_DATETIME.test(text)) {
+		const date = new Date(text)
+		if (!Number.isNaN(date.getTime())) return date
+	}
 	const iso = /^(\d{4})-(\d{2})-(\d{2})/.exec(text)
 	if (iso) return new Date(Date.UTC(Number(iso[1]), Number(iso[2]) - 1, Number(iso[3])))
 	return null
 }
 
-/** Exported comments end with "(Author Name - Oct 15, 2014)". */
+/** Exported comments end with "(Author Name - Oct 15, 2014)"; ours end with "(2026-12-17T10:00:00.000Z)" and have no author. */
 export function parsePivotalComment(value: string): PivotalComment {
 	const match = /\(([^()]+?) - ([^()]+)\)\s*$/.exec(value)
 	const date = match ? parsePivotalDate(match[2]) : null
-	if (!match || !date) return { text: value.trim(), author: null, date: null }
-	return { text: value.slice(0, match.index).trim(), author: match[1].trim(), date }
+	if (match && date) return { text: value.slice(0, match.index).trim(), author: match[1].trim(), date }
+	const stamp = /\(([^()\s]+)\)\s*$/.exec(value)
+	if (stamp && ISO_DATETIME.test(stamp[1])) {
+		return { text: value.slice(0, stamp.index).trim(), author: null, date: parsePivotalDate(stamp[1]) }
+	}
+	return { text: value.trim(), author: null, date: null }
 }
 
 function readRows(text: string): string[][] {

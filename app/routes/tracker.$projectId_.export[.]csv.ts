@@ -1,0 +1,30 @@
+import { redirect, type LoaderFunctionArgs } from 'react-router'
+import { boardAccess } from '~/utils/board-access'
+import { getPrisma } from '~/utils/db.server'
+import { exportFileName, exportPivotalCsv, loadExportStories } from '~/utils/pivotal-import/export.server'
+import { getLoginRedirectString, getUser } from '~/utils/session.server'
+
+// Resource route: the owner downloads the whole project as a Pivotal-format CSV
+export const loader = async ({ params, request, context }: LoaderFunctionArgs) => {
+	const user = await getUser(request, context)
+	if (!user) throw redirect(getLoginRedirectString(request))
+	const projectId = params.projectId ?? ''
+
+	const prisma = getPrisma({ context })
+	const project = await prisma.project.findUnique({
+		where: { id: projectId },
+		select: { userId: true, isPublic: true, name: true, createdAt: true, iterationLength: true },
+	})
+	if (!project || boardAccess(project, user.id) !== 'owner') throw new Response('Project not found', { status: 404 })
+
+	const stories = await loadExportStories(prisma, projectId)
+	const url = `${new URL(request.url).origin}/tracker/${projectId}`
+	const csv = exportPivotalCsv({ ...project, url }, stories)
+	return new Response(csv, {
+		headers: {
+			'Content-Type': 'text/csv; charset=utf-8',
+			'Content-Disposition': `attachment; filename="${exportFileName(project.name, new Date())}"`,
+			'Cache-Control': 'private, no-store',
+		},
+	})
+}

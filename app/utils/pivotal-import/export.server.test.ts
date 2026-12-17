@@ -1,0 +1,164 @@
+import type { PrismaClient } from '@prisma/client'
+import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+import { createTestDb } from '~/test/d1'
+import { createTrackerDb, type Story } from '../tracker-db.server'
+import { chunkStories } from './chunks'
+import { exportFileName, exportPivotalCsv, loadExportStories, toCsv } from './export.server'
+import { importStories, startImport } from './import.server'
+import { buildImportPlan, projectNameFromFileName } from './mapping'
+import { parsePivotalCsv } from './pivotal'
+
+let prisma: PrismaClient
+let dispose: () => Promise<void>
+let userId: string
+
+const DAY = 24 * 60 * 60 * 1000
+const now = new Date()
+const daysAgo = (days: number, minutes = 0) => new Date(now.getTime() - days * DAY + minutes * 60 * 1000)
+
+beforeAll(async () => {
+	const db = await createTestDb()
+	prisma = db.prisma
+	dispose = db.dispose
+	userId = (await prisma.user.create({ data: { email: 'me@example.com', password: 'x' } })).id
+})
+
+afterAll(async () => {
+	await prisma.$disconnect()
+	await dispose()
+})
+
+interface Seed {
+	title: string
+	state: string
+	position: number
+	type?: string
+	description?: string
+	points?: number | null
+	priority?: boolean
+	deadline?: string | null
+	acceptedAt?: Date | null
+	blockedReason?: string | null
+	labels?: string[]
+	comments?: string[]
+}
+
+async function seedProject(name: string, seeds: Seed[]): Promise<string> {
+	const project = await prisma.project.create({ data: { name, userId, createdAt: daysAgo(60), iterationLength: 7 } })
+	const db = createTrackerDb(prisma, project.id)
+	for (const [i, seed] of seeds.entries()) {
+		const labels = await Promise.all((seed.labels ?? []).map(l => db.findOrCreateLabel(l)))
+		const acceptedAt = seed.acceptedAt ?? null
+		const story = await prisma.story.create({
+			data: {
+				projectId: project.id,
+				number: i + 1,
+				title: seed.title,
+				description: seed.description ?? '',
+				type: seed.type ?? 'feature',
+				state: seed.state,
+				points: seed.points ?? null,
+				priority: seed.priority ?? false,
+				position: seed.position,
+				deadline: seed.deadline ?? null,
+				acceptedAt,
+				iteration: acceptedAt ? Math.floor((acceptedAt.getTime() - daysAgo(60).getTime()) / (7 * DAY)) + 1 : null,
+				blockedReason: seed.blockedReason ?? null,
+				createdAt: daysAgo(50 - i, i),
+				labels: { create: labels.map(l => ({ label: { connect: { id: l.id } } })) },
+			},
+		})
+		for (const [j, content] of (seed.comments ?? []).entries()) {
+			await prisma.comment.create({ data: { storyId: story.id, content, createdAt: daysAgo(10 - i, j) } })
+		}
+	}
+	return project.id
+}
+
+/** Everything a person sees on the board, in board order. */
+async function board(projectId: string) {
+	const db = createTrackerDb(prisma, projectId)
+	const shape = async (s: Story) => ({
+		number: s.number,
+		title: s.title,
+		description: s.description,
+		type: s.type,
+		state: s.state,
+		points: s.points,
+		priority: s.priority,
+		deadline: s.deadline,
+		blockedReason: s.blockedReason,
+		createdAt: s.createdAt.toISOString(),
+		acceptedAt: s.acceptedAt?.toISOString() ?? null,
+		labels: s.labels.map(l => l.name).sort(),
+		comments: (await db.getStoryComments(s.id)).map(c => c.content),
+	})
+	const [current, icebox, done] = await Promise.all([db.getCurrentStories(), db.getIceboxStories(), db.getDoneStories()])
+	return {
+		current: await Promise.all(current.map(shape)),
+		icebox: await Promise.all(icebox.map(shape)),
+		done: await Promise.all(done.map(shape)),
+	}
+}
+
+describe('CSV export', () => {
+	it('round-trips through the Pivotal importer into an identical board', async () => {
+		const name = 'Round trip'
+		const original = await seedProject(name, [
+			{
+				title: 'Checkout, with "quotes"',
+				state: 'started',
+				position: 2,
+				points: 2,
+				priority: true,
+				labels: ['api', 'ui'],
+				description: 'Line one, with a comma\n\n- [x] Parse it\n- [ ] Ship it\n\n"Quoted" end',
+				comments: ['First pass done', 'Looks off on Safari (Bob - Oct 1, 2024)'],
+			},
+			{ title: 'Payouts', state: 'unstarted', position: 3, points: 4, blockedReason: 'Waiting on "bank", keys' },
+			{ title: 'Crash on save', state: 'rejected', type: 'bug', position: 1 },
+			{ title: 'Release 1.0', state: 'unstarted', type: 'release', position: 4, deadline: '2027-01-15' },
+			{ title: 'Dark mode', state: 'unscheduled', type: 'chore', position: 1, labels: ['ui'] },
+			{ title: 'Someday', state: 'unscheduled', position: 0, description: 'Multi\nline' },
+			{ title: 'Sign up', state: 'accepted', position: 0, points: 4, acceptedAt: daysAgo(10), comments: ['Shipped'] },
+			{ title: 'Log in', state: 'accepted', position: 9, points: 1, acceptedAt: daysAgo(3) },
+		])
+
+		const csv = exportPivotalCsv(
+			{ name, url: `http://localhost/tracker/${original}`, createdAt: daysAgo(60), iterationLength: 7 },
+			await loadExportStories(prisma, original),
+		)
+		const fileName = exportFileName(name, now)
+		const plan = buildImportPlan(parsePivotalCsv(csv), now)
+		expect(plan.summary).toMatchObject({ stories: 8, estimatesAdjusted: 0, estimatesCleared: 0 })
+
+		const { projectId: copy } = await startImport(prisma, userId, {
+			type: 'start',
+			name: projectNameFromFileName(fileName),
+			projectStart: plan.projectStart,
+			iterationLength: plan.iterationLength,
+			velocity: plan.velocity,
+			labels: plan.labels,
+		})
+		for (const chunk of chunkStories(plan.stories)) await importStories(prisma, userId, copy, chunk, now)
+
+		const [before, after, imported] = await Promise.all([
+			board(original),
+			board(copy),
+			prisma.project.findUniqueOrThrow({ where: { id: copy }, select: { name: true, iterationLength: true } }),
+		])
+		expect(after).toEqual(before)
+		expect(before.current.map(s => s.title)).toEqual(['Crash on save', 'Checkout, with "quotes"', 'Payouts', 'Release 1.0'])
+		expect(imported).toEqual({ name, iterationLength: 7 })
+	})
+
+	it('names the file the way the importer reads a project name back', () => {
+		expect(exportFileName('Acme web', new Date('2026-12-17T09:05:00Z'))).toBe('Acme_web_20261217_0905.csv')
+		expect(projectNameFromFileName('Acme_web_20261217_0905.csv')).toBe('Acme web')
+		expect(exportFileName('!!!', new Date('2026-12-17T09:05:00Z'))).toBe('project_20261217_0905.csv')
+	})
+
+	it('quotes cells with commas, quotes and line breaks', () => {
+		expect(toCsv([['a', 'b,c', 'say "hi"', 'two\nlines']])).toBe('a,"b,c","say ""hi""","two\nlines"\r\n')
+	})
+})

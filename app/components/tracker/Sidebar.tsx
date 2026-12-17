@@ -1,4 +1,16 @@
-import { Plus, Archive, CheckCircle2, LayoutList, TrendingUp, FolderOpen, ChevronRight, Eye, Globe, Lock } from 'lucide-react'
+import {
+	Plus,
+	Archive,
+	CheckCircle2,
+	LayoutList,
+	TrendingUp,
+	FolderOpen,
+	ChevronRight,
+	Eye,
+	Globe,
+	Lock,
+	Download,
+} from 'lucide-react'
 import { Link } from 'react-router'
 import { Wordmark } from '~/components/Wordmark'
 import { cn } from '~/lib/utils'
@@ -47,6 +59,8 @@ interface SidebarProps {
 	onNavigate?: () => void // Called when navigating (to close mobile drawer)
 	isPublic?: boolean
 	onShareClick?: () => void
+	/** Owner only: downloads the project as a Pivotal-format CSV */
+	exportHref?: string
 }
 
 // Where the owner's Add Story button sits, a visitor gets a way to their own board
@@ -71,6 +85,7 @@ export function Sidebar({
 	onNavigate,
 	isPublic,
 	onShareClick,
+	exportHref,
 }: SidebarProps) {
 	const { readOnly, signedIn } = useBoardViewer()
 	const handleViewChange = (view: ViewType) => {
@@ -168,6 +183,16 @@ export function Sidebar({
 								onNavigate?.()
 							}}
 						/>
+						{exportHref && (
+							<a
+								href={exportHref}
+								download
+								className='w-full flex items-center gap-3 px-3 py-2 text-left transition-colors rounded-sm text-slate-400 hover:bg-slate-800 hover:text-slate-200'
+							>
+								<Download className='h-4 w-4 shrink-0' />
+								<span className='text-sm flex-1'>Export CSV</span>
+							</a>
+						)}
 					</>
 				)}
 

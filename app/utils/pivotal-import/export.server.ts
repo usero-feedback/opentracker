@@ -1,0 +1,119 @@
+import type { PrismaClient } from '@prisma/client'
+import { iterationEndDate, iterationStartDate } from '../iterations'
+import { storyLink } from '../story-link'
+
+export interface ExportStory {
+	number: number
+	title: string
+	description: string
+	type: string
+	state: string
+	points: number | null
+	priority: boolean
+	iteration: number | null
+	position: number
+	deadline: string | null
+	acceptedAt: Date | null
+	blockedReason: string | null
+	createdAt: Date
+	labels: string[]
+	comments: Array<{ content: string; createdAt: Date }>
+}
+
+export interface ExportProject {
+	name: string
+	/** The board's absolute URL, used for each story's URL column */
+	url: string
+	createdAt: Date
+	iterationLength: number
+}
+
+const csvCell = (value: string) => (/[",\r\n]/.test(value) ? `"${value.replace(/"/g, '""')}"` : value)
+
+export function toCsv(rows: string[][]): string {
+	return rows.map(row => row.map(csvCell).join(',')).join('\r\n') + '\r\n'
+}
+
+const day = (date: Date) => date.toISOString().slice(0, 10)
+
+/** Board order: Current, then the icebox, then Done oldest accept first; the importer rebuilds positions from this order. */
+function boardOrder(stories: ExportStory[]): ExportStory[] {
+	const column = (s: ExportStory) => (s.state === 'unscheduled' ? 1 : s.state === 'accepted' ? 2 : 0)
+	const acceptedTime = (s: ExportStory) => s.acceptedAt?.getTime() ?? 0
+	return [...stories].sort(
+		(a, b) =>
+			column(a) - column(b) ||
+			(column(a) === 2 ? acceptedTime(a) - acceptedTime(b) : a.position - b.position) ||
+			a.number - b.number,
+	)
+}
+
+/** Pivotal Tracker's CSV columns, so the file opens anywhere a Pivotal export does and imports back here unchanged. */
+export function exportPivotalCsv(project: ExportProject, stories: ExportStory[]): string {
+	const commentColumns = Math.max(0, ...stories.map(s => s.comments.length))
+	const header = [
+		'Id',
+		'Title',
+		'Labels',
+		'Iteration',
+		'Iteration Start',
+		'Iteration End',
+		'Type',
+		'Estimate',
+		'Priority',
+		'Current State',
+		'Created at',
+		'Accepted at',
+		'Deadline',
+		'Description',
+		'URL',
+		'Blocker',
+		'Blocker Status',
+		...Array.from({ length: commentColumns }, () => 'Comment'),
+	]
+	const rows = boardOrder(stories).map(story => {
+		// Only accepted stories carry an iteration; open work sits in today's iteration wherever it lands
+		const iteration = story.state === 'accepted' ? story.iteration : null
+		const comments = story.comments.map(c => `${c.content} (${c.createdAt.toISOString()})`)
+		return [
+			String(story.number),
+			story.title,
+			story.labels.join(', '),
+			iteration === null ? '' : String(iteration),
+			iteration === null ? '' : day(iterationStartDate(project.createdAt, project.iterationLength, iteration)),
+			iteration === null ? '' : day(iterationEndDate(project.createdAt, project.iterationLength, iteration)),
+			story.type,
+			story.points === null ? '' : String(story.points),
+			story.priority ? 'p1 - High' : '',
+			story.state,
+			story.createdAt.toISOString(),
+			story.acceptedAt?.toISOString() ?? '',
+			story.deadline ?? '',
+			story.description,
+			storyLink(project.url, story.number),
+			story.blockedReason ?? '',
+			story.blockedReason === null ? '' : 'unresolved',
+			...comments,
+			...Array.from({ length: commentColumns - comments.length }, () => ''),
+		]
+	})
+	return toCsv([header, ...rows])
+}
+
+/** "My project" becomes "My_project_20261217_0930.csv", the name the importer turns back into "My project". */
+export function exportFileName(projectName: string, now: Date): string {
+	const base = projectName.replace(/[^A-Za-z0-9-]+/g, '_').replace(/^_+|_+$/g, '') || 'project'
+	const stamp = now.toISOString().replace(/[-:]/g, '').slice(0, 13).replace('T', '_')
+	return `${base}_${stamp}.csv`
+}
+
+export async function loadExportStories(prisma: PrismaClient, projectId: string): Promise<ExportStory[]> {
+	const stories = await prisma.story.findMany({
+		where: { projectId },
+		include: {
+			labels: { include: { label: { select: { name: true } } } },
+			comments: { select: { content: true, createdAt: true }, orderBy: { createdAt: 'asc' } },
+		},
+	})
+	return stories.map(s => ({ ...s, labels: s.labels.map(l => l.label.name) }))
+}
