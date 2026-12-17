@@ -29,7 +29,7 @@ interface BurnChartsProps {
 
 export function BurnCharts({ open, currentIteration, acceptedStories, projectStart, iterationLength }: BurnChartsProps) {
 	return (
-		<div className='grid min-w-0 gap-10 border-t border-slate-800 pt-6 pb-2 md:grid-cols-2 md:gap-8'>
+		<div className='grid min-w-0 gap-10 pt-6 pb-2 md:grid-cols-2 md:gap-8'>
 			<Burndown
 				currentIteration={currentIteration}
 				acceptedStories={acceptedStories}
