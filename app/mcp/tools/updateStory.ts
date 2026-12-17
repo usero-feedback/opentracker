@@ -1,6 +1,6 @@
 import { z } from 'zod'
-import { createTrackerDb } from '~/utils/tracker-db.server'
 import {
+	agentDb,
 	labelNamesArg,
 	pointsArg,
 	projectIdArg,
@@ -12,13 +12,15 @@ import {
 	storyTypeArg,
 } from '../access'
 import { BLOCKED_REASON_MAX } from '~/utils/blocked'
+import { proofUrlArg } from '~/utils/proof-url'
+import { REJECTION_REASON_MAX, rejectionComment } from '~/utils/rejection'
 import { applyStoryState } from '~/utils/story-state'
 import { defineTool } from '../types'
 
 export const updateStory = defineTool({
 	name: 'update_story',
 	description:
-		'Edit a story: any subset of title, description, type, points, labels (replaces the full set), blockedReason and state. A state change uses the same transition the board buttons use, so the story moves to the same column position the UI would give it: out of the icebox into the current iteration, started, finished, delivered and rejected to the top of their group, accepted to Done, unscheduled back to the icebox. Intermediate states are not required (unstarted to finished is fine). Tasks are markdown checkbox lines in the description ("- [ ] todo", "- [x] done"); the board shows them as a checklist, so tick one by rewriting its line. Returns the updated story.',
+		'Edit a story: any subset of title, description, type, points, labels (replaces the full set), blockedReason, proofUrl and state. A state change uses the same transition the board buttons use, so the story moves to the same column position the UI would give it: out of the icebox into the current iteration, started, finished, delivered and rejected to the top of their group, accepted to Done, unscheduled back to the icebox. Intermediate states are not required (unstarted to finished is fine). Starting a story shows this API key\'s name on its card. When you finish or deliver, pass proofUrl with the PR or preview URL so the reviewer can open it from the card. Rejecting takes an optional reason, saved as a "Rejected: " comment and returned as rejectionReason. Tasks are markdown checkbox lines in the description ("- [ ] todo", "- [x] done"); the board shows them as a checklist, so tick one by rewriting its line. Returns the updated story.',
 	inputSchema: {
 		projectId: projectIdArg,
 		storyId: storyIdArg,
@@ -40,18 +42,31 @@ export const updateStory = defineTool({
 			.describe(
 				'Target state. unscheduled = icebox, unstarted = current iteration not begun, started = work begun, finished = done, delivered = ready for review, accepted/rejected = reviewed.',
 			),
+		proofUrl: proofUrlArg
+			.nullable()
+			.optional()
+			.describe('The PR or preview link (http or https) shown on the card for review; null clears it.'),
+		reason: z
+			.string()
+			.trim()
+			.min(1)
+			.max(REJECTION_REASON_MAX)
+			.optional()
+			.describe('Only with state "rejected": what needs to change. Saved as a comment starting "Rejected: ".'),
 	},
 	readOnly: false,
 	handler: async (args, ctx) => {
 		const access = await requireProjectAccess(ctx, args.projectId)
 		if (!access.ok) return { error: access.error }
-		const { projectId, storyId, state, labels: labelNames, ...fields } = args
-		if (Object.values({ state, labelNames, ...fields }).every(v => v === undefined)) {
+		const { projectId, storyId, state, labels: labelNames, reason, ...fields } = args
+		if (Object.values({ state, labelNames, reason, ...fields }).every(v => v === undefined)) {
 			return {
-				error: 'Nothing to update: pass at least one of title, description, type, points, labels, blockedReason or state.',
+				error:
+					'Nothing to update: pass at least one of title, description, type, points, labels, blockedReason, proofUrl or state.',
 			}
 		}
-		const db = createTrackerDb(ctx.prisma, projectId)
+		if (reason !== undefined && state !== 'rejected') return { error: 'reason only goes with state "rejected".' }
+		const db = agentDb(ctx, projectId)
 		const current = await db.getStoryById(storyId)
 		if (!current) return { error: `Story ${storyId} not found in project ${projectId}.` }
 
@@ -67,6 +82,7 @@ export const updateStory = defineTool({
 		// Same rule as the edit form: switching to release clears points.
 		if (fields.type === 'release') updates.points = null
 		else if (fields.points !== undefined) updates.points = fields.points
+		if (fields.proofUrl !== undefined) updates.proofUrl = fields.proofUrl
 		if (labelNames !== undefined) {
 			const resolved = await resolveLabels(ctx, projectId, labelNames)
 			if (!resolved.ok) return { error: resolved.error }
@@ -75,6 +91,8 @@ export const updateStory = defineTool({
 		if (Object.keys(updates).length > 0) await db.updateStory(storyId, updates)
 
 		if (state !== undefined) await applyStoryState(db, storyId, current, state)
+		const comment = state === 'rejected' ? rejectionComment(reason) : null
+		if (comment) await db.addComment(storyId, comment)
 
 		const story = await db.getStoryById(storyId)
 		if (!story) return { error: `Story ${storyId} disappeared during update.` }

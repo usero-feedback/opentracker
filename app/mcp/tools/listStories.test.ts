@@ -18,7 +18,7 @@ beforeAll(async () => {
 	const db = await createTestDb()
 	prisma = db.prisma
 	dispose = db.dispose
-	me = mcpContext(prisma, await prisma.user.create({ data: { email: 'me@example.com', password: 'x' } }))
+	me = await mcpContext(prisma, await prisma.user.create({ data: { email: 'me@example.com', password: 'x' } }))
 })
 
 afterAll(async () => {

@@ -39,8 +39,8 @@ beforeAll(async () => {
 		prisma.user.create({ data: { email: 'me@example.com', password: 'x' } }),
 		prisma.user.create({ data: { email: 'other@example.com', password: 'x' } }),
 	])
-	me = mcpContext(prisma, a)
-	other = mcpContext(prisma, b)
+	me = await mcpContext(prisma, a)
+	other = await mcpContext(prisma, b)
 })
 
 afterAll(async () => {
@@ -116,7 +116,7 @@ describe('next_story', () => {
 		if (!candidate) return
 		// Another agent starts it between the pick and the claim
 		await runTool(updateStory, { projectId: p, storyId: id, state: 'started' }, me)
-		expect(await claimStory(prisma, p, candidate)).toBe(false)
+		expect(await claimStory(prisma, p, candidate, null)).toBe(false)
 		expect(await pickNext(prisma, p, undefined, [])).toBeNull()
 	})
 

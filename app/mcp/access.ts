@@ -1,6 +1,12 @@
 import { z } from 'zod'
-import type { Label, Story, StoryState, StoryType } from '~/utils/tracker-db.server'
+import { latestRejectionReason } from '~/utils/rejection'
+import { createTrackerDb, type Label, type Story, type StoryState, type StoryType } from '~/utils/tracker-db.server'
 import type { McpContext } from './types'
+
+/** The project's db acting as this API key, so a story it starts records the key. */
+export function agentDb(ctx: McpContext, projectId: string) {
+	return createTrackerDb(ctx.prisma, projectId, { actorKeyId: ctx.user.apiKey.id })
+}
 
 export const STORY_TYPES = ['feature', 'bug', 'chore', 'release'] as const satisfies readonly StoryType[]
 export const STORY_STATES = [
@@ -101,6 +107,11 @@ export function serializeStory(ctx: McpContext, projectId: string, story: Story,
 		deadline: story.deadline,
 		acceptedAt: story.acceptedAt?.toISOString() ?? null,
 		blockedReason: story.blockedReason,
+		startedAt: story.startedAt?.toISOString() ?? null,
+		startedBy: story.startedBy,
+		proofUrl: story.proofUrl,
+		// Only known where comments are loaded (get_story, next_story, update_story)
+		rejectionReason: story.state === 'rejected' ? latestRejectionReason(story.comments ?? []) : null,
 		labels: story.labels.map(l => l.name),
 		commentCount: story.commentCount,
 		...(includeComments

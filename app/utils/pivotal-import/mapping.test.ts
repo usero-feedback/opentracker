@@ -6,6 +6,7 @@ import {
 	buildDescription,
 	buildImportPlan,
 	type ImportStory,
+	importProofUrl,
 	isHighPriority,
 	mapEstimate,
 	pivotalCalendar,
@@ -102,7 +103,7 @@ describe('buildDescription', () => {
 				{ text: '#187000109', resolved: false },
 				{ text: 'Legal sign off', resolved: true },
 			],
-			pullRequests: ['https://github.com/acme/web/pull/1'],
+			pullRequests: ['https://github.com/acme/web/pull/1', 'https://github.com/acme/web/pull/2'],
 			branches: ['priya/invoice-pdf'],
 		})
 		expect(buildDescription(story, 3)).toBe(
@@ -131,6 +132,13 @@ describe('buildDescription', () => {
 
 	it('adds no Pivotal link for a file opentracker exported', () => {
 		const story = pivotal({ id: '12', url: 'https://tracker.usero.io/tracker/p1?story=12', description: 'Body' })
+		expect(buildDescription(story, null)).toBe('Body')
+	})
+
+	it('takes the newest http(s) pull request as the proof link and leaves it out of the description', () => {
+		expect(importProofUrl({ pullRequests: [] })).toBeNull()
+		expect(importProofUrl({ pullRequests: ['https://github.com/a/b/pull/1', 'not a url'] })).toBe('https://github.com/a/b/pull/1')
+		const story = pivotal({ description: 'Body', pullRequests: ['https://github.com/a/b/pull/7'] })
 		expect(buildDescription(story, null)).toBe('Body')
 	})
 
@@ -303,6 +311,7 @@ describe('chunkStories', () => {
 		createdAt: null,
 		acceptedAt: null,
 		blockedReason: null,
+		proofUrl: null,
 		labels: Array.from({ length: labels }, (_, i) => `l${i}`),
 		comments: Array.from({ length: comments }, () => ({ content: 'c', createdAt: null })),
 	})

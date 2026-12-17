@@ -41,6 +41,9 @@ describe('create_story retry', () => {
 		deadline: null,
 		acceptedAt: null,
 		blockedReason: null,
+		startedAt: null,
+		startedBy: null,
+		proofUrl: null,
 		createdAt: new Date(0),
 		updatedAt: new Date(0),
 	}

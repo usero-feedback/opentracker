@@ -1,8 +1,9 @@
 import type { PrismaClient } from '@prisma/client'
 import { z } from 'zod'
 import { projectChanged } from '~/live/notify.server'
+import { latestRejectionReason } from '~/utils/rejection'
 import { applyStoryState } from '~/utils/story-state'
-import { createTrackerDb, type StoryState, type StoryType } from '~/utils/tracker-db.server'
+import { createTrackerDb, startStamp, type StoryState, type StoryType } from '~/utils/tracker-db.server'
 import { projectIdArg, requireProjectAccess, serializeStory } from '../access'
 import type { McpContext } from '../types'
 import { defineTool } from '../types'
@@ -45,15 +46,21 @@ export async function pickNext(
 }
 
 /** Starts the story through applyStoryState, but only if it is still in the picked state; false when someone got there first. */
-export async function claimStory(prisma: PrismaClient, projectId: string, candidate: Candidate): Promise<boolean> {
-	const db = createTrackerDb(prisma, projectId)
+export async function claimStory(
+	prisma: PrismaClient,
+	projectId: string,
+	candidate: Candidate,
+	actorKeyId: string | null,
+): Promise<boolean> {
+	const db = createTrackerDb(prisma, projectId, { actorKeyId })
 	let claimed = false
 	const conditional: typeof db = {
 		...db,
 		async updateStoryFields(id, fields) {
+			const now = new Date()
 			const result = await prisma.story.updateMany({
 				where: { id, projectId, state: candidate.state },
-				data: { ...fields, acceptedAt: null, updatedAt: new Date() },
+				data: { ...fields, acceptedAt: null, ...startStamp(fields.state, actorKeyId, now), updatedAt: now },
 			})
 			claimed = result.count > 0
 			if (claimed) projectChanged(prisma, projectId)
@@ -96,7 +103,7 @@ async function nothingToPickUp(ctx: McpContext, projectId: string, type: WorkTyp
 export const nextStory = defineTool({
 	name: 'next_story',
 	description:
-		'Pick up the next story to work on, for working the board in a loop: next_story, do the work, update_story state "finished", repeat. Takes rejected stories first (they need rework; the newest comment is usually the review note), then the top unstarted story in board order (current iteration, then backlog). Never picks started, finished, delivered or accepted work, blocked stories, the icebox or releases. With start (default true) it moves the story to started, and parallel callers never get the same story. Returns the story with labels and comments newest first, and previousState. When nothing is left it returns story: null with a message and counts (including blocked), not an error.',
+		'Pick up the next story to work on, for working the board in a loop: next_story, do the work, update_story state "finished", repeat. Takes rejected stories first (they need rework; rejectionReason is the reviewer\'s note when they left one), then the top unstarted story in board order (current iteration, then backlog). Never picks started, finished, delivered or accepted work, blocked stories, the icebox or releases. With start (default true) it moves the story to started under this API key\'s name, and parallel callers never get the same story. Returns the story with labels and comments newest first, and previousState. When nothing is left it returns story: null with a message and counts (including blocked), not an error.',
 	inputSchema: {
 		projectId: projectIdArg,
 		start: z.boolean().default(true).describe('Mark the story started (claims it). false only peeks.'),
@@ -111,7 +118,7 @@ export const nextStory = defineTool({
 		for (let attempt = 0; attempt < MAX_CLAIM_ATTEMPTS; attempt++) {
 			const candidate = await pickNext(ctx.prisma, args.projectId, args.type, lost)
 			if (!candidate) return { ok: await nothingToPickUp(ctx, args.projectId, args.type) }
-			if (args.start && !(await claimStory(ctx.prisma, args.projectId, candidate))) {
+			if (args.start && !(await claimStory(ctx.prisma, args.projectId, candidate, ctx.user.apiKey.id))) {
 				lost.push(candidate.id)
 				continue
 			}
@@ -123,7 +130,11 @@ export const nextStory = defineTool({
 			const newestFirst = { ...story, comments: [...(story.comments ?? [])].reverse() }
 			return {
 				ok: {
-					story: serializeStory(ctx, args.projectId, newestFirst, true),
+					story: {
+						...serializeStory(ctx, args.projectId, newestFirst, true),
+						// Still the review note once claiming has moved it to started
+						rejectionReason: candidate.state === 'rejected' ? latestRejectionReason(newestFirst.comments) : null,
+					},
 					previousState: candidate.state,
 					started: args.start,
 				},

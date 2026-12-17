@@ -1,4 +1,5 @@
 import { BLOCKED_REASON_MAX } from '../blocked'
+import { isProofUrl } from '../proof-url'
 import type { StoryState, StoryType } from '../tracker-db.server'
 import type { PivotalStory } from './pivotal'
 
@@ -23,6 +24,8 @@ export interface ImportStory {
 	createdAt: string | null
 	acceptedAt: string | null
 	blockedReason: string | null
+	/** Pivotal's Pull Request column */
+	proofUrl: string | null
 	labels: string[]
 	comments: ImportComment[]
 }
@@ -83,6 +86,11 @@ export function projectNameFromFileName(fileName: string): string {
 	return base || 'Pivotal import'
 }
 
+/** Pivotal's newest Pull Request link becomes the story's proof link; any others stay in the description. */
+export function importProofUrl(story: Pick<PivotalStory, 'pullRequests'>): string | null {
+	return [...story.pullRequests].reverse().find(isProofUrl) ?? null
+}
+
 /** The story body plus a short section with what has no field of its own here. */
 export function buildDescription(story: PivotalStory, originalEstimate: number | null): string {
 	const facts: string[] = []
@@ -106,7 +114,9 @@ export function buildDescription(story: PivotalStory, originalEstimate: number |
 	// Open blockers become the story's blocked reason; resolved ones are kept here as history
 	const resolved = story.blockers.filter(b => b.resolved)
 	if (resolved.length > 0) sections.push(['**Blockers**', ...resolved.map(b => `- ${b.text} (resolved)`)].join('\n'))
-	if (story.pullRequests.length > 0) sections.push(['**Pull requests**', ...story.pullRequests.map(p => `- ${p}`)].join('\n'))
+	const proofUrl = importProofUrl(story)
+	const otherPullRequests = story.pullRequests.filter(p => p !== proofUrl)
+	if (otherPullRequests.length > 0) sections.push(['**Pull requests**', ...otherPullRequests.map(p => `- ${p}`)].join('\n'))
 	if (story.branches.length > 0) sections.push(['**Branches**', ...story.branches.map(b => `- \`${b}\``)].join('\n'))
 
 	const body = story.description.replace(/\r\n?/g, '\n').trim()
@@ -203,6 +213,7 @@ export function buildImportPlan(pivotal: PivotalStory[], now = new Date()): Impo
 			createdAt: story.createdAt?.toISOString() ?? null,
 			acceptedAt: acceptedAt?.toISOString() ?? null,
 			blockedReason: blockedReason(story),
+			proofUrl: importProofUrl(story),
 			labels: story.labels,
 			comments,
 		}

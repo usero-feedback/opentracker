@@ -37,8 +37,8 @@ beforeAll(async () => {
 		prisma.user.create({ data: { email: 'me@example.com', password: 'x' } }),
 		prisma.user.create({ data: { email: 'other@example.com', password: 'x' } }),
 	])
-	me = mcpContext(prisma, a)
-	other = mcpContext(prisma, b)
+	me = await mcpContext(prisma, a)
+	other = await mcpContext(prisma, b)
 })
 
 afterAll(async () => {

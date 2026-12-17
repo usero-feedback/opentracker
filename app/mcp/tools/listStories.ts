@@ -1,5 +1,6 @@
 import type { Prisma } from '@prisma/client'
 import { z } from 'zod'
+import { keyDisplayName } from '~/utils/agent-presence'
 import type { StoryState, StoryType } from '~/utils/tracker-db.server'
 import { projectIdArg, requireProjectAccess, serializeStory, storyStateArg, storyTypeArg } from '../access'
 import { defineTool } from '../types'
@@ -44,7 +45,11 @@ export const listStories = defineTool({
 				? Promise.resolve([])
 				: ctx.prisma.story.findMany({
 						where,
-						include: { labels: { include: { label: true } }, _count: { select: { comments: true } } },
+						include: {
+							labels: { include: { label: true } },
+							startedByKey: { select: { name: true } },
+							_count: { select: { comments: true } },
+						},
 						orderBy: [{ position: 'asc' }, { number: 'asc' }],
 						skip,
 						take,
@@ -70,6 +75,7 @@ export const listStories = defineTool({
 							state: r.state as StoryState,
 							labels: r.labels.map(sl => sl.label),
 							commentCount: r._count.comments,
+							startedBy: r.startedByKey ? keyDisplayName(r.startedByKey.name) : null,
 						},
 						false,
 					),

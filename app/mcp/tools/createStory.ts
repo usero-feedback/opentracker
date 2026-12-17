@@ -1,6 +1,6 @@
 import { z } from 'zod'
-import { createTrackerDb } from '~/utils/tracker-db.server'
 import {
+	agentDb,
 	labelNamesArg,
 	pointsArg,
 	projectIdArg,
@@ -16,7 +16,7 @@ import { defineTool } from '../types'
 export const createStory = defineTool({
 	name: 'create_story',
 	description:
-		'Create a story. By default it lands in the icebox (state "unscheduled"), same as the REST API; pass state to file it straight into the current iteration as unstarted, started, finished or any later state, placed as update_story would place it. Releases cannot carry points. Returns the story with its URL. Calls in parallel are safe.',
+		'Create a story. By default it lands in the icebox (state "unscheduled"), same as the REST API; pass state to file it straight into the current iteration as unstarted, started, finished or any later state, placed as update_story would place it; started shows this API key\'s name on the card. Releases cannot carry points. Returns the story with its URL. Calls in parallel are safe.',
 	inputSchema: {
 		projectId: projectIdArg,
 		title: z.string().trim().min(1).max(500),
@@ -44,7 +44,7 @@ export const createStory = defineTool({
 		const labels = await resolveLabels(ctx, args.projectId, args.labels)
 		if (!labels.ok) return { error: labels.error }
 
-		const db = createTrackerDb(ctx.prisma, args.projectId)
+		const db = agentDb(ctx, args.projectId)
 		const inIcebox = args.state === 'unscheduled'
 		const data = {
 			title: args.title,

@@ -3,12 +3,21 @@ import { z } from 'zod'
 import type { McpContext, McpToolDefinition, McpToolResult } from '~/mcp/types'
 import { testContext } from './context'
 
-export function mcpContext(prisma: PrismaClient, user: { id: string; email: string }): McpContext {
+/** Backed by a real ApiKey row, since a story the tool starts records the key. */
+export async function mcpContext(
+	prisma: PrismaClient,
+	user: { id: string; email: string },
+	keyName = 'test',
+): Promise<McpContext> {
+	const key = await prisma.apiKey.create({
+		data: { userId: user.id, name: keyName, keyHash: crypto.randomUUID(), prefix: 'lt_test' },
+		select: { id: true, name: true },
+	})
 	return {
 		context: testContext(null),
 		prisma,
 		request: new Request('http://localhost/mcp', { method: 'POST' }),
-		user: { ...user, apiKey: { id: 'key', name: 'test' } },
+		user: { ...user, apiKey: key },
 		dashboardUrl: 'http://localhost',
 	}
 }

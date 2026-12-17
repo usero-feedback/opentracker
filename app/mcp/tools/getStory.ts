@@ -4,7 +4,8 @@ import { defineTool } from '../types'
 
 export const getStory = defineTool({
 	name: 'get_story',
-	description: 'One story in full: fields, label names and every comment in order.',
+	description:
+		'One story in full: fields, label names and every comment oldest first. A rejected story carries rejectionReason, the newest "Rejected: " comment without the prefix (null when the reviewer gave none).',
 	inputSchema: { projectId: projectIdArg, storyId: storyIdArg },
 	readOnly: true,
 	handler: async (args, ctx) => {

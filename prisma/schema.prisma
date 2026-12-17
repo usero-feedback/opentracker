@@ -35,6 +35,8 @@ model ApiKey {
   lastUsedAt DateTime?
   createdAt  DateTime  @default(now())
 
+  startedStories Story[]
+
   @@index([userId])
 }
 
@@ -76,6 +78,12 @@ model Story {
   acceptedAt  DateTime?
   blockedReason String? // null = not blocked
   labels      StoryLabel[]
+  // Set on entering started, cleared back in the backlog or icebox; the key is the agent that started it
+  startedAt      DateTime?
+  startedByKeyId String?
+  startedByKey   ApiKey?   @relation(fields: [startedByKeyId], references: [id], onDelete: SetNull)
+  // A PR or preview link, http or https only
+  proofUrl       String?
   comments    Comment[]
   createdAt   DateTime     @default(now())
   updatedAt   DateTime     @updatedAt
@@ -84,6 +92,7 @@ model Story {
   @@index([projectId])
   @@index([projectId, state])
   @@index([projectId, iteration])
+  @@index([startedByKeyId])
 }
 
 model Comment {

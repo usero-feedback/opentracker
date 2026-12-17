@@ -2,6 +2,7 @@
 // Multi-tenant aware - all operations scoped by projectId
 
 import type { Prisma, PrismaClient } from '@prisma/client'
+import { keyDisplayName } from './agent-presence'
 import { iterationNumberAt } from './iterations'
 import { defaultLabelColor, findLabelByName, normaliseLabelName } from './label-colors'
 import { CURRENT_COLUMN_STATES, endPosition, isCurrentColumnState, transitionPosition } from './story-position'
@@ -44,8 +45,40 @@ export interface Story {
 	acceptedAt: Date | null
 	/** Why the story is blocked; null when it isn't */
 	blockedReason: string | null
+	startedAt: Date | null
+	/** Display name of the API key that started it; null for a person on the board */
+	startedBy: string | null
+	proofUrl: string | null
 	createdAt: Date
 	updatedAt: Date
+}
+
+// Who started a story and when: stamped on entering started, cleared back in the backlog or icebox
+export function startStamp(
+	state: StoryState | undefined,
+	actorKeyId: string | null,
+	now: Date,
+): { startedAt: Date | null | undefined; startedByKeyId: string | null | undefined } {
+	if (state === 'started') return { startedAt: now, startedByKeyId: actorKeyId }
+	if (state === 'unstarted' || state === 'unscheduled') return { startedAt: null, startedByKeyId: null }
+	return { startedAt: undefined, startedByKeyId: undefined }
+}
+
+// Relation and columns every story read needs for presence and proof
+const PRESENCE_INCLUDE = { startedByKey: { select: { name: true } } } as const
+
+interface PresenceRecord {
+	startedAt: Date | null
+	proofUrl: string | null
+	startedByKey: { name: string } | null
+}
+
+function presenceFields(record: PresenceRecord): Pick<Story, 'startedAt' | 'startedBy' | 'proofUrl'> {
+	return {
+		startedAt: record.startedAt,
+		startedBy: record.startedByKey ? keyDisplayName(record.startedByKey.name) : null,
+		proofUrl: record.proofUrl,
+	}
 }
 
 export type NewStory = Pick<
@@ -54,7 +87,7 @@ export type NewStory = Pick<
 > & { id?: string }
 
 export type StoryEdits = Partial<
-	Pick<Story, 'title' | 'description' | 'type' | 'points' | 'priority' | 'deadline' | 'labels' | 'blockedReason'>
+	Pick<Story, 'title' | 'description' | 'type' | 'points' | 'priority' | 'deadline' | 'labels' | 'blockedReason' | 'proofUrl'>
 >
 
 // Convert Prisma story record to Story interface
@@ -72,6 +105,9 @@ function mapStory(record: {
 	deadline: string | null
 	acceptedAt: Date | null
 	blockedReason: string | null
+	startedAt: Date | null
+	proofUrl: string | null
+	startedByKey: { name: string } | null
 	createdAt: Date
 	updatedAt: Date
 	labels: Array<{
@@ -111,6 +147,7 @@ function mapStory(record: {
 			createdAt: c.createdAt,
 		})),
 		commentCount: record._count?.comments ?? record.comments.length,
+		...presenceFields(record),
 		createdAt: record.createdAt,
 		updatedAt: record.updatedAt,
 	}
@@ -132,6 +169,9 @@ function mapStoryWithoutComments(record: {
 	deadline: string | null
 	acceptedAt: Date | null
 	blockedReason: string | null
+	startedAt: Date | null
+	proofUrl: string | null
+	startedByKey: { name: string } | null
 	createdAt: Date
 	updatedAt: Date
 	labels: Array<{
@@ -162,6 +202,7 @@ function mapStoryWithoutComments(record: {
 		labels: record.labels.map(sl => sl.label),
 		// comments is intentionally omitted - will be lazy-loaded when story is expanded
 		commentCount: record._count.comments,
+		...presenceFields(record),
 		createdAt: record.createdAt,
 		updatedAt: record.updatedAt,
 	}
@@ -171,7 +212,12 @@ function mapStoryWithoutComments(record: {
 // Public API - Multi-tenant tracker database
 // ============================================================================
 
-export function createTrackerDb(prisma: PrismaClient, projectId: string) {
+// actorKeyId: the API key making the changes, recorded on any story it starts
+export function createTrackerDb(
+	prisma: PrismaClient,
+	projectId: string,
+	{ actorKeyId = null }: { actorKeyId?: string | null } = {},
+) {
 	// Every write below calls this once it lands, so open boards reload
 	const changed = () => projectChanged(prisma, projectId)
 	return {
@@ -188,6 +234,7 @@ export function createTrackerDb(prisma: PrismaClient, projectId: string) {
 							label: true,
 						},
 					},
+					...PRESENCE_INCLUDE,
 					// comments intentionally NOT included - lazy-loaded when story is expanded
 					_count: {
 						select: { comments: true },
@@ -211,6 +258,7 @@ export function createTrackerDb(prisma: PrismaClient, projectId: string) {
 							label: true,
 						},
 					},
+					...PRESENCE_INCLUDE,
 					// comments intentionally NOT included - lazy-loaded when story is expanded
 					_count: {
 						select: { comments: true },
@@ -234,6 +282,7 @@ export function createTrackerDb(prisma: PrismaClient, projectId: string) {
 							label: true,
 						},
 					},
+					...PRESENCE_INCLUDE,
 					// comments intentionally NOT included - lazy-loaded when story is expanded
 					_count: {
 						select: { comments: true },
@@ -267,6 +316,7 @@ export function createTrackerDb(prisma: PrismaClient, projectId: string) {
 					comments: {
 						orderBy: { createdAt: 'asc' },
 					},
+					...PRESENCE_INCLUDE,
 					_count: {
 						select: { comments: true },
 					},
@@ -364,6 +414,7 @@ export function createTrackerDb(prisma: PrismaClient, projectId: string) {
 					include: {
 						labels: { include: { label: true } },
 						comments: { orderBy: { createdAt: 'asc' } },
+						...PRESENCE_INCLUDE,
 						_count: { select: { comments: true } },
 					},
 				})
@@ -465,12 +516,14 @@ export function createTrackerDb(prisma: PrismaClient, projectId: string) {
 		): Promise<boolean> {
 			// Leaving accepted clears the acceptance date so velocity stops counting it
 			const acceptedAt = fields.state !== undefined && fields.state !== 'accepted' ? null : fields.acceptedAt
+			const now = new Date()
 			const result = await prisma.story.updateMany({
 				where: { id, projectId },
 				data: {
 					...fields,
 					acceptedAt,
-					updatedAt: new Date(),
+					...startStamp(fields.state, actorKeyId, now),
+					updatedAt: now,
 				},
 			})
 			if (result.count > 0) changed()

@@ -5,6 +5,7 @@ import { BLOCKED_REASON_MAX } from '../blocked'
 import { defaultLabelColor } from '../label-colors'
 import { boardAccess } from '../board-access'
 import { iterationNumberAt, iterationStartDate } from '../iterations'
+import { proofUrlArg } from '../proof-url'
 import { reserveStoryNumbers } from '../story-number'
 import { createImportToken, isValidImportToken } from './import-token'
 import {
@@ -38,6 +39,7 @@ const ImportStorySchema = z
 		createdAt: isoDate.nullable(),
 		acceptedAt: isoDate.nullable(),
 		blockedReason: z.string().trim().min(1).max(BLOCKED_REASON_MAX).nullable().default(null),
+		proofUrl: proofUrlArg.nullable().default(null),
 		labels: z.array(labelName).max(100),
 		comments: z.array(z.object({ content: z.string().min(1).max(200_000), createdAt: isoDate.nullable() })).max(2000),
 	})
@@ -176,6 +178,7 @@ export async function importStories(
 			deadline: story.type === 'release' ? story.deadline : null,
 			acceptedAt,
 			blockedReason: story.blockedReason,
+			proofUrl: story.proofUrl,
 			createdAt,
 			updatedAt: now,
 		})
