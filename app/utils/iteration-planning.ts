@@ -65,7 +65,8 @@ export function groupStoriesIntoIterations<T extends PlannedStory>(
 
 	for (const story of unstarted) {
 		const storyPoints = story.points ?? 0 // Unestimated = 0 for planning
-		if ((group.length > 0 || points > 0) && points + storyPoints > velocity) close()
+		// A story with no points takes no room, so it stays with the work above it
+		if (storyPoints > 0 && (group.length > 0 || points > 0) && points + storyPoints > velocity) close()
 		points += storyPoints
 		group.push(story)
 	}

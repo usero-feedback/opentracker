@@ -66,6 +66,24 @@ describe('projectedDates', () => {
 		expect(landing(stories, 5, fixedCalendar(start, 7))).toEqual({ a: '2027-01-10', b: '2027-01-17', c: '2027-01-24' })
 	})
 
+	it('keeps a release with the work above it when that goes past the velocity', () => {
+		const calendar = fixedCalendar(start, 7)
+		// Everything above it accepted, 12 points at a velocity of 10
+		expect(landing([story('release', null)], 10, calendar, start, 12)).toEqual({ release: '2027-01-10' })
+		// Work in progress bigger than the velocity, then one story bigger than it
+		const started = story('started', 12, [], 'started')
+		expect(landing([started, story('release', null), story('next', 1)], 10, calendar)).toEqual({
+			started: '2027-01-10',
+			release: '2027-01-10',
+			next: '2027-01-17',
+		})
+		expect(landing([story('big', 8), story('release', 0), story('next', 1)], 5, calendar)).toEqual({
+			big: '2027-01-10',
+			release: '2027-01-10',
+			next: '2027-01-17',
+		})
+	})
+
 	it('counts from the iteration running now, and keeps work in progress in it', () => {
 		const stories = [story('started', 8, [], 'started'), story('a', 8)]
 		const dates = landing(stories, 8, fixedCalendar(start, 7), new Date('2027-01-20T23:30:00Z'))
