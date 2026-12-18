@@ -211,7 +211,11 @@ export function StoryCard({
 			<div
 				ref={isDragOverlay ? undefined : setActivatorNodeRef}
 				{...dragListeners}
-				className={cn('flex items-start gap-2 px-3 py-2', readOnly ? 'cursor-pointer' : 'cursor-grab active:cursor-grabbing')}
+				// On a phone, buttons that would squeeze the title drop to a line of their own
+				className={cn(
+					'flex flex-wrap items-start gap-2 px-3 py-2',
+					readOnly ? 'cursor-pointer' : 'cursor-grab active:cursor-grabbing',
+				)}
 			>
 				{/* Story type icon */}
 				<div className={cn('mt-0.5 shrink-0', isRelease && riskStyle ? riskStyle.text : config.color)}>
@@ -229,7 +233,7 @@ export function StoryCard({
 				</div>
 
 				{/* Story content */}
-				<div className='flex-1 min-w-0'>
+				<div className='flex-1 min-w-36'>
 					{isExpanded && !isDragOverlay && !readOnly ? (
 						<TitleField story={story} className={isRelease && riskStyle ? riskStyle.text : 'text-slate-200'} />
 					) : (
@@ -299,13 +303,13 @@ export function StoryCard({
 
 				{/* State buttons */}
 				{readOnly ? (
-					<div className='flex items-center gap-1 shrink-0'>
+					<div className='ml-auto flex items-center gap-1 shrink-0'>
 						{proofUrl && <ProofLink url={proofUrl} />}
 						<OwnerStack owners={owners} meId={meId} />
 						<ReadOnlyState state={story.state} />
 					</div>
 				) : (
-					<div className='flex items-center gap-1 shrink-0' onClick={e => e.stopPropagation()}>
+					<div className='ml-auto flex items-center gap-1 shrink-0' onClick={e => e.stopPropagation()}>
 						{proofUrl && !rejecting && <ProofLink url={proofUrl} />}
 						{!rejecting && <OwnerStack owners={owners} meId={meId} />}
 						{rejecting ? null : story.state === 'delivered' ? (
