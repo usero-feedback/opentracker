@@ -31,28 +31,29 @@ export async function checkPoints(
 	return pointsRefusal(points, type, await loadEstimateRules(prisma, projectId))
 }
 
-/** Saves the settings; a new length or start day re-plans from the current iteration on and leaves earlier ones as they were. */
+/** Saves the settings given; a new length or start day re-plans from the current iteration on and leaves earlier ones as they were. */
 export async function saveProjectSettings(
 	prisma: PrismaClient,
 	projectId: string,
-	settings: ProjectSettings,
+	settings: Partial<ProjectSettings>,
 	now = new Date(),
 ): Promise<{ ok: true } | { ok: false; error: string }> {
 	const project = await prisma.project.findUniqueOrThrow({ where: { id: projectId }, select: CALENDAR_SELECT })
 	const calendar = projectCalendar(project)
-	const length = currentLength(calendar)
+	const saved = { length: currentLength(calendar), weekday: startWeekday(calendar, now) }
+	const length = settings.iterationLength ?? saved.length
+	const weekday = settings.startWeekday ?? saved.weekday
 	const weeks = ITERATION_WEEKS.map(w => w * 7)
-	if (settings.iterationLength !== length && !weeks.includes(settings.iterationLength)) {
+	if (length !== saved.length && !weeks.includes(length)) {
 		return { ok: false, error: 'Iterations run 1, 2, 3 or 4 weeks.' }
 	}
-	const replan = settings.iterationLength !== length || settings.startWeekday !== startWeekday(calendar, now)
-	const next = replan ? replanCalendar(calendar, now, settings.iterationLength, settings.startWeekday) : calendar
+	const replanned = length !== saved.length || weekday !== saved.weekday ? replanCalendar(calendar, now, length, weekday) : null
 	await prisma.project.update({
 		where: { id: projectId },
 		data: {
 			name: settings.name,
-			iterationLength: currentLength(next),
-			iterationSchedule: serializeSchedule(next),
+			iterationLength: replanned ? currentLength(replanned) : undefined,
+			iterationSchedule: replanned ? serializeSchedule(replanned) : undefined,
 			pointScale: settings.pointScale,
 			velocity: settings.initialVelocity,
 			velocityWindow: settings.velocityWindow,

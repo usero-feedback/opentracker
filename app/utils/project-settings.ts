@@ -101,6 +101,16 @@ function isSettingKey(key: string): key is keyof ProjectSettings {
 	return key in ProjectSettingsSchema.shape
 }
 
+/** Only what was edited, so a page left open can't put back a setting someone else has changed since. */
+export function changedSettings(initial: ProjectSettings, edited: ProjectSettings): Partial<ProjectSettings> {
+	const changed: Partial<ProjectSettings> = {}
+	const pick = <K extends keyof ProjectSettings>(key: K) => {
+		if (initial[key] !== edited[key]) changed[key] = edited[key]
+	}
+	for (const key of SETTING_KEYS) pick(key)
+	return changed
+}
+
 const ScheduleSchema = z
 	.array(z.object({ from: z.number().int(), start: z.iso.datetime(), length: z.number().int().min(1).max(60) }))
 	.min(1)

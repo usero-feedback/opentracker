@@ -7,8 +7,8 @@ import { loader as burnupLoader } from '~/routes/tracker.$projectId_.burnup'
 import { action as settingsAction, loader as settingsLoader } from '~/routes/tracker.$projectId_.settings'
 import type { MemberRole } from '~/utils/board-access'
 import { jsonToFormData } from '~/utils/deserialise'
-import { iterationNumberAt, iterationStartDate, startWeekday } from '~/utils/iterations'
-import { projectCalendar, type ProjectSettings } from '~/utils/project-settings'
+import { iterationNumberAt, iterationStartDate, MAX_REPORTED_ITERATIONS, startWeekday } from '~/utils/iterations'
+import { changedSettings, projectCalendar, type ProjectSettings } from '~/utils/project-settings'
 import { saveProjectSettings } from '~/utils/project-settings.server'
 import { sessionCookie, testContext } from './context'
 import { applyMigrations, createEmptyDb, createTestDb, MIGRATION_FILES } from './d1'
@@ -80,7 +80,7 @@ async function settle<T>(run: () => Promise<T>): Promise<T | Response> {
 const save = (who: Who, changes: Partial<ProjectSettings>) =>
 	settle(() =>
 		settingsAction({
-			request: request('/settings', who, { type: 'save', ...defaults(), ...changes }),
+			request: request('/settings', who, { type: 'save', ...changes }),
 			params: { projectId },
 			context,
 		}),
@@ -174,6 +174,34 @@ describe('changing the iteration length', () => {
 		})
 		const row = await prisma.project.findUniqueOrThrow({ where: { id: projectId } })
 		expect(row).toMatchObject({ iterationLength: 10, iterationSchedule: null })
+	})
+
+	it("leaves another owner's change alone when a page opened before it saves something else", async () => {
+		const stale = defaults()
+		await save('owner', { iterationLength: 14, pointScale: 'linear' })
+		const planned = (await board()).project.calendar
+
+		const edited = { ...stale, name: 'Acme Ltd' }
+		expect(changedSettings(stale, edited)).toEqual({ name: 'Acme Ltd' })
+		expect(status(await save('owner', changedSettings(stale, edited)))).toBe(200)
+		const after = (await board()).project
+		expect(after).toMatchObject({ name: 'Acme Ltd', iterationLength: 14, pointValues: [0, 1, 2, 3] })
+		expect(after.calendar).toEqual(planned)
+	})
+
+	it('reports at most ten years of iterations, whatever schedule is stored', async () => {
+		const iterationSchedule = JSON.stringify([
+			{ from: 1, start: '2026-01-01T00:00:00.000Z', length: 1 },
+			{ from: 1_000_000, start: '2026-01-02T00:00:00.000Z', length: 7 },
+		])
+		await prisma.project.update({ where: { id: projectId }, data: { iterationSchedule } })
+		await acceptedStory(2, new Date('2026-01-01T12:00:00Z'))
+		const { velocityData } = await board()
+		expect(velocityData).toHaveLength(MAX_REPORTED_ITERATIONS)
+		const response = await burnupLoader({ request: request('/burnup', 'owner'), params: { projectId }, context })
+		const body: { burnup: Array<{ accepted: number }> } = await response.json()
+		expect(body.burnup).toHaveLength(MAX_REPORTED_ITERATIONS)
+		expect(body.burnup.at(-1)?.accepted).toBe(2)
 	})
 
 	it('plans new work into the same current iteration', async () => {

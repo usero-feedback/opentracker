@@ -19,6 +19,7 @@ import {
 } from '~/utils/iterations'
 import {
 	CALENDAR_SELECT,
+	changedSettings,
 	ITERATION_WEEKS,
 	POINT_SCALE_LABEL,
 	POINT_SCALE_NAMES,
@@ -86,7 +87,8 @@ export const loader = async ({ params, request, context }: LoaderFunctionArgs) =
 }
 
 const SettingsAction = z.discriminatedUnion('type', [
-	ProjectSettingsSchema.extend({ type: z.literal('save') }),
+	// Just the settings the owner changed
+	ProjectSettingsSchema.partial().extend({ type: z.literal('save') }),
 	z.object({ type: z.literal('delete'), confirmName: z.string() }),
 ])
 
@@ -302,7 +304,8 @@ function SettingsForm({
 	const submit = (event: React.FormEvent) => {
 		event.preventDefault()
 		if (!dirty) return
-		fetcher.submit(jsonToFormData({ type: 'save', ...settings, name: settings.name.trim() }), { method: 'POST' })
+		const changes = changedSettings(initial, { ...settings, name: settings.name.trim() })
+		fetcher.submit(jsonToFormData({ type: 'save', ...changes }), { method: 'POST' })
 	}
 
 	return (
