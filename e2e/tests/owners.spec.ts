@@ -1,10 +1,10 @@
-import { test, expect, type Browser, type Locator, type Page, type Request } from '@playwright/test'
+import { test, expect, type Browser, type Locator, type Page } from '@playwright/test'
 import {
 	boardActionSaved,
 	createProject,
 	generateTestEmail,
+	isBoardLoad,
 	isCommentsLoad,
-	isPageLoad,
 	signupFreshUser,
 	TEST_USER_PASSWORD,
 	useFreshClientIp,
@@ -164,13 +164,12 @@ test.describe('Story owners and My work', () => {
 
 		const comments = Promise.withResolvers<void>()
 		const board = Promise.withResolvers<void>()
-		const isFirstComments = (r: Request) => isCommentsLoad(r) || (r.postData() ?? '').includes('getComments')
 		await page.route(/\.data/, async route => {
-			if (isFirstComments(route.request())) await comments.promise
-			else if (isPageLoad(route.request())) await board.promise
+			if (isCommentsLoad(route.request())) await comments.promise
+			else if (isBoardLoad(route.request())) await board.promise
 			await route.continue().catch(() => {})
 		})
-		const opening = page.waitForRequest(isFirstComments)
+		const opening = page.waitForRequest(isCommentsLoad)
 		await story(page, 'Slow handover').click()
 		await opening
 
@@ -180,15 +179,18 @@ test.describe('Story owners and My work', () => {
 			await expect(page.getByRole('option')).toHaveCount(1)
 			await picker.press('Enter')
 		}
+		// Each add is saved and its reload is on its way, held above
 		await page.getByRole('button', { name: 'Add owner' }).click()
-		await pick('Owners', me)
-		await expect(owners).toHaveAttribute('aria-label', `Owned by ${me}`)
-		const reloading = page.waitForRequest(isPageLoad)
-		await pick('Owners', them)
+		for (const name of [me, them]) {
+			const reloading = page
+				.waitForResponse(r => (r.request().postData() ?? '').includes('addOwner'))
+				.then(() => page.waitForRequest(isBoardLoad))
+			await pick('Owners', name)
+			await reloading
+		}
 		await page.getByRole('combobox', { name: 'Owners' }).press('Escape')
-		await reloading
 
-		// The comments land between the save and its reload
+		// The comments land between the last save and its reload
 		comments.resolve()
 		await page.waitForTimeout(600)
 		await expect(owners).toHaveAttribute('aria-label', `Owned by ${me}, ${them}`)

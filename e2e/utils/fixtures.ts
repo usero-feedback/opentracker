@@ -18,7 +18,10 @@ export async function waitForHydration(page: Page, timeout = 30_000): Promise<vo
 export const isCommentsLoad = (r: Request): boolean => r.method() === 'GET' && r.url().includes('/comments.data')
 
 // The router loading the page's own data, not an open card's comments
-export const isPageLoad = (r: Request): boolean => r.method() === 'GET' && r.url().includes('.data') && !isCommentsLoad(r)
+const isPageLoad = (r: Request): boolean => r.method() === 'GET' && r.url().includes('.data') && !isCommentsLoad(r)
+
+// The same, leaving out a reload of just the session
+export const isBoardLoad = (r: Request): boolean => isPageLoad(r) && new URL(r.url()).searchParams.get('_routes') !== 'root'
 
 // Resolves once a board action of this type has been saved and the loader has revalidated
 export function boardActionSaved(page: Page, type: string): Promise<void> {

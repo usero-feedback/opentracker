@@ -4,8 +4,8 @@ import {
 	boardActionSaved,
 	createProject,
 	errorToast,
+	isBoardLoad,
 	isCommentsLoad,
-	isPageLoad,
 	signupFreshUser,
 	waitForHydration,
 } from '../utils/fixtures'
@@ -280,8 +280,7 @@ test.describe('Live board', () => {
 		await waitForHydration(page)
 
 		await page.route(/\.data/, async route => {
-			const isBoardLoad = isPageLoad(route.request()) && !route.request().url().includes('_routes=root')
-			if (isBoardLoad) await new Promise(resolve => setTimeout(resolve, 1_000))
+			if (isBoardLoad(route.request())) await new Promise(resolve => setTimeout(resolve, 1_000))
 			await route.continue()
 		})
 		const reloading = page.waitForRequest(r => r.method() === 'GET' && r.url().includes('.data'))
