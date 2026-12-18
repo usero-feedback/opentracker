@@ -75,7 +75,8 @@ Optional secrets (`wrangler secret put`): `SES_AWS_ACCESS_KEY_ID` and `SES_AWS_S
 
 Email sends project invites (from `EMAIL_FROM`, the moment the owner invites) and admin notifications (new signups and the like,
 to `ADMIN_EMAIL`). Leave `EMAIL_FROM` or the SES keys unset and it logs instead of sending; invites still work through the link
-the Members page shows.
+the Members page shows. `EMAIL_FROM` takes a bare address or a named one (`opentracker <notifications@usero.io>`), and local dev
+(`ENVIRONMENT` dev or local) never sends.
 
 ## Migrations
 

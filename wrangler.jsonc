@@ -24,6 +24,8 @@
 	"vars": {
 		"ENVIRONMENT": "prod",
 		"DASHBOARD_URL": "https://tracker.usero.io",
+		// Project invites come from here; local dev never sends (app/utils/email.server.ts)
+		"EMAIL_FROM": "opentracker <notifications@usero.io>",
 		"GOOGLE_ANALYTICS_ID": "G-VLB6CQX0L8",
 		// The usero.io zone's Web Analytics site (filter by host). Self-hosters: remove or use your own site's token.
 		"CLOUDFLARE_WEB_ANALYTICS_TOKEN": "c3e132634b5147698a0bb91844b4e8de",
@@ -36,6 +38,7 @@
 			"vars": {
 				"ENVIRONMENT": "preview",
 				"DASHBOARD_URL": "https://leantracker-preview.willsmithte.workers.dev",
+				"EMAIL_FROM": "opentracker <notifications@usero.io>",
 				"GOOGLE_ANALYTICS_ID": "G-61VH8L903R",
 			},
 			"d1_databases": [

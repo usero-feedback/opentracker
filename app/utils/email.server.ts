@@ -25,10 +25,20 @@ function logUnsentEmail(emailData: EmailData) {
 	})
 }
 
-/** SES credentials and EMAIL_FROM are all set, so sendEmailViaSES really sends. */
+// Local dev and e2e read the production vars too, so they never send, whatever is configured
+function isLocal(environment: string): boolean {
+	return environment === 'dev' || environment === 'local'
+}
+
+/** SES credentials and EMAIL_FROM are all set outside local dev, so sendEmailViaSES really sends. */
 export function isEmailConfigured(context: AppLoadContext): boolean {
 	const config = contextToBackendConfig(context)
-	return Boolean(config.sesAccessKeyId && config.sesSecretAccessKey && config.emailFrom)
+	return Boolean(config.sesAccessKeyId && config.sesSecretAccessKey && config.emailFrom) && !isLocal(config.environment)
+}
+
+/** EMAIL_FROM may be a bare address or already carry a name ("opentracker <notifications@usero.io>"). */
+export function fromHeader(emailFrom: string, fromName: string): string {
+	return emailFrom.includes('<') ? emailFrom : `${fromName} <${emailFrom}>`
 }
 
 export interface EmailData {
@@ -43,7 +53,9 @@ export interface EmailData {
 
 export async function sendEmailViaSES(emailData: EmailData, context: AppLoadContext): Promise<boolean> {
 	const backendConfig = contextToBackendConfig(context)
-	const ses = getSESClient(backendConfig.sesAccessKeyId, backendConfig.sesSecretAccessKey)
+	const ses = isLocal(backendConfig.environment)
+		? null
+		: getSESClient(backendConfig.sesAccessKeyId, backendConfig.sesSecretAccessKey)
 	if (!ses || !backendConfig.emailFrom) {
 		logUnsentEmail(emailData)
 		return backendConfig.environment !== 'prod'
@@ -51,7 +63,7 @@ export async function sendEmailViaSES(emailData: EmailData, context: AppLoadCont
 
 	try {
 		const fromEmail = backendConfig.emailFrom
-		const fromName = emailData.fromName || 'opentracker'
+		const fromName = emailData.fromName ?? 'opentracker'
 
 		// Construct email with preview text
 		let finalHtml = emailData.html
@@ -69,7 +81,7 @@ export async function sendEmailViaSES(emailData: EmailData, context: AppLoadCont
 		}
 
 		const command = new SendEmailCommand({
-			Source: `${fromName} <${fromEmail}>`,
+			Source: fromHeader(fromEmail, fromName),
 			Destination: {
 				ToAddresses: [emailData.to],
 			},
