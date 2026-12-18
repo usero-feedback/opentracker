@@ -68,6 +68,8 @@ test.describe('Pivotal Tracker import', () => {
 		await dialog.getByRole('button', { name: 'Add to Icebox' }).click()
 		await saved
 		await expect(page.getByRole('button', { name: 'Show 5 more' })).toBeVisible()
+		// A card opens only once the server has numbered it
+		await expect(page.locator('[data-story-number="206"]')).toContainText('Just added')
 		// Opening it shows its details without unfolding the rest
 		await story(page, 'Just added').click()
 		await expect(story(page, 'Just added').getByLabel('Story title')).toHaveValue('Just added')
