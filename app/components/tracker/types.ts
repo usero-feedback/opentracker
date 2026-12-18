@@ -1,7 +1,8 @@
 import type { Story, StoryType, StoryState, Label, Comment } from '~/utils/tracker-db.server'
 import type { BoardAccess } from '~/utils/board-access'
+import type { BoardPerson, StoryOwner } from '~/utils/owners'
 
-export type { Story, StoryType, StoryState, Label, Comment }
+export type { Story, StoryType, StoryState, Label, Comment, BoardPerson, StoryOwner }
 
 export interface VelocityDataPoint {
 	iteration: number
@@ -40,6 +41,10 @@ export interface TrackerLoaderData {
 	}
 	velocityData: VelocityDataPoint[]
 	initialExpandedStory: number | null
+	/** Everyone on the project for the owner and requester pickers; empty for viewers and the public */
+	people: BoardPerson[]
+	/** The signed-in member; null for the public */
+	me: StoryOwner | null
 	access: BoardAccess
 	/** Viewers and the public */
 	readOnly: boolean

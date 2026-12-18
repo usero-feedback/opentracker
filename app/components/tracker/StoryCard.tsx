@@ -7,7 +7,8 @@ import { cn } from '~/lib/utils'
 import { jsonToFormData } from '~/utils/deserialise'
 import type { ReleaseRisk } from '~/utils/iteration-planning'
 import { taskProgress } from '~/utils/tasks'
-import { useBoardViewer } from './BoardAccess'
+import { useBoardPeople, useBoardViewer } from './BoardAccess'
+import { OwnerStack, useShownOwners } from './OwnerStack'
 import { BlockedMark, confirmAcceptBlocked, useBlockedReason } from './Blocked'
 import { getStateButton, releaseRiskStyles, storyStateConfig, storyTypeConfig } from './constants'
 import { EstimateButtons, needsEstimate } from './EstimateButtons'
@@ -117,6 +118,8 @@ export function StoryCard({
 	releaseRisk,
 }: StoryCardProps) {
 	const { readOnly } = useBoardViewer()
+	const meId = useBoardPeople().me?.userId ?? null
+	const owners = useShownOwners(story)
 	// Keyed so a pending transition survives the card remounting in another group
 	const fetcher = useFetcher({ key: `story-${story.id}` })
 	const submittingRef = useRef(false)
@@ -298,11 +301,13 @@ export function StoryCard({
 				{readOnly ? (
 					<div className='flex items-center gap-1 shrink-0'>
 						{proofUrl && <ProofLink url={proofUrl} />}
+						<OwnerStack owners={owners} meId={meId} />
 						<ReadOnlyState state={story.state} />
 					</div>
 				) : (
 					<div className='flex items-center gap-1 shrink-0' onClick={e => e.stopPropagation()}>
 						{proofUrl && !rejecting && <ProofLink url={proofUrl} />}
+						{!rejecting && <OwnerStack owners={owners} meId={meId} />}
 						{rejecting ? null : story.state === 'delivered' ? (
 							<>
 								<button

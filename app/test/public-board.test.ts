@@ -126,6 +126,8 @@ function payloads(): Record<string, Record<string, unknown>> {
 		setPublic: { type: 'setPublic', isPublic: false },
 		setBlocked: { type: 'setBlocked', storyId, reason: 'Vandalised' },
 		revert: { type: 'revert', eventId: 'any-event' },
+		setOwners: { type: 'setOwners', storyId, userIds: [] },
+		setRequester: { type: 'setRequester', storyId, userId: 'anyone' },
 	}
 }
 

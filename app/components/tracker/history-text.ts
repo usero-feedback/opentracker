@@ -1,3 +1,4 @@
+import { displayName } from '~/utils/board-access'
 import type { HistoryEntry } from '~/utils/story-events.server'
 
 export type ChangeDetail = 'lines' | 'text' | null
@@ -71,5 +72,13 @@ export function describeChange(entry: Pick<HistoryEntry, 'field' | 'oldValue' | 
 		case 'project':
 			if (hidden || from === null || to === null) return { text: 'moved this here from another project', detail: null }
 			return { text: `moved this from ${from} to ${to}`, detail: null }
+		case 'owner':
+			if (hidden) return { text: 'changed the owners', detail: null }
+			return to !== null
+				? { text: `added owner ${displayName(to)}`, detail: null }
+				: { text: `removed owner ${displayName(from ?? '')}`, detail: null }
+		case 'requester':
+			if (hidden || to === null) return { text: 'changed the requester', detail: null }
+			return { text: `changed the requester to ${displayName(to)}`, detail: null }
 	}
 }

@@ -35,6 +35,10 @@ import {
 import { ACTION_TO_STATE, applyStoryState, isTransitionAction } from '~/utils/story-state'
 import { userActor } from '~/utils/story-events.server'
 import { revertStoryEvent } from '~/utils/story-revert.server'
+import { listMembers } from '~/utils/members.server'
+import { boardPerson, MAX_OWNERS, storyOwner } from '~/utils/owners'
+import { resolveMember, resolveOwners } from '~/utils/owners.server'
+import { groupMyWork, myWorkCount } from '~/utils/my-work'
 import { getPrisma } from '~/utils/db.server'
 import { getLoginRedirectString, getUser } from '~/utils/session.server'
 import { storiesFor } from '~/utils/agent-presence'
@@ -57,6 +61,8 @@ import {
 	MobileDrawer,
 	VelocityView,
 	BoardViewerProvider,
+	BoardPeopleProvider,
+	MyWorkView,
 	ShareDialog,
 	ShortcutsDialog,
 	usePublicBoard,
@@ -151,7 +157,7 @@ export const loader = async ({ params, request, context }: LoaderFunctionArgs) =
 		const now = new Date()
 		const currentIteration = iterationNumberAt(project.createdAt, project.iterationLength, now)
 		const currentIterationStart = iterationStartDate(project.createdAt, project.iterationLength, currentIteration)
-		const [currentStories, iceboxStories, acceptedStories, doneStories, accepted, labels, stats] = await Promise.all([
+		const [currentStories, iceboxStories, acceptedStories, doneStories, accepted, labels, stats, members] = await Promise.all([
 			trackerDb.getCurrentStories(),
 			trackerDb.getIceboxStories(),
 			trackerDb.getDoneStories(currentIterationStart),
@@ -159,6 +165,8 @@ export const loader = async ({ params, request, context }: LoaderFunctionArgs) =
 			trackerDb.getAcceptedPoints(),
 			trackerDb.getAllLabels(),
 			trackerDb.getStats(),
+			// The pickers' list: only people who can change owners get it
+			canEdit(access) ? listMembers(prisma, projectId) : [],
 		])
 
 		const computedVelocity = computeVelocity(accepted, {
@@ -202,6 +210,8 @@ export const loader = async ({ params, request, context }: LoaderFunctionArgs) =
 			},
 			velocityData,
 			initialExpandedStory,
+			people: members.map(boardPerson),
+			me: user && access !== 'public' ? storyOwner(user) : null,
 			access,
 			readOnly: !canEdit(access),
 			signedIn: user !== null,
@@ -307,6 +317,17 @@ const ActionSchema = z.discriminatedUnion('type', [
 		// Sets one history change's field back to its old value, as a new change
 		type: z.literal('revert'),
 		eventId: z.string(),
+	}),
+	z.object({
+		// The full new set; [] clears it
+		type: z.literal('setOwners'),
+		storyId: z.string(),
+		userIds: z.array(z.string()).max(MAX_OWNERS),
+	}),
+	z.object({
+		type: z.literal('setRequester'),
+		storyId: z.string(),
+		userId: z.string(),
 	}),
 ])
 
@@ -507,6 +528,22 @@ export const action = async ({ params, request, context }: ActionFunctionArgs) =
 				if ('error' in result) return data({ error: result.error }, { status: result.status })
 				break
 			}
+			case 'setOwners': {
+				const owners = await resolveOwners(prisma, projectId, actionData.storyId, { userIds: actionData.userIds })
+				if (!owners.ok) return data({ error: owners.error }, { status: 400 })
+				if (!(await trackerDb.setOwners(actionData.storyId, owners.owners))) {
+					return data({ error: 'Story not found' }, { status: 404 })
+				}
+				break
+			}
+			case 'setRequester': {
+				const requester = await resolveMember(prisma, projectId, { userId: actionData.userId })
+				if (!requester.ok) return data({ error: requester.error }, { status: 400 })
+				if (!(await trackerDb.setRequester(actionData.storyId, requester.member))) {
+					return data({ error: 'Story not found' }, { status: 404 })
+				}
+				break
+			}
 			case 'getComments': {
 				// Fetch comments for a story (lazy-loaded when story is expanded)
 				const comments = await trackerDb.getStoryComments(actionData.storyId)
@@ -584,6 +621,8 @@ function usePendingCreates() {
 				startedBy: null,
 				proofUrl: null,
 				requestedBy: null,
+				requestedById: null,
+				owners: [],
 				createdAt: new Date(),
 				updatedAt: new Date(),
 			} as Story
@@ -641,7 +680,7 @@ interface PendingReorder {
 }
 
 type BoardColumn = 'current' | 'icebox'
-type BoardView = BoardColumn | 'done'
+type BoardView = BoardColumn | 'done' | 'mine'
 
 const reorderFetcherKey = (storyId: string) => `reorder-${storyId}`
 
@@ -657,10 +696,13 @@ export default function Tracker() {
 		project,
 		velocityData,
 		initialExpandedStory,
+		people,
+		me,
 		access,
 		readOnly,
 		signedIn,
 	} = useLoaderData<typeof loader>()
+	const boardPeople = useMemo(() => ({ people, me }), [people, me])
 	// This iteration's accepts, or every accepted story once the Done view has loaded them
 	const doneStories = allDoneStories ?? acceptedStories
 	const viewer = useMemo(() => ({ readOnly, signedIn, onTeam: access !== 'public' }), [readOnly, signedIn, access])
@@ -823,6 +865,8 @@ export default function Tracker() {
 					state: newState,
 					startedAt: newState === 'started' ? new Date() : story.startedAt,
 					startedBy: newState === 'started' ? null : story.startedBy,
+					// Starting a story nobody owns makes it yours, as the server will
+					owners: newState === 'started' && story.owners.length === 0 && me ? [me] : story.owners,
 				})
 			}
 		}
@@ -868,7 +912,15 @@ export default function Tracker() {
 		pendingTransitions,
 		project.startDate,
 		project.iterationLength,
+		me,
 	])
+
+	// Viewers and the public can't own stories, so they get no My work
+	const meId = me?.userId ?? null
+	const myWork = useMemo(
+		() => (meId !== null && !readOnly ? groupMyWork(optimisticCurrentStories, meId) : null),
+		[meId, readOnly, optimisticCurrentStories],
+	)
 
 	const [searchParams, setSearchParams] = useSearchParams()
 	const [activeView, setActiveView] = useState<BoardView>(searchParams.get('view') === 'done' ? 'done' : 'current')
@@ -1017,6 +1069,26 @@ export default function Tracker() {
 	const handleExpandStory = (storyNumber: number | null) => {
 		setExpandedStoryNumber(storyNumber)
 	}
+
+	// My work opens a story where it lives on the board, its iteration unfolded
+	const [scrollToStory, setScrollToStory] = useState<number | null>(null)
+	const openOnBoard = (storyNumber: number | null) => {
+		if (storyNumber === null) return
+		const iteration = iterations.find(it => it.stories.some(s => s.number === storyNumber))
+		if (iteration && collapsedIterations.has(iteration.index)) toggleIterationCollapse(iteration.index)
+		changeView('current')
+		setMobileTab('current')
+		setExpandedStoryNumber(storyNumber)
+		setScrollToStory(storyNumber)
+	}
+	useEffect(() => {
+		if (scrollToStory === null || activeView !== 'current') return
+		const behavior = window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth'
+		requestAnimationFrame(() =>
+			document.querySelector(`[data-story-number="${scrollToStory}"]`)?.scrollIntoView({ behavior, block: 'start' }),
+		)
+		setScrollToStory(null)
+	}, [scrollToStory, activeView])
 
 	const handleSelectStory = (id: string, multi: boolean) => {
 		setSelectedStories(prev => {
@@ -1255,250 +1327,323 @@ export default function Tracker() {
 
 	return (
 		<BoardViewerProvider value={viewer}>
-			<DndContext
-				id='tracker-dnd'
-				sensors={readOnly ? noSensors : sensors}
-				collisionDetection={closestCorners}
-				onDragStart={handleDragStart}
-				onDragEnd={handleDragEnd}
-				onDragCancel={handleDragCancel}
-				accessibility={{ announcements, screenReaderInstructions }}
-			>
-				<div className="h-screen flex bg-slate-950 text-slate-200 overflow-hidden font-['JetBrains_Mono',_'SF_Mono',_'Fira_Code',_monospace]">
-					{/* Left Sidebar - hidden on mobile */}
-					<div className='hidden md:flex'>
-						<Sidebar
-							projectName={project.name}
-							activeView={activeView}
-							onViewChange={changeView}
-							onAddStory={() => setAddStoryTo('icebox')}
-							onVelocityClick={() => setShowVelocityView(true)}
-							stats={stats}
-							isPublic={isPublic}
-							onShareClick={openShare}
-							membersHref={membersHref}
-							memberCount={project.memberCount}
-							exportHref={exportHref}
-							onShortcutsClick={() => setShowShortcuts(true)}
-						/>
-					</div>
-
-					{/* Mobile Drawer */}
-					<MobileDrawer isOpen={drawerOpen} onClose={() => setDrawerOpen(false)}>
-						<Sidebar
-							projectName={project.name}
-							activeView={activeView}
-							onViewChange={changeView}
-							onAddStory={() => setAddStoryTo('icebox')}
-							onVelocityClick={() => setShowVelocityView(true)}
-							stats={stats}
-							onNavigate={() => setDrawerOpen(false)}
-							isPublic={isPublic}
-							onShareClick={openShare}
-							membersHref={membersHref}
-							memberCount={project.memberCount}
-							exportHref={exportHref}
-							className='w-full'
-						/>
-					</MobileDrawer>
-
-					{/* Main Content */}
-					<div className='flex-1 flex flex-col overflow-hidden'>
-						{/* Selection bar sits in the flow so it never covers the board */}
-						{selectedStories.size > 0 && (
-							<div className='flex items-center gap-2 sm:gap-4 px-2 sm:px-4 py-1.5 bg-blue-900/60 border-b border-blue-800'>
-								<span className='text-sm font-medium text-blue-100'>
-									{selectedStories.size} {selectedStories.size === 1 ? 'story' : 'stories'} selected
-								</span>
-								<Button
-									size='sm'
-									variant='ghost'
-									onClick={deselectAll}
-									className='text-blue-200 hover:text-white hover:bg-blue-800'
-								>
-									Deselect all
-								</Button>
-								<div className='flex-1' />
-								<Button
-									size='sm'
-									variant='ghost'
-									onClick={handleCopyForLLM}
-									className='text-blue-200 hover:text-white hover:bg-blue-800'
-								>
-									{copyButtonText}
-								</Button>
-							</div>
-						)}
-						<ImportResultBanner />
-						{/* Mobile Header with hamburger */}
-						<div className='md:hidden flex items-center gap-3 px-3 py-2 border-b border-slate-700 bg-slate-900'>
-							<button
-								onClick={() => setDrawerOpen(true)}
-								className='p-1.5 hover:bg-slate-700 rounded transition-colors'
-								aria-label='Open navigation menu'
-							>
-								<Menu className='h-5 w-5 text-slate-300' />
-							</button>
-							{readOnly ? (
-								<>
-									<Link to='/' className='shrink-0' aria-label='opentracker home'>
-										<Wordmark className='text-sm' />
-									</Link>
-									<span className='min-w-0 flex-1 truncate text-sm text-slate-400'>{project.name}</span>
-									{!signedIn && (
-										<Link
-											to='/signup'
-											className='shrink-0 rounded-md bg-slate-100 px-2.5 py-1 text-xs font-medium text-slate-900 hover:bg-white'
-										>
-											Sign up
-										</Link>
-									)}
-								</>
-							) : (
-								<span className='min-w-0 flex-1 truncate text-sm font-semibold text-slate-100'>{project.name}</span>
-							)}
+			<BoardPeopleProvider value={boardPeople}>
+				<DndContext
+					id='tracker-dnd'
+					sensors={readOnly ? noSensors : sensors}
+					collisionDetection={closestCorners}
+					onDragStart={handleDragStart}
+					onDragEnd={handleDragEnd}
+					onDragCancel={handleDragCancel}
+					accessibility={{ announcements, screenReaderInstructions }}
+				>
+					<div className="h-screen flex bg-slate-950 text-slate-200 overflow-hidden font-['JetBrains_Mono',_'SF_Mono',_'Fira_Code',_monospace]">
+						{/* Left Sidebar - hidden on mobile */}
+						<div className='hidden md:flex'>
+							<Sidebar
+								projectName={project.name}
+								activeView={activeView}
+								onViewChange={changeView}
+								onAddStory={() => setAddStoryTo('icebox')}
+								onVelocityClick={() => setShowVelocityView(true)}
+								stats={stats}
+								isPublic={isPublic}
+								onShareClick={openShare}
+								membersHref={membersHref}
+								memberCount={project.memberCount}
+								exportHref={exportHref}
+								onShortcutsClick={() => setShowShortcuts(true)}
+								myWorkCount={myWork ? myWorkCount(myWork) : undefined}
+							/>
 						</div>
 
-						{/* Mobile Tabs - only visible on mobile when in current view */}
-						{activeView === 'current' && (
-							<div className='md:hidden flex border-b border-slate-700 bg-slate-900'>
+						{/* Mobile Drawer */}
+						<MobileDrawer isOpen={drawerOpen} onClose={() => setDrawerOpen(false)}>
+							<Sidebar
+								projectName={project.name}
+								activeView={activeView}
+								onViewChange={changeView}
+								onAddStory={() => setAddStoryTo('icebox')}
+								onVelocityClick={() => setShowVelocityView(true)}
+								stats={stats}
+								onNavigate={() => setDrawerOpen(false)}
+								myWorkCount={myWork ? myWorkCount(myWork) : undefined}
+								isPublic={isPublic}
+								onShareClick={openShare}
+								membersHref={membersHref}
+								memberCount={project.memberCount}
+								exportHref={exportHref}
+								className='w-full'
+							/>
+						</MobileDrawer>
+
+						{/* Main Content */}
+						<div className='flex-1 flex flex-col overflow-hidden'>
+							{/* Selection bar sits in the flow so it never covers the board */}
+							{selectedStories.size > 0 && (
+								<div className='flex items-center gap-2 sm:gap-4 px-2 sm:px-4 py-1.5 bg-blue-900/60 border-b border-blue-800'>
+									<span className='text-sm font-medium text-blue-100'>
+										{selectedStories.size} {selectedStories.size === 1 ? 'story' : 'stories'} selected
+									</span>
+									<Button
+										size='sm'
+										variant='ghost'
+										onClick={deselectAll}
+										className='text-blue-200 hover:text-white hover:bg-blue-800'
+									>
+										Deselect all
+									</Button>
+									<div className='flex-1' />
+									<Button
+										size='sm'
+										variant='ghost'
+										onClick={handleCopyForLLM}
+										className='text-blue-200 hover:text-white hover:bg-blue-800'
+									>
+										{copyButtonText}
+									</Button>
+								</div>
+							)}
+							<ImportResultBanner />
+							{/* Mobile Header with hamburger */}
+							<div className='md:hidden flex items-center gap-3 px-3 py-2 border-b border-slate-700 bg-slate-900'>
 								<button
-									onClick={() => setMobileTab('current')}
-									className={`flex-1 px-2 py-2 text-sm font-medium whitespace-nowrap transition-colors ${
-										mobileTab === 'current' ? 'text-slate-100 border-b-2 border-blue-500' : 'text-slate-400 hover:text-slate-200'
-									}`}
+									onClick={() => setDrawerOpen(true)}
+									className='p-1.5 hover:bg-slate-700 rounded transition-colors'
+									aria-label='Open navigation menu'
 								>
-									Current / Backlog <span className='text-slate-500'>{optimisticCurrentStories.length}</span>
+									<Menu className='h-5 w-5 text-slate-300' />
 								</button>
-								<button
-									onClick={() => setMobileTab('icebox')}
-									className={`flex-1 px-2 py-2 text-sm font-medium whitespace-nowrap transition-colors ${
-										mobileTab === 'icebox' ? 'text-slate-100 border-b-2 border-blue-500' : 'text-slate-400 hover:text-slate-200'
-									}`}
-								>
-									Icebox <span className='text-slate-500'>{visibleIceboxStories.length}</span>
-								</button>
+								{readOnly ? (
+									<>
+										<Link to='/' className='shrink-0' aria-label='opentracker home'>
+											<Wordmark className='text-sm' />
+										</Link>
+										<span className='min-w-0 flex-1 truncate text-sm text-slate-400'>{project.name}</span>
+										{!signedIn && (
+											<Link
+												to='/signup'
+												className='shrink-0 rounded-md bg-slate-100 px-2.5 py-1 text-xs font-medium text-slate-900 hover:bg-white'
+											>
+												Sign up
+											</Link>
+										)}
+									</>
+								) : (
+									<span className='min-w-0 flex-1 truncate text-sm font-semibold text-slate-100'>{project.name}</span>
+								)}
 							</div>
-						)}
 
-						<div className='flex-1 flex gap-2 overflow-hidden'>
-							{/* Current + Icebox side by side - Desktop shows both, Mobile shows based on tab */}
+							{/* Mobile Tabs - only visible on mobile when in current view */}
 							{activeView === 'current' && (
-								<>
-									{/* Current Column */}
-									<div
-										className={`flex-1 min-w-0 sm:flex-none sm:w-1/2 border-r-2 border-slate-700 flex flex-col bg-slate-900/50 ${
-											mobileTab === 'current' ? 'flex' : 'hidden sm:flex'
+								<div className='md:hidden flex border-b border-slate-700 bg-slate-900'>
+									<button
+										onClick={() => setMobileTab('current')}
+										className={`flex-1 px-2 py-2 text-sm font-medium whitespace-nowrap transition-colors ${
+											mobileTab === 'current'
+												? 'text-slate-100 border-b-2 border-blue-500'
+												: 'text-slate-400 hover:text-slate-200'
 										}`}
 									>
-										<div className='flex items-center gap-2 px-3 py-2 border-b border-slate-700 bg-slate-900'>
-											<span className='hidden sm:inline text-sm font-semibold text-slate-200'>Current / Backlog</span>
-											<VelocityControl velocity={velocity} onChange={setVelocity} />
-											<div className='flex-1' />
-											<span className='text-xs text-slate-500'>Pts: {stats.currentPoints}</span>
-											{!readOnly && (
-												<Plus
-													className='h-4 w-4 text-slate-500 cursor-pointer hover:text-slate-300'
-													onClick={() => setAddStoryTo('current')}
-													aria-label='Add story to Current'
-												/>
-											)}
+										Current / Backlog <span className='text-slate-500'>{optimisticCurrentStories.length}</span>
+									</button>
+									<button
+										onClick={() => setMobileTab('icebox')}
+										className={`flex-1 px-2 py-2 text-sm font-medium whitespace-nowrap transition-colors ${
+											mobileTab === 'icebox' ? 'text-slate-100 border-b-2 border-blue-500' : 'text-slate-400 hover:text-slate-200'
+										}`}
+									>
+										Icebox <span className='text-slate-500'>{visibleIceboxStories.length}</span>
+									</button>
+								</div>
+							)}
+
+							<div className='flex-1 flex gap-2 overflow-hidden'>
+								{/* Current + Icebox side by side - Desktop shows both, Mobile shows based on tab */}
+								{activeView === 'current' && (
+									<>
+										{/* Current Column */}
+										<div
+											className={`flex-1 min-w-0 sm:flex-none sm:w-1/2 border-r-2 border-slate-700 flex flex-col bg-slate-900/50 ${
+												mobileTab === 'current' ? 'flex' : 'hidden sm:flex'
+											}`}
+										>
+											<div className='flex items-center gap-2 px-3 py-2 border-b border-slate-700 bg-slate-900'>
+												<span className='hidden sm:inline text-sm font-semibold text-slate-200'>Current / Backlog</span>
+												<VelocityControl velocity={velocity} onChange={setVelocity} />
+												<div className='flex-1' />
+												<span className='text-xs text-slate-500'>Pts: {stats.currentPoints}</span>
+												{!readOnly && (
+													<Plus
+														className='h-4 w-4 text-slate-500 cursor-pointer hover:text-slate-300'
+														onClick={() => setAddStoryTo('current')}
+														aria-label='Add story to Current'
+													/>
+												)}
+											</div>
+
+											<div className='flex-1 overflow-y-auto'>
+												{/* Show accepted stories toggle */}
+												{optimisticAcceptedStories.length > 0 && (
+													<button
+														onClick={() => setShowAccepted(!showAccepted)}
+														aria-expanded={showAccepted}
+														className='w-full px-3 py-1.5 text-xs text-left text-green-400 hover:bg-green-900/20 border-b border-slate-700/50 transition-colors'
+													>
+														{showAccepted ? 'Hide' : 'Show'} {optimisticAcceptedStories.length} accepted{' '}
+														{optimisticAcceptedStories.length === 1 ? 'story' : 'stories'}
+													</button>
+												)}
+
+												{/* Accepted stories (when expanded) */}
+												{showAccepted &&
+													optimisticAcceptedStories.map(story => (
+														<div
+															key={story.id}
+															ref={getStoryRef(story.id)}
+															data-story-number={story.number}
+															className='opacity-75'
+														>
+															<StoryCard
+																story={story}
+																isSelected={selectedStories.has(story.id)}
+																onSelect={handleSelectStory}
+																isExpanded={expandedStoryNumber === story.number}
+																onExpand={handleExpandStory}
+																allLabels={labels}
+																isOptimistic={
+																	pendingReorders.some(p => p.storyId === story.id) ||
+																	pendingTransitions.some(p => p.storyId === story.id)
+																}
+															/>
+														</div>
+													))}
+
+												<DroppableColumn id='current-column' stories={visibleCurrentStories}>
+													{iterations.length > 0
+														? iterations.map(iteration => (
+																<div key={iteration.index}>
+																	<IterationHeader
+																		iteration={iteration}
+																		isCollapsed={collapsedIterations.has(iteration.index)}
+																		onToggleCollapse={() => toggleIterationCollapse(iteration.index)}
+																	/>
+																	{!collapsedIterations.has(iteration.index) && (
+																		<>
+																			{iteration.stories.length > 0 ? (
+																				iteration.stories.map(story => (
+																					<div key={story.id} ref={getStoryRef(story.id)} data-story-number={story.number}>
+																						<StoryCard
+																							story={story}
+																							isSelected={selectedStories.has(story.id)}
+																							onSelect={handleSelectStory}
+																							isExpanded={expandedStoryNumber === story.number}
+																							onExpand={handleExpandStory}
+																							allLabels={labels}
+																							isOptimistic={
+																								pendingReorders.some(p => p.storyId === story.id) ||
+																								pendingTransitions.some(p => p.storyId === story.id)
+																							}
+																							releaseRisk={story.type === 'release' ? releaseRisks.get(story.id) : undefined}
+																						/>
+																					</div>
+																				))
+																			) : (
+																				<div className='px-3 py-2 text-xs text-slate-500 italic'>No stories</div>
+																			)}
+																		</>
+																	)}
+																</div>
+															))
+														: !projectIsEmpty && (
+																<div className='p-4 text-center text-sm text-slate-500'>Nothing in progress</div>
+															)}
+												</DroppableColumn>
+											</div>
 										</div>
 
-										<div className='flex-1 overflow-y-auto'>
-											{/* Show accepted stories toggle */}
-											{optimisticAcceptedStories.length > 0 && (
-												<button
-													onClick={() => setShowAccepted(!showAccepted)}
-													aria-expanded={showAccepted}
-													className='w-full px-3 py-1.5 text-xs text-left text-green-400 hover:bg-green-900/20 border-b border-slate-700/50 transition-colors'
-												>
-													{showAccepted ? 'Hide' : 'Show'} {optimisticAcceptedStories.length} accepted{' '}
-													{optimisticAcceptedStories.length === 1 ? 'story' : 'stories'}
-												</button>
-											)}
+										{/* Icebox Column */}
+										<div
+											className={`flex-1 min-w-0 sm:flex-none sm:w-1/2 flex flex-col bg-slate-900/30 ${
+												mobileTab === 'icebox' ? 'flex' : 'hidden sm:flex'
+											}`}
+										>
+											<div className='flex items-center gap-2 px-3 py-2 border-b border-slate-700 bg-slate-900'>
+												<span className='hidden sm:inline text-sm font-semibold text-slate-200'>Icebox</span>
+												<span className='hidden sm:inline text-xs text-slate-500'>{visibleIceboxStories.length}</span>
+												<div className='flex-1' />
+												<div className={projectIsEmpty ? 'hidden' : 'relative'}>
+													<Search className='absolute left-2 top-1/2 -translate-y-1/2 h-3.5 w-3.5 text-slate-500' />
+													<input
+														type='text'
+														placeholder='Search icebox'
+														aria-label='Search icebox'
+														// Hidden on an empty project, so / has nothing to focus there and stays put
+														ref={projectIsEmpty ? undefined : searchRef}
+														value={searchQuery}
+														onChange={e => setSearchQuery(e.target.value)}
+														className='w-full sm:w-36 pl-7 pr-2 py-1 text-xs bg-slate-800 border border-slate-700 rounded text-slate-200 placeholder-slate-500 focus:outline-none focus:border-slate-600'
+													/>
+												</div>
+												{!readOnly && (
+													<Plus
+														className='h-4 w-4 text-slate-500 cursor-pointer hover:text-slate-300'
+														onClick={() => setAddStoryTo('icebox')}
+														aria-label='Add story to Icebox'
+													/>
+												)}
+											</div>
 
-											{/* Accepted stories (when expanded) */}
-											{showAccepted &&
-												optimisticAcceptedStories.map(story => (
-													<div key={story.id} ref={getStoryRef(story.id)} data-story-number={story.number} className='opacity-75'>
-														<StoryCard
-															story={story}
-															isSelected={selectedStories.has(story.id)}
-															onSelect={handleSelectStory}
-															isExpanded={expandedStoryNumber === story.number}
-															onExpand={handleExpandStory}
-															allLabels={labels}
-															isOptimistic={
-																pendingReorders.some(p => p.storyId === story.id) ||
-																pendingTransitions.some(p => p.storyId === story.id)
-															}
-														/>
-													</div>
-												))}
-
-											<DroppableColumn id='current-column' stories={visibleCurrentStories}>
-												{iterations.length > 0
-													? iterations.map(iteration => (
-															<div key={iteration.index}>
-																<IterationHeader
-																	iteration={iteration}
-																	isCollapsed={collapsedIterations.has(iteration.index)}
-																	onToggleCollapse={() => toggleIterationCollapse(iteration.index)}
-																/>
-																{!collapsedIterations.has(iteration.index) && (
-																	<>
-																		{iteration.stories.length > 0 ? (
-																			iteration.stories.map(story => (
-																				<div key={story.id} ref={getStoryRef(story.id)} data-story-number={story.number}>
-																					<StoryCard
-																						story={story}
-																						isSelected={selectedStories.has(story.id)}
-																						onSelect={handleSelectStory}
-																						isExpanded={expandedStoryNumber === story.number}
-																						onExpand={handleExpandStory}
-																						allLabels={labels}
-																						isOptimistic={
-																							pendingReorders.some(p => p.storyId === story.id) ||
-																							pendingTransitions.some(p => p.storyId === story.id)
-																						}
-																						releaseRisk={story.type === 'release' ? releaseRisks.get(story.id) : undefined}
-																					/>
-																				</div>
-																			))
-																		) : (
-																			<div className='px-3 py-2 text-xs text-slate-500 italic'>No stories</div>
-																		)}
-																	</>
-																)}
+											<div className='flex-1 overflow-y-auto'>
+												<DroppableColumn id='icebox-column' stories={optimisticIceboxStories}>
+													{visibleIceboxStories.map(story => (
+														<div key={story.id} ref={getStoryRef(story.id)} data-story-number={story.number}>
+															<StoryCard
+																story={story}
+																isSelected={selectedStories.has(story.id)}
+																onSelect={handleSelectStory}
+																isExpanded={expandedStoryNumber === story.number}
+																onExpand={handleExpandStory}
+																allLabels={labels}
+																isOptimistic={
+																	pendingReorders.some(p => p.storyId === story.id) ||
+																	pendingTransitions.some(p => p.storyId === story.id)
+																}
+																releaseRisk={story.type === 'release' ? releaseRisks.get(story.id) : undefined}
+															/>
+														</div>
+													))}
+													{projectIsEmpty ? (
+														<FirstStoryInput />
+													) : (
+														visibleIceboxStories.length === 0 && (
+															<div className='p-4 text-center text-sm text-slate-500'>
+																{searchQuery ? `No stories match "${searchQuery}"` : 'Nothing in the Icebox'}
 															</div>
-														))
-													: !projectIsEmpty && <div className='p-4 text-center text-sm text-slate-500'>Nothing in progress</div>}
-											</DroppableColumn>
+														)
+													)}
+												</DroppableColumn>
+											</div>
 										</div>
-									</div>
+									</>
+								)}
 
-									{/* Icebox Column */}
-									<div
-										className={`flex-1 min-w-0 sm:flex-none sm:w-1/2 flex flex-col bg-slate-900/30 ${
-											mobileTab === 'icebox' ? 'flex' : 'hidden sm:flex'
-										}`}
-									>
+								{/* Standalone Icebox View (from sidebar) */}
+								{activeView === 'icebox' && (
+									<div className='flex-1 flex flex-col bg-slate-900/30 overflow-hidden'>
 										<div className='flex items-center gap-2 px-3 py-2 border-b border-slate-700 bg-slate-900'>
-											<span className='hidden sm:inline text-sm font-semibold text-slate-200'>Icebox</span>
-											<span className='hidden sm:inline text-xs text-slate-500'>{visibleIceboxStories.length}</span>
+											<span className='text-sm font-semibold text-slate-200'>Icebox</span>
+											<span className='text-xs text-slate-500'>{visibleIceboxStories.length}</span>
 											<div className='flex-1' />
-											<div className={projectIsEmpty ? 'hidden' : 'relative'}>
+											<div className='relative'>
 												<Search className='absolute left-2 top-1/2 -translate-y-1/2 h-3.5 w-3.5 text-slate-500' />
 												<input
 													type='text'
 													placeholder='Search icebox'
-													aria-label='Search icebox'
-													// Hidden on an empty project, so / has nothing to focus there and stays put
-													ref={projectIsEmpty ? undefined : searchRef}
+													ref={searchRef}
 													value={searchQuery}
 													onChange={e => setSearchQuery(e.target.value)}
-													className='w-full sm:w-36 pl-7 pr-2 py-1 text-xs bg-slate-800 border border-slate-700 rounded text-slate-200 placeholder-slate-500 focus:outline-none focus:border-slate-600'
+													className='w-full sm:w-48 pl-7 pr-2 py-1 text-xs bg-slate-800 border border-slate-700 rounded text-slate-200 placeholder-slate-500 focus:outline-none focus:border-slate-600'
 												/>
 											</div>
 											{!readOnly && (
@@ -1529,158 +1674,123 @@ export default function Tracker() {
 														/>
 													</div>
 												))}
-												{projectIsEmpty ? (
-													<FirstStoryInput />
-												) : (
-													visibleIceboxStories.length === 0 && (
-														<div className='p-4 text-center text-sm text-slate-500'>
-															{searchQuery ? `No stories match "${searchQuery}"` : 'Nothing in the Icebox'}
-														</div>
-													)
+												{visibleIceboxStories.length === 0 && (
+													<div className='p-4 text-center text-sm text-slate-500'>
+														{searchQuery ? `No stories match "${searchQuery}"` : 'Nothing in the Icebox'}
+													</div>
 												)}
 											</DroppableColumn>
 										</div>
 									</div>
-								</>
-							)}
+								)}
 
-							{/* Standalone Icebox View (from sidebar) */}
-							{activeView === 'icebox' && (
-								<div className='flex-1 flex flex-col bg-slate-900/30 overflow-hidden'>
-									<div className='flex items-center gap-2 px-3 py-2 border-b border-slate-700 bg-slate-900'>
-										<span className='text-sm font-semibold text-slate-200'>Icebox</span>
-										<span className='text-xs text-slate-500'>{visibleIceboxStories.length}</span>
-										<div className='flex-1' />
-										<div className='relative'>
-											<Search className='absolute left-2 top-1/2 -translate-y-1/2 h-3.5 w-3.5 text-slate-500' />
-											<input
-												type='text'
-												placeholder='Search icebox'
-												ref={searchRef}
-												value={searchQuery}
-												onChange={e => setSearchQuery(e.target.value)}
-												className='w-full sm:w-48 pl-7 pr-2 py-1 text-xs bg-slate-800 border border-slate-700 rounded text-slate-200 placeholder-slate-500 focus:outline-none focus:border-slate-600'
-											/>
+								{activeView === 'mine' && myWork && (
+									<div className='flex-1 flex flex-col bg-slate-900/30 overflow-hidden'>
+										<div className='flex items-center gap-2 px-3 py-2 border-b border-slate-700 bg-slate-900'>
+											<h2 className='text-sm font-semibold text-slate-200'>My work</h2>
+											<span className='text-xs text-slate-500'>{myWorkCount(myWork)}</span>
 										</div>
-										{!readOnly && (
-											<Plus
-												className='h-4 w-4 text-slate-500 cursor-pointer hover:text-slate-300'
-												onClick={() => setAddStoryTo('icebox')}
-												aria-label='Add story to Icebox'
-											/>
-										)}
-									</div>
-
-									<div className='flex-1 overflow-y-auto'>
-										<DroppableColumn id='icebox-column' stories={optimisticIceboxStories}>
-											{visibleIceboxStories.map(story => (
-												<div key={story.id} ref={getStoryRef(story.id)} data-story-number={story.number}>
+										<div className='flex-1 overflow-y-auto'>
+											<MyWorkView
+												groups={myWork}
+												renderStory={story => (
 													<StoryCard
+														key={story.id}
 														story={story}
 														isSelected={selectedStories.has(story.id)}
 														onSelect={handleSelectStory}
-														isExpanded={expandedStoryNumber === story.number}
-														onExpand={handleExpandStory}
+														onExpand={openOnBoard}
 														allLabels={labels}
-														isOptimistic={
-															pendingReorders.some(p => p.storyId === story.id) ||
-															pendingTransitions.some(p => p.storyId === story.id)
-														}
-														releaseRisk={story.type === 'release' ? releaseRisks.get(story.id) : undefined}
+														isOptimistic={pendingTransitions.some(p => p.storyId === story.id)}
 													/>
-												</div>
-											))}
-											{visibleIceboxStories.length === 0 && (
-												<div className='p-4 text-center text-sm text-slate-500'>
-													{searchQuery ? `No stories match "${searchQuery}"` : 'Nothing in the Icebox'}
-												</div>
-											)}
-										</DroppableColumn>
-									</div>
-								</div>
-							)}
-
-							{/* Done Column */}
-							{activeView === 'done' && (
-								<div className='flex-1 flex flex-col bg-slate-900/30 overflow-hidden'>
-									<div className='flex items-center gap-2 px-3 py-2 border-b border-slate-700 bg-slate-900'>
-										<span className='text-sm font-semibold text-slate-200'>Done</span>
-										<span className='text-xs text-slate-500'>{stats.doneCount}</span>
-										<div className='flex-1' />
-										<div className='relative'>
-											<Search className='absolute left-2 top-1/2 -translate-y-1/2 h-3.5 w-3.5 text-slate-500' />
-											<input
-												type='text'
-												placeholder='Search done'
-												ref={searchRef}
-												value={searchQuery}
-												onChange={e => setSearchQuery(e.target.value)}
-												className='w-full sm:w-48 pl-7 pr-2 py-1 text-xs bg-slate-800 border border-slate-700 rounded text-slate-200 placeholder-slate-500 focus:outline-none focus:border-slate-600'
+												)}
 											/>
 										</div>
 									</div>
+								)}
 
-									{/* Pulses with this iteration's accepts until ?view=done brings the rest */}
-									<div
-										className={`flex-1 overflow-y-auto ${allDoneStories === null ? 'animate-pulse' : ''}`}
-										aria-busy={allDoneStories === null}
-									>
-										<DroppableColumn id='done-column' stories={doneStories}>
-											<DoneView
-												stories={filterStories(doneStories)}
-												projectStart={project.startDate}
-												iterationLength={project.iterationLength}
-												renderStory={story => (
-													<div key={story.id} ref={getStoryRef(story.id)} data-story-number={story.number}>
-														<StoryCard
-															story={story}
-															isSelected={selectedStories.has(story.id)}
-															onSelect={handleSelectStory}
-															isExpanded={expandedStoryNumber === story.number}
-															onExpand={handleExpandStory}
-															allLabels={labels}
-														/>
-													</div>
+								{/* Done Column */}
+								{activeView === 'done' && (
+									<div className='flex-1 flex flex-col bg-slate-900/30 overflow-hidden'>
+										<div className='flex items-center gap-2 px-3 py-2 border-b border-slate-700 bg-slate-900'>
+											<span className='text-sm font-semibold text-slate-200'>Done</span>
+											<span className='text-xs text-slate-500'>{stats.doneCount}</span>
+											<div className='flex-1' />
+											<div className='relative'>
+												<Search className='absolute left-2 top-1/2 -translate-y-1/2 h-3.5 w-3.5 text-slate-500' />
+												<input
+													type='text'
+													placeholder='Search done'
+													ref={searchRef}
+													value={searchQuery}
+													onChange={e => setSearchQuery(e.target.value)}
+													className='w-full sm:w-48 pl-7 pr-2 py-1 text-xs bg-slate-800 border border-slate-700 rounded text-slate-200 placeholder-slate-500 focus:outline-none focus:border-slate-600'
+												/>
+											</div>
+										</div>
+
+										{/* Pulses with this iteration's accepts until ?view=done brings the rest */}
+										<div
+											className={`flex-1 overflow-y-auto ${allDoneStories === null ? 'animate-pulse' : ''}`}
+											aria-busy={allDoneStories === null}
+										>
+											<DroppableColumn id='done-column' stories={doneStories}>
+												<DoneView
+													stories={filterStories(doneStories)}
+													projectStart={project.startDate}
+													iterationLength={project.iterationLength}
+													renderStory={story => (
+														<div key={story.id} ref={getStoryRef(story.id)} data-story-number={story.number}>
+															<StoryCard
+																story={story}
+																isSelected={selectedStories.has(story.id)}
+																onSelect={handleSelectStory}
+																isExpanded={expandedStoryNumber === story.number}
+																onExpand={handleExpandStory}
+																allLabels={labels}
+															/>
+														</div>
+													)}
+												/>
+												{allDoneStories !== null && allDoneStories.length === 0 && (
+													<div className='p-4 text-center text-sm text-slate-500'>No completed stories</div>
 												)}
-											/>
-											{allDoneStories !== null && allDoneStories.length === 0 && (
-												<div className='p-4 text-center text-sm text-slate-500'>No completed stories</div>
-											)}
-										</DroppableColumn>
+											</DroppableColumn>
+										</div>
 									</div>
-								</div>
-							)}
+								)}
+							</div>
 						</div>
+
+						{/* Current's "+" adds to Current; everything else adds to the Icebox */}
+						{!readOnly && <AddStoryDialog destination={addStoryTo} onClose={() => setAddStoryTo(null)} onAdded={setMobileTab} />}
 					</div>
 
-					{/* Current's "+" adds to Current; everything else adds to the Icebox */}
-					{!readOnly && <AddStoryDialog destination={addStoryTo} onClose={() => setAddStoryTo(null)} onAdded={setMobileTab} />}
-				</div>
+					{/* Drag Overlay - shows dragged item */}
+					<DragOverlay dropAnimation={null}>
+						{activeStory && <StoryCard story={activeStory} allLabels={labels} isDragOverlay />}
+					</DragOverlay>
 
-				{/* Drag Overlay - shows dragged item */}
-				<DragOverlay dropAnimation={null}>
-					{activeStory && <StoryCard story={activeStory} allLabels={labels} isDragOverlay />}
-				</DragOverlay>
+					{/* Velocity View Modal */}
+					<VelocityView
+						data={velocityData}
+						averageVelocity={project.computedVelocity}
+						targetVelocity={velocity}
+						currentIteration={iterations.find(iteration => iteration.isCurrent)}
+						acceptedStories={optimisticAcceptedStories}
+						projectStart={project.startDate}
+						iterationLength={project.iterationLength}
+						open={showVelocityView}
+						onOpenChange={setShowVelocityView}
+					/>
 
-				{/* Velocity View Modal */}
-				<VelocityView
-					data={velocityData}
-					averageVelocity={project.computedVelocity}
-					targetVelocity={velocity}
-					currentIteration={iterations.find(iteration => iteration.isCurrent)}
-					acceptedStories={optimisticAcceptedStories}
-					projectStart={project.startDate}
-					iterationLength={project.iterationLength}
-					open={showVelocityView}
-					onOpenChange={setShowVelocityView}
-				/>
+					<ShortcutsDialog open={showShortcuts} onOpenChange={setShowShortcuts} />
 
-				<ShortcutsDialog open={showShortcuts} onOpenChange={setShowShortcuts} />
-
-				{access === 'owner' && (
-					<ShareDialog open={showShareDialog} onOpenChange={setShowShareDialog} isPublic={project.isPublic} url={project.url} />
-				)}
-			</DndContext>
+					{access === 'owner' && (
+						<ShareDialog open={showShareDialog} onOpenChange={setShowShareDialog} isPublic={project.isPublic} url={project.url} />
+					)}
+				</DndContext>
+			</BoardPeopleProvider>
 		</BoardViewerProvider>
 	)
 }

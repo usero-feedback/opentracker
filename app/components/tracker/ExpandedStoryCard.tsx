@@ -1,7 +1,7 @@
 import { useState, useEffect, useRef } from 'react'
 import { useFetcher, useFetchers, useRevalidator, useSubmit } from 'react-router'
 import { z } from 'zod'
-import { Plus, X, Link2, Copy, Check, Trash2, Calendar, Pencil, Eye, OctagonX } from 'lucide-react'
+import { X, Link2, Copy, Check, Trash2, Calendar, Pencil, Eye, OctagonX } from 'lucide-react'
 import { cn } from '~/lib/utils'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '~/components/ui/select'
 import { Textarea } from '~/components/ui/textarea'
@@ -19,7 +19,7 @@ import { SaveMark } from './SaveMark'
 import { StoryHistory } from './StoryHistory'
 import { StoryLabels } from './StoryLabels'
 import { useAutosaveField } from './use-autosave-field'
-import { UserAvatar } from './UserAvatar'
+import { OwnersField, RequesterField } from './StoryPeople'
 import type { Story, StoryType, StoryState, Label } from './types'
 
 const TaskTick = z.object({ type: z.literal('toggleTask'), storyId: z.string(), line: z.number(), done: z.boolean() })
@@ -417,25 +417,8 @@ export function ExpandedStoryDetails({ story, allLabels, onClose }: ExpandedStor
 						</div>
 					)}
 
-					{/* Requester */}
-					<div className={rowClass}>
-						<span className={rowLabel}>Requester</span>
-						<div className='flex items-center gap-2 min-w-0'>
-							<UserAvatar name={story.requestedBy} />
-							<span className='text-xs text-slate-300 truncate'>{story.requestedBy ?? 'Unknown'}</span>
-						</div>
-					</div>
-
-					{/* Owners (placeholder) */}
-					<div className='flex items-center px-3 py-2'>
-						<span className='w-32 text-xs text-slate-400 uppercase tracking-wide'>Owners</span>
-						<div className='flex items-center gap-2'>
-							<span className='text-xs text-slate-500'>&lt;none&gt;</span>
-							<button type='button' className='p-2 hover:bg-slate-700 rounded' aria-label='Add owner'>
-								<Plus className='h-3.5 w-3.5 text-slate-500' />
-							</button>
-						</div>
-					</div>
+					<RequesterField story={story} />
+					<OwnersField story={story} />
 				</div>
 
 				{/* Description */}

@@ -4,7 +4,8 @@ import { cn } from '~/lib/utils'
 import { Markdown } from '~/components/ui/markdown'
 import { proofUrlLabel } from '~/utils/proof-url'
 import { storyStateConfig, storyTypeConfig } from './constants'
-import { inDialog } from './BoardAccess'
+import { inDialog, useBoardPeople } from './BoardAccess'
+import { Monogram } from './OwnerStack'
 import { BlockedBanner } from './Blocked'
 import { CommentSection } from './CommentSection'
 import { StoryHistory } from './StoryHistory'
@@ -15,6 +16,7 @@ const rowLabel = 'w-32 shrink-0 text-xs text-slate-400 uppercase tracking-wide'
 // The expanded card for people who can view the board but not change it
 export function ReadOnlyStoryDetails({ story, onClose }: { story: Story; onClose: () => void }) {
 	const [copied, setCopied] = useState(false)
+	const { me } = useBoardPeople()
 	const type = storyTypeConfig[story.type]
 	const state = storyStateConfig[story.state]
 	const Icon = type.icon
@@ -109,6 +111,19 @@ export function ReadOnlyStoryDetails({ story, onClose }: { story: Story; onClose
 					<div className='flex items-center px-3 py-2 border-b border-slate-700'>
 						<dt className={rowLabel}>Requester</dt>
 						<dd className='text-xs text-slate-300 truncate'>{story.requestedBy}</dd>
+					</div>
+				)}
+				{story.owners.length > 0 && (
+					<div className='flex items-center px-3 py-2 border-b border-slate-700'>
+						<dt className={rowLabel}>Owners</dt>
+						<dd className='flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1 text-xs text-slate-300'>
+							{story.owners.map((owner, i) => (
+								<span key={owner.userId ?? `${owner.initials}-${i}`} className='inline-flex items-center gap-1.5'>
+									<Monogram initials={owner.initials} mine={me !== null && owner.userId === me.userId} />
+									{owner.name}
+								</span>
+							))}
+						</dd>
 					</div>
 				)}
 				<div className='flex items-center px-3 py-2'>

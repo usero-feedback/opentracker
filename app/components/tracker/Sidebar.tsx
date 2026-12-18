@@ -13,6 +13,7 @@ import {
 	LogOut,
 	Terminal,
 	Users,
+	UserRound,
 } from 'lucide-react'
 import { Link, useFetcher } from 'react-router'
 import { Wordmark } from '~/components/Wordmark'
@@ -21,7 +22,7 @@ import { Button } from '~/components/ui/button'
 import { useBoardViewer } from './BoardAccess'
 import { Kbd } from './ShortcutsDialog'
 
-type ViewType = 'current' | 'icebox' | 'done'
+type ViewType = 'current' | 'icebox' | 'done' | 'mine'
 
 interface SidebarItemProps {
 	icon: typeof LayoutList
@@ -73,6 +74,8 @@ interface SidebarProps {
 	/** Owners and members: downloads the project as a Pivotal-format CSV */
 	exportHref?: string
 	onShortcutsClick?: () => void
+	/** Stories you own that aren't accepted; undefined hides My work (viewers and the public own nothing) */
+	myWorkCount?: number
 	className?: string
 }
 
@@ -102,6 +105,7 @@ export function Sidebar({
 	memberCount,
 	exportHref,
 	onShortcutsClick,
+	myWorkCount,
 	className,
 }: SidebarProps) {
 	const { readOnly, signedIn, onTeam } = useBoardViewer()
@@ -172,6 +176,15 @@ export function Sidebar({
 					active={activeView === 'current'}
 					onClick={() => handleViewChange('current')}
 				/>
+				{myWorkCount !== undefined && (
+					<SidebarItem
+						icon={UserRound}
+						label='My work'
+						count={myWorkCount}
+						active={activeView === 'mine'}
+						onClick={() => handleViewChange('mine')}
+					/>
+				)}
 				<SidebarItem
 					icon={Archive}
 					label='Icebox'

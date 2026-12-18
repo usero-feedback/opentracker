@@ -22,6 +22,8 @@ const story: Story = {
 	startedBy: null,
 	proofUrl: null,
 	requestedBy: null,
+	requestedById: null,
+	owners: [],
 	createdAt: new Date(),
 	updatedAt: new Date(),
 }

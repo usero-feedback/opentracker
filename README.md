@@ -17,6 +17,10 @@ change anything on the board, viewers read it. The invitee gets an email when em
 gets a link to copy; opening it signs them up or in and lands them on the board. Each person's stories and comments show their
 name.
 
+A story has a requester and up to five owners, picked from the team in the open story; their initials sit on the card. Starting a
+story nobody owns makes you its owner, as in Pivotal, and My work in the sidebar lists everything you own that isn't accepted yet.
+A Pivotal import makes you the owner or requester where the CSV names you, and keeps other people's names in the description.
+
 A board can be public: anyone with its link can view it read-only, and only its owners and members can change it. Owners turn it
 on under Sharing in the board sidebar, or with `update_project`.
 
@@ -32,13 +36,14 @@ Any MCP client that speaks streamable HTTP works the same way (Cursor, OpenCode)
 `get_story`, `next_story`, `create_story`, `update_story`, `add_comment`, `list_labels`, `create_label`, `move_story`,
 `create_project` and `update_project`. A key acts as you on every project you are a member of, with your role there, so a viewer's
 key reads but cannot write. `update_story` handles the state changes: `started` when the agent begins (the card shows the API
-key's name and how long ago), `finished` when the work is done with `proofUrl` set to the PR or preview link (shown on the card
-beside Accept and Reject), and the agent leaves its notes with `add_comment`. To work the board in a loop, the agent calls
-`next_story` (rejected stories first, with the reviewer's `rejectionReason`, then the top of the queue, started for it so two
-agents never take the same one), does the work, marks it `finished` and calls `next_story` again. Delivered, accepted and rejected
-are the review steps a human usually takes on the board; a reject can carry a one-line reason, saved as a comment. Every change to
-a story is kept in its history, which `get_story` returns and the open story shows with a revert per change. Details, transport
-and the env var config in [docs/mcp.md](docs/mcp.md).
+key's name and how long ago, and a story with no owners becomes the key user's), `owners` to set who is doing it, `finished` when
+the work is done with `proofUrl` set to the PR or preview link (shown on the card beside Accept and Reject), and the agent leaves
+its notes with `add_comment`. To work the board in a loop, the agent calls `next_story` (rejected stories first, with the
+reviewer's `rejectionReason`, then the top of the queue, started for it so two agents never take the same one), does the work,
+marks it `finished` and calls `next_story` again; `list_stories` with `owner: "me"` is its own work. Delivered, accepted and
+rejected are the review steps a human usually takes on the board; a reject can carry a one-line reason, saved as a comment. Every
+change to a story is kept in its history, which `get_story` returns and the open story shows with a revert per change. Details,
+transport and the env var config in [docs/mcp.md](docs/mcp.md).
 
 A REST API is also available, see `API.md`.
 
