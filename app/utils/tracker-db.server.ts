@@ -361,20 +361,20 @@ export function createTrackerDb(
 			const read = (where: Prisma.StoryWhereInput) =>
 				prisma.story.findMany({
 					where: { projectId, state: 'accepted', ...where },
-				include: {
-					labels: {
-						include: {
-							label: true,
+					include: {
+						labels: {
+							include: {
+								label: true,
+							},
+						},
+						...PRESENCE_INCLUDE,
+						// comments intentionally NOT included - lazy-loaded when story is expanded
+						_count: {
+							select: { comments: true },
 						},
 					},
-					...PRESENCE_INCLUDE,
-					// comments intentionally NOT included - lazy-loaded when story is expanded
-					_count: {
-						select: { comments: true },
-					},
-				},
-				orderBy: [{ acceptedAt: 'desc' }, { updatedAt: 'desc' }],
-			})
+					orderBy: [{ acceptedAt: 'desc' }, { updatedAt: 'desc' }],
+				})
 			if (!since) return (await read({})).map(mapStoryWithoutComments)
 			// Two queries, not an OR, so each is an index range instead of a scan of every accepted story
 			const [dated, undated] = await Promise.all([
@@ -382,6 +382,20 @@ export function createTrackerDb(
 				read({ acceptedAt: null, updatedAt: { gte: since } }),
 			])
 			return [...dated, ...undated].map(mapStoryWithoutComments)
+		},
+
+		/** An epic's accepted stories, newest first. */
+		async getAcceptedWithLabel(labelId: string): Promise<Story[]> {
+			const stories = await prisma.story.findMany({
+				where: { projectId, state: 'accepted', labels: { some: { labelId } } },
+				include: {
+					labels: { include: { label: true } },
+					...PRESENCE_INCLUDE,
+					_count: { select: { comments: true } },
+				},
+				orderBy: [{ acceptedAt: 'desc' }, { updatedAt: 'desc' }],
+			})
+			return stories.map(mapStoryWithoutComments)
 		},
 
 		// Just what velocity needs from every accepted story
@@ -730,12 +744,12 @@ export function createTrackerDb(
 		async endOfColumn(column: 'current' | 'icebox', excludeId: string): Promise<number> {
 			const [stories, story] = await Promise.all([
 				prisma.story.findMany({
-				where: {
-					projectId,
-					id: { not: excludeId },
-					state: column === 'icebox' ? 'unscheduled' : { in: [...CURRENT_COLUMN_STATES] },
-				},
-				select: { position: true },
+					where: {
+						projectId,
+						id: { not: excludeId },
+						state: column === 'icebox' ? 'unscheduled' : { in: [...CURRENT_COLUMN_STATES] },
+					},
+					select: { position: true },
 				}),
 				prisma.story.findUnique({ where: { id: excludeId }, select: { number: true } }),
 			])

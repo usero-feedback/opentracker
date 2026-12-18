@@ -21,9 +21,10 @@ import { Wordmark } from '~/components/Wordmark'
 import { cn } from '~/lib/utils'
 import { Button } from '~/components/ui/button'
 import { useBoardViewer } from './BoardAccess'
+import { EpicIcon } from './EpicMark'
 import { Kbd } from './ShortcutsDialog'
 
-type ViewType = 'current' | 'icebox' | 'done' | 'mine'
+type ViewType = 'current' | 'icebox' | 'done' | 'mine' | 'epics'
 
 interface SidebarItemProps {
 	icon: typeof LayoutList
@@ -79,6 +80,8 @@ interface SidebarProps {
 	onShortcutsClick?: () => void
 	/** Stories you own that aren't accepted; undefined hides My work (viewers and the public own nothing) */
 	myWorkCount?: number
+	/** undefined hides Epics: someone who can't add one, on a board with none */
+	epicCount?: number
 	className?: string
 }
 
@@ -113,6 +116,7 @@ export function Sidebar({
 	exportPath,
 	onShortcutsClick,
 	myWorkCount,
+	epicCount,
 	className,
 }: SidebarProps) {
 	const { readOnly, signedIn, onTeam } = useBoardViewer()
@@ -206,6 +210,15 @@ export function Sidebar({
 					active={activeView === 'done'}
 					onClick={() => handleViewChange('done')}
 				/>
+				{epicCount !== undefined && (
+					<SidebarItem
+						icon={EpicIcon}
+						label='Epics'
+						count={epicCount}
+						active={activeView === 'epics'}
+						onClick={() => handleViewChange('epics')}
+					/>
+				)}
 
 				<div className='pt-4' />
 				{membersHref && (

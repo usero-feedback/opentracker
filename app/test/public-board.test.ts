@@ -128,6 +128,9 @@ function payloads(): Record<string, Record<string, unknown>> {
 		revert: { type: 'revert', eventId: 'any-event' },
 		setOwners: { type: 'setOwners', storyId, userIds: [] },
 		setRequester: { type: 'setRequester', storyId, userId: 'anyone' },
+		createEpic: { type: 'createEpic', name: 'injected' },
+		updateEpic: { type: 'updateEpic', epicId: 'any-epic', name: 'Hacked' },
+		deleteEpic: { type: 'deleteEpic', epicId: 'any-epic' },
 	}
 }
 

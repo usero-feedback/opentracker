@@ -10,6 +10,8 @@ export interface BoardViewer {
 	/** The project's point scale */
 	pointValues: readonly number[]
 	estimateBugsAndChores: boolean
+	/** The labels that are epics */
+	epicLabelIds: ReadonlySet<string>
 }
 
 const BoardViewerContext = createContext<BoardViewer>({
@@ -18,6 +20,7 @@ const BoardViewerContext = createContext<BoardViewer>({
 	onTeam: true,
 	pointValues: POINT_SCALES.powers,
 	estimateBugsAndChores: false,
+	epicLabelIds: new Set(),
 })
 
 export const BoardViewerProvider = BoardViewerContext.Provider

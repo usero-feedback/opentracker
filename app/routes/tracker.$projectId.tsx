@@ -46,6 +46,8 @@ import { getLoginRedirectString, getUser } from '~/utils/session.server'
 import { storiesFor } from '~/utils/agent-presence'
 import { boardAccess, canEdit, canRunIntent, membershipOf, READ_INTENTS, seesNames } from '~/utils/board-access'
 import { deserialise, jsonToFormData, formDataToJson } from '~/utils/deserialise'
+import { epicDescriptionArg, epicNameArg, epicRankArg } from '~/utils/epics'
+import { createEpic, deleteEpic, listEpics, updateEpic } from '~/utils/epics.server'
 import { parseStoryParam } from '~/utils/story-link'
 import { useLiveBoard } from '~/hooks/use-live-board'
 import { projectChanged, revokeViewersLater } from '~/live/notify.server'
@@ -65,6 +67,7 @@ import {
 	BoardViewerProvider,
 	BoardPeopleProvider,
 	MyWorkView,
+	EpicsView,
 	ShareDialog,
 	ShortcutsDialog,
 	usePublicBoard,
@@ -180,8 +183,9 @@ export const loader = async ({ params, request, context }: LoaderFunctionArgs) =
 		// Bugs and chores show and count no points unless the project estimates them
 		const counted = <T extends { type: string; points: number | null }>(stories: T[]): T[] =>
 			stories.map(story => ({ ...story, points: countedPoints(story, project) }))
-		const [currentStories, iceboxStories, acceptedStories, doneStories, acceptedRows, labels, stats, members] = await Promise.all(
-			[
+		const openEpicId = url.searchParams.get('epic')
+		const [currentStories, iceboxStories, acceptedStories, doneStories, acceptedRows, labels, stats, members, epics, openEpic] =
+			await Promise.all([
 				trackerDb.getCurrentStories(),
 				trackerDb.getIceboxStories(),
 				trackerDb.getDoneStories(currentIterationStart),
@@ -191,8 +195,10 @@ export const loader = async ({ params, request, context }: LoaderFunctionArgs) =
 				trackerDb.getStats(),
 				// The pickers' list: only people who can change owners get it
 				canEdit(access) ? listMembers(prisma, projectId) : [],
-			],
-		)
+				listEpics(prisma, projectId, project),
+				openEpicId === null ? null : prisma.epic.findFirst({ where: { id: openEpicId, projectId }, select: { labelId: true } }),
+			])
+		const epicAccepted = openEpic ? await trackerDb.getAcceptedWithLabel(openEpic.labelId) : []
 
 		const accepted = counted(acceptedRows)
 		const computedVelocity = computeVelocity(accepted, {
@@ -220,6 +226,8 @@ export const loader = async ({ params, request, context }: LoaderFunctionArgs) =
 			acceptedStories: storiesFor(access, counted(acceptedStories)),
 			doneStories: doneStories && storiesFor(access, counted(doneStories)),
 			labels,
+			epics,
+			epicAccepted: openEpicId === null ? null : { epicId: openEpicId, stories: storiesFor(access, counted(epicAccepted)) },
 			// Summed from the counted points, so the header agrees with the iterations below it
 			stats: { ...stats, currentPoints: countedCurrent.reduce((sum, s) => sum + (s.points ?? 0), 0) },
 			project: {
@@ -360,6 +368,22 @@ const ActionSchema = z.discriminatedUnion('type', [
 		type: z.literal('setRequester'),
 		storyId: z.string(),
 		userId: z.string(),
+	}),
+	z.object({
+		type: z.literal('createEpic'),
+		name: epicNameArg,
+	}),
+	z.object({
+		type: z.literal('updateEpic'),
+		epicId: z.string(),
+		name: epicNameArg.optional(),
+		// '' clears it
+		description: epicDescriptionArg.optional(),
+		rank: epicRankArg.optional(),
+	}),
+	z.object({
+		type: z.literal('deleteEpic'),
+		epicId: z.string(),
 	}),
 ])
 
@@ -592,6 +616,21 @@ export const action = async ({ params, request, context }: ActionFunctionArgs) =
 				}
 				break
 			}
+			case 'createEpic': {
+				const result = await createEpic(prisma, projectId, { name: actionData.name })
+				if (!result.ok) return data({ error: result.error }, { status: result.status })
+				break
+			}
+			case 'updateEpic': {
+				const { epicId, name, description, rank } = actionData
+				const result = await updateEpic(prisma, projectId, epicId, { name, description, rank })
+				if (!result.ok) return data({ error: result.error }, { status: result.status })
+				break
+			}
+			case 'deleteEpic': {
+				if (!(await deleteEpic(prisma, projectId, actionData.epicId))) return data({ error: 'Epic not found' }, { status: 404 })
+				break
+			}
 			case 'getComments': {
 				// Fetch comments for a story (lazy-loaded when story is expanded)
 				const comments = await trackerDb.getStoryComments(actionData.storyId)
@@ -728,7 +767,7 @@ interface PendingReorder {
 }
 
 type BoardColumn = 'current' | 'icebox'
-type BoardView = BoardColumn | 'done' | 'mine'
+type BoardView = BoardColumn | 'done' | 'mine' | 'epics'
 
 const reorderFetcherKey = (storyId: string) => `reorder-${storyId}`
 
@@ -740,6 +779,8 @@ export default function Tracker() {
 		acceptedStories,
 		doneStories: allDoneStories,
 		labels,
+		epics,
+		epicAccepted,
 		stats,
 		project,
 		velocityData,
@@ -751,6 +792,7 @@ export default function Tracker() {
 		signedIn,
 	} = useLoaderData<typeof loader>()
 	const boardPeople = useMemo(() => ({ people, me }), [people, me])
+	const epicCount = readOnly && epics.length === 0 ? undefined : epics.length
 	// This iteration's accepts, or every accepted story once the Done view has loaded them
 	const doneStories = allDoneStories ?? acceptedStories
 	const viewer = useMemo(
@@ -760,8 +802,9 @@ export default function Tracker() {
 			onTeam: access !== 'public',
 			pointValues: project.pointValues,
 			estimateBugsAndChores: project.estimateBugsAndChores,
+			epicLabelIds: new Set(epics.map(e => e.labelId)),
 		}),
-		[readOnly, signedIn, access, project.pointValues, project.estimateBugsAndChores],
+		[readOnly, signedIn, access, project.pointValues, project.estimateBugsAndChores, epics],
 	)
 	const { isPublic } = usePublicBoard(project.isPublic)
 	const [showShareDialog, setShowShareDialog] = useState(false)
@@ -974,21 +1017,44 @@ export default function Tracker() {
 	)
 
 	const [searchParams, setSearchParams] = useSearchParams()
-	const [activeView, setActiveView] = useState<BoardView>(searchParams.get('view') === 'done' ? 'done' : 'current')
+	const [openEpicId, setOpenEpicId] = useState<string | null>(searchParams.get('epic'))
+	const [activeView, setActiveView] = useState<BoardView>(
+		searchParams.get('view') === 'done' ? 'done' : openEpicId !== null ? 'epics' : 'current',
+	)
 	// ?view=done makes the loader send every accepted story; the board view only needs this iteration's
 	const changeView = (view: BoardView) => {
 		setActiveView(view)
-		if ((view === 'done') === (searchParams.get('view') === 'done')) return
+		setOpenEpicId(null)
+		if ((view === 'done') === (searchParams.get('view') === 'done') && !searchParams.has('epic')) return
 		setSearchParams(
 			prev => {
 				const next = new URLSearchParams(prev)
 				if (view === 'done') next.set('view', 'done')
 				else next.delete('view')
+				next.delete('epic')
 				return next
 			},
 			{ replace: true, preventScrollReset: true },
 		)
 	}
+	// ?epic= makes the loader send that epic's accepted stories, and links to it
+	const openEpic = (epicId: string | null) => {
+		setOpenEpicId(epicId)
+		setSearchParams(
+			prev => {
+				const next = new URLSearchParams(prev)
+				if (epicId === null) next.delete('epic')
+				else next.set('epic', epicId)
+				return next
+			},
+			{ replace: true, preventScrollReset: true },
+		)
+	}
+	// This iteration's accepts plus the open epic's older ones, minus any just moved back onto the board
+	const epicDone = useMemo(() => {
+		const shown = new Set([...optimisticAcceptedStories, ...optimisticCurrentStories, ...optimisticIceboxStories].map(s => s.id))
+		return [...optimisticAcceptedStories, ...(epicAccepted?.stories ?? []).filter(s => !shown.has(s.id))]
+	}, [epicAccepted, optimisticAcceptedStories, optimisticCurrentStories, optimisticIceboxStories])
 	// Mobile tab for switching between Current and Icebox
 	// A new project opens on the Icebox, where its first story goes
 	const [mobileTab, setMobileTab] = useState<'current' | 'icebox'>(
@@ -1096,7 +1162,8 @@ export default function Tracker() {
 	const [addStoryTo, setAddStoryTo] = useState<AddStoryDestination | null>(null)
 	const [searchQuery, setSearchQuery] = useState('')
 	const [activeStory, setActiveStory] = useState<Story | null>(null)
-	useLiveBoard({ paused: activeStory !== null })
+	const [draggingEpic, setDraggingEpic] = useState(false)
+	useLiveBoard({ paused: activeStory !== null || draggingEpic })
 
 	// Ref for story elements
 	const storyRefs = useRef<Map<string, HTMLDivElement>>(new Map())
@@ -1219,7 +1286,8 @@ export default function Tracker() {
 	// Copy selected stories to clipboard for LLM
 	const handleCopyForLLM = async () => {
 		// Gather all stories from all sources
-		const allStories = [...currentStories, ...iceboxStories, ...doneStories]
+		const loaded = [...currentStories, ...iceboxStories, ...doneStories, ...epicDone]
+		const allStories = [...new Map(loaded.map(s => [s.id, s])).values()]
 		const selectedStoryObjects = allStories.filter(s => selectedStories.has(s.id))
 
 		if (selectedStoryObjects.length === 0) {
@@ -1437,6 +1505,7 @@ export default function Tracker() {
 								exportPath={exportPath}
 								onShortcutsClick={() => setShowShortcuts(true)}
 								myWorkCount={myWork ? myWorkCount(myWork) : undefined}
+								epicCount={epicCount}
 							/>
 						</div>
 
@@ -1451,6 +1520,7 @@ export default function Tracker() {
 								stats={stats}
 								onNavigate={() => setDrawerOpen(false)}
 								myWorkCount={myWork ? myWorkCount(myWork) : undefined}
+								epicCount={epicCount}
 								isPublic={isPublic}
 								onShareClick={openShare}
 								membersHref={membersHref}
@@ -1794,6 +1864,34 @@ export default function Tracker() {
 											/>
 										</div>
 									</div>
+								)}
+
+								{activeView === 'epics' && (
+									<EpicsView
+										epics={epics}
+										openId={openEpicId}
+										onOpen={openEpic}
+										current={optimisticCurrentStories}
+										icebox={optimisticIceboxStories}
+										accepted={epicDone}
+										acceptedLoaded={epicAccepted?.epicId === openEpicId}
+										onDragging={setDraggingEpic}
+										renderStory={story => (
+											<div key={story.id} data-story-number={story.number}>
+												<StoryCard
+													story={story}
+													isSelected={selectedStories.has(story.id)}
+													onSelect={handleSelectStory}
+													isExpanded={expandedStoryNumber === story.number}
+													onExpand={handleExpandStory}
+													allLabels={labels}
+													isOptimistic={pendingTransitions.some(p => p.storyId === story.id)}
+													releaseRisk={story.type === 'release' ? releaseRisks.get(story.id) : undefined}
+													draggable={false}
+												/>
+											</div>
+										)}
+									/>
 								)}
 
 								{/* Done Column */}

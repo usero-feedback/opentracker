@@ -1,5 +1,6 @@
 import type { Story, StoryType, StoryState, Label, Comment } from '~/utils/tracker-db.server'
 import type { BoardAccess } from '~/utils/board-access'
+import type { EpicSummary } from '~/utils/epics'
 import type { BoardPerson, StoryOwner } from '~/utils/owners'
 import type { IterationCalendar } from '~/utils/iterations'
 
@@ -20,6 +21,10 @@ export interface TrackerLoaderData {
 	/** Every accepted story, loaded only with ?view=done */
 	doneStories: Story[] | null
 	labels: Label[]
+	/** In priority order */
+	epics: EpicSummary[]
+	/** The accepted stories of the epic named in ?epic= */
+	epicAccepted: { epicId: string; stories: Story[] } | null
 	stats: {
 		currentCount: number
 		currentPoints: number

@@ -101,7 +101,8 @@ model Project {
   user             User            @relation(fields: [userId], references: [id], onDelete: Cascade)
   stories          Story[]
   labels           Label[]
-  members          ProjectMember[]
+  epics            Epic[]
+  members         ProjectMember[]
   invites          ProjectInvite[]
   velocity         Int             @default(10)
   // Manual velocity set on the board; null means the average over velocityWindow iterations
@@ -217,9 +218,25 @@ model Label {
   name      String
   color     String       @default("#888888")
   stories   StoryLabel[]
+  epic      Epic?
   createdAt DateTime     @default(now())
 
   @@index([projectId])
+}
+
+// A label with a place in the Epics panel: its name is the label's, and every story with the label is in it
+model Epic {
+  id          String   @id @default(cuid())
+  projectId   String
+  project     Project  @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  labelId     String   @unique
+  label       Label    @relation(fields: [labelId], references: [id], onDelete: Cascade)
+  // Priority order, lowest first
+  position    Float
+  description String?
+  createdAt   DateTime @default(now())
+
+  @@index([projectId, position])
 }
 
 model StoryLabel {

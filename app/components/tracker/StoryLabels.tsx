@@ -3,6 +3,7 @@ import { useFetchers, useSubmit } from 'react-router'
 import { Plus, X } from 'lucide-react'
 import { cn } from '~/lib/utils'
 import { formDataToJson, jsonToFormData } from '~/utils/deserialise'
+import { EpicMark } from './EpicMark'
 import { applyLabelOps, labelOptions, parseLabelOp, type LabelOp, type LabelOption } from './label-ops'
 import type { Label } from './types'
 
@@ -86,6 +87,7 @@ export function StoryLabels({ storyId, labels, allLabels }: StoryLabelsProps) {
 						)}
 						style={{ backgroundColor: label.color + '22', color: label.color }}
 					>
+						<EpicMark labelId={label.id} className='mr-0' />
 						{label.name}
 						{!isPending && (
 							<button

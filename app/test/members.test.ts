@@ -207,7 +207,11 @@ describe('board action by role', () => {
 		// A recorded change to revert
 		await createTrackerDb(prisma, projectId, { actor: userActor(users.owner) }).updateStory(storyId, { title: 'Matrix 2' })
 		const event = await prisma.storyEvent.findFirstOrThrow({ where: { storyId, field: 'title' }, select: { id: true } })
+		const epic = await prisma.epic.create({ data: { projectId, labelId: label.id, position: number } })
 		const bodies: Record<string, Record<string, unknown>> = {
+			createEpic: { type: 'createEpic', name: `e${number}` },
+			updateEpic: { type: 'updateEpic', epicId: epic.id, name: `r${number}`, rank: 1 },
+			deleteEpic: { type: 'deleteEpic', epicId: epic.id },
 			revert: { type: 'revert', eventId: event.id },
 			transition: { type: 'transition', storyId, action: 'start' },
 			togglePriority: { type: 'togglePriority', storyId },

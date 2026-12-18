@@ -8,6 +8,7 @@ import { inDialog, useBoardPeople } from './BoardAccess'
 import { Monogram } from './OwnerStack'
 import { BlockedBanner } from './Blocked'
 import { CommentSection } from './CommentSection'
+import { EpicMark } from './EpicMark'
 import { StoryHistory } from './StoryHistory'
 import type { Story } from './types'
 
@@ -159,6 +160,7 @@ export function ReadOnlyStoryDetails({ story, onClose }: { story: Story; onClose
 								className='text-xs px-2 py-1 rounded font-medium'
 								style={{ backgroundColor: label.color + '22', color: label.color }}
 							>
+								<EpicMark labelId={label.id} />
 								{label.name}
 							</span>
 						))}

@@ -10,6 +10,7 @@ import { taskProgress } from '~/utils/tasks'
 import { useBoardPeople, useBoardViewer } from './BoardAccess'
 import { OwnerStack, useShownOwners } from './OwnerStack'
 import { BlockedMark, confirmAcceptBlocked, useBlockedReason } from './Blocked'
+import { EpicMark } from './EpicMark'
 import { getStateButton, releaseRiskStyles, storyStateConfig, storyTypeConfig } from './constants'
 import { EstimateButtons, needsEstimate } from './EstimateButtons'
 import { ExpandedStoryDetails } from './ExpandedStoryCard'
@@ -104,6 +105,8 @@ interface StoryCardProps {
 	isDragOverlay?: boolean
 	isOptimistic?: boolean
 	releaseRisk?: ReleaseRisk
+	/** Off where the list has no order of its own, as in an epic */
+	draggable?: boolean
 }
 
 export function StoryCard({
@@ -116,6 +119,7 @@ export function StoryCard({
 	isDragOverlay,
 	isOptimistic,
 	releaseRisk,
+	draggable = true,
 }: StoryCardProps) {
 	const { readOnly, estimateBugsAndChores } = useBoardViewer()
 	const meId = useBoardPeople().me?.userId ?? null
@@ -140,12 +144,12 @@ export function StoryCard({
 			story,
 		},
 		// Accepted stories are locked, as in Pivotal
-		disabled: readOnly || story.state === 'accepted',
+		disabled: readOnly || !draggable || story.state === 'accepted',
 	})
 
 	const style = isDragOverlay ? undefined : { transform: CSS.Transform.toString(transform), transition }
 	// The overlay copy and viewers get no drag wiring; role and tabIndex stay the card's own
-	const dragAttributes = isDragOverlay || readOnly ? undefined : attributes
+	const dragAttributes = isDragOverlay || readOnly || !draggable ? undefined : attributes
 	const dragListeners = isDragOverlay ? undefined : listeners
 
 	const [rejecting, setRejecting] = useState(false)
@@ -214,7 +218,7 @@ export function StoryCard({
 				// On a phone, buttons that would squeeze the title drop to a line of their own
 				className={cn(
 					'flex flex-wrap items-start gap-2 px-3 py-2',
-					readOnly ? 'cursor-pointer' : 'cursor-grab active:cursor-grabbing',
+					readOnly || !draggable ? 'cursor-pointer' : 'cursor-grab active:cursor-grabbing',
 				)}
 			>
 				{/* Story type icon */}
@@ -273,6 +277,7 @@ export function StoryCard({
 									className={cn('text-xs px-1.5 py-0.5 rounded', isRelease ? 'bg-white/20' : '')}
 									style={isRelease ? { color: 'inherit' } : { backgroundColor: label.color + '33', color: label.color }}
 								>
+									<EpicMark labelId={label.id} />
 									{label.name}
 								</span>
 							))}
