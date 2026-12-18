@@ -15,7 +15,7 @@ import { jsonToFormData } from '~/utils/deserialise'
 import { dropFormerOwner } from '~/utils/former-owners.server'
 import { removeMember } from '~/utils/members.server'
 import { addOwner, replaceOwners } from '~/utils/owners.server'
-import { userActor } from '~/utils/story-events.server'
+import { recordRemovals, userActor } from '~/utils/story-events.server'
 import { sendQueued } from '~/webhooks/deliver.server'
 import { MAX_EVENTS } from '~/webhooks/queue.server'
 import { createTestDb } from './d1'
@@ -331,6 +331,13 @@ describe('owners changed at the same moment', () => {
 			{ field: 'owner', oldValue: null, newValue: boss.email },
 		])
 		expect(await owners(replaced)).toEqual([boss.email])
+	})
+
+	it('still records the other stories when one is deleted meanwhile', async () => {
+		const projectId = await newProject()
+		const ids = [await newStory(projectId, 'unstarted'), await newStory(projectId, 'unstarted')]
+		await recordRemovals(prisma, userActor(boss), projectId, [ids[0], 'deleted', ids[1]], { field: 'owner', oldValue: bob.email })
+		for (const storyId of ids) expect(await ownerHistory({ storyId })).toEqual([bobOff(boss)])
 	})
 
 	it('touches nothing when they are back on the project by then', async () => {

@@ -132,7 +132,7 @@ export async function recordStoryEvents(
 // A Worker holds six connections open at once
 const INSERTS_AT_ONCE = 6
 
-/** The same value taken off many stories, in as few inserts as D1 allows; throws if one fails. */
+/** The same value taken off many stories, in as few inserts as D1 allows; a failure is logged, never thrown. */
 export async function recordRemovals(
 	prisma: PrismaClient,
 	actor: Actor,
@@ -142,9 +142,21 @@ export async function recordRemovals(
 ): Promise<void> {
 	queueStoryWebhooks(prisma, projectId, actor, storyIds, [{ field, oldValue, newValue: null }])
 	const row = { projectId, actorUserId: actor.userId, actorKeyId: actor.keyId, actorLabel: actor.label, field, oldValue }
-	const inserts = splitEvery(storyIds, REMOVAL_ROWS_PER_INSERT)
-	for (const group of splitEvery(inserts, INSERTS_AT_ONCE)) {
-		await Promise.all(group.map(ids => prisma.storyEvent.createMany({ data: ids.map(storyId => ({ ...row, storyId })) })))
+	const insert = (ids: string[]) => prisma.storyEvent.createMany({ data: ids.map(storyId => ({ ...row, storyId })) })
+	const record = async (ids: string[]) => {
+		try {
+			await insert(ids)
+		} catch {
+			// One story deleted meanwhile refuses the whole insert; the rest still get theirs
+			const left = await prisma.story.findMany({ where: { id: { in: ids } }, select: { id: true } })
+			await insert(left.map(s => s.id))
+		}
+	}
+	for (const group of splitEvery(splitEvery(storyIds, REMOVAL_ROWS_PER_INSERT), INSERTS_AT_ONCE)) {
+		const results = await Promise.allSettled(group.map(record))
+		for (const r of results) {
+			if (r.status === 'rejected') console.error(`recordRemovals failed (projectId=${projectId}):`, r.reason)
+		}
 	}
 }
 

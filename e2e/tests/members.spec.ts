@@ -1,4 +1,5 @@
 import { test, expect, type Browser, type Locator, type Page } from '@playwright/test'
+import { z } from 'zod'
 import {
 	boardActionSaved,
 	createProject,
@@ -52,6 +53,41 @@ async function acceptAsNewUser(browser: Browser, link: string, email: string, pr
 	return { page, close: () => context.close() }
 }
 
+async function removeMember(page: Page, email: string) {
+	const name = email.slice(0, email.indexOf('@'))
+	const row = page
+		.getByRole('region', { name: /^People/ })
+		.getByRole('listitem')
+		.filter({ hasText: email })
+	await expect(row.getByRole('combobox', { name: `Role for ${name}` })).toHaveValue('member')
+	await row.getByRole('button', { name: 'Remove', exact: true }).click()
+	const removed = page.waitForResponse(r => r.request().method() === 'POST' && r.url().includes('/members'))
+	await row.getByRole('button', { name: `Remove ${name}` }).click()
+	await removed
+	await expect(row).toHaveCount(0)
+}
+
+async function createApiKey(page: Page): Promise<string> {
+	await page.goto('/profile')
+	await waitForHydration(page)
+	await page.getByRole('button', { name: 'Create a key and copy the command' }).click()
+	const command = page.getByLabel('Command to connect Claude Code')
+	await expect(command).toContainText('Bearer lt_')
+	return z.string().parse(/Bearer (lt_[\w-]+)/.exec((await command.textContent()) ?? '')?.[1])
+}
+
+const ToolReply = z.object({ result: z.object({ content: z.array(z.object({ text: z.string() })).min(1) }) })
+
+async function callTool(page: Page, key: string, name: string, args: Record<string, unknown>): Promise<unknown> {
+	const res = await page.request.post('/mcp', {
+		headers: { Authorization: `Bearer ${key}`, Accept: 'application/json, text/event-stream' },
+		data: { jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name, arguments: args } },
+	})
+	expect(res.ok()).toBe(true)
+	const { result } = ToolReply.parse(await res.json())
+	return JSON.parse(result.content[0].text)
+}
+
 test.describe('Team members', () => {
 	test('an owner invites by link, a member works the board, a viewer only reads, and a removed member loses it', async ({
 		page,
@@ -103,13 +139,7 @@ test.describe('Team members', () => {
 			await waitForHydration(page)
 			const people = page.getByRole('region', { name: /^People/ })
 			await expect(people.getByRole('listitem')).toHaveCount(3)
-			const memberName = memberEmail.slice(0, memberEmail.indexOf('@'))
-			const row = people.getByRole('listitem').filter({ hasText: memberEmail })
-			await expect(row.getByRole('combobox', { name: `Role for ${memberName}` })).toHaveValue('member')
-			await row.getByRole('button', { name: 'Remove', exact: true }).click()
-			const removed = page.waitForResponse(r => r.request().method() === 'POST' && r.url().includes('/members'))
-			await row.getByRole('button', { name: `Remove ${memberName}` }).click()
-			await removed
+			await removeMember(page, memberEmail)
 			await expect(people.getByRole('listitem')).toHaveCount(2)
 
 			const gone = await member.page.goto(`/tracker/${projectId}`)
@@ -120,5 +150,41 @@ test.describe('Team members', () => {
 			await member.close()
 			await viewer.close()
 		}
+	})
+
+	test("an agent's next_story gets a removed member's story", async ({ page, browser }) => {
+		test.setTimeout(90_000)
+		const owner = await signupFreshUser(page)
+		const projectId = await createProject(page, 'Team board')
+		await waitForHydration(page)
+		const key = await createApiKey(page)
+		await page.goto(`/tracker/${projectId}/members`)
+		await waitForHydration(page)
+		const memberEmail = generateTestEmail()
+		const member = await acceptAsNewUser(browser, await invite(page, memberEmail, 'member'), memberEmail, projectId)
+		await member.close()
+		await callTool(page, key, 'create_story', { projectId, title: 'Handed back', state: 'unstarted', owners: [memberEmail] })
+		expect(await callTool(page, key, 'next_story', { projectId })).toMatchObject({ story: null, counts: { ownedByOthers: 1 } })
+
+		await page.reload()
+		await waitForHydration(page)
+		await removeMember(page, memberEmail)
+
+		const next = await callTool(page, key, 'next_story', { projectId })
+		expect(next).toMatchObject({
+			started: true,
+			story: { title: 'Handed back', state: 'started', owners: [owner.email] },
+		})
+		// The board says who owns it now, and its history who took the member off
+		await page.goto(`/tracker/${projectId}`)
+		await waitForHydration(page)
+		await expect(story(page, 'Handed back').getByTestId('started-by')).toContainText('Claude Code')
+		const { story: started } = z.object({ story: z.object({ id: z.string() }) }).parse(next)
+		const ownerName = owner.email.slice(0, owner.email.indexOf('@'))
+		expect(await callTool(page, key, 'get_story', { projectId, storyId: started.id })).toMatchObject({
+			history: expect.arrayContaining([
+				expect.objectContaining({ field: 'owner', actor: ownerName, oldValue: memberEmail, newValue: null }),
+			]),
+		})
 	})
 })
