@@ -300,7 +300,7 @@ function EpicRow({ epic, projection, isOpen, onOpen, groups, renderStory }: Epic
 						<GripVertical className='h-4 w-4' />
 					</button>
 				)}
-				<div className='grid min-w-0 flex-1 grid-cols-[minmax(0,1fr)_auto] items-center gap-x-3 gap-y-1.5 md:grid-cols-[minmax(0,1fr)_minmax(8rem,18rem)_8rem] md:gap-x-5 md:gap-y-0.5'>
+				<div className='grid min-w-0 flex-1 grid-cols-[minmax(0,1fr)_auto] items-center gap-x-3 gap-y-1.5 md:grid-cols-[minmax(0,1fr)_minmax(8rem,18rem)_8rem] md:gap-x-5 md:gap-y-0.5 lg:grid-cols-[minmax(0,1fr)_minmax(8rem,18rem)_10rem]'>
 					<div className='flex min-w-0 items-center gap-2'>
 						<EpicIcon aria-hidden className='h-4 w-4 shrink-0' style={{ color: epic.color }} />
 						<div className='min-w-0 flex-1'>

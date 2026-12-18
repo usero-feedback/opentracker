@@ -100,7 +100,7 @@ function ReleaseDates({ projected, deadline }: { projected: Date | undefined; de
 	if (!projected && !deadline) return null
 	const late = projected && deadline ? daysLate(projected, deadline) : 0
 	return (
-		<div data-testid='release-dates' className='mt-1 flex flex-wrap gap-x-2 px-1 text-xs text-blue-100'>
+		<div data-testid='release-dates' className='mt-1 flex flex-wrap gap-x-3 px-1 text-xs text-blue-100'>
 			{projected && (
 				<span title='Projected finish' className={cn(late > 0 && 'font-semibold text-red-300')}>
 					{formatProjectedDate(projected)}

@@ -71,6 +71,9 @@ test.describe('Epics', () => {
 		const billing = epic(page, 'Billing')
 		await expect(billing).toContainText('0 of 2 pts')
 		await expect(billing).toContainText('0 of 1 story done')
+		const projection = billing.getByTestId('epic-date')
+		await expect(projection).toHaveText('1 in Icebox')
+		await expect(epic(page, 'Onboarding').getByTestId('epic-date')).toHaveCount(0)
 		await billing.getByRole('button', { name: 'Open Billing' }).click()
 		await expect(page).toHaveURL(/[?&]epic=/)
 
@@ -80,6 +83,7 @@ test.describe('Epics', () => {
 		await expect(
 			billing.getByRole('region', { name: 'Current / Backlog' }).getByRole('button', { name: 'Story: Charge tax' }),
 		).toBeFocused()
+		await expect(projection).toHaveText(/^\d{1,2} [A-Z][a-z]+$/)
 		await act(page, 'transition', () => inEpic.getByRole('button', { name: 'Start story' }).click())
 		await expect(billing).toContainText('1 in progress')
 		await act(page, 'transition', () => inEpic.getByRole('button', { name: 'Finish story' }).click())
@@ -87,6 +91,7 @@ test.describe('Epics', () => {
 		await act(page, 'transition', () => inEpic.getByRole('button', { name: 'Accept story' }).click())
 		await expect(billing).toContainText('2 of 2 pts')
 		await expect(billing).toContainText('1 of 1 story done')
+		await expect(projection).toHaveCount(0)
 		await expect(billing.getByRole('region', { name: 'Done' }).getByRole('button', { name: 'Story: Charge tax' })).toBeVisible()
 
 		// A link to the open epic opens it, accepted stories included

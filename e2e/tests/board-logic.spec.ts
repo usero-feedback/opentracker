@@ -216,6 +216,42 @@ test.describe('Board logic', () => {
 		await expectColumn(page, 'current-column', ['W1', 'W2', 'U2', 'U1'])
 	})
 
+	test("a release's date moves when a story is dragged above it, and with velocity", async ({ page }) => {
+		const boardUrl = page.url()
+		const projectId = new URL(boardUrl).pathname.split('/').pop() ?? ''
+		const key = await createApiKey(page)
+		// A new project's first iteration ends six days from today (UTC); the velocity is 10
+		const dayFromNow = (days: number) => new Date(Date.now() + days * 24 * 60 * 60 * 1000)
+		const shown = (date: Date) => date.toLocaleDateString('en-GB', { day: 'numeric', month: 'short', timeZone: 'UTC' })
+		const [thisWeek, nextWeek] = [dayFromNow(6), dayFromNow(13)]
+		const deadline = thisWeek.toISOString().slice(0, 10)
+		await mcpStoryId(page, key, { projectId, title: 'A', state: 'unstarted', points: 8 })
+		await mcpStoryId(page, key, { projectId, title: 'Launch', state: 'unstarted', type: 'release', deadline })
+		await mcpStoryId(page, key, { projectId, title: 'B', state: 'unstarted', points: 8 })
+		await page.goto(boardUrl)
+		await waitForHydration(page)
+		const dates = story(page, 'Launch').getByTestId('release-dates')
+		const onTime = `${shown(thisWeek)}due ${shown(thisWeek)}`
+		const late = `${shown(nextWeek)}, 7 days latedue ${shown(thisWeek)}`
+		await expect(dates).toHaveText(onTime)
+
+		await drag(page, story(page, 'B'), story(page, 'Launch'), 'top')
+		await expectColumn(page, 'current-column', ['A', 'B', 'Launch'])
+		await expect(dates).toHaveText(late)
+		await reload(page)
+		await expect(dates).toHaveText(late)
+
+		// Both stories fit in one iteration at 16, and a phone shows it too
+		const done = saved(page, 'setVelocity')
+		await page.getByTitle(/^Velocity\./).click()
+		await page.locator('input[type="number"]').fill('16')
+		await page.keyboard.press('Enter')
+		await expect(dates).toHaveText(onTime)
+		await done
+		await page.setViewportSize({ width: 390, height: 844 })
+		await expect(dates).toBeVisible()
+	})
+
 	test('two quick drags both persist', async ({ page }) => {
 		for (const title of ['A', 'B', 'C']) await addStory(page, title)
 		let reorders = 0
