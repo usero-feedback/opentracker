@@ -129,7 +129,9 @@ test.describe('Live board', () => {
 		}
 	})
 
-	test('saving an open card keeps an agent finishing the story meanwhile', async ({ page }) => {
+	test('an agent finishing the story updates the open card and its history, and the field being typed in keeps its text', async ({
+		page,
+	}) => {
 		await signupFreshUser(page)
 		const projectId = await createProject(page, `Live edit ${Date.now()}`)
 		await waitForHydration(page)
@@ -145,8 +147,10 @@ test.describe('Live board', () => {
 		await titleField.blur()
 		await titleSaved
 		const edited = story(page, 'Checkout copy v2')
+		await edited.getByRole('button', { name: 'History' }).click()
 		await edited.getByText('Click to add a description...').click()
-		await edited.getByPlaceholder('Add a description... (Markdown supported)').fill('Typed while the agent worked')
+		const description = edited.getByPlaceholder('Add a description... (Markdown supported)')
+		await description.fill('Typed while the agent worked')
 
 		await mcp(page, key, 'update_story', {
 			projectId,
@@ -155,10 +159,20 @@ test.describe('Live board', () => {
 			proofUrl: 'https://github.com/acme/web/pull/8',
 		})
 		await expect(edited.getByRole('button', { name: 'Deliver story' })).toBeVisible({ timeout: 5_000 })
+		// The open card follows the agent's change, while the field being typed in keeps its text and focus
+		await expect(edited.getByRole('combobox', { name: 'State' })).toHaveText('Finished')
+		await expect(edited.getByRole('textbox', { name: 'Proof' })).toHaveValue('https://github.com/acme/web/pull/8')
+		await expect(description).toHaveValue('Typed while the agent worked')
+		await expect(description).toBeFocused()
+		const history = edited.getByRole('region', { name: 'History' })
+		await expect(history.getByRole('listitem').filter({ hasText: 'live e2e finished this' })).toBeVisible()
+		await expect(history.getByRole('listitem').filter({ hasText: 'live e2e added a proof link' })).toBeVisible()
 
 		const done = boardActionSaved(page, 'update')
-		await edited.getByRole('button', { name: 'Save' }).click()
+		await description.blur()
 		await done
+		await expect(history.getByRole('listitem').first()).toContainText('You added a description')
+		await expectNotReloaded(page)
 		const saved = SavedStory.parse(await mcpResult(page, key, 'get_story', { projectId, storyId }))
 		expect(saved).toEqual({
 			title: 'Checkout copy v2',

@@ -94,6 +94,13 @@ test.describe('Public boards', () => {
 			await expect(card.getByPlaceholder(/Write a comment/)).toHaveCount(0)
 			await expect(card.getByRole('button', { name: 'Delete story' })).toHaveCount(0)
 			await expect(card.getByText('Demo User')).toHaveCount(0)
+
+			// History without the owner's email, and nothing to revert
+			await card.getByRole('button', { name: 'History' }).click()
+			const history = card.getByRole('region', { name: 'History' })
+			await expect(history.getByText('Owner created this')).toBeVisible()
+			await expect(history.getByRole('button', { name: /^Revert/ })).toHaveCount(0)
+			await expect(history.getByText('@')).toHaveCount(0)
 		} finally {
 			await guest.close()
 		}

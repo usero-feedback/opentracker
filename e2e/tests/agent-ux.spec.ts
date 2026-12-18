@@ -82,11 +82,11 @@ test.describe('Agents on the board', () => {
 		await story(page, 'Order email').click()
 		const proof = page.getByRole('textbox', { name: 'Proof' })
 		await proof.fill('not a link')
-		await page.getByRole('button', { name: 'Save' }).click()
+		await proof.press('Enter')
 		await expect(page.getByText('Use an http or https link.')).toBeVisible()
 		await proof.fill('https://github.com/acme/shop/pull/409')
 		const done = saved(page, 'update')
-		await page.getByRole('button', { name: 'Save' }).click()
+		await proof.press('Enter')
 		await done
 
 		const link = story(page, 'Order email').getByRole('link', { name: 'Open github.com/acme/shop/pull/409' })

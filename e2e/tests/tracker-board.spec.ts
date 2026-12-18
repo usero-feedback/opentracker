@@ -190,15 +190,24 @@ test.describe('Tracker board', () => {
 			await addStory(page, original)
 			const card = await expandStory(page, original)
 
+			// No Save button: each field saves on its own when you leave it
+			await expect(card.getByRole('button', { name: 'Save' })).toHaveCount(0)
 			const titleField = card.getByLabel('Story title')
 			await titleField.fill(updated)
+			const titleSaved = boardActionSaved(page, 'update')
 			await titleField.blur()
+			await titleSaved
 			await expect(story(page, updated)).toBeVisible()
+			await expect(story(page, updated).getByRole('status').filter({ hasText: 'Saved' }).first()).toBeVisible()
 
 			const edited = story(page, updated)
 			await edited.getByText('Click to add a description...').click()
-			await edited.getByPlaceholder('Add a description... (Markdown supported)').fill('An updated description')
-			await edited.getByRole('button', { name: 'Save' }).click()
+			const description = edited.getByPlaceholder('Add a description... (Markdown supported)')
+			await description.fill('An updated description')
+			const descriptionSaved = boardActionSaved(page, 'update')
+			await description.press('ControlOrMeta+Enter')
+			await descriptionSaved
+			await expect(edited.getByText('An updated description')).toBeVisible()
 
 			await page.reload()
 			await waitForHydration(page)
@@ -255,15 +264,18 @@ test.describe('Tracker board', () => {
 			await expect(card.getByText('No comments yet')).toBeHidden()
 		})
 
-		test('creating and removing a label keeps the card open and unsaved edits', async ({ page }) => {
+		test('creating and removing a label keeps the card open, and the description typed before it saves', async ({ page }) => {
 			const title = `Labels ${Date.now()}`
 			await addStory(page, title)
 			const card = await expandStory(page, title)
 			await card.getByText('Click to add a description...').click()
 			const description = card.getByPlaceholder('Add a description... (Markdown supported)')
-			await description.fill('Not saved yet')
+			await description.fill('Saved on the way out')
 
+			// Leaving the description for the label picker saves it
+			const descriptionSaved = boardActionSaved(page, 'update')
 			await card.getByRole('button', { name: 'Add label' }).click()
+			await descriptionSaved
 			await card.getByRole('combobox', { name: 'Add label' }).fill('needs design')
 			const created = boardActionSaved(page, 'createLabel')
 			await card.getByRole('option', { name: 'Create needs design' }).click()
@@ -276,7 +288,55 @@ test.describe('Tracker board', () => {
 			await expect(card.getByRole('button', { name: 'Remove needs design label' })).toBeHidden()
 
 			await expect(card.getByLabel('Story title')).toBeVisible()
-			await expect(description).toHaveValue('Not saved yet')
+			await expect(description).toHaveValue('Saved on the way out')
+			await page.reload()
+			await waitForHydration(page)
+			await expect((await expandStory(page, title)).getByText('Saved on the way out')).toBeVisible()
+		})
+
+		test('Esc in a field puts back the saved value and keeps the card open', async ({ page }) => {
+			const title = `Esc ${Date.now()}`
+			await addStory(page, title)
+			const card = await expandStory(page, title)
+			const field = card.getByLabel('Story title')
+			await field.fill('Typed then abandoned')
+			await field.press('Escape')
+			await expect(field).toHaveValue(title)
+			await expect(card.getByLabel('Story title')).toBeVisible()
+			// A second Esc, outside any field, closes the card
+			await page.keyboard.press('Escape')
+			await expect(card.getByLabel('Story title')).toBeHidden()
+		})
+
+		test('changing points shows in history, and revert sets them back', async ({ page }) => {
+			const title = `History ${Date.now()}`
+			await addStory(page, title)
+			const card = await expandStory(page, title)
+
+			const estimated = boardActionSaved(page, 'update')
+			await card.getByRole('combobox', { name: 'Points' }).click()
+			await page.getByRole('option', { name: '2', exact: true }).click()
+			await estimated
+			const changed = boardActionSaved(page, 'update')
+			await card.getByRole('combobox', { name: 'Points' }).click()
+			await page.getByRole('option', { name: '4', exact: true }).click()
+			await changed
+			await expect(card.getByRole('combobox', { name: 'Points' })).toHaveText('4')
+
+			await card.getByRole('button', { name: 'History' }).click()
+			const history = card.getByRole('region', { name: 'History' })
+			const line = history.getByRole('listitem').filter({ hasText: 'You changed points 2 → 4' })
+			await expect(line).toBeVisible()
+			await expect(history.getByText('You estimated this at 2 points')).toBeVisible()
+			await expect(history.getByText('You created this')).toBeVisible()
+
+			const reverted = boardActionSaved(page, 'revert')
+			await line.getByRole('button', { name: /^Revert/ }).click()
+			await reverted
+			await expect(card.getByRole('combobox', { name: 'Points' })).toHaveText('2')
+			// The revert is a change of its own, newest first
+			await expect(history.getByRole('listitem').first()).toContainText('You changed points 4 → 2')
+			await expect(line.getByRole('button', { name: /^Revert/ })).toHaveCount(0)
 		})
 
 		test('dragging across the title selects text instead of dragging the card', async ({ page }) => {
