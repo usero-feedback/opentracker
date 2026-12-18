@@ -96,13 +96,13 @@ test.describe('Story owners and My work', () => {
 			const picker = page.getByRole('combobox', { name: 'Owners' })
 			await picker.fill(nameOf(memberEmail).slice(-6))
 			await expect(page.getByRole('option')).toHaveCount(1)
-			const added = boardActionSaved(page, 'setOwners')
+			const added = boardActionSaved(page, 'addOwner')
 			await picker.press('Enter')
 			await added
 			await picker.press('Escape')
 			await expect(picker).toHaveCount(0)
 			await expect(page.getByRole('button', { name: 'Close story' })).toBeVisible()
-			const removed = boardActionSaved(page, 'setOwners')
+			const removed = boardActionSaved(page, 'removeOwner')
 			await page.getByRole('button', { name: `Remove owner ${nameOf(ownerEmail)}` }).click()
 			await removed
 			await expect(card.getByTestId('owners')).toHaveAttribute('aria-label', `Owned by ${nameOf(memberEmail)}`)

@@ -1,27 +1,19 @@
-import { useFetcher } from 'react-router'
-import { z } from 'zod'
+import { useFetchers } from 'react-router'
 import { cn } from '~/lib/utils'
 import { formDataToJson } from '~/utils/deserialise'
 import type { StoryOwner } from '~/utils/owners'
 import { useBoardPeople } from './BoardAccess'
+import { applyOwnerOps, isOwnerOpKey, parseOwnerOp, type OwnerOp } from './owner-ops'
 import type { Story } from './types'
 
-export const ownersFetcherKey = (storyId: string) => `owners-${storyId}`
-
-const SetOwners = z.object({ type: z.literal('setOwners'), userIds: z.array(z.string()) })
-
-/** The owners as saved, or as just picked while that save is on its way. */
-export function useShownOwners(story: Pick<Story, 'id' | 'owners'>): StoryOwner[] {
+/** The owners as saved plus the adds and removes on their way, and those ops. */
+export function useShownOwners(story: Pick<Story, 'id' | 'owners'>): { owners: StoryOwner[]; pending: OwnerOp[] } {
 	const { people } = useBoardPeople()
-	const fetcher = useFetcher({ key: ownersFetcherKey(story.id) })
-	if (!fetcher.formData) return story.owners
-	const pending = SetOwners.safeParse(formDataToJson(fetcher.formData))
-	if (!pending.success) return story.owners
-	return pending.data.userIds.flatMap(id => {
-		// An owner who has left the project is on the story but not in people
-		const person = story.owners.find(o => o.userId === id) ?? people.find(p => p.userId === id)
-		return person ? [{ userId: person.userId, email: person.email, name: person.name, initials: person.initials }] : []
+	const pending = useFetchers().flatMap(f => {
+		if (!f.formData || !isOwnerOpKey(f.key, story.id)) return []
+		return parseOwnerOp(formDataToJson(f.formData)) ?? []
 	})
+	return { owners: applyOwnerOps(story.owners, people, pending), pending }
 }
 
 /** A person's initials in a small circle; yours are lit so your own work stands out on the board. */

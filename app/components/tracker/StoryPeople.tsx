@@ -1,11 +1,12 @@
 import { ChevronDown, Plus, X } from 'lucide-react'
 import { useCallback, useState } from 'react'
-import { useFetcher } from 'react-router'
+import { useFetcher, useSubmit } from 'react-router'
 import { z } from 'zod'
 import { formDataToJson, jsonToFormData } from '~/utils/deserialise'
 import { MAX_OWNERS, type BoardPerson } from '~/utils/owners'
 import { useBoardPeople } from './BoardAccess'
-import { Monogram, ownersFetcherKey, useShownOwners } from './OwnerStack'
+import { ownerOpKey, type OwnerOp } from './owner-ops'
+import { Monogram, useShownOwners } from './OwnerStack'
 import { PeoplePicker } from './PeoplePicker'
 import type { Story } from './types'
 
@@ -15,16 +16,20 @@ const rowLabel = 'w-32 shrink-0 pt-1.5 text-xs text-slate-400 uppercase tracking
 
 export function OwnersField({ story }: { story: Story }) {
 	const { people, me } = useBoardPeople()
-	const fetcher = useFetcher({ key: ownersFetcherKey(story.id) })
-	const owners = useShownOwners(story)
+	const submit = useSubmit()
+	const { owners, pending } = useShownOwners(story)
 	const [picking, setPicking] = useState(false)
 	const close = useCallback(() => setPicking(false), [])
 	const ids = owners.flatMap(o => (o.userId === null ? [] : [o.userId]))
 
-	const save = (userIds: string[]) =>
-		fetcher.submit(jsonToFormData({ type: 'setOwners', storyId: story.id, userIds }), { method: 'POST' })
-	const toggle = (person: BoardPerson) =>
-		save(ids.includes(person.userId) ? ids.filter(id => id !== person.userId) : [...ids, person.userId])
+	const isSaving = (userId: string | null) => pending.some(op => op.userId === userId)
+	const save = (type: OwnerOp['type'], userId: string | null) => {
+		// A second click on the same person waits, or the server could run the two out of order
+		if (userId === null || isSaving(userId)) return
+		const op: OwnerOp = { type, storyId: story.id, userId }
+		submit(jsonToFormData(op), { method: 'POST', navigate: false, fetcherKey: ownerOpKey(op) })
+	}
+	const toggle = ({ userId }: BoardPerson) => save(ids.includes(userId) ? 'removeOwner' : 'addOwner', userId)
 
 	return (
 		// Last row of the details table, whose own border closes it
@@ -40,7 +45,8 @@ export function OwnersField({ story }: { story: Story }) {
 						<span className='max-w-[10rem] truncate'>{owner.name}</span>
 						<button
 							type='button'
-							onClick={() => save(ids.filter(id => id !== owner.userId))}
+							onClick={() => save('removeOwner', owner.userId)}
+							disabled={isSaving(owner.userId)}
 							className='inline-flex h-6 w-6 items-center justify-center rounded-full text-slate-400 hover:bg-slate-600 hover:text-slate-100'
 							aria-label={`Remove owner ${owner.name ?? owner.initials}`}
 						>
@@ -108,7 +114,8 @@ export function RequesterField({ story }: { story: Story }) {
 						selected={new Set(requesterId ? [requesterId] : [])}
 						onPick={person => {
 							setPicking(false)
-							if (person.userId !== story.requestedById) {
+							// Against the person shown, or picking the old requester back mid-save would do nothing
+							if (person.userId !== requesterId) {
 								fetcher.submit(jsonToFormData({ type: 'setRequester', storyId: story.id, userId: person.userId }), {
 									method: 'POST',
 								})

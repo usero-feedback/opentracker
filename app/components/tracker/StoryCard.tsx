@@ -126,7 +126,7 @@ export function StoryCard({
 }: StoryCardProps) {
 	const { readOnly, estimateBugsAndChores } = useBoardViewer()
 	const meId = useBoardPeople().me?.userId ?? null
-	const owners = useShownOwners(story)
+	const { owners } = useShownOwners(story)
 	// Keyed so a pending transition survives the card remounting in another group
 	const fetcher = useFetcher({ key: `story-${story.id}` })
 	const submittingRef = useRef(false)

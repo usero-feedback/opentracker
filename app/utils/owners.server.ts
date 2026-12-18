@@ -66,15 +66,67 @@ export async function replaceOwners(
 	)
 }
 
+const FULL_CHECKS = 5
+const TOO_MANY_OWNERS = `A story can have at most ${MAX_OWNERS} owners.`
+const cannotOwn = (who: string, able: ReadonlyArray<{ email: string }>) =>
+	`${who} can't own stories in this project. Story owners must be one of: ${able.map(m => m.email).join(', ')}.`
+
+export type OwnerAdd = { ok: true; changes: StoryChange[] } | { ok: false; error: string }
+
+/** Adds one person to whoever owns the story now; the caller has checked the story is in the project. */
+export async function addOwner(prisma: PrismaClient, projectId: string, storyId: string, userId: string): Promise<OwnerAdd> {
+	const [members, current] = await Promise.all([
+		listMembers(prisma, projectId),
+		prisma.storyOwner.findMany({ where: { storyId }, select: { userId: true } }),
+	])
+	if (current.some(o => o.userId === userId)) return { ok: true, changes: [] }
+	const able = members.filter(m => canOwnStories(m.role))
+	const person = able.find(m => m.userId === userId)
+	if (!person) return { ok: false, error: cannotOwn('That person', able) }
+	if (current.length >= MAX_OWNERS) return { ok: false, error: TOO_MANY_OWNERS }
+	try {
+		await prisma.storyOwner.create({ data: { storyId, userId } })
+	} catch (error) {
+		// The same add sent twice: the other one saved it
+		if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2002') return { ok: true, changes: [] }
+		throw error
+	}
+	// D1 has no transactions, so check after writing: an add only stands once it has seen the story within the limit
+	for (let check = 0; check < FULL_CHECKS; check++) {
+		const now = await prisma.storyOwner.findMany({
+			where: { storyId },
+			orderBy: [{ createdAt: 'asc' }, { userId: 'asc' }],
+			select: { userId: true },
+		})
+		if (now.length <= MAX_OWNERS) return { ok: true, changes: ownerChanges([], [person.email]) }
+		// Past the limit: back out. Within it: look again once the others have
+		if (now.findIndex(o => o.userId === userId) >= MAX_OWNERS) break
+	}
+	await prisma.storyOwner.deleteMany({ where: { storyId, userId } })
+	return { ok: false, error: TOO_MANY_OWNERS }
+}
+
+/** Takes one person off the story and leaves the rest; no change when they don't own it. */
+export async function removeOwner(prisma: PrismaClient, storyId: string, userId: string): Promise<StoryChange[]> {
+	const owner = await prisma.storyOwner.findUnique({
+		where: { storyId_userId: { storyId, userId } },
+		select: { user: { select: { email: true } } },
+	})
+	if (!owner) return []
+	// Of two removes at once, only the one that deleted the row records it
+	const { count } = await prisma.storyOwner.deleteMany({ where: { storyId, userId } })
+	return count === 0 ? [] : ownerChanges([owner.user.email], [])
+}
+
 type OwnerRef = { userId: string; email: string }
 export type OwnerLookup = { ok: true; owners: OwnerRef[] } | { ok: false; error: string }
 
-/** Owners by user id (the board) or by email or "me" (the MCP); each must be an owner or member of the project, or own this story already. */
+/** Owners by email or "me"; each must be an owner or member of the project, or own this story already. */
 export async function resolveOwners(
 	prisma: PrismaClient,
 	projectId: string,
 	storyId: string | null,
-	refs: { userIds: string[] } | { emails: string[]; me: string },
+	refs: { emails: string[]; me: string },
 ): Promise<OwnerLookup> {
 	const [members, current] = await Promise.all([
 		listMembers(prisma, projectId),
@@ -84,26 +136,18 @@ export async function resolveOwners(
 	// Someone who left or became a viewer keeps what they own until they are taken off it
 	const allowed = [...able, ...current.map(o => ({ userId: o.user.id, email: o.user.email }))]
 	const matches = (key: string) => (person: OwnerRef) => {
-		if ('userIds' in refs) return person.userId === key
 		if (key.trim().toLowerCase() === 'me') return person.userId === refs.me
 		return normaliseEmail(person.email) === normaliseEmail(key)
 	}
 	const found: OwnerRef[] = []
 	const unknown: string[] = []
-	for (const key of 'userIds' in refs ? refs.userIds : refs.emails) {
+	for (const key of refs.emails) {
 		const person = allowed.find(matches(key))
 		if (!person) unknown.push(key)
 		else if (!found.some(f => f.userId === person.userId)) found.push(person)
 	}
-	if (unknown.length > 0) {
-		// The board sends ids, which mean nothing to a reader
-		const who = 'userIds' in refs ? 'That person' : unknown.join(', ')
-		return {
-			ok: false,
-			error: `${who} can't own stories in this project. Story owners must be one of: ${able.map(m => m.email).join(', ')}.`,
-		}
-	}
-	if (found.length > MAX_OWNERS) return { ok: false, error: `A story can have at most ${MAX_OWNERS} owners.` }
+	if (unknown.length > 0) return { ok: false, error: cannotOwn(unknown.join(', '), able) }
+	if (found.length > MAX_OWNERS) return { ok: false, error: TOO_MANY_OWNERS }
 	return { ok: true, owners: found }
 }
 

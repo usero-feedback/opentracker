@@ -44,8 +44,8 @@ import { ACTION_TO_STATE, applyStoryState, isTransitionAction } from '~/utils/st
 import { userActor } from '~/utils/story-events.server'
 import { revertStoryEvent } from '~/utils/story-revert.server'
 import { listMembers } from '~/utils/members.server'
-import { boardPerson, MAX_OWNERS, storyOwner } from '~/utils/owners'
-import { resolveMember, resolveOwners } from '~/utils/owners.server'
+import { boardPerson, storyOwner } from '~/utils/owners'
+import { resolveMember } from '~/utils/owners.server'
 import { groupMyWork, myWorkCount } from '~/utils/my-work'
 import { getPrisma } from '~/utils/db.server'
 import { getLoginRedirectString, getUser } from '~/utils/session.server'
@@ -364,10 +364,15 @@ const ActionSchema = z.discriminatedUnion('type', [
 		eventId: z.string(),
 	}),
 	z.object({
-		// The full new set; [] clears it
-		type: z.literal('setOwners'),
+		// One person at a time, so a stale card can't wipe an owner it hasn't seen
+		type: z.literal('addOwner'),
 		storyId: z.string(),
-		userIds: z.array(z.string()).max(MAX_OWNERS),
+		userId: z.string(),
+	}),
+	z.object({
+		type: z.literal('removeOwner'),
+		storyId: z.string(),
+		userId: z.string(),
 	}),
 	z.object({
 		type: z.literal('setRequester'),
@@ -601,10 +606,14 @@ export const action = async ({ params, request, context }: ActionFunctionArgs) =
 				if ('error' in result) return data({ error: result.error }, { status: result.status })
 				break
 			}
-			case 'setOwners': {
-				const owners = await resolveOwners(prisma, projectId, actionData.storyId, { userIds: actionData.userIds })
-				if (!owners.ok) return data({ error: owners.error }, { status: 400 })
-				if (!(await trackerDb.setOwners(actionData.storyId, owners.owners))) {
+			case 'addOwner': {
+				const added = await trackerDb.addOwner(actionData.storyId, actionData.userId)
+				if (!added) return data({ error: 'Story not found' }, { status: 404 })
+				if (!added.ok) return data({ error: added.error }, { status: 400 })
+				break
+			}
+			case 'removeOwner': {
+				if (!(await trackerDb.removeOwner(actionData.storyId, actionData.userId))) {
 					return data({ error: 'Story not found' }, { status: 404 })
 				}
 				break

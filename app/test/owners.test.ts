@@ -79,7 +79,7 @@ describe('starting a story nobody owns', () => {
 
 	it('keeps the owners a story already has', async () => {
 		const storyId = await newStory('Already owned')
-		await act('owner', { type: 'setOwners', storyId, userIds: [users.owner.id] })
+		await act('owner', { type: 'addOwner', storyId, userId: users.owner.id })
 		await act('member', { type: 'transition', storyId, action: 'start' })
 		expect(await ownerIds(storyId)).toEqual([users.owner.id])
 	})
@@ -111,18 +111,21 @@ describe('starting a story nobody owns', () => {
 describe('who can set owners', () => {
 	it('refuses viewers and the public on the board', async () => {
 		const storyId = await newStory('Locked')
-		expect((await act('viewer', { type: 'setOwners', storyId, userIds: [users.member.id] })).init?.status).toBe(403)
-		expect((await act(null, { type: 'setOwners', storyId, userIds: [users.member.id] })).init?.status).toBe(403)
+		for (const type of ['addOwner', 'removeOwner']) {
+			expect((await act('viewer', { type, storyId, userId: users.member.id })).init?.status).toBe(403)
+			expect((await act(null, { type, storyId, userId: users.member.id })).init?.status).toBe(403)
+		}
 		expect((await act('stranger', { type: 'setRequester', storyId, userId: users.member.id })).init?.status).toBe(403)
 		expect(await ownerIds(storyId)).toEqual([])
 	})
 
 	it('only lets owners and members own a story; anyone on the project can request one', async () => {
 		const storyId = await newStory('Who')
-		const viewerOwner = await act('member', { type: 'setOwners', storyId, userIds: [users.viewer.id] })
+		const viewerOwner = await act('member', { type: 'addOwner', storyId, userId: users.viewer.id })
 		expect(viewerOwner.init?.status).toBe(400)
-		const outsider = await act('member', { type: 'setOwners', storyId, userIds: [users.stranger.id] })
+		const outsider = await act('member', { type: 'addOwner', storyId, userId: users.stranger.id })
 		expect(outsider.init?.status).toBe(400)
+		expect(await ownerIds(storyId)).toEqual([])
 		expect((await act('member', { type: 'setRequester', storyId, userId: users.viewer.id })).init?.status ?? 200).toBe(200)
 		expect((await prisma.story.findUniqueOrThrow({ where: { id: storyId } })).requestedById).toBe(users.viewer.id)
 		const event = await prisma.storyEvent.findFirst({ where: { storyId, field: 'requester' } })
@@ -161,7 +164,7 @@ describe('who can set owners', () => {
 
 	it('keeps an owner who became a viewer while others change, but won’t add them back', async () => {
 		const storyId = await newStory('Left the team')
-		await act('owner', { type: 'setOwners', storyId, userIds: [users.member.id] })
+		await act('owner', { type: 'addOwner', storyId, userId: users.member.id })
 		const role = (to: Role) =>
 			prisma.projectMember.update({
 				where: { projectId_userId: { projectId, userId: users.member.id } },
@@ -169,12 +172,13 @@ describe('who can set owners', () => {
 			})
 		await role('viewer')
 		try {
-			const both = await act('owner', { type: 'setOwners', storyId, userIds: [users.member.id, users.owner.id] })
+			const both = await act('owner', { type: 'addOwner', storyId, userId: users.owner.id })
 			expect(both.init?.status ?? 200).toBe(200)
 			expect(await ownerIds(storyId)).toEqual([users.member.id, users.owner.id])
-			await act('owner', { type: 'setOwners', storyId, userIds: [users.owner.id] })
-			const back = await act('owner', { type: 'setOwners', storyId, userIds: [users.member.id] })
+			await act('owner', { type: 'removeOwner', storyId, userId: users.member.id })
+			const back = await act('owner', { type: 'addOwner', storyId, userId: users.member.id })
 			expect(back.init?.status).toBe(400)
+			expect(await ownerIds(storyId)).toEqual([users.owner.id])
 		} finally {
 			await role('member')
 		}
@@ -194,6 +198,89 @@ describe('who can set owners', () => {
 		expect(created.requestedBy).toBe('viewer.person')
 		const got = Story.parse(okOf(await runTool(getStory, { projectId, storyId: created.id }, agents.viewer)))
 		expect(got.owners).toEqual([users.member.email])
+	})
+})
+
+describe('board changes that land together', () => {
+	const extra: string[] = []
+	const statusOf = (result: Awaited<ReturnType<typeof act>>) => result.init?.status ?? 200
+	const ownerEvents = async (storyId: string) =>
+		(await prisma.storyEvent.findMany({ where: { storyId, field: 'owner' }, select: { oldValue: true, newValue: true } })).map(
+			e => (e.newValue === null ? `-${e.oldValue}` : `+${e.newValue}`),
+		)
+
+	beforeAll(async () => {
+		for (let i = 0; i < 6; i++) {
+			const user = await prisma.user.create({ data: { email: `extra.${i}@example.com`, password: 'x' } })
+			await prisma.projectMember.create({ data: { projectId, userId: user.id, role: 'member' } })
+			extra.push(user.id)
+		}
+	})
+	afterAll(() => prisma.projectMember.deleteMany({ where: { projectId, userId: { in: extra } } }))
+
+	it('keeps an add and a remove of different people, with one history entry each and a live ping', async () => {
+		const storyId = await newStory('Handover')
+		await act('owner', { type: 'addOwner', storyId, userId: users.owner.id })
+		context.liveChanges.clear()
+		const results = await Promise.all([
+			act('owner', { type: 'addOwner', storyId, userId: users.member.id }),
+			act('member', { type: 'removeOwner', storyId, userId: users.owner.id }),
+		])
+		expect(results.map(statusOf)).toEqual([200, 200])
+		expect(await ownerIds(storyId)).toEqual([users.member.id])
+		expect((await ownerEvents(storyId)).sort()).toEqual(
+			[`+${users.owner.email}`, `+${users.member.email}`, `-${users.owner.email}`].sort(),
+		)
+		expect([...context.liveChanges]).toEqual([projectId])
+	})
+
+	it('saves and records a double click once', async () => {
+		const storyId = await newStory('Double')
+		const twice = (type: string) =>
+			Promise.all([1, 2].map(() => act('owner', { type, storyId, userId: users.member.id }))).then(all => all.map(statusOf))
+		expect(await twice('addOwner')).toEqual([200, 200])
+		expect(await ownerIds(storyId)).toEqual([users.member.id])
+		expect(await twice('removeOwner')).toEqual([200, 200])
+		expect(await ownerIds(storyId)).toEqual([])
+		expect((await ownerEvents(storyId)).sort()).toEqual([`+${users.member.email}`, `-${users.member.email}`].sort())
+	})
+
+	it('never goes past five, and never says yes to an owner it did not keep', async () => {
+		const storyId = await newStory('Crowd')
+		const results = await Promise.all(extra.map(userId => act('owner', { type: 'addOwner', storyId, userId })))
+		const saved = extra.filter((_, i) => statusOf(results[i]) === 200)
+		expect(results.map(statusOf).every(s => s === 200 || s === 400)).toBe(true)
+		expect((await ownerIds(storyId)).sort()).toEqual([...saved].sort())
+		expect(saved).toHaveLength(5)
+		expect(await ownerEvents(storyId)).toHaveLength(saved.length)
+	})
+
+	it('refuses a sixth owner, and accepts one again after a remove', async () => {
+		const storyId = await newStory('Full')
+		for (const userId of extra.slice(0, 5)) expect(statusOf(await act('owner', { type: 'addOwner', storyId, userId }))).toBe(200)
+		const sixth = await act('owner', { type: 'addOwner', storyId, userId: extra[5] })
+		expect(sixth).toMatchObject({ data: { error: 'A story can have at most 5 owners.' }, init: { status: 400 } })
+		await act('owner', { type: 'removeOwner', storyId, userId: extra[0] })
+		expect(statusOf(await act('owner', { type: 'addOwner', storyId, userId: extra[5] }))).toBe(200)
+		expect(await ownerIds(storyId)).toEqual(extra.slice(1))
+	})
+
+	it('404s a story from another project', async () => {
+		const other = await prisma.project.create({ data: { name: 'Other', userId: users.owner.id } })
+		const { id: storyId } = await prisma.story.create({
+			data: { projectId: other.id, number: 1, title: 'Not here', type: 'chore', owners: { create: { userId: users.owner.id } } },
+		})
+		expect(statusOf(await act('owner', { type: 'addOwner', storyId, userId: users.member.id }))).toBe(404)
+		expect(statusOf(await act('owner', { type: 'removeOwner', storyId, userId: users.owner.id }))).toBe(404)
+		expect(await ownerIds(storyId)).toEqual([users.owner.id])
+	})
+
+	it('adds the same label twice without an error', async () => {
+		const storyId = await newStory('Labelled')
+		const label = await prisma.label.create({ data: { projectId, name: 'twice' } })
+		const results = await Promise.all([1, 2].map(() => act('owner', { type: 'addLabel', storyId, labelId: label.id })))
+		expect(results.map(statusOf)).toEqual([200, 200])
+		expect(await prisma.storyEvent.count({ where: { storyId, field: 'label' } })).toBe(1)
 	})
 })
 

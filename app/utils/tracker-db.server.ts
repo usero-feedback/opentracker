@@ -1,7 +1,7 @@
 // Tracker database client with Prisma data access layer
 // Multi-tenant aware - all operations scoped by projectId
 
-import type { Prisma, PrismaClient } from '@prisma/client'
+import { Prisma, type PrismaClient } from '@prisma/client'
 import { keyDisplayName } from './agent-presence'
 import { displayName } from './board-access'
 import { iterationNumberAt } from './iterations'
@@ -22,7 +22,7 @@ import {
 } from './story-events.server'
 import { keepTheirTicks, parseTasks, setTaskDone } from './tasks'
 import { storyOwner, type StoryOwner } from './owners'
-import { OWNERS_INCLUDE, ownIfUnowned, replaceOwners } from './owners.server'
+import { addOwner, OWNERS_INCLUDE, ownIfUnowned, removeOwner, replaceOwners, type OwnerAdd } from './owners.server'
 import { projectChanged } from '~/live/notify.server'
 import { storySnapshots } from '~/webhooks/payload.server'
 import { queueWebhook } from '~/webhooks/queue.server'
@@ -738,6 +738,30 @@ export function createTrackerDb(
 			return true
 		},
 
+		/** Adds one owner to the saved ones, so it never undoes a change the sender hadn't seen; null when the story isn't here. */
+		async addOwner(id: string, userId: string): Promise<OwnerAdd | null> {
+			const story = await prisma.story.findFirst({ where: { id, projectId }, select: { id: true } })
+			if (!story) return null
+			const added = await addOwner(prisma, projectId, id, userId)
+			if (added.ok && added.changes.length > 0) {
+				changed()
+				await recordChanges(id, added.changes)
+			}
+			return added
+		},
+
+		/** Takes one owner off the story, leaving the others; false when the story isn't here. */
+		async removeOwner(id: string, userId: string): Promise<boolean> {
+			const story = await prisma.story.findFirst({ where: { id, projectId }, select: { id: true } })
+			if (!story) return false
+			const changes = await removeOwner(prisma, id, userId)
+			if (changes.length > 0) {
+				changed()
+				await recordChanges(id, changes)
+			}
+			return true
+		},
+
 		/** The caller has checked the requester is on the project. */
 		async setRequester(id: string, requester: { userId: string; email: string }): Promise<boolean> {
 			const before = await prisma.story.findFirst({
@@ -897,12 +921,13 @@ export function createTrackerDb(
 			if (story.labels.some(l => l.id === labelId)) return story
 
 			// Add label via StoryLabel join table
-			await prisma.storyLabel.create({
-				data: {
-					storyId,
-					labelId,
-				},
-			})
+			try {
+				await prisma.storyLabel.create({ data: { storyId, labelId } })
+			} catch (error) {
+				// The same add sent twice: the other one saved it
+				if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2002') return this.getStoryById(storyId)
+				throw error
+			}
 			changed()
 			await recordChanges(storyId, [{ field: 'label', oldValue: null, newValue: label.name }])
 

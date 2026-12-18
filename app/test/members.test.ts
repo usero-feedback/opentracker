@@ -229,7 +229,8 @@ describe('board action by role', () => {
 			getComments: { type: 'getComments', storyId },
 			setPublic: { type: 'setPublic', isPublic: false },
 			setBlocked: { type: 'setBlocked', storyId, reason: 'Waiting' },
-			setOwners: { type: 'setOwners', storyId, userIds: [users.member.id] },
+			addOwner: { type: 'addOwner', storyId, userId: users.member.id },
+			removeOwner: { type: 'removeOwner', storyId, userId: users.member.id },
 			setRequester: { type: 'setRequester', storyId, userId: users.viewer.id },
 		}
 		const body = bodies[intent]
