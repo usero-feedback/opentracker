@@ -293,7 +293,7 @@ export function ExpandedStoryDetails({ story, allLabels, onClose }: ExpandedStor
 									e.preventDefault()
 									deadline.commit()
 								}}
-								className='h-9 w-36 text-xs bg-slate-700 border-slate-700'
+								className='h-9 w-40 text-xs bg-slate-700 border-slate-700'
 							/>
 							{deadline.value && (
 								<button
