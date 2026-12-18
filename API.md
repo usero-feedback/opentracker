@@ -81,7 +81,7 @@ curl -X POST https://tracker.usero.io/api/projects/clxyz123abc/stories \
 | `description` | string   | No       | `""`        | Story description                                   |
 | `type`        | string   | No       | `"feature"` | Story type: `feature`, `bug`, `chore`, or `release` |
 | `labels`      | string[] | No       | `[]`        | Array of label names (must exist in project)        |
-| `points`      | number   | No       | unestimated | Estimate: `1`, `2`, `4` or `8`                      |
+| `points`      | number   | No       | unestimated | A value on the project's point scale (Settings)     |
 
 **Response:**
 
@@ -108,6 +108,8 @@ curl -X POST https://tracker.usero.io/api/projects/clxyz123abc/stories \
 - Stories created via API are placed in the **Icebox** (unscheduled state)
 - Labels that don't exist in the project will be ignored; create them with the MCP `create_label` tool
 - To create a story straight into a state other than the icebox, use the MCP `create_story` tool with `state`
+- `points` off the project's scale, or on a bug or chore when the project doesn't estimate them, returns a 400 that lists the
+  allowed values
 - Story numbers are auto-incremented per project
 
 ## Error Responses

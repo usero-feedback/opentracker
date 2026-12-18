@@ -5,6 +5,7 @@ import { pointsArg, storyTypeArg } from '~/mcp/access'
 import { requireApiUser } from '~/utils/api-auth.server'
 import { canEdit, isMemberRole } from '~/utils/board-access'
 import { getPrisma } from '~/utils/db.server'
+import { checkPoints } from '~/utils/project-settings.server'
 import { keyActor } from '~/utils/story-events.server'
 import { createTrackerDb } from '~/utils/tracker-db.server'
 
@@ -58,6 +59,8 @@ export async function action({ params, request, context }: ActionFunctionArgs) {
 		// Parse request body
 		const body = await request.json()
 		const parsed = CreateStorySchema.parse(body)
+		const pointsError = await checkPoints(prisma, projectId, parsed.points, parsed.type ?? 'feature')
+		if (pointsError) return data({ error: pointsError }, { status: 400 })
 
 		// Resolve label IDs from label names
 		const labelIds: string[] = []

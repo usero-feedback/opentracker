@@ -1,6 +1,7 @@
 import type { Story, StoryType, StoryState, Label, Comment } from '~/utils/tracker-db.server'
 import type { BoardAccess } from '~/utils/board-access'
 import type { BoardPerson, StoryOwner } from '~/utils/owners'
+import type { IterationCalendar } from '~/utils/iterations'
 
 export type { Story, StoryType, StoryState, Label, Comment, BoardPerson, StoryOwner }
 
@@ -27,12 +28,16 @@ export interface TrackerLoaderData {
 	}
 	project: {
 		name: string
-		/** Manual velocity if set, else the 3-iteration average */
+		/** Manual velocity if set, else the average over velocityWindow iterations */
 		velocity: number
 		velocityOverride: number | null
 		computedVelocity: number
+		velocityWindow: number
+		/** Days in future iterations */
 		iterationLength: number
-		startDate: Date
+		calendar: IterationCalendar
+		pointValues: readonly number[]
+		estimateBugsAndChores: boolean
 		isPublic: boolean
 		/** The board's absolute URL, shared when the board is public */
 		url: string

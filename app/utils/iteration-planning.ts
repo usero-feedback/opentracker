@@ -1,5 +1,5 @@
 import type { Story } from './tracker-db.server'
-import { iterationEndDate, iterationNumberAt, iterationStartDate } from './iterations'
+import { iterationEndDate, iterationNumberAt, iterationStartDate, type IterationCalendar } from './iterations'
 import { compareCurrentOrder } from './story-position'
 
 export type ReleaseRisk = 'on-track' | 'at-risk' | 'overdue'
@@ -16,8 +16,7 @@ export interface IterationGroup {
 
 interface IterationPlanningOptions {
 	velocity: number
-	iterationLengthDays: number
-	projectStartDate: Date
+	calendar: IterationCalendar
 	/** Points already accepted in the current iteration; they use up its capacity. */
 	acceptedPoints?: number
 	now?: Date
@@ -25,9 +24,9 @@ interface IterationPlanningOptions {
 
 // Work in progress always belongs to the current iteration, as in Pivotal; unstarted stories fill what velocity leaves, in order.
 export function groupStoriesIntoIterations(stories: Story[], options: IterationPlanningOptions): IterationGroup[] {
-	const { velocity, iterationLengthDays, projectStartDate } = options
+	const { velocity, calendar } = options
 	const acceptedPoints = options.acceptedPoints ?? 0
-	const currentNumber = iterationNumberAt(projectStartDate, iterationLengthDays, options.now ?? new Date())
+	const currentNumber = iterationNumberAt(calendar, options.now ?? new Date())
 
 	const sortedStories = [...stories].sort(compareCurrentOrder)
 	const inProgress = sortedStories.filter(s => s.state !== 'unstarted')
@@ -42,8 +41,8 @@ export function groupStoriesIntoIterations(stories: Story[], options: IterationP
 		const isCurrent = number === currentNumber
 		iterations.push({
 			index: number,
-			startDate: iterationStartDate(projectStartDate, iterationLengthDays, number),
-			endDate: iterationEndDate(projectStartDate, iterationLengthDays, number),
+			startDate: iterationStartDate(calendar, number),
+			endDate: iterationEndDate(calendar, number),
 			isCurrent,
 			// Already board order: work in progress, then unstarted, each by position
 			stories: group,

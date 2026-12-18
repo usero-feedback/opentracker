@@ -77,11 +77,23 @@ import type { ReleaseRisk } from '~/utils/iteration-planning'
 import {
 	acceptedPointsByIteration,
 	computeVelocity,
+	currentLength,
 	iterationEndDate,
 	isOwnAccept,
 	iterationNumberAt,
 	iterationStartDate,
 } from '~/utils/iterations'
+import {
+	CALENDAR_SELECT,
+	countedPoints,
+	isEstimable,
+	isStoryType,
+	pointScaleOf,
+	pointsRefusal,
+	projectCalendar,
+	scaleValues,
+} from '~/utils/project-settings'
+import { checkPoints, loadEstimateRules } from '~/utils/project-settings.server'
 
 export const meta: MetaFunction<typeof loader> = ({ data }) => {
 	const projectName = data?.project?.name ?? 'Project'
@@ -130,9 +142,11 @@ export const loader = async ({ params, request, context }: LoaderFunctionArgs) =
 			name: true,
 			velocity: true,
 			velocityOverride: true,
-			iterationLength: true,
+			velocityWindow: true,
+			pointScale: true,
+			estimateBugsAndChores: true,
 			isPublic: true,
-			createdAt: true,
+			...CALENDAR_SELECT,
 		},
 	})
 
@@ -155,45 +169,52 @@ export const loader = async ({ params, request, context }: LoaderFunctionArgs) =
 		const trackerDb = createTrackerDb(prisma, projectId)
 
 		const now = new Date()
-		const currentIteration = iterationNumberAt(project.createdAt, project.iterationLength, now)
-		const currentIterationStart = iterationStartDate(project.createdAt, project.iterationLength, currentIteration)
-		const [currentStories, iceboxStories, acceptedStories, doneStories, accepted, labels, stats, members] = await Promise.all([
-			trackerDb.getCurrentStories(),
-			trackerDb.getIceboxStories(),
-			trackerDb.getDoneStories(currentIterationStart),
-			url.searchParams.get('view') === 'done' ? trackerDb.getDoneStories() : null,
-			trackerDb.getAcceptedPoints(),
-			trackerDb.getAllLabels(),
-			trackerDb.getStats(),
-			// The pickers' list: only people who can change owners get it
-			canEdit(access) ? listMembers(prisma, projectId) : [],
-		])
+		const calendar = projectCalendar(project)
+		const currentIteration = iterationNumberAt(calendar, now)
+		const currentIterationStart = iterationStartDate(calendar, currentIteration)
+		// Bugs and chores show and count no points unless the project estimates them
+		const counted = <T extends { type: string; points: number | null }>(stories: T[]): T[] =>
+			stories.map(story => ({ ...story, points: countedPoints(story, project) }))
+		const [currentStories, iceboxStories, acceptedStories, doneStories, acceptedRows, labels, stats, members] = await Promise.all(
+			[
+				trackerDb.getCurrentStories(),
+				trackerDb.getIceboxStories(),
+				trackerDb.getDoneStories(currentIterationStart),
+				url.searchParams.get('view') === 'done' ? trackerDb.getDoneStories() : null,
+				trackerDb.getAcceptedPoints(),
+				trackerDb.getAllLabels(),
+				trackerDb.getStats(),
+				// The pickers' list: only people who can change owners get it
+				canEdit(access) ? listMembers(prisma, projectId) : [],
+			],
+		)
 
+		const accepted = counted(acceptedRows)
 		const computedVelocity = computeVelocity(accepted, {
-			projectStart: project.createdAt,
-			lengthDays: project.iterationLength,
+			calendar,
 			now,
 			initialVelocity: project.velocity,
+			window: project.velocityWindow,
 		})
 
 		// One bar per iteration from the first accept to the current one, empty iterations included
-		const byIteration = acceptedPointsByIteration(accepted, project.createdAt, project.iterationLength)
+		const byIteration = acceptedPointsByIteration(accepted, calendar)
 		const firstIteration = Math.min(currentIteration, ...byIteration.keys())
 		const velocityData = Array.from({ length: accepted.length > 0 ? currentIteration - firstIteration + 1 : 0 }, (_, i) => {
 			const iteration = firstIteration + i
 			return {
 				iteration,
 				points: byIteration.get(iteration) ?? 0,
-				startDate: iterationStartDate(project.createdAt, project.iterationLength, iteration),
-				endDate: iterationEndDate(project.createdAt, project.iterationLength, iteration),
+				startDate: iterationStartDate(calendar, iteration),
+				endDate: iterationEndDate(calendar, iteration),
 			}
 		})
 
 		return data<TrackerLoaderData>({
-			currentStories: storiesFor(access, currentStories),
-			iceboxStories: storiesFor(access, iceboxStories),
-			acceptedStories: storiesFor(access, acceptedStories),
-			doneStories: doneStories && storiesFor(access, doneStories),
+			currentStories: storiesFor(access, counted(currentStories)),
+			iceboxStories: storiesFor(access, counted(iceboxStories)),
+			acceptedStories: storiesFor(access, counted(acceptedStories)),
+			doneStories: doneStories && storiesFor(access, counted(doneStories)),
 			labels,
 			stats,
 			project: {
@@ -201,8 +222,11 @@ export const loader = async ({ params, request, context }: LoaderFunctionArgs) =
 				velocity: project.velocityOverride ?? computedVelocity,
 				velocityOverride: project.velocityOverride,
 				computedVelocity,
-				iterationLength: project.iterationLength,
-				startDate: project.createdAt,
+				velocityWindow: project.velocityWindow,
+				iterationLength: currentLength(calendar),
+				calendar,
+				pointValues: scaleValues(pointScaleOf(project.pointScale)),
+				estimateBugsAndChores: project.estimateBugsAndChores,
 				isPublic: project.isPublic,
 				url: `${url.origin}/tracker/${projectId}`,
 				// The team's size is the team's business
@@ -422,6 +446,8 @@ export const action = async ({ params, request, context }: ActionFunctionArgs) =
 			case 'create': {
 				// Releases don't have points
 				const points = actionData.storyType === 'release' ? null : parsePoints(actionData.points)
+				const pointsError = await checkPoints(prisma, projectId, points, actionData.storyType)
+				if (pointsError) return data({ error: pointsError }, { status: 400 })
 				// Any iteration id means Current; the server picks the real iteration number
 				const toCurrent = actionData.iterationId !== undefined && actionData.iterationId !== 'null'
 				const iterationId = toCurrent ? await trackerDb.currentIteration() : null
@@ -451,11 +477,18 @@ export const action = async ({ params, request, context }: ActionFunctionArgs) =
 				if (actionData.title) updates.title = actionData.title
 				if (actionData.description !== undefined) updates.description = actionData.description
 				if (actionData.storyType) updates.type = actionData.storyType
-				// Clear points if type is release (releases don't have points)
-				if (actionData.storyType === 'release') {
+				const rules = await loadEstimateRules(prisma, projectId)
+				// A type that takes no points (releases, and bugs and chores unless estimated) drops them
+				if (actionData.storyType !== undefined && !isEstimable(actionData.storyType, rules)) {
 					updates.points = null
 				} else if (actionData.points !== undefined) {
-					updates.points = actionData.points === '' ? null : parseInt(actionData.points, 10)
+					const points = parsePoints(actionData.points)
+					const type =
+						actionData.storyType ??
+						(await prisma.story.findFirst({ where: { id: actionData.storyId, projectId }, select: { type: true } }))?.type
+					const refusal = points === null || !isStoryType(type) ? null : pointsRefusal(points, type, rules)
+					if (refusal) return data({ error: refusal }, { status: 400 })
+					updates.points = points
 				}
 				if (actionData.deadline !== undefined) {
 					updates.deadline = actionData.deadline === '' ? null : actionData.deadline
@@ -705,13 +738,23 @@ export default function Tracker() {
 	const boardPeople = useMemo(() => ({ people, me }), [people, me])
 	// This iteration's accepts, or every accepted story once the Done view has loaded them
 	const doneStories = allDoneStories ?? acceptedStories
-	const viewer = useMemo(() => ({ readOnly, signedIn, onTeam: access !== 'public' }), [readOnly, signedIn, access])
+	const viewer = useMemo(
+		() => ({
+			readOnly,
+			signedIn,
+			onTeam: access !== 'public',
+			pointValues: project.pointValues,
+			estimateBugsAndChores: project.estimateBugsAndChores,
+		}),
+		[readOnly, signedIn, access, project.pointValues, project.estimateBugsAndChores],
+	)
 	const { isPublic } = usePublicBoard(project.isPublic)
 	const [showShareDialog, setShowShareDialog] = useState(false)
 	const boardPath = new URL(project.url).pathname
 	const exportHref = readOnly ? undefined : `${boardPath}/export.csv`
 	const membersHref = access === 'public' ? undefined : `${boardPath}/members`
 	const openShare = access === 'owner' ? () => setShowShareDialog(true) : undefined
+	const settingsHref = access === 'owner' ? `${boardPath}/settings` : undefined
 
 	const submit = useSubmit()
 	// Local state for instant expand/collapse (no loader revalidation)
@@ -878,13 +921,13 @@ export default function Tracker() {
 		// Accepted in the current iteration: shown via the toggle and counted in its points; a pending accept counts as now
 		const now = new Date()
 		const acceptedAt = (s: Story) => new Date(s.acceptedAt ?? now)
-		const currentIteration = iterationNumberAt(project.startDate, project.iterationLength, now)
+		const currentIteration = iterationNumberAt(project.calendar, now)
 		const acceptedSorted = updated
 			.filter(
 				s =>
 					s.state === 'accepted' &&
-					isOwnAccept(acceptedAt(s), project.startDate) &&
-					iterationNumberAt(project.startDate, project.iterationLength, acceptedAt(s)) === currentIteration,
+					isOwnAccept(acceptedAt(s), project.calendar) &&
+					iterationNumberAt(project.calendar, acceptedAt(s)) === currentIteration,
 			)
 			.sort((a, b) => acceptedAt(b).getTime() - acceptedAt(a).getTime())
 
@@ -910,8 +953,7 @@ export default function Tracker() {
 		pendingReorders,
 		pendingDeletes,
 		pendingTransitions,
-		project.startDate,
-		project.iterationLength,
+		project.calendar,
 		me,
 	])
 
@@ -985,11 +1027,10 @@ export default function Tracker() {
 	const iterations = useMemo(() => {
 		return groupStoriesIntoIterations(optimisticCurrentStories, {
 			velocity,
-			iterationLengthDays: project.iterationLength,
-			projectStartDate: project.startDate,
+			calendar: project.calendar,
 			acceptedPoints: optimisticAcceptedStories.reduce((sum, s) => sum + (s.points ?? 0), 0),
 		})
-	}, [optimisticCurrentStories, optimisticAcceptedStories, velocity, project.iterationLength, project.startDate])
+	}, [optimisticCurrentStories, optimisticAcceptedStories, velocity, project.calendar])
 
 	// Flatten visible iterations into a list for SortableContext and drag calculations
 	// This ensures dnd-kit's item order matches DOM order (skipping collapsed iterations)
@@ -1351,6 +1392,7 @@ export default function Tracker() {
 								onShareClick={openShare}
 								membersHref={membersHref}
 								memberCount={project.memberCount}
+								settingsHref={settingsHref}
 								exportHref={exportHref}
 								onShortcutsClick={() => setShowShortcuts(true)}
 								myWorkCount={myWork ? myWorkCount(myWork) : undefined}
@@ -1372,6 +1414,7 @@ export default function Tracker() {
 								onShareClick={openShare}
 								membersHref={membersHref}
 								memberCount={project.memberCount}
+								settingsHref={settingsHref}
 								exportHref={exportHref}
 								className='w-full'
 							/>
@@ -1470,7 +1513,7 @@ export default function Tracker() {
 										>
 											<div className='flex items-center gap-2 px-3 py-2 border-b border-slate-700 bg-slate-900'>
 												<span className='hidden sm:inline text-sm font-semibold text-slate-200'>Current / Backlog</span>
-												<VelocityControl velocity={velocity} onChange={setVelocity} />
+												<VelocityControl velocity={velocity} onChange={setVelocity} window={project.velocityWindow} />
 												<div className='flex-1' />
 												<span className='text-xs text-slate-500'>Pts: {stats.currentPoints}</span>
 												{!readOnly && (
@@ -1737,8 +1780,7 @@ export default function Tracker() {
 											<DroppableColumn id='done-column' stories={doneStories}>
 												<DoneView
 													stories={filterStories(doneStories)}
-													projectStart={project.startDate}
-													iterationLength={project.iterationLength}
+													calendar={project.calendar}
 													renderStory={story => (
 														<div key={story.id} ref={getStoryRef(story.id)} data-story-number={story.number}>
 															<StoryCard
@@ -1775,11 +1817,11 @@ export default function Tracker() {
 					<VelocityView
 						data={velocityData}
 						averageVelocity={project.computedVelocity}
+						velocityWindow={project.velocityWindow}
 						targetVelocity={velocity}
 						currentIteration={iterations.find(iteration => iteration.isCurrent)}
 						acceptedStories={optimisticAcceptedStories}
-						projectStart={project.startDate}
-						iterationLength={project.iterationLength}
+						calendar={project.calendar}
 						open={showVelocityView}
 						onOpenChange={setShowVelocityView}
 					/>

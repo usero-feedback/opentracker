@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { burndownSeries, burnupSeries, nextReleaseScope, type BurnStory } from './burn'
+import { fixedCalendar } from './iterations'
 
 // Created 22:30 UTC on Mon 1 Dec, which is already Tue 2 Dec in Sydney; iterations are UTC days from 1 Dec
 const start = new Date('2026-12-01T22:30:00Z')
@@ -11,7 +12,7 @@ const story = (points: number | null, createdAt: Date, acceptedAt: Date | null =
 })
 
 describe('burndownSeries', () => {
-	const options = (now: Date) => ({ projectStart: start, lengthDays: 7, now })
+	const options = (now: Date) => ({ calendar: fixedCalendar(start, 7), now })
 	const remaining = (stories: BurnStory[], now: Date) => burndownSeries(stories, options(now)).points.map(p => p.remaining)
 
 	it('starts at the committed points and steps down on the day each story is accepted', () => {
@@ -104,7 +105,7 @@ describe('burndownSeries', () => {
 	})
 
 	it('handles one-day iterations', () => {
-		const burn = burndownSeries([story(3, day(4)), story(2, day(4), day(5))], { projectStart: start, lengthDays: 1, now: day(5) })
+		const burn = burndownSeries([story(3, day(4)), story(2, day(4), day(5))], { calendar: fixedCalendar(start, 1), now: day(5) })
 		expect(burn.iteration).toBe(6)
 		expect(burn.points.map(p => p.remaining)).toEqual([5, 3])
 		expect(burn.points.map(p => p.ideal)).toEqual([5, 0])
@@ -112,7 +113,7 @@ describe('burndownSeries', () => {
 })
 
 describe('burnupSeries', () => {
-	const options = (now: Date) => ({ projectStart: start, lengthDays: 7, now })
+	const options = (now: Date) => ({ calendar: fixedCalendar(start, 7), now })
 
 	it('is empty until something is accepted', () => {
 		expect(burnupSeries([], options(day(20)))).toEqual([])

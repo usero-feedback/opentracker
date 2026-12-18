@@ -4,6 +4,7 @@ import { iterationNumberAt } from './iterations'
 import { listMembers } from './members.server'
 import { canOwnStories } from './owners'
 import { replaceOwners } from './owners.server'
+import { CALENDAR_SELECT, projectCalendar } from './project-settings'
 import { applyStoryState } from './story-state'
 import { recordStoryEvents, type Actor, type StoryChange } from './story-events.server'
 import { createWithRetry, reserveStoryNumber } from './story-number'
@@ -68,12 +69,13 @@ export async function moveStory(
 		labelsInTarget(prisma, toProjectId, story.labels),
 		prisma.project.findUniqueOrThrow({
 			where: { id: toProjectId },
-			select: { name: true, createdAt: true, iterationLength: true },
+			select: { name: true, ...CALENDAR_SELECT },
 		}),
 		prisma.project.findUniqueOrThrow({ where: { id: fromProjectId }, select: { name: true } }),
 		prisma.story.findUniqueOrThrow({ where: { id: storyId }, select: { startedAt: true, startedByKeyId: true } }),
 	])
-	const currentIteration = iterationNumberAt(project.createdAt, project.iterationLength, new Date())
+	const calendar = projectCalendar(project)
+	const currentIteration = iterationNumberAt(calendar, new Date())
 
 	const fields =
 		placement.column === 'icebox'
@@ -82,7 +84,7 @@ export async function moveStory(
 				? { state: 'unstarted' as const, iteration: currentIteration, acceptedAt: null }
 				: {
 						state: 'accepted' as const,
-						iteration: iterationNumberAt(project.createdAt, project.iterationLength, placement.acceptedAt),
+						iteration: iterationNumberAt(calendar, placement.acceptedAt),
 						acceptedAt: placement.acceptedAt,
 					}
 

@@ -123,6 +123,11 @@ check(
 	scratch.isPublic === false && scratch.iterationLengthDays === 14 && scratch.url?.endsWith(`/tracker/${scratch.id}`),
 	scratch,
 )
+check('a new project uses powers of 2', JSON.stringify(scratch.pointValues) === '[0,1,2,4,8]', scratch)
+const offScale = await call('create_story', { projectId: scratch.id, title: 'off scale', points: 3 })
+check('points off the project scale are refused with the allowed ones', offScale.error?.includes('0, 1, 2, 4, 8'), offScale)
+const bugPoints = await call('create_story', { projectId: scratch.id, title: 'bug points', type: 'bug', points: 1 })
+check('points on a bug are refused unless the project estimates them', typeof bugPoints.error === 'string', bugPoints)
 const madePublic = await call('update_project', { projectId: scratch.id, isPublic: true, name: `${scratch.name} public` })
 check('update_project renames and makes public', madePublic.isPublic === true && madePublic.name.endsWith('public'), madePublic)
 const listed = await call('list_projects', {})

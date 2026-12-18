@@ -2,6 +2,7 @@ import { useRef } from 'react'
 import { TrendingUp, TrendingDown, Minus } from 'lucide-react'
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from '~/components/ui/dialog'
 import type { IterationGroup } from '~/utils/iteration-planning'
+import type { IterationCalendar } from '~/utils/iterations'
 import { BurnCharts } from './BurnCharts'
 import type { Story, VelocityDataPoint } from './types'
 
@@ -16,13 +17,13 @@ const BAR_TONES: Record<BarTone, { fill: string; label: string }> = {
 
 interface VelocityViewProps {
 	data: VelocityDataPoint[]
-	/** Mean of the last 3 completed iterations */
+	/** Mean of the last velocityWindow completed iterations */
 	averageVelocity: number
+	velocityWindow: number
 	targetVelocity: number
 	currentIteration: IterationGroup | undefined
 	acceptedStories: Story[]
-	projectStart: Date
-	iterationLength: number
+	calendar: IterationCalendar
 	open: boolean
 	onOpenChange: (open: boolean) => void
 }
@@ -30,11 +31,11 @@ interface VelocityViewProps {
 export function VelocityView({
 	data,
 	averageVelocity: average,
+	velocityWindow,
 	targetVelocity,
 	currentIteration: plannedIteration,
 	acceptedStories,
-	projectStart,
-	iterationLength,
+	calendar,
 	open,
 	onOpenChange,
 }: VelocityViewProps) {
@@ -67,13 +68,7 @@ export function VelocityView({
 	}
 
 	const burnCharts = (
-		<BurnCharts
-			open={open}
-			currentIteration={plannedIteration}
-			acceptedStories={acceptedStories}
-			projectStart={projectStart}
-			iterationLength={iterationLength}
-		/>
+		<BurnCharts open={open} currentIteration={plannedIteration} acceptedStories={acceptedStories} calendar={calendar} />
 	)
 
 	return (
@@ -104,7 +99,9 @@ export function VelocityView({
 							<div className='bg-slate-800/50 rounded-lg p-4 border border-slate-700/50'>
 								<div className='text-xs text-slate-500 mb-1'>Average velocity</div>
 								<div className='text-2xl font-bold text-slate-100'>{average}</div>
-								<div className='text-xs text-slate-400 mt-1'>Last 3 iterations</div>
+								<div className='text-xs text-slate-400 mt-1'>
+									{velocityWindow === 1 ? 'Last iteration' : `Last ${velocityWindow} iterations`}
+								</div>
 							</div>
 
 							<div className='bg-slate-800/50 rounded-lg p-4 border border-slate-700/50'>

@@ -8,6 +8,8 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '~
 import { Textarea } from '~/components/ui/textarea'
 import { Label } from '~/components/ui/label'
 import { jsonToFormData } from '~/utils/deserialise'
+import { isEstimable } from '~/utils/project-settings'
+import { useBoardViewer } from './BoardAccess'
 import type { StoryType } from './types'
 
 export type AddStoryDestination = 'current' | 'icebox'
@@ -33,6 +35,7 @@ export function AddStoryDialog({ destination, onClose, onAdded }: AddStoryDialog
 	const [storyType, setStoryType] = useState<StoryType>('feature')
 	const [points, setPoints] = useState<string>('unestimated')
 	const [deadline, setDeadline] = useState<string>('')
+	const { pointValues, estimateBugsAndChores } = useBoardViewer()
 
 	// Reset form state when dialog opens
 	useEffect(() => {
@@ -55,7 +58,7 @@ export function AddStoryDialog({ destination, onClose, onAdded }: AddStoryDialog
 				title,
 				description,
 				storyType,
-				points,
+				points: isEstimable(storyType, { estimateBugsAndChores }) ? points : 'unestimated',
 				deadline: storyType === 'release' ? deadline : '',
 				// Any non-null id means Current; the server picks the iteration and makes it unstarted
 				iterationId: target === 'current' ? 'current' : 'null',
@@ -128,7 +131,7 @@ export function AddStoryDialog({ destination, onClose, onAdded }: AddStoryDialog
 							</Select>
 						</div>
 
-						{storyType !== 'release' && (
+						{isEstimable(storyType, { estimateBugsAndChores }) && (
 							<div className='space-y-2'>
 								<Label className='text-slate-300'>Points</Label>
 								<Select value={points} onValueChange={setPoints}>
@@ -137,10 +140,11 @@ export function AddStoryDialog({ destination, onClose, onAdded }: AddStoryDialog
 									</SelectTrigger>
 									<SelectContent className='bg-slate-800 border-slate-700'>
 										<SelectItem value='unestimated'>Unestimated</SelectItem>
-										<SelectItem value='1'>1</SelectItem>
-										<SelectItem value='2'>2</SelectItem>
-										<SelectItem value='4'>4</SelectItem>
-										<SelectItem value='8'>8</SelectItem>
+										{pointValues.map(value => (
+											<SelectItem key={value} value={String(value)}>
+												{value}
+											</SelectItem>
+										))}
 									</SelectContent>
 								</Select>
 							</div>

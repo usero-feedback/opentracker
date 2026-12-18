@@ -2,6 +2,7 @@ import { z } from 'zod'
 import { canEdit, canManage, isMemberRole, type MemberRole } from '~/utils/board-access'
 import { MAX_OWNERS } from '~/utils/owners'
 import { resolveMember, resolveOwners } from '~/utils/owners.server'
+import { ANY_SCALE_POINTS, pointScaleOf, scaleValues } from '~/utils/project-settings'
 import { latestRejectionReason } from '~/utils/rejection'
 import { keyActor, type Actor } from '~/utils/story-events.server'
 import { createTrackerDb, type Label, type Story, type StoryState, type StoryType } from '~/utils/tracker-db.server'
@@ -31,8 +32,14 @@ export const projectIdArg = z.string().min(1).describe('The project id. Get it f
 export const storyIdArg = z.string().min(1).describe('The story id (not the number). Get it from list_stories.')
 export const storyTypeArg = z.enum(STORY_TYPES)
 export const storyStateArg = z.enum(STORY_STATES)
-/** The point values the UI offers. */
-export const pointsArg = z.union([z.literal(1), z.literal(2), z.literal(4), z.literal(8)])
+/** Any scale's value; the handler then checks the project's own scale. */
+export const pointsArg = z
+	.number()
+	.int()
+	.min(0)
+	.max(Math.max(...ANY_SCALE_POINTS))
+export const POINTS_HELP =
+	"A value on the project's point scale (list_projects gives pointValues: 0,1,2,3 linear, 0,1,2,4,8 powers of 2 or 0,1,2,3,5,8 Fibonacci). Bugs and chores take points only when the project's estimateBugsAndChores is true."
 export const labelNamesArg = z.array(z.string().trim().min(1)).max(20).describe('Label names (exact, from list_labels).')
 const personArg = z.string().trim().min(1).max(320)
 export const ownersArg = z
@@ -96,14 +103,26 @@ export const PROJECT_SELECT = {
 	isPublic: true,
 	velocity: true,
 	iterationLength: true,
+	pointScale: true,
+	estimateBugsAndChores: true,
 	createdAt: true,
 } as const
 
 export function serializeProject(
 	ctx: McpContext,
-	project: { id: string; name: string; isPublic: boolean; velocity: number; iterationLength: number; createdAt: Date },
+	project: {
+		id: string
+		name: string
+		isPublic: boolean
+		velocity: number
+		iterationLength: number
+		pointScale: string
+		estimateBugsAndChores: boolean
+		createdAt: Date
+	},
 	role: MemberRole,
 ) {
+	const pointScale = pointScaleOf(project.pointScale)
 	return {
 		id: project.id,
 		name: project.name,
@@ -111,6 +130,9 @@ export function serializeProject(
 		isPublic: project.isPublic,
 		velocity: project.velocity,
 		iterationLengthDays: project.iterationLength,
+		pointScale,
+		pointValues: scaleValues(pointScale),
+		estimateBugsAndChores: project.estimateBugsAndChores,
 		createdAt: project.createdAt.toISOString(),
 		url: `${ctx.dashboardUrl}/tracker/${project.id}`,
 	}

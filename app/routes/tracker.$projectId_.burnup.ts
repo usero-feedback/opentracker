@@ -2,6 +2,7 @@ import type { LoaderFunctionArgs } from 'react-router'
 import { burnupSeries, nextReleaseScope } from '~/utils/burn'
 import { boardAccess, membershipOf } from '~/utils/board-access'
 import { getPrisma } from '~/utils/db.server'
+import { CALENDAR_SELECT, countedPoints, projectCalendar } from '~/utils/project-settings'
 import { getUser } from '~/utils/session.server'
 
 // Burnup series for the velocity view, fetched when it opens so the board loader stays light
@@ -13,7 +14,7 @@ export const loader = async ({ params, request, context }: LoaderFunctionArgs) =
 	const user = await getUser(request, context)
 	const project = await prisma.project.findUnique({
 		where: { id: projectId },
-		select: { isPublic: true, members: membershipOf(user?.id ?? null), createdAt: true, iterationLength: true },
+		select: { isPublic: true, members: membershipOf(user?.id ?? null), estimateBugsAndChores: true, ...CALENDAR_SELECT },
 	})
 	if (!project || !boardAccess(project)) return new Response('Project not found', { status: 404 })
 
@@ -32,19 +33,20 @@ export const loader = async ({ params, request, context }: LoaderFunctionArgs) =
 		},
 	})
 
+	const counted = rows.map(row => ({ ...row, points: countedPoints(row, project) }))
 	const burnup = burnupSeries(
-		rows
+		counted
 			.filter(row => row.type !== 'release')
 			.map(row => ({
 				points: row.points,
 				createdAt: row.createdAt,
 				acceptedAt: row.state === 'accepted' ? (row.acceptedAt ?? row.updatedAt) : null,
 			})),
-		{ projectStart: project.createdAt, lengthDays: project.iterationLength, now: new Date() },
+		{ calendar: projectCalendar(project), now: new Date() },
 	)
 	const accepted = burnup.at(-1)?.accepted ?? 0
 	const release = nextReleaseScope(
-		rows.filter(row => row.state !== 'accepted'),
+		counted.filter(row => row.state !== 'accepted'),
 		accepted,
 	)
 

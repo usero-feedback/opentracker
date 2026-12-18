@@ -107,6 +107,14 @@ model Project {
   // Manual velocity set on the board; null means the 3-iteration average
   velocityOverride Int?
   iterationLength  Int             @default(7)
+  // JSON list of {from, start, length} once the length or start day has changed, so past iterations keep their dates; null = one schedule from createdAt
+  iterationSchedule     String?
+  // linear (0,1,2,3), powers (0,1,2,4,8) or fibonacci (0,1,2,3,5,8)
+  pointScale            String          @default("powers")
+  // Completed iterations velocity averages, 1 to 4
+  velocityWindow        Int             @default(3)
+  // Off: bugs and chores carry no points and never count toward velocity
+  estimateBugsAndChores Boolean         @default(false)
   // Story numbers are never reused, even after the newest story is deleted
   nextStoryNumber  Int             @default(1)
   // Anyone can view the board read-only; only the owner can change it

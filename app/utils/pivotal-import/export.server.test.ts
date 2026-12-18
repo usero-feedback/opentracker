@@ -1,6 +1,7 @@
 import type { PrismaClient } from '@prisma/client'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { createTestDb } from '~/test/d1'
+import { fixedCalendar } from '../iterations'
 import { createTrackerDb, type Story } from '../tracker-db.server'
 import { chunkStories } from './chunks'
 import { parseCsv, unescapeFormula } from './csv'
@@ -143,12 +144,13 @@ describe('CSV export', () => {
 		])
 
 		const csv = exportPivotalCsv(
-			{ name, url: `http://localhost/tracker/${original}`, createdAt: daysAgo(60), iterationLength: 7 },
+			{ name, url: `http://localhost/tracker/${original}`, calendar: fixedCalendar(daysAgo(60), 7) },
 			await loadExportStories(prisma, original),
 		)
 		const fileName = exportFileName(name, now)
 		const plan = buildImportPlan(parsePivotalCsv(csv), now)
-		expect(plan.summary).toMatchObject({ stories: 9, estimatesAdjusted: 0, estimatesCleared: 0 })
+		expect(plan.summary).toMatchObject({ stories: 9, estimatesAdjusted: 0 })
+		expect(plan.pointScale).toBe('powers')
 		expect(csv).toContain(`"'=HYPERLINK(""http://evil.example"")"`)
 		expect(csv).toContain(`"'- [ ] First task\n- [x] Second task"`)
 
@@ -162,6 +164,8 @@ describe('CSV export', () => {
 				projectStart: plan.projectStart,
 				iterationLength: plan.iterationLength,
 				velocity: plan.velocity,
+				pointScale: plan.pointScale,
+				estimateBugsAndChores: plan.estimateBugsAndChores,
 				labels: plan.labels,
 			},
 			secret,

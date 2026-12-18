@@ -3,7 +3,7 @@ import { useParams } from 'react-router'
 import { z } from 'zod'
 import { burndownSeries } from '~/utils/burn'
 import type { IterationGroup } from '~/utils/iteration-planning'
-import { iterationStartDate } from '~/utils/iterations'
+import { iterationStartDate, type IterationCalendar } from '~/utils/iterations'
 import { BurnChart, LineKey, type SeriesVariant } from './BurnChart'
 import type { Story } from './types'
 
@@ -23,25 +23,19 @@ interface BurnChartsProps {
 	currentIteration: IterationGroup | undefined
 	/** Accepted in the current iteration */
 	acceptedStories: Story[]
-	projectStart: Date
-	iterationLength: number
+	calendar: IterationCalendar
 }
 
-export function BurnCharts({ open, currentIteration, acceptedStories, projectStart, iterationLength }: BurnChartsProps) {
+export function BurnCharts({ open, currentIteration, acceptedStories, calendar }: BurnChartsProps) {
 	return (
 		<div className='grid min-w-0 gap-10 pt-6 pb-2 md:grid-cols-2 md:gap-8'>
-			<Burndown
-				currentIteration={currentIteration}
-				acceptedStories={acceptedStories}
-				projectStart={projectStart}
-				iterationLength={iterationLength}
-			/>
-			<Burnup open={open} projectStart={projectStart} iterationLength={iterationLength} />
+			<Burndown currentIteration={currentIteration} acceptedStories={acceptedStories} calendar={calendar} />
+			<Burnup open={open} calendar={calendar} />
 		</div>
 	)
 }
 
-function Burndown({ currentIteration, acceptedStories, projectStart, iterationLength }: Omit<BurnChartsProps, 'open'>) {
+function Burndown({ currentIteration, acceptedStories, calendar }: Omit<BurnChartsProps, 'open'>) {
 	const burn = useMemo(() => {
 		const now = new Date()
 		const stories = [...(currentIteration?.stories ?? []), ...acceptedStories].map(story => ({
@@ -50,8 +44,8 @@ function Burndown({ currentIteration, acceptedStories, projectStart, iterationLe
 			// Accepted on this device and not yet saved has no date yet
 			acceptedAt: story.state === 'accepted' ? (story.acceptedAt ?? now) : null,
 		}))
-		return burndownSeries(stories, { projectStart, lengthDays: iterationLength, now })
-	}, [currentIteration, acceptedStories, projectStart, iterationLength])
+		return burndownSeries(stories, { calendar, now })
+	}, [currentIteration, acceptedStories, calendar])
 
 	const nowDay = burn.points.filter(p => p.remaining !== null).length - 1
 	const isEmpty = burn.scope === 0
@@ -90,7 +84,7 @@ function Burndown({ currentIteration, acceptedStories, projectStart, iterationLe
 
 type BurnupState = { status: 'loading'; data: BurnupData | null } | { status: 'ready'; data: BurnupData } | { status: 'error' }
 
-function Burnup({ open, projectStart, iterationLength }: { open: boolean; projectStart: Date; iterationLength: number }) {
+function Burnup({ open, calendar }: { open: boolean; calendar: IterationCalendar }) {
 	const { projectId } = useParams()
 	const [state, setState] = useState<BurnupState>({ status: 'loading', data: null })
 	const [attempt, setAttempt] = useState(0)
@@ -116,7 +110,7 @@ function Burnup({ open, projectStart, iterationLength }: { open: boolean; projec
 	const latest = points.at(-1)
 	// The first point is the baseline, the end of the iteration before the first accept
 	const first = points[0]
-	const startOf = (iteration: number) => iterationStartDate(projectStart, iterationLength, iteration)
+	const startOf = (iteration: number) => iterationStartDate(calendar, iteration)
 	const release = data?.release ?? null
 	const isEmpty = data !== null && points.length === 0
 

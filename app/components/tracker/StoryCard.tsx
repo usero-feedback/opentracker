@@ -117,7 +117,7 @@ export function StoryCard({
 	isOptimistic,
 	releaseRisk,
 }: StoryCardProps) {
-	const { readOnly } = useBoardViewer()
+	const { readOnly, estimateBugsAndChores } = useBoardViewer()
 	const meId = useBoardPeople().me?.userId ?? null
 	const owners = useShownOwners(story)
 	// Keyed so a pending transition survives the card remounting in another group
@@ -329,7 +329,7 @@ export function StoryCard({
 									Reject
 								</button>
 							</>
-						) : needsEstimate(story) ? (
+						) : needsEstimate(story, estimateBugsAndChores) ? (
 							<EstimateButtons storyId={story.id} />
 						) : stateButton ? (
 							<button

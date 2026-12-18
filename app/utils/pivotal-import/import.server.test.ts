@@ -1,11 +1,12 @@
 import { describe, expect, it, vi } from 'vitest'
 import fixture from '../../../e2e/fixtures/acme_web_20250320_0915.csv?raw'
 import { chunkStories, EVENT_ROWS_PER_INSERT } from './chunks'
-import { computeVelocity } from '../iterations'
+import { computeVelocity, fixedCalendar } from '../iterations'
 import { createTestDb } from '~/test/d1'
 import { createTrackerDb } from '../tracker-db.server'
 import {
 	importedProjectFields,
+	ImportRejectedError,
 	ImportRequestSchema,
 	importStories,
 	linkImportedBlockers,
@@ -18,7 +19,7 @@ import { parsePivotalCsv } from './pivotal'
 const NOW = new Date('2026-12-17T12:00:00Z')
 
 describe('placement', () => {
-	const calendar = { projectStart: new Date('2024-01-01T00:00:00Z'), iterationLength: 7 }
+	const calendar = fixedCalendar(new Date('2024-01-01T00:00:00Z'), 7)
 
 	it('keeps icebox stories out of every iteration', () => {
 		expect(placement({ state: 'unscheduled', acceptedAt: null }, calendar, NOW)).toEqual({ iteration: null, acceptedAt: null })
@@ -59,6 +60,8 @@ describe('importedProjectFields', () => {
 			createdAt: undefined,
 			iterationLength: undefined,
 			velocity: undefined,
+			pointScale: 'powers',
+			estimateBugsAndChores: false,
 		})
 	})
 
@@ -67,7 +70,7 @@ describe('importedProjectFields', () => {
 		if (!createdAt || !velocity) throw new Error('expected a calendar and velocity')
 		const history = [{ points: 40, acceptedAt: new Date('2026-12-01T00:00:00Z') }]
 		const later = new Date('2027-01-20T00:00:00Z')
-		const options = { projectStart: createdAt, lengthDays: 7, now: later, initialVelocity: velocity }
+		const options = { calendar: fixedCalendar(createdAt, 7), now: later, initialVelocity: velocity }
 		expect(computeVelocity(history, options)).toBe(12)
 	})
 })
@@ -114,6 +117,33 @@ describe('ImportRequestSchema', () => {
 	})
 })
 
+describe('importStories point scale', () => {
+	it("saves estimates on the project's scale and refuses a chunk with points off it", async () => {
+		const { prisma, dispose } = await createTestDb()
+		try {
+			const secret = 'test-secret'
+			const user = await prisma.user.create({ data: { email: 'scale@example.com', password: 'x' } })
+			const start = { type: 'start' as const, name: 'Fib', projectStart: null, iterationLength: null, velocity: null }
+			const fib = await startImport(prisma, user.id, { ...start, pointScale: 'fibonacci', labels: [] }, secret, NOW)
+			const [story] = buildImportPlan(parsePivotalCsv(fixture), NOW).stories
+			const feature = { ...story, type: 'feature' as const, labels: [], comments: [] }
+			const auth = { secret, token: fib.importToken }
+
+			await importStories(prisma, user.id, fib.projectId, [{ ...feature, points: 5 }], auth, NOW)
+			expect((await prisma.story.findFirstOrThrow({ where: { projectId: fib.projectId } })).points).toBe(5)
+			await expect(importStories(prisma, user.id, fib.projectId, [{ ...feature, points: 4 }], auth, NOW)).rejects.toThrow(
+				ImportRejectedError,
+			)
+			await expect(
+				importStories(prisma, user.id, fib.projectId, [{ ...feature, type: 'bug', points: 2 }], auth, NOW),
+			).rejects.toThrow(/doesn't estimate bugs/)
+		} finally {
+			await prisma.$disconnect()
+			await dispose()
+		}
+	})
+})
+
 describe('linkImportedBlockers', () => {
 	it('writes the history of a large links step in a few chunked inserts, not one per story', async () => {
 		const { prisma, dispose } = await createTestDb()
@@ -152,7 +182,15 @@ describe('linkImportedBlockers', () => {
 		try {
 			const secret = 'test-secret'
 			const user = await prisma.user.create({ data: { email: 'import@example.com', password: 'x' } })
-			const start = { type: 'start' as const, name: 'Acme', projectStart: null, iterationLength: null, velocity: null }
+			const start = {
+				type: 'start' as const,
+				name: 'Acme',
+				projectStart: null,
+				iterationLength: null,
+				velocity: null,
+				pointScale: plan.pointScale,
+				estimateBugsAndChores: plan.estimateBugsAndChores,
+			}
 			const { projectId, importToken } = await startImport(prisma, user.id, { ...start, labels: plan.labels }, secret, NOW)
 			const auth = { secret, token: importToken }
 			const blocked = plan.stories.findIndex(s => s.title === 'Invoice PDF export')

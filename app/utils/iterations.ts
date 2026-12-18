@@ -1,4 +1,4 @@
-// Iteration calendar shared by server and browser: whole UTC days from the project's creation date, numbered from 1.
+// Iteration calendar shared by server and browser: whole UTC days from the project's start, numbered from 1.
 
 const DAY_MS = 24 * 60 * 60 * 1000
 
@@ -6,40 +6,125 @@ function startOfUtcDay(date: Date): number {
 	return Date.UTC(date.getUTCFullYear(), date.getUTCMonth(), date.getUTCDate())
 }
 
-export function iterationStartDate(projectStart: Date, lengthDays: number, iteration: number): Date {
-	return new Date(startOfUtcDay(new Date(projectStart)) + (iteration - 1) * lengthDays * DAY_MS)
+/** Iterations from `from` on start on `start` and run `length` days each, until the next segment. */
+export interface IterationSegment {
+	from: number
+	start: Date
+	length: number
+}
+
+/** Ascending by `from`, never empty; the first segment starts iteration 1 on the project's first day. */
+export type IterationCalendar = readonly IterationSegment[]
+
+export function fixedCalendar(projectStart: Date, lengthDays: number): IterationCalendar {
+	return [{ from: 1, start: new Date(startOfUtcDay(new Date(projectStart))), length: lengthDays }]
+}
+
+export function calendarStart(calendar: IterationCalendar): Date {
+	return new Date(calendar[0].start)
+}
+
+/** The length future iterations get. */
+export function currentLength(calendar: IterationCalendar): number {
+	return calendar[calendar.length - 1].length
+}
+
+function segmentForIteration(calendar: IterationCalendar, iteration: number): IterationSegment {
+	let found = calendar[0]
+	for (const segment of calendar) if (segment.from <= iteration) found = segment
+	return found
+}
+
+function segmentForDay(calendar: IterationCalendar, day: number): IterationSegment {
+	let found = calendar[0]
+	for (const segment of calendar) if (startOfUtcDay(new Date(segment.start)) <= day) found = segment
+	return found
+}
+
+export function iterationStartDate(calendar: IterationCalendar, iteration: number): Date {
+	const segment = segmentForIteration(calendar, iteration)
+	return new Date(startOfUtcDay(new Date(segment.start)) + (iteration - segment.from) * segment.length * DAY_MS)
 }
 
 /** The last day of the iteration (UTC midnight of that day). */
-export function iterationEndDate(projectStart: Date, lengthDays: number, iteration: number): Date {
-	return new Date(iterationStartDate(projectStart, lengthDays, iteration).getTime() + (lengthDays - 1) * DAY_MS)
+export function iterationEndDate(calendar: IterationCalendar, iteration: number): Date {
+	return new Date(iterationStartDate(calendar, iteration + 1).getTime() - DAY_MS)
+}
+
+export function iterationLengthDays(calendar: IterationCalendar, iteration: number): number {
+	return Math.round(
+		(iterationStartDate(calendar, iteration + 1).getTime() - iterationStartDate(calendar, iteration).getTime()) / DAY_MS,
+	)
 }
 
 /** The iteration a moment falls in, zero or negative before the project started (imported history keeps its own weeks). */
-export function unclampedIterationAt(projectStart: Date, lengthDays: number, at: Date): number {
-	const elapsedDays = Math.floor((startOfUtcDay(at) - startOfUtcDay(new Date(projectStart))) / DAY_MS)
-	return Math.floor(elapsedDays / lengthDays) + 1
+export function unclampedIterationAt(calendar: IterationCalendar, at: Date): number {
+	const day = startOfUtcDay(new Date(at))
+	const segment = segmentForDay(calendar, day)
+	const elapsedDays = Math.floor((day - startOfUtcDay(new Date(segment.start))) / DAY_MS)
+	return segment.from + Math.floor(elapsedDays / segment.length)
 }
 
 /** The iteration a moment falls in; anything before the project started counts as iteration 1. */
-export function iterationNumberAt(projectStart: Date, lengthDays: number, at: Date): number {
-	return Math.max(1, unclampedIterationAt(projectStart, lengthDays, at))
+export function iterationNumberAt(calendar: IterationCalendar, at: Date): number {
+	return Math.max(1, unclampedIterationAt(calendar, at))
 }
 
-export const VELOCITY_WINDOW = 3
+/**
+ * A new length or start weekday (0 Sunday, UTC) from today on: earlier iterations keep their dates, the current one keeps
+ * its start and runs to the first chosen weekday at least the new length away (never before tomorrow).
+ */
+export function replanCalendar(calendar: IterationCalendar, now: Date, lengthDays: number, weekday: number): IterationCalendar {
+	const current = iterationNumberAt(calendar, now)
+	const currentStart = iterationStartDate(calendar, current).getTime()
+	const earliest = Math.max(currentStart + lengthDays * DAY_MS, startOfUtcDay(now) + DAY_MS)
+	const next = earliest + ((weekday - new Date(earliest).getUTCDay() + 7) % 7) * DAY_MS
+	const firstLength = Math.round((next - currentStart) / DAY_MS)
+	const added: IterationSegment[] =
+		firstLength === lengthDays
+			? [{ from: current, start: new Date(currentStart), length: lengthDays }]
+			: [
+					{ from: current, start: new Date(currentStart), length: firstLength },
+					{ from: current + 1, start: new Date(next), length: lengthDays },
+				]
+	return mergeSegments([...calendar.filter(segment => segment.from < current), ...added])
+}
 
-// Mean points accepted over the last 3 completed iterations; the initial velocity before any, or when those had no accepts.
+// Drops a segment that only continues the one before it
+function mergeSegments(segments: IterationSegment[]): IterationSegment[] {
+	const merged: IterationSegment[] = []
+	for (const segment of segments) {
+		const previous = merged.at(-1)
+		const continues =
+			previous !== undefined &&
+			previous.length === segment.length &&
+			startOfUtcDay(new Date(previous.start)) + (segment.from - previous.from) * previous.length * DAY_MS ===
+				startOfUtcDay(new Date(segment.start))
+		if (!continues) merged.push(segment)
+	}
+	return merged
+}
+
+/** The UTC weekday future iterations start on. */
+export function startWeekday(calendar: IterationCalendar, now: Date): number {
+	return iterationStartDate(calendar, iterationNumberAt(calendar, now) + 1).getUTCDay()
+}
+
+export const DEFAULT_VELOCITY_WINDOW = 3
+
+// Mean points accepted over the last `window` completed iterations; the initial velocity before any, or when those had no accepts.
 export function computeVelocity(
 	accepted: ReadonlyArray<{ points: number | null; acceptedAt: Date }>,
-	options: { projectStart: Date; lengthDays: number; now: Date; initialVelocity: number },
+	options: { calendar: IterationCalendar; now: Date; initialVelocity: number; window?: number },
 ): number {
-	const { projectStart, lengthDays, now, initialVelocity } = options
-	const current = iterationNumberAt(projectStart, lengthDays, now)
-	const byIteration = acceptedPointsByIteration(accepted, projectStart, lengthDays)
+	const { calendar, now, initialVelocity } = options
+	const window = options.window ?? DEFAULT_VELOCITY_WINDOW
+	const current = iterationNumberAt(calendar, now)
+	const byIteration = acceptedPointsByIteration(accepted, calendar)
 	const first = Math.min(...byIteration.keys())
 	const lastCompleted = current - 1
 	if (!Number.isFinite(first) || first > lastCompleted) return initialVelocity
-	const from = Math.max(first, lastCompleted - VELOCITY_WINDOW + 1)
+	const from = Math.max(first, lastCompleted - window + 1)
 	let total = 0
 	let anyAccepts = false
 	for (let i = from; i <= lastCompleted; i++) {
@@ -52,19 +137,18 @@ export function computeVelocity(
 }
 
 // Accepts dated before the project started are imported history and never count toward its own iterations
-export function isOwnAccept(acceptedAt: Date, projectStart: Date): boolean {
-	return new Date(acceptedAt).getTime() >= new Date(projectStart).getTime()
+export function isOwnAccept(acceptedAt: Date, calendar: IterationCalendar): boolean {
+	return startOfUtcDay(new Date(acceptedAt)) >= startOfUtcDay(calendarStart(calendar))
 }
 
 export function acceptedPointsByIteration(
 	accepted: ReadonlyArray<{ points: number | null; acceptedAt: Date }>,
-	projectStart: Date,
-	lengthDays: number,
+	calendar: IterationCalendar,
 ): Map<number, number> {
 	const byIteration = new Map<number, number>()
 	for (const story of accepted) {
-		if (!isOwnAccept(story.acceptedAt, projectStart)) continue
-		const iteration = iterationNumberAt(projectStart, lengthDays, new Date(story.acceptedAt))
+		if (!isOwnAccept(story.acceptedAt, calendar)) continue
+		const iteration = iterationNumberAt(calendar, new Date(story.acceptedAt))
 		byIteration.set(iteration, (byIteration.get(iteration) ?? 0) + (story.points ?? 0))
 	}
 	return byIteration

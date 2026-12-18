@@ -1,5 +1,5 @@
 import type { PrismaClient } from '@prisma/client'
-import { iterationEndDate, iterationStartDate } from '../iterations'
+import { iterationEndDate, iterationStartDate, type IterationCalendar } from '../iterations'
 import { OWNERS_INCLUDE } from '../owners.server'
 import { storyLink } from '../story-link'
 import { escapeFormula } from './csv'
@@ -30,8 +30,7 @@ export interface ExportProject {
 	name: string
 	/** The board's absolute URL, used for each story's URL column */
 	url: string
-	createdAt: Date
-	iterationLength: number
+	calendar: IterationCalendar
 }
 
 const csvCell = (raw: string) => {
@@ -94,8 +93,8 @@ export function exportPivotalCsv(project: ExportProject, stories: ExportStory[])
 			story.title,
 			story.labels.join(', '),
 			iteration === null ? '' : String(iteration),
-			iteration === null ? '' : day(iterationStartDate(project.createdAt, project.iterationLength, iteration)),
-			iteration === null ? '' : day(iterationEndDate(project.createdAt, project.iterationLength, iteration)),
+			iteration === null ? '' : day(iterationStartDate(project.calendar, iteration)),
+			iteration === null ? '' : day(iterationEndDate(project.calendar, iteration)),
 			story.type,
 			story.points === null ? '' : String(story.points),
 			story.priority ? 'p1 - High' : '',

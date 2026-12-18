@@ -6,7 +6,17 @@ import { defaultLabelColor } from '../label-colors'
 import { boardAccess, canEdit, membershipOf } from '../board-access'
 import { listMembers, ownerMembership } from '../members.server'
 import { canOwnStories, matchesMember, MAX_OWNERS } from '../owners'
-import { iterationNumberAt, iterationStartDate } from '../iterations'
+import { fixedCalendar, iterationNumberAt, iterationStartDate, type IterationCalendar } from '../iterations'
+import {
+	ANY_SCALE_POINTS,
+	CALENDAR_SELECT,
+	DEFAULT_POINT_SCALE,
+	POINT_SCALE_NAMES,
+	pointScaleOf,
+	pointsRefusal,
+	projectCalendar,
+	type PointScale,
+} from '../project-settings'
 import { proofUrlArg } from '../proof-url'
 import { eventRows, IMPORT_ACTOR, insertEventRows, type StoryChange, type StoryEventRow } from '../story-events.server'
 import { reserveStoryNumbers } from '../story-number'
@@ -37,7 +47,12 @@ const ImportStorySchema = z
 		description: z.string().max(200_000),
 		type: z.enum(['feature', 'bug', 'chore', 'release']),
 		state: z.enum(['unscheduled', 'unstarted', 'started', 'finished', 'delivered', 'accepted', 'rejected']),
-		points: z.union([z.literal(1), z.literal(2), z.literal(4), z.literal(8)]).nullable(),
+		// Checked against the project's own scale when the chunk is saved
+		points: z
+			.number()
+			.int()
+			.refine(points => ANY_SCALE_POINTS.includes(points), 'Not on any point scale')
+			.nullable(),
 		priority: z.boolean(),
 		position: z.number().finite(),
 		deadline: z
@@ -63,6 +78,8 @@ export const ImportRequestSchema = z.discriminatedUnion('type', [
 		projectStart: isoDate.nullable(),
 		iterationLength: z.number().int().min(1).max(30).nullable(),
 		velocity: z.number().int().min(1).max(100).nullable(),
+		pointScale: z.enum(POINT_SCALE_NAMES).default(DEFAULT_POINT_SCALE),
+		estimateBugsAndChores: z.boolean().default(false),
 		labels: z.array(labelName).max(2000),
 	}),
 	z.object({
@@ -83,9 +100,13 @@ export const ImportRequestSchema = z.discriminatedUnion('type', [
 	z.object({ type: z.literal('abort'), projectId: z.string().min(1), importToken: z.string().min(1) }),
 ])
 export type ImportRequest = z.infer<typeof ImportRequestSchema>
+// The scale and bug estimating are optional in a start request
+type StartInput = Extract<z.input<typeof ImportRequestSchema>, { type: 'start' }>
 type ImportStoryInput = z.infer<typeof ImportStorySchema>
 
 export class ImportNotFoundError extends Error {}
+/** A chunk that doesn't fit the project, such as points off its scale. */
+export class ImportRejectedError extends Error {}
 
 // What a chunk or abort must carry: the token startImport handed out for this project
 export interface ImportAuth {
@@ -103,7 +124,7 @@ async function requireImportToken(userId: string, projectId: string, auth: Impor
 export async function startImport(
 	prisma: PrismaClient,
 	userId: string,
-	input: Extract<ImportRequest, { type: 'start' }>,
+	input: StartInput,
 	secret: string,
 	now = new Date(),
 ): Promise<{ projectId: string; importToken: string }> {
@@ -117,30 +138,38 @@ export async function startImport(
 
 // Pivotal's average is the initial velocity; starting on Pivotal's current iteration keeps the weekday and older accepts out.
 export function importedProjectFields(
-	input: Pick<Extract<ImportRequest, { type: 'start' }>, 'projectStart' | 'iterationLength' | 'velocity'>,
+	input: Pick<StartInput, 'projectStart' | 'iterationLength' | 'velocity' | 'pointScale' | 'estimateBugsAndChores'>,
 	now: Date,
-): { createdAt: Date | undefined; iterationLength: number | undefined; velocity: number | undefined } {
+): {
+	createdAt: Date | undefined
+	iterationLength: number | undefined
+	velocity: number | undefined
+	pointScale: PointScale
+	estimateBugsAndChores: boolean
+} {
 	const iterationLength = input.iterationLength ?? undefined
-	const pivotalStart = input.projectStart ? new Date(input.projectStart) : null
-	const length = iterationLength ?? DEFAULT_ITERATION_LENGTH
+	const pivotalStart = input.projectStart
+		? fixedCalendar(new Date(input.projectStart), iterationLength ?? DEFAULT_ITERATION_LENGTH)
+		: null
 	return {
-		createdAt: pivotalStart ? iterationStartDate(pivotalStart, length, iterationNumberAt(pivotalStart, length, now)) : undefined,
+		createdAt: pivotalStart ? iterationStartDate(pivotalStart, iterationNumberAt(pivotalStart, now)) : undefined,
 		iterationLength,
 		velocity: input.velocity ?? undefined,
+		pointScale: input.pointScale ?? DEFAULT_POINT_SCALE,
+		estimateBugsAndChores: input.estimateBugsAndChores ?? false,
 	}
 }
 
 /** Board slot for an imported story, the way applyStoryState and acceptStory place a live one. */
 export function placement(
 	story: Pick<ImportStoryInput, 'state' | 'acceptedAt'>,
-	calendar: { projectStart: Date; iterationLength: number },
+	calendar: IterationCalendar,
 	now: Date,
 ): { iteration: number | null; acceptedAt: Date | null } {
 	if (story.state === 'unscheduled') return { iteration: null, acceptedAt: null }
-	if (story.state !== 'accepted')
-		return { iteration: iterationNumberAt(calendar.projectStart, calendar.iterationLength, now), acceptedAt: null }
+	if (story.state !== 'accepted') return { iteration: iterationNumberAt(calendar, now), acceptedAt: null }
 	const acceptedAt = story.acceptedAt ? new Date(story.acceptedAt) : now
-	return { iteration: iterationNumberAt(calendar.projectStart, calendar.iterationLength, acceptedAt), acceptedAt }
+	return { iteration: iterationNumberAt(calendar, acceptedAt), acceptedAt }
 }
 
 /** Inserts one chunk, numbering stories from the project's counter in the order given. */
@@ -153,6 +182,11 @@ export async function importStories(
 	now = new Date(),
 ): Promise<{ imported: number; numbers: PivotalNumber[] }> {
 	const project = await requireImportProject(prisma, userId, projectId, auth, now)
+	const rules = { pointScale: pointScaleOf(project.pointScale), estimateBugsAndChores: project.estimateBugsAndChores }
+	for (const story of stories) {
+		const refusal = story.points === null ? null : pointsRefusal(story.points, story.type, rules)
+		if (refusal) throw new ImportRejectedError(`"${story.title.slice(0, 80)}": ${refusal}`)
+	}
 
 	const existing = await prisma.label.findMany({ where: { projectId }, select: { name: true } })
 	const known = new Set(existing.map(l => l.name))
@@ -168,7 +202,7 @@ export async function importStories(
 	])
 	const labelIds = new Map(labels.map(l => [l.name, l.id]))
 	const memberNamed = (name: string) => members.find(m => matchesMember(name, m.email))
-	const calendar = { projectStart: project.createdAt, iterationLength: project.iterationLength }
+	const calendar = projectCalendar(project)
 
 	const storyRows: Prisma.StoryCreateManyInput[] = []
 	const commentRows: Prisma.CommentCreateManyInput[] = []
@@ -293,7 +327,13 @@ async function requireImportProject(prisma: PrismaClient, userId: string, projec
 	await requireImportToken(userId, projectId, auth, now)
 	const project = await prisma.project.findUnique({
 		where: { id: projectId },
-		select: { isPublic: true, members: membershipOf(userId), createdAt: true, iterationLength: true },
+		select: {
+			isPublic: true,
+			members: membershipOf(userId),
+			pointScale: true,
+			estimateBugsAndChores: true,
+			...CALENDAR_SELECT,
+		},
 	})
 	if (!project || !canEdit(boardAccess(project))) throw new ImportNotFoundError('Project not found')
 	return project

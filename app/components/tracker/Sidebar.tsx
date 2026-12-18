@@ -14,6 +14,7 @@ import {
 	Terminal,
 	Users,
 	UserRound,
+	SlidersHorizontal,
 } from 'lucide-react'
 import { Link, useFetcher } from 'react-router'
 import { Wordmark } from '~/components/Wordmark'
@@ -71,6 +72,8 @@ interface SidebarProps {
 	/** Anyone on the project, not the public */
 	membersHref?: string
 	memberCount?: number | null
+	/** Owners only */
+	settingsHref?: string
 	/** Owners and members: downloads the project as a Pivotal-format CSV */
 	exportHref?: string
 	onShortcutsClick?: () => void
@@ -103,6 +106,7 @@ export function Sidebar({
 	onShareClick,
 	membersHref,
 	memberCount,
+	settingsHref,
 	exportHref,
 	onShortcutsClick,
 	myWorkCount,
@@ -209,6 +213,15 @@ export function Sidebar({
 						<Users className='h-4 w-4 shrink-0' />
 						<span className='text-sm flex-1'>Members</span>
 						{typeof memberCount === 'number' && <span className='text-xs text-slate-500'>{memberCount}</span>}
+					</Link>
+				)}
+				{settingsHref && (
+					<Link
+						to={settingsHref}
+						className='w-full flex items-center gap-3 px-3 py-2 text-left transition-colors rounded-sm text-slate-400 hover:bg-slate-800/60 hover:text-slate-200'
+					>
+						<SlidersHorizontal className='h-4 w-4 shrink-0' />
+						<span className='text-sm flex-1'>Settings</span>
 					</Link>
 				)}
 				{onShareClick && (

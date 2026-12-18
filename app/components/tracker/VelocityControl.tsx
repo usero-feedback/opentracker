@@ -6,9 +6,11 @@ interface VelocityControlProps {
 	velocity: number
 	/** null clears a manual velocity */
 	onChange: (velocity: number | null) => void
+	/** Iterations the average covers */
+	window: number
 }
 
-export function VelocityControl({ velocity, onChange }: VelocityControlProps) {
+export function VelocityControl({ velocity, onChange, window }: VelocityControlProps) {
 	const { readOnly } = useBoardViewer()
 	const [isEditing, setIsEditing] = useState(false)
 	const [inputValue, setInputValue] = useState(velocity.toString())
@@ -95,7 +97,7 @@ export function VelocityControl({ velocity, onChange }: VelocityControlProps) {
 				'text-xs font-mono text-slate-400 hover:text-slate-200 hover:bg-slate-700/50',
 				'border border-transparent hover:border-slate-600',
 			)}
-			title='Velocity. Click to set it; clear it to use the last 3 iterations.'
+			title={`Velocity. Click to set it; clear it to use the last ${window === 1 ? 'iteration' : `${window} iterations`}.`}
 		>
 			<span className='text-slate-500'>Velocity</span>
 			<span className='tabular-nums'>{velocity}</span>

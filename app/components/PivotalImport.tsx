@@ -5,6 +5,7 @@ import { importResultKey } from '~/components/ImportResultBanner'
 import { cn } from '~/lib/utils'
 import { jsonToFormData } from '~/utils/deserialise'
 import { chunkStories } from '~/utils/pivotal-import/chunks'
+import { scaleValues, type PointScale } from '~/utils/project-settings'
 import { buildImportPlan, type ImportPlan, type ImportSummary } from '~/utils/pivotal-import/mapping'
 import { parsePivotalCsv, PivotalImportError } from '~/utils/pivotal-import/pivotal'
 
@@ -26,9 +27,10 @@ export function summaryLine(summary: ImportSummary): string {
 }
 
 /** The one line shown on the board after an import. */
-export function resultLine(summary: ImportSummary, blockersLinked = true): string {
-	const changed = summary.estimatesAdjusted + summary.estimatesCleared
-	const estimates = changed > 0 ? ` ${count(changed, 'estimate', 'estimates')} changed to fit 1, 2, 4, 8.` : ''
+export function resultLine(summary: ImportSummary, pointScale: PointScale, blockersLinked = true): string {
+	const changed = summary.estimatesAdjusted
+	const scale = scaleValues(pointScale).join(', ')
+	const estimates = changed > 0 ? ` ${count(changed, 'estimate', 'estimates')} rounded up to fit ${scale}.` : ''
 	const blockers = blockersLinked ? '' : ' Blockers still name Pivotal ids.'
 	return `Imported ${summaryLine(summary)}.${estimates}${blockers}`
 }
@@ -71,6 +73,8 @@ export async function runPivotalImport(name: string, plan: ImportPlan, onProgres
 			projectStart: plan.projectStart,
 			iterationLength: plan.iterationLength,
 			velocity: plan.velocity,
+			pointScale: plan.pointScale,
+			estimateBugsAndChores: plan.estimateBugsAndChores,
 			labels: plan.labels,
 		}),
 	)
@@ -93,7 +97,7 @@ export async function runPivotalImport(name: string, plan: ImportPlan, onProgres
 			() => true,
 			() => false,
 		))
-	sessionStorage.setItem(importResultKey(projectId), resultLine(plan.summary, linked))
+	sessionStorage.setItem(importResultKey(projectId), resultLine(plan.summary, plan.pointScale, linked))
 	return projectId
 }
 

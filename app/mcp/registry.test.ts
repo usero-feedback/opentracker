@@ -96,10 +96,12 @@ describe('MCP tool definitions', () => {
 		expect(schema('list_stories').parse({ projectId: 'p' })).toMatchObject({ projectId: 'p', limit: 50, offset: 0 })
 	})
 
-	it('create_story needs a title and takes the UI point values only', () => {
+	it("create_story needs a title and takes whole points up to a scale's top; the project's scale is checked later", () => {
 		expect(schema('create_story').safeParse({ projectId: 'p' }).success).toBe(false)
 		expect(schema('create_story').safeParse({ projectId: 'p', title: 'Fix login' }).success).toBe(true)
-		expect(schema('create_story').safeParse({ projectId: 'p', title: 'Fix login', points: 3 }).success).toBe(false)
+		expect(schema('create_story').safeParse({ projectId: 'p', title: 'Fix login', points: 3 }).success).toBe(true)
+		expect(schema('create_story').safeParse({ projectId: 'p', title: 'Fix login', points: 13 }).success).toBe(false)
+		expect(schema('create_story').safeParse({ projectId: 'p', title: 'Fix login', points: 1.5 }).success).toBe(false)
 		expect(schema('create_story').safeParse({ projectId: 'p', title: 'Fix login', points: 4, labels: ['backend'] }).success).toBe(
 			true,
 		)

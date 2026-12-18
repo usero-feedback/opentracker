@@ -12,7 +12,8 @@ import { isProofUrl } from '~/utils/proof-url'
 import { storyLink } from '~/utils/story-link'
 import { parseTasks, setTaskDone } from '~/utils/tasks'
 import { storyTypeConfig, storyStateConfig } from './constants'
-import { inDialog } from './BoardAccess'
+import { inDialog, pickerPoints, useBoardViewer } from './BoardAccess'
+import { isEstimable } from '~/utils/project-settings'
 import { BlockedBanner, BlockedForm, confirmAcceptBlocked, useBlockedReason } from './Blocked'
 import { CommentSection } from './CommentSection'
 import { SaveMark } from './SaveMark'
@@ -83,6 +84,7 @@ export function ExpandedStoryDetails({ story, allLabels, onClose }: ExpandedStor
 	const storyType = useAutosaveField(story, 'storyType')
 	const state = useAutosaveField(story, 'state')
 	const points = useAutosaveField(story, 'points')
+	const { pointValues, estimateBugsAndChores } = useBoardViewer()
 	const deadline = useAutosaveField(story, 'deadline')
 	const proofUrl = useAutosaveField(story, 'proofUrl')
 	const [proofUrlInvalid, setProofUrlInvalid] = useState(false)
@@ -266,7 +268,7 @@ export function ExpandedStoryDetails({ story, allLabels, onClose }: ExpandedStor
 					</div>
 
 					{/* Releases carry no points; switching to one clears them on the server */}
-					{type !== 'release' && (
+					{isEstimable(type, { estimateBugsAndChores }) && (
 						<div className={rowClass}>
 							<span className={rowLabel}>Points</span>
 							<Select value={points.value} onValueChange={v => points.commit(v)}>
@@ -275,10 +277,11 @@ export function ExpandedStoryDetails({ story, allLabels, onClose }: ExpandedStor
 								</SelectTrigger>
 								<SelectContent>
 									<SelectItem value='unestimated'>Unestimated</SelectItem>
-									<SelectItem value='1'>1</SelectItem>
-									<SelectItem value='2'>2</SelectItem>
-									<SelectItem value='4'>4</SelectItem>
-									<SelectItem value='8'>8</SelectItem>
+									{pickerPoints(pointValues, story.points).map(value => (
+										<SelectItem key={value} value={String(value)}>
+											{value}
+										</SelectItem>
+									))}
 								</SelectContent>
 							</Select>
 							<SaveMark status={points.status} error={points.error} field='Points' />

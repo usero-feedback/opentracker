@@ -1,10 +1,9 @@
 import { BLOCKED_REASON_MAX } from '../blocked'
 import { matchesMember, MAX_OWNERS } from '../owners'
 import { isProofUrl } from '../proof-url'
+import { DEFAULT_POINT_SCALE, isOnScale, scaleValues, type PointScale } from '../project-settings'
 import type { StoryState, StoryType } from '../tracker-db.server'
 import type { PivotalStory } from './pivotal'
-
-export type Points = 1 | 2 | 4 | 8
 
 export interface ImportComment {
 	content: string
@@ -19,7 +18,7 @@ export interface ImportStory {
 	description: string
 	type: StoryType
 	state: StoryState
-	points: Points | null
+	points: number | null
 	priority: boolean
 	position: number
 	/** YYYY-MM-DD, releases only */
@@ -41,10 +40,8 @@ export interface ImportSummary {
 	stories: number
 	labels: number
 	comments: number
-	/** Estimates moved onto 1, 2, 4, 8 (3 became 4, 5 became 8, 13 became 8) */
+	/** Estimates rounded up onto the chosen scale (13 became 8) */
 	estimatesAdjusted: number
-	/** Zero-point estimates, now unestimated */
-	estimatesCleared: number
 	/** Epic rows; their label is kept */
 	epics: number
 }
@@ -55,6 +52,9 @@ export interface ImportPlan {
 	iterationLength: number | null
 	/** Average accepted points over the last 3 finished Pivotal iterations, on our scale */
 	velocity: number | null
+	pointScale: PointScale
+	/** On when the export estimates any bug or chore */
+	estimateBugsAndChores: boolean
 	labels: string[]
 	/** Oldest first: the order story numbers are handed out */
 	stories: ImportStory[]
@@ -68,14 +68,27 @@ export function formatDay(date: Date): string {
 	return `${date.getUTCDate()} ${MONTHS[date.getUTCMonth()]} ${date.getUTCFullYear()}`
 }
 
-export type EstimateChange = 'none' | 'adjusted' | 'cleared'
+export type EstimateChange = 'none' | 'adjusted'
 
-/** Round up to the next of 1, 2, 4, 8 (anything above 8 is 8); 0 means unestimated here. */
-export function mapEstimate(estimate: number | null, type: StoryType): { points: Points | null; change: EstimateChange } {
+/** Round up to the next value on the scale; anything above its top is its top. */
+export function mapEstimate(
+	estimate: number | null,
+	type: StoryType,
+	scale: PointScale = DEFAULT_POINT_SCALE,
+): { points: number | null; change: EstimateChange } {
 	if (estimate === null || type === 'release') return { points: null, change: 'none' }
-	if (estimate === 0) return { points: null, change: 'cleared' }
-	const points: Points = estimate <= 1 ? 1 : estimate <= 2 ? 2 : estimate <= 4 ? 4 : 8
+	const values = scaleValues(scale)
+	const points = values.find(value => value >= estimate) ?? values[values.length - 1]
 	return { points, change: points === estimate ? 'none' : 'adjusted' }
+}
+
+// On a tie the earlier scale wins: powers of 2 is the default, Fibonacci was Pivotal's
+const SCALE_PREFERENCE: readonly PointScale[] = ['powers', 'fibonacci', 'linear']
+
+/** The scale the export's estimates fit with the fewest changes. */
+export function fitPointScale(estimates: ReadonlyArray<number>): PointScale {
+	const misses = (scale: PointScale) => estimates.filter(estimate => !isOnScale(estimate, scale)).length
+	return SCALE_PREFERENCE.reduce((best, scale) => (misses(scale) < misses(best) ? scale : best))
 }
 
 /** "p0 - Critical" and "p1 - High" become the priority flag. */
@@ -210,7 +223,7 @@ export function pivotalVelocity(
 /** memberEmails: who will be on the new project, so their names become owners and requesters instead of a note. */
 export function buildImportPlan(pivotal: PivotalStory[], now = new Date(), memberEmails: readonly string[] = []): ImportPlan {
 	const isMember = (name: string) => memberEmails.some(email => matchesMember(name, email))
-	const summary: ImportSummary = { stories: 0, labels: 0, comments: 0, estimatesAdjusted: 0, estimatesCleared: 0, epics: 0 }
+	const summary: ImportSummary = { stories: 0, labels: 0, comments: 0, estimatesAdjusted: 0, epics: 0 }
 	const labels = new Set<string>()
 	const rows = pivotal.map((story, fileIndex) => ({ story, fileIndex }))
 
@@ -225,11 +238,15 @@ export function buildImportPlan(pivotal: PivotalStory[], now = new Date(), membe
 	const byCreated = (a: { story: PivotalStory; fileIndex: number }, b: { story: PivotalStory; fileIndex: number }) =>
 		(a.story.createdAt?.getTime() ?? Infinity) - (b.story.createdAt?.getTime() ?? Infinity) || a.fileIndex - b.fileIndex
 
+	const typeOf = (story: PivotalStory): StoryType => (story.type === 'epic' ? 'feature' : story.type)
+	const estimated = storyRows.filter(({ story }) => story.estimate !== null && typeOf(story) !== 'release')
+	const pointScale = fitPointScale(estimated.flatMap(({ story }) => (story.estimate === null ? [] : [story.estimate])))
+	const estimateBugsAndChores = estimated.some(({ story }) => typeOf(story) === 'bug' || typeOf(story) === 'chore')
+
 	const mapped = storyRows.map(({ story, fileIndex }) => {
-		const type: StoryType = story.type === 'epic' ? 'feature' : story.type
-		const { points, change } = mapEstimate(story.estimate, type)
+		const type = typeOf(story)
+		const { points, change } = mapEstimate(story.estimate, type, pointScale)
 		if (change === 'adjusted') summary.estimatesAdjusted++
-		if (change === 'cleared') summary.estimatesCleared++
 		const acceptedAt = story.state === 'accepted' ? (story.acceptedAt ?? story.iterationEnd ?? story.createdAt) : null
 		const comments = story.comments.map(
 			(comment, i): ImportComment => ({
@@ -292,6 +309,8 @@ export function buildImportPlan(pivotal: PivotalStory[], now = new Date(), membe
 	return {
 		projectStart: calendar.projectStart?.toISOString() ?? null,
 		iterationLength: calendar.iterationLength,
+		pointScale,
+		estimateBugsAndChores,
 		velocity,
 		labels: [...labels],
 		stories: numbered.map(m => m.importStory),

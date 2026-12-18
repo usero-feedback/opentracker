@@ -2,8 +2,9 @@
 
 Open source Pivotal Tracker.
 
-Broadcom shut Pivotal Tracker down in April 2025. This is the same board: icebox, backlog, current iteration, done. Stories are 1,
-2, 4 or 8 points, iterations fill to your velocity, and a story goes started, finished, delivered, then accepted or rejected.
+Broadcom shut Pivotal Tracker down in April 2025. This is the same board: icebox, backlog, current iteration, done. Stories get
+points on the scale you pick (linear, powers of 2 or Fibonacci), iterations of 1 to 4 weeks fill to your velocity, and a story
+goes started, finished, delivered, then accepted or rejected.
 
 Have a Pivotal Tracker CSV export? Pick it on the new project page and the stories, labels and comments land on a new board.
 

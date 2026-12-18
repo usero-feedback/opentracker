@@ -4,6 +4,7 @@ import {
 	labelNamesArg,
 	ownersArg,
 	pointsArg,
+	POINTS_HELP,
 	projectIdArg,
 	requesterArg,
 	requireProjectAccess,
@@ -16,6 +17,8 @@ import {
 	storyTypeArg,
 } from '../access'
 import { BLOCKED_REASON_MAX } from '~/utils/blocked'
+import { isEstimable, pointsRefusal } from '~/utils/project-settings'
+import { loadEstimateRules } from '~/utils/project-settings.server'
 import { proofUrlArg } from '~/utils/proof-url'
 import { REJECTION_REASON_MAX, rejectionComment } from '~/utils/rejection'
 import { applyStoryState } from '~/utils/story-state'
@@ -31,7 +34,7 @@ export const updateStory = defineTool({
 		title: z.string().trim().min(1).max(500).optional(),
 		description: z.string().max(20_000).optional(),
 		type: storyTypeArg.optional(),
-		points: pointsArg.nullable().optional().describe('1, 2, 4 or 8; null clears the estimate.'),
+		points: pointsArg.nullable().optional().describe(`${POINTS_HELP} null clears the estimate.`),
 		labels: labelNamesArg.optional().describe('The complete new label set; [] removes all labels.'),
 		blockedReason: z
 			.string()
@@ -79,14 +82,17 @@ export const updateStory = defineTool({
 		const type = fields.type ?? current.type
 		if (type === 'release' && (fields.points ?? null) !== null)
 			return { error: 'Releases cannot have points. Pass points: null or change the type.' }
+		const rules = await loadEstimateRules(ctx.prisma, projectId)
+		const pointsError = fields.points === undefined || fields.points === null ? null : pointsRefusal(fields.points, type, rules)
+		if (pointsError) return { error: pointsError }
 
 		const updates: Parameters<typeof db.updateStory>[1] = {}
 		if (fields.title !== undefined) updates.title = fields.title
 		if (fields.description !== undefined) updates.description = fields.description
 		if (fields.blockedReason !== undefined) updates.blockedReason = fields.blockedReason
 		if (fields.type !== undefined) updates.type = fields.type
-		// Same rule as the edit form: switching to release clears points.
-		if (fields.type === 'release') updates.points = null
+		// Same rule as the edit form: switching to a type that takes no points clears them.
+		if (fields.type !== undefined && !isEstimable(fields.type, rules)) updates.points = null
 		else if (fields.points !== undefined) updates.points = fields.points
 		// Only releases have a deadline
 		if (fields.type !== undefined && fields.type !== 'release') updates.deadline = null

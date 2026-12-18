@@ -1,21 +1,26 @@
 import { useFetcher } from 'react-router'
 import { jsonToFormData } from '~/utils/deserialise'
+import { isEstimable } from '~/utils/project-settings'
+import { useBoardViewer } from './BoardAccess'
 import type { Story } from './types'
 
-const ESTIMATES = [1, 2, 4, 8] as const
-
-// Tracker's rule: a feature gets points before it can start, so velocity stays honest
-export function needsEstimate(story: Pick<Story, 'type' | 'points' | 'state'>): boolean {
-	return story.type === 'feature' && story.points === null && (story.state === 'unscheduled' || story.state === 'unstarted')
+// Tracker's rule: an estimable story gets points before it can start, so velocity stays honest
+export function needsEstimate(story: Pick<Story, 'type' | 'points' | 'state'>, estimateBugsAndChores: boolean): boolean {
+	return (
+		isEstimable(story.type, { estimateBugsAndChores }) &&
+		story.points === null &&
+		(story.state === 'unscheduled' || story.state === 'unstarted')
+	)
 }
 
 export function EstimateButtons({ storyId }: { storyId: string }) {
 	const fetcher = useFetcher()
+	const { pointValues } = useBoardViewer()
 	const pending = fetcher.state !== 'idle'
 
 	return (
 		<div role='group' aria-label='Estimate' className='flex items-center gap-0.5'>
-			{ESTIMATES.map(points => (
+			{pointValues.map(points => (
 				<button
 					key={points}
 					type='button'

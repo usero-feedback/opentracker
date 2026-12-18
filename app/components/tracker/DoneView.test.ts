@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest'
 import { storyAnnouncements } from './dnd-announcements'
 import { groupDoneByIteration, iterationRangeLabel } from './DoneView'
 import type { Story } from './types'
+import { fixedCalendar } from '~/utils/iterations'
 
 const start = new Date('2025-03-03T00:00:00Z')
 
@@ -43,8 +44,7 @@ describe('groupDoneByIteration', () => {
 				accepted('c', '2025-03-05T10:00:00Z', 1),
 				accepted('d', '2025-03-13T10:00:00Z', null),
 			],
-			start,
-			7,
+			fixedCalendar(start, 7),
 		)
 		expect(groups.map(g => [g.iteration, g.points, g.stories.map(s => s.id)])).toEqual([
 			[2, 4, ['d', 'b']],
@@ -55,7 +55,7 @@ describe('groupDoneByIteration', () => {
 	})
 
 	it('keeps history from before the project start in its own iteration', () => {
-		const groups = groupDoneByIteration([accepted('old', '2025-02-20T10:00:00Z', 8)], start, 7)
+		const groups = groupDoneByIteration([accepted('old', '2025-02-20T10:00:00Z', 8)], fixedCalendar(start, 7))
 		expect(groups[0].iteration).toBe(-1)
 		expect(groups[0].start.toISOString()).toBe('2025-02-17T00:00:00.000Z')
 	})

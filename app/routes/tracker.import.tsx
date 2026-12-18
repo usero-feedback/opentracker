@@ -6,6 +6,7 @@ import { deserialise } from '~/utils/deserialise'
 import {
 	abortImport,
 	ImportNotFoundError,
+	ImportRejectedError,
 	type ImportRequest,
 	ImportRequestSchema,
 	importStories,
@@ -48,6 +49,7 @@ export const action = async ({ request, context }: ActionFunctionArgs) => {
 		}
 	} catch (error) {
 		if (error instanceof ImportNotFoundError) return Response.json({ error: error.message }, { status: 404 })
+		if (error instanceof ImportRejectedError) return Response.json({ error: error.message }, { status: 400 })
 		console.error('Pivotal import failed', error)
 		return Response.json({ error: 'Saving the import failed. Try again.' }, { status: 500 })
 	}

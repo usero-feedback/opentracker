@@ -5,6 +5,7 @@ import {
 	blockedReason,
 	buildDescription,
 	buildImportPlan,
+	fitPointScale,
 	type ImportStory,
 	importProofUrl,
 	isHighPriority,
@@ -62,10 +63,31 @@ describe('mapEstimate', () => {
 		expect(mapEstimate(estimate, 'feature')).toEqual({ points, change })
 	})
 
-	it('clears zero and leaves blanks and releases unestimated', () => {
-		expect(mapEstimate(0, 'feature')).toEqual({ points: null, change: 'cleared' })
+	it('keeps zero and leaves blanks and releases unestimated', () => {
+		expect(mapEstimate(0, 'feature')).toEqual({ points: 0, change: 'none' })
 		expect(mapEstimate(null, 'bug')).toEqual({ points: null, change: 'none' })
 		expect(mapEstimate(3, 'release')).toEqual({ points: null, change: 'none' })
+	})
+
+	it("rounds up onto the project's scale", () => {
+		expect(mapEstimate(3, 'feature', 'fibonacci')).toEqual({ points: 3, change: 'none' })
+		expect(mapEstimate(4, 'feature', 'fibonacci')).toEqual({ points: 5, change: 'adjusted' })
+		expect(mapEstimate(13, 'feature', 'fibonacci')).toEqual({ points: 8, change: 'adjusted' })
+		expect(mapEstimate(5, 'chore', 'linear')).toEqual({ points: 3, change: 'adjusted' })
+	})
+})
+
+describe('fitPointScale', () => {
+	it('picks the scale the estimates already use', () => {
+		expect(fitPointScale([0, 1, 2, 4, 8, 8])).toBe('powers')
+		expect(fitPointScale([1, 2, 3, 5, 8])).toBe('fibonacci')
+		expect(fitPointScale([0, 1, 2, 3, 3])).toBe('fibonacci')
+		expect(fitPointScale([])).toBe('powers')
+	})
+
+	it('picks the closest fit when none matches exactly', () => {
+		expect(fitPointScale([3, 5, 13])).toBe('fibonacci')
+		expect(fitPointScale([1, 2, 4, 16])).toBe('powers')
 	})
 })
 
@@ -216,18 +238,22 @@ describe('buildImportPlan on a full export', () => {
 			stories: 16,
 			labels: 11,
 			comments: 10,
-			estimatesAdjusted: 3,
-			estimatesCleared: 1,
+			estimatesAdjusted: 0,
 			epics: 1,
 		})
 		expect(plan.labels).toContain('billing v2')
 	})
 
+	it("picks the scale the export's estimates fit, and estimates bugs when the export did", () => {
+		expect(plan.pointScale).toBe('fibonacci')
+		expect(plan.estimateBugsAndChores).toBe(true)
+	})
+
 	it('carries over the calendar and velocity', () => {
 		expect(plan.projectStart).toBe('2024-01-01T00:00:00.000Z')
 		expect(plan.iterationLength).toBe(7)
-		// Iterations 61 to 63: 8 (5 rounded up) + 1 + 2 points
-		expect(plan.velocity).toBe(4)
+		// Iterations 61 to 63: 5 + 1 + 2 points
+		expect(plan.velocity).toBe(3)
 	})
 
 	it('numbers stories oldest first', () => {
@@ -292,13 +318,14 @@ describe('buildImportPlan on a full export', () => {
 	it('maps fields', () => {
 		expect(byTitle('Sign up with Google')).toMatchObject({
 			type: 'feature',
-			points: 8,
+			points: 5,
 			priority: false,
 			labels: ['auth', 'onboarding'],
 		})
 		expect(byTitle('Password reset email lands in spam')).toMatchObject({ type: 'bug', points: 1, priority: true })
 		expect(byTitle('Upgrade Postgres to 16')).toMatchObject({ type: 'chore', points: null })
-		expect(byTitle('Usage based pricing').points).toBeNull()
+		// Pivotal's 0 is a real estimate on every scale
+		expect(byTitle('Usage based pricing').points).toBe(0)
 		expect(byTitle('Release 2.4')).toMatchObject({ type: 'release', deadline: '2025-03-28', points: null })
 		expect(byTitle('Sign up with Google').createdAt).toBe('2025-02-10T00:00:00.000Z')
 	})
@@ -317,9 +344,16 @@ describe('buildImportPlan on a full export', () => {
 		])
 	})
 
+	it('keeps Pivotal estimates that fit the scale as they are', () => {
+		expect(byTitle('Invoice PDF export').points).toBe(3)
+		expect(byTitle('Invoice PDF export').description).not.toContain('estimated')
+	})
+
 	it('notes the Pivotal estimate when it changed', () => {
-		expect(byTitle('Invoice PDF export').description).toContain('estimated 3 points in Pivotal')
-		expect(byTitle('Invite teammates by email').description).not.toContain('estimated')
+		const powers = buildImportPlan(parsePivotalCsv(fixture.replace(/,feature,5,/g, ',feature,13,')), NOW)
+		const google = powers.stories.find(s => s.title === 'Sign up with Google')
+		expect(google?.points).toBe(8)
+		expect(google?.description).toContain('estimated 13 points in Pivotal')
 	})
 })
 

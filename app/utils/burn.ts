@@ -1,5 +1,12 @@
 // Burndown and burnup series on the iteration calendar: whole UTC days, as in ./iterations.
-import { isOwnAccept, iterationNumberAt, iterationStartDate } from './iterations'
+import {
+	calendarStart,
+	isOwnAccept,
+	iterationLengthDays,
+	iterationNumberAt,
+	iterationStartDate,
+	type IterationCalendar,
+} from './iterations'
 import { isWorkInProgress } from './story-position'
 
 const DAY_MS = 24 * 60 * 60 * 1000
@@ -43,13 +50,11 @@ export interface Burndown {
 
 // Stories in the current iteration, accepted or not. A story counts from the day it was created (the first day if
 // earlier), so scope added mid-iteration shows as a step up; stories moved in from the icebox count from day one.
-export function burndownSeries(
-	stories: ReadonlyArray<BurnStory>,
-	options: { projectStart: Date; lengthDays: number; now: Date },
-): Burndown {
-	const { projectStart, lengthDays, now } = options
-	const iteration = iterationNumberAt(projectStart, lengthDays, now)
-	const startDate = iterationStartDate(projectStart, lengthDays, iteration)
+export function burndownSeries(stories: ReadonlyArray<BurnStory>, options: { calendar: IterationCalendar; now: Date }): Burndown {
+	const { calendar, now } = options
+	const iteration = iterationNumberAt(calendar, now)
+	const startDate = iterationStartDate(calendar, iteration)
+	const lengthDays = iterationLengthDays(calendar, iteration)
 	const today = Math.min(lengthDays - 1, Math.max(0, utcDayIndex(now, startDate)))
 
 	const tracked = stories.flatMap(story => {
@@ -94,13 +99,14 @@ export interface BurnupPoint {
 // icebox; imported accepts dated before the project began are left out, as velocity leaves them out.
 export function burnupSeries(
 	stories: ReadonlyArray<BurnStory>,
-	options: { projectStart: Date; lengthDays: number; now: Date },
+	options: { calendar: IterationCalendar; now: Date },
 ): BurnupPoint[] {
-	const { projectStart, lengthDays, now } = options
-	const iterationAt = (at: Date) => iterationNumberAt(projectStart, lengthDays, new Date(at))
+	const { calendar, now } = options
+	const projectStart = calendarStart(calendar)
+	const iterationAt = (at: Date) => iterationNumberAt(calendar, new Date(at))
 
 	const tracked = stories.flatMap(story => {
-		if (story.acceptedAt !== null && !isOwnAccept(story.acceptedAt, projectStart)) return []
+		if (story.acceptedAt !== null && !isOwnAccept(story.acceptedAt, calendar)) return []
 		// Stories from the project's first day, such as an import, are the scope it started with
 		const created = utcDayIndex(story.createdAt, projectStart) <= 0 ? 0 : iterationAt(story.createdAt)
 		const accepted = story.acceptedAt === null ? null : iterationAt(story.acceptedAt)

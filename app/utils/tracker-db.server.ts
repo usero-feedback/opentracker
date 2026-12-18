@@ -5,6 +5,7 @@ import type { Prisma, PrismaClient } from '@prisma/client'
 import { keyDisplayName } from './agent-presence'
 import { displayName } from './board-access'
 import { iterationNumberAt } from './iterations'
+import { CALENDAR_SELECT, projectCalendar } from './project-settings'
 import { defaultLabelColor, findLabelByName, normaliseLabelName } from './label-colors'
 import { CURRENT_COLUMN_STATES, endPosition, isCurrentColumnState, transitionPosition } from './story-position'
 import { createWithRetry, reserveStoryNumber } from './story-number'
@@ -381,12 +382,12 @@ export function createTrackerDb(
 		},
 
 		// Just what velocity needs from every accepted story
-		async getAcceptedPoints(): Promise<Array<{ points: number | null; acceptedAt: Date }>> {
+		async getAcceptedPoints(): Promise<Array<{ type: string; points: number | null; acceptedAt: Date }>> {
 			const rows = await prisma.story.findMany({
 				where: { projectId, state: 'accepted' },
-				select: { points: true, acceptedAt: true, updatedAt: true },
+				select: { type: true, points: true, acceptedAt: true, updatedAt: true },
 			})
-			return rows.map(r => ({ points: r.points, acceptedAt: r.acceptedAt ?? r.updatedAt }))
+			return rows.map(r => ({ type: r.type, points: r.points, acceptedAt: r.acceptedAt ?? r.updatedAt }))
 		},
 
 		async getStoryById(id: string): Promise<Story | undefined> {
@@ -430,11 +431,8 @@ export function createTrackerDb(
 
 		/** The iteration in progress today, numbered from 1 at the project's start. */
 		async currentIteration(): Promise<number> {
-			const project = await prisma.project.findUniqueOrThrow({
-				where: { id: projectId },
-				select: { createdAt: true, iterationLength: true },
-			})
-			return iterationNumberAt(project.createdAt, project.iterationLength, new Date())
+			const project = await prisma.project.findUniqueOrThrow({ where: { id: projectId }, select: CALENDAR_SELECT })
+			return iterationNumberAt(projectCalendar(project), new Date())
 		},
 
 		// Get comments for a story (lazy-loaded when story is expanded)

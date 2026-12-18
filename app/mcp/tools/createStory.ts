@@ -4,6 +4,7 @@ import {
 	labelNamesArg,
 	ownersArg,
 	pointsArg,
+	POINTS_HELP,
 	projectIdArg,
 	requesterArg,
 	requireProjectAccess,
@@ -14,6 +15,7 @@ import {
 	storyStateArg,
 	storyTypeArg,
 } from '../access'
+import { checkPoints } from '~/utils/project-settings.server'
 import { applyStoryState } from '~/utils/story-state'
 import { defineTool } from '../types'
 
@@ -26,7 +28,7 @@ export const createStory = defineTool({
 		title: z.string().trim().min(1).max(500),
 		description: z.string().max(20_000).default('').describe('Markdown body. Empty string for none.'),
 		type: storyTypeArg.default('feature'),
-		points: pointsArg.optional().describe('Estimate: 1, 2, 4 or 8. Omit for unestimated.'),
+		points: pointsArg.optional().describe(`${POINTS_HELP} Omit for unestimated.`),
 		labels: labelNamesArg.default([]),
 		deadline: z
 			.string()
@@ -48,6 +50,8 @@ export const createStory = defineTool({
 		if (args.type === 'release' && args.points !== undefined)
 			return { error: 'Releases cannot have points. Drop points or change the type.' }
 		if (args.type !== 'release' && args.deadline !== undefined) return { error: 'Only releases can have a deadline.' }
+		const pointsError = await checkPoints(ctx.prisma, args.projectId, args.points, args.type)
+		if (pointsError) return { error: pointsError }
 
 		const [labels, owners, requester] = await Promise.all([
 			resolveLabels(ctx, args.projectId, args.labels),
