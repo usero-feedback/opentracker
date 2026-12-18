@@ -15,6 +15,8 @@ over with `move_story`. Keep the `opentracker` label on stories anyway, so they 
 - **While working:** `add_comment` with the commit hashes and a line on what changed and why. One comment per push, not per commit.
 - **Shipped:** `update_story` to `finished` once it is pushed and CI is green. Delivered, accepted and rejected are the human
   review steps; leave them to a human unless asked.
+- **Estimates:** our agents always give features points before starting them (`create_story` with `points`, or `update_story`
+  first), so velocity means something. The product lets anyone start unestimated work; this is our rule, not the tool's.
 - **Labels:** `list_labels` first; `create_label` for a missing one. Keep the set short and lowercase.
 
 ## Operate through the MCP, never around it
