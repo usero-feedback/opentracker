@@ -1,6 +1,5 @@
 import { z } from 'zod'
-import { createTrackerDb } from '~/utils/tracker-db.server'
-import { projectIdArg, requireProjectAccess, storyIdArg, storyUrl } from '../access'
+import { agentDb, projectIdArg, requireProjectAccess, storyIdArg, storyUrl } from '../access'
 import { defineTool } from '../types'
 
 export const addComment = defineTool({
@@ -13,9 +12,9 @@ export const addComment = defineTool({
 	},
 	readOnly: false,
 	handler: async (args, ctx) => {
-		const access = await requireProjectAccess(ctx, args.projectId)
+		const access = await requireProjectAccess(ctx, args.projectId, 'write')
 		if (!access.ok) return { error: access.error }
-		const db = createTrackerDb(ctx.prisma, args.projectId)
+		const db = agentDb(ctx, args.projectId)
 		const story = await db.getStoryById(args.storyId)
 		if (!story) return { error: `Story ${args.storyId} not found in project ${args.projectId}.` }
 		const comment = await db.addComment(args.storyId, args.content)
@@ -24,6 +23,7 @@ export const addComment = defineTool({
 				id: comment.id,
 				storyId: args.storyId,
 				content: comment.content,
+				author: comment.author,
 				createdAt: comment.createdAt.toISOString(),
 				url: storyUrl(ctx, args.projectId, story.number),
 			},

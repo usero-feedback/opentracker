@@ -1,4 +1,5 @@
 import { z } from 'zod'
+import { canEdit, canManage, isMemberRole, type MemberRole } from '~/utils/board-access'
 import { latestRejectionReason } from '~/utils/rejection'
 import { keyActor, type Actor } from '~/utils/story-events.server'
 import { createTrackerDb, type Label, type Story, type StoryState, type StoryType } from '~/utils/tracker-db.server'
@@ -8,7 +9,7 @@ export function agentActor(ctx: McpContext): Actor {
 	return keyActor(ctx.user, ctx.user.apiKey)
 }
 
-/** The project's db acting as this API key, so a story it starts and its history record the key. */
+/** The project's db acting as this API key: a story it starts and its history record the key, and what it writes records the key's user. */
 export function agentDb(ctx: McpContext, projectId: string) {
 	return createTrackerDb(ctx.prisma, projectId, { actor: agentActor(ctx) })
 }
@@ -32,20 +33,42 @@ export const storyStateArg = z.enum(STORY_STATES)
 export const pointsArg = z.union([z.literal(1), z.literal(2), z.literal(4), z.literal(8)])
 export const labelNamesArg = z.array(z.string().trim().min(1)).max(20).describe('Label names (exact, from list_labels).')
 
-/** 404-shaped for both "missing" and "not yours", same as the REST routes, so ids cannot be enumerated. */
+/** read: any member; write: owners and members; manage: owners. */
+export type ProjectNeed = 'read' | 'write' | 'manage'
+
+/** 404-shaped for both "missing" and "not a member", same as the REST routes, so ids cannot be enumerated. */
 export async function requireProjectAccess(
 	ctx: McpContext,
 	projectId: string,
-): Promise<{ ok: true } | { ok: false; error: string }> {
-	const project = await ctx.prisma.project.findUnique({ where: { id: projectId }, select: { userId: true } })
-	if (!project || project.userId !== ctx.user.id) {
+	need: ProjectNeed,
+): Promise<{ ok: true; role: MemberRole } | { ok: false; error: string }> {
+	const member = await ctx.prisma.projectMember.findUnique({
+		where: { projectId_userId: { projectId, userId: ctx.user.id } },
+		select: { role: true },
+	})
+	const role = member && isMemberRole(member.role) ? member.role : null
+	if (!role) {
 		return { ok: false, error: `Project ${projectId} not found for this API key. Call list_projects for the ids you can access.` }
 	}
-	return { ok: true }
+	const refusal = roleRefusal(role, need)
+	return refusal ? { ok: false, error: refusal } : { ok: true, role }
+}
+
+/** Why this role can't do it, or null when it can. */
+export function roleRefusal(role: MemberRole, need: ProjectNeed): string | null {
+	if (need === 'write' && !canEdit(role)) {
+		return 'You are a viewer on this project, so you can read it but not change it. Ask a project owner to make you a member.'
+	}
+	if (need === 'manage' && !canManage(role)) {
+		return `Only a project owner can do this; you are a ${role}.`
+	}
+	return null
 }
 
 export const projectNameArg = z.string().trim().min(1).max(200)
-export const isPublicArg = z.boolean().describe('true: anyone with the board URL can view it read-only. Only you can change it.')
+export const isPublicArg = z
+	.boolean()
+	.describe('true: anyone with the board URL can view it read-only. Only owners and members can change it.')
 
 export const PROJECT_SELECT = {
 	id: true,
@@ -59,10 +82,12 @@ export const PROJECT_SELECT = {
 export function serializeProject(
 	ctx: McpContext,
 	project: { id: string; name: string; isPublic: boolean; velocity: number; iterationLength: number; createdAt: Date },
+	role: MemberRole,
 ) {
 	return {
 		id: project.id,
 		name: project.name,
+		role,
 		isPublic: project.isPublic,
 		velocity: project.velocity,
 		iterationLengthDays: project.iterationLength,
@@ -114,13 +139,21 @@ export function serializeStory(ctx: McpContext, projectId: string, story: Story,
 		blockedReason: story.blockedReason,
 		startedAt: story.startedAt?.toISOString() ?? null,
 		startedBy: story.startedBy,
+		requestedBy: story.requestedBy,
 		proofUrl: story.proofUrl,
 		// Every caller loads at least the "Rejected: " comments of a rejected story
 		rejectionReason: story.state === 'rejected' ? latestRejectionReason(story.comments ?? []) : null,
 		labels: story.labels.map(l => l.name),
 		commentCount: story.commentCount,
 		...(includeComments
-			? { comments: (story.comments ?? []).map(c => ({ id: c.id, content: c.content, createdAt: c.createdAt.toISOString() })) }
+			? {
+					comments: (story.comments ?? []).map(c => ({
+						id: c.id,
+						content: c.content,
+						author: c.author,
+						createdAt: c.createdAt.toISOString(),
+					})),
+				}
 			: {}),
 		createdAt: story.createdAt.toISOString(),
 		updatedAt: story.updatedAt.toISOString(),

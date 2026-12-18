@@ -35,7 +35,7 @@ export const createStory = defineTool({
 	},
 	readOnly: false,
 	handler: async (args, ctx) => {
-		const access = await requireProjectAccess(ctx, args.projectId)
+		const access = await requireProjectAccess(ctx, args.projectId, 'write')
 		if (!access.ok) return { error: access.error }
 		if (args.type === 'release' && args.points !== undefined)
 			return { error: 'Releases cannot have points. Drop points or change the type.' }

@@ -117,7 +117,7 @@ export const nextStory = defineTool({
 	},
 	readOnly: false,
 	handler: async (args, ctx) => {
-		const access = await requireProjectAccess(ctx, args.projectId)
+		const access = await requireProjectAccess(ctx, args.projectId, args.start ? 'write' : 'read')
 		if (!access.ok) return { error: access.error }
 		const db = createTrackerDb(ctx.prisma, args.projectId)
 		const lost: string[] = []

@@ -1,6 +1,7 @@
 import type { Prisma } from '@prisma/client'
 import { z } from 'zod'
 import { keyDisplayName } from '~/utils/agent-presence'
+import { displayName } from '~/utils/board-access'
 import { REJECTION_PREFIX } from '~/utils/rejection'
 import { WORK_IN_PROGRESS_STATES } from '~/utils/story-position'
 import type { Comment, StoryState, StoryType } from '~/utils/tracker-db.server'
@@ -24,7 +25,7 @@ export const listStories = defineTool({
 	},
 	readOnly: true,
 	handler: async (args, ctx) => {
-		const access = await requireProjectAccess(ctx, args.projectId)
+		const access = await requireProjectAccess(ctx, args.projectId, 'read')
 		if (!access.ok) return { error: access.error }
 
 		// `contains` is LIKE on SQLite: case-insensitive for ASCII already.
@@ -55,6 +56,7 @@ export const listStories = defineTool({
 						include: {
 							labels: { include: { label: true } },
 							startedByKey: { select: { name: true } },
+							requestedBy: { select: { email: true } },
 							_count: { select: { comments: true } },
 						},
 						orderBy: [{ position: 'asc' }, { number: 'asc' }],
@@ -74,7 +76,9 @@ export const listStories = defineTool({
 						select: { id: true, storyId: true, content: true, createdAt: true },
 					})
 		const commentsByStory = new Map<string, Comment[]>()
-		for (const c of rejectionComments) commentsByStory.set(c.storyId, [...(commentsByStory.get(c.storyId) ?? []), c])
+		for (const c of rejectionComments) {
+			commentsByStory.set(c.storyId, [...(commentsByStory.get(c.storyId) ?? []), { ...c, author: null }])
+		}
 
 		const nextOffset = args.offset + rows.length
 		const hasMore = nextOffset < totalCount
@@ -91,6 +95,7 @@ export const listStories = defineTool({
 							labels: r.labels.map(sl => sl.label),
 							commentCount: r._count.comments,
 							startedBy: r.startedByKey ? keyDisplayName(r.startedByKey.name) : null,
+							requestedBy: r.requestedBy ? displayName(r.requestedBy.email) : null,
 							comments: commentsByStory.get(r.id) ?? [],
 						},
 						false,

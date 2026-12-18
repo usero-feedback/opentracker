@@ -56,7 +56,7 @@ export const updateStory = defineTool({
 	},
 	readOnly: false,
 	handler: async (args, ctx) => {
-		const access = await requireProjectAccess(ctx, args.projectId)
+		const access = await requireProjectAccess(ctx, args.projectId, 'write')
 		if (!access.ok) return { error: access.error }
 		const { projectId, storyId, state, labels: labelNames, reason, ...fields } = args
 		if (Object.values({ state, labelNames, reason, ...fields }).every(v => v === undefined)) {

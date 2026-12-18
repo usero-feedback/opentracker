@@ -5,7 +5,7 @@ import { projectChanged, revokeViewersLater } from '~/live/notify.server'
 export const updateProject = defineTool({
 	name: 'update_project',
 	description:
-		'Rename a project or make its board public or private. A public board can be viewed read-only by anyone with its URL; only the owner can change it. Returns the updated project.',
+		'Rename a project or make its board public or private. Project owners only. A public board can be viewed read-only by anyone with its URL; only its owners and members can change it. Returns the updated project.',
 	inputSchema: {
 		projectId: projectIdArg,
 		name: projectNameArg.optional(),
@@ -16,7 +16,7 @@ export const updateProject = defineTool({
 		if (args.name === undefined && args.isPublic === undefined) {
 			return { error: 'Nothing to update: pass name, isPublic or both.' }
 		}
-		const access = await requireProjectAccess(ctx, args.projectId)
+		const access = await requireProjectAccess(ctx, args.projectId, 'manage')
 		if (!access.ok) return { error: access.error }
 		const project = await ctx.prisma.project.update({
 			where: { id: args.projectId },
@@ -25,6 +25,6 @@ export const updateProject = defineTool({
 		})
 		projectChanged(ctx.prisma, args.projectId)
 		if (args.isPublic === false) revokeViewersLater(ctx.context, args.projectId)
-		return { ok: serializeProject(ctx, project) }
+		return { ok: serializeProject(ctx, project, access.role) }
 	},
 })

@@ -6,6 +6,7 @@ import { getPrisma } from '~/utils/db.server'
 interface ProjectInfo {
 	id: string
 	name: string
+	role: string
 }
 
 interface GetProjectsResponse {
@@ -14,30 +15,18 @@ interface GetProjectsResponse {
 
 export async function loader({ request, context }: LoaderFunctionArgs) {
 	try {
-		// Authenticate using API key
 		const apiUser = await requireApiUser(request, context)
-
 		const prisma = getPrisma({ context })
 
-		// Get all projects for this user
-		const projects = await prisma.project.findMany({
-			where: {
-				userId: apiUser.id,
-			},
-			select: {
-				id: true,
-				name: true,
-			},
-			orderBy: {
-				createdAt: 'desc',
-			},
+		// Every project the key's user is a member of, with their role
+		const memberships = await prisma.projectMember.findMany({
+			where: { userId: apiUser.id },
+			select: { role: true, project: { select: { id: true, name: true } } },
+			orderBy: { project: { createdAt: 'desc' } },
 		})
 
 		const response: GetProjectsResponse = {
-			projects: projects.map(p => ({
-				id: p.id,
-				name: p.name,
-			})),
+			projects: memberships.map(m => ({ id: m.project.id, name: m.project.name, role: m.role })),
 		}
 
 		return data(response, {
@@ -48,7 +37,6 @@ export async function loader({ request, context }: LoaderFunctionArgs) {
 	} catch (error) {
 		// 401/429 from the auth helper are already the intended response.
 		if (error instanceof Response) throw error
-		// Handle errors
 		console.error('Error fetching projects:', error)
 		return data(
 			{

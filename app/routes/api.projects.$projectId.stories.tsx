@@ -3,6 +3,7 @@ import { data } from 'react-router'
 import { z } from 'zod'
 import { pointsArg, storyTypeArg } from '~/mcp/access'
 import { requireApiUser } from '~/utils/api-auth.server'
+import { canEdit, isMemberRole } from '~/utils/board-access'
 import { getPrisma } from '~/utils/db.server'
 import { keyActor } from '~/utils/story-events.server'
 import { createTrackerDb } from '~/utils/tracker-db.server'
@@ -42,18 +43,16 @@ export async function action({ params, request, context }: ActionFunctionArgs) {
 
 		const prisma = getPrisma({ context })
 
-		// Verify user owns this project
-		// Include userId in the where clause to avoid leaking project existence
-		const project = await prisma.project.findUnique({
-			where: {
-				id: projectId,
-			},
-			select: { userId: true },
+		// Missing and not-a-member both 404, so project ids cannot be probed
+		const member = await prisma.projectMember.findUnique({
+			where: { projectId_userId: { projectId, userId: apiUser.id } },
+			select: { role: true },
 		})
-
-		// Always return 404 to avoid leaking whether project exists
-		if (!project || project.userId !== apiUser.id) {
+		if (!member || !isMemberRole(member.role)) {
 			return data({ error: 'Project not found' }, { status: 404 })
+		}
+		if (!canEdit(member.role)) {
+			return data({ error: 'You are a viewer on this project, so you can read it but not change it.' }, { status: 403 })
 		}
 
 		// Parse request body

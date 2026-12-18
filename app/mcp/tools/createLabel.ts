@@ -27,7 +27,7 @@ export const createLabel = defineTool({
 	},
 	readOnly: false,
 	handler: async (args, ctx) => {
-		const access = await requireProjectAccess(ctx, args.projectId)
+		const access = await requireProjectAccess(ctx, args.projectId, 'write')
 		if (!access.ok) return { error: access.error }
 		const select = { id: true, name: true, color: true } as const
 		const existing = await ctx.prisma.label.findFirst({ where: { projectId: args.projectId, name: args.name }, select })

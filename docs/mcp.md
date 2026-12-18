@@ -29,7 +29,9 @@ For a user-level entry that keeps the key out of the config file, put the key in
 ```
 
 Auth is bearer API key only. There is no OAuth flow and no signup tool; a missing or wrong key gets a JSON-RPC 401 pointing at the
-profile page. The key acts as you: the agent sees every project you own.
+profile page. The key acts as you: the agent sees every project you are a member of, with your role on each. Owners and members
+can change a project; a viewer's key can read it, and every write tool answers with an error saying so. Only owners can rename a
+project or change its sharing. People are invited on the board's Members page, not through the MCP.
 
 ## Transport
 
@@ -40,7 +42,7 @@ when the client asks for `text/event-stream` (there is no server push). No sessi
 
 | Tool            | Read-only | What it does                                                                                                                                     |
 | --------------- | --------- | ------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `list_projects` | yes       | Projects the key can access, with story counts per state, `isPublic` and the board URL. Call first for a projectId.                              |
+| `list_projects` | yes       | Projects the key's user is a member of, with `role` (owner, member or viewer), story counts per state, `isPublic` and the board URL. Call first for a projectId. |
 | `list_stories`  | yes       | Stories in board order: current iteration and backlog top to bottom (work in progress first, then unstarted), then the icebox. Filters: state, type, label name, text search, limit/offset. Accepted excluded by default. |
 | `get_story`     | yes       | One story with labels, every comment and `history`: its newest 20 changes, newest first (`at`, `actor`, `actorType`, `field`, `oldValue`, `newValue`; long values cut at 500 characters). A rejected story carries `rejectionReason`, the newest "Rejected: " comment without the prefix. |
 | `next_story` | no | Pick up the next story for an agent working the board in a loop (`next_story`, do it, `update_story` finished). Rejected stories first, then the top unstarted story in board order (current iteration, then backlog); never in-flight work, blocked stories, the icebox or releases. Optional `type` (feature, bug, chore) and `start` (default true: moves it to started, and parallel callers never get the same story). Returns the story with labels and comments newest first (a reworked rejected story keeps its `rejectionReason`), or `story: null` with a message and counts (blocked included) when nothing is left. |
@@ -49,14 +51,15 @@ when the client asks for `text/event-stream` (there is no server push). No sessi
 | `add_comment`   | no        | Add a markdown comment to a story.                                                                                                               |
 | `list_labels`   | yes       | The project's labels; label arguments elsewhere take these names exactly.                                                                        |
 | `create_label` | no | Add a label (name without commas, optional hex colour). Returns the existing one with `created: false` if the name is taken. |
-| `move_story` | no | Move a story with its comments and labels to another project the key owns (`projectId`, `storyId`, `toProjectId`). It takes the target's next story number; labels are matched by name or created. Unscheduled and unstarted land in the icebox, started to rejected keep their state in the current iteration, accepted stays in Done with its `acceptedAt`. |
+| `move_story` | no | Move a story with its comments and labels to another project; the key's user must be an owner or member of both (`projectId`, `storyId`, `toProjectId`). It takes the target's next story number; labels are matched by name or created. Unscheduled and unstarted land in the icebox, started to rejected keep their state in the current iteration, accepted stays in Done with its `acceptedAt`. |
 | `create_project` | no | New project: name, optional `iterationLengthDays` (1 to 30, default 7), `velocity` (default 10) and `isPublic` (default false). |
-| `update_project` | no | Rename a project or set `isPublic`. A public board is viewable read-only by anyone with its URL; only the owner can change it. |
+| `update_project` | no | Owners only: rename a project or set `isPublic`. A public board is viewable read-only by anyone with its URL; only its owners and members can change it. |
 
 Every story returns `startedAt` and `startedBy` (the name of the API key that started it, or null when a person did; a key named
 like an email shows only the part before the @), `proofUrl` and `rejectionReason` (on a rejected story, the newest "Rejected: " comment
 without the prefix, from every tool including `list_stories`; null when the reviewer gave none). Starting a story through `update_story`, `create_story` or `next_story` puts the
-key's name on its card; going back to unstarted or the icebox clears it.
+key's name on its card; going back to unstarted or the icebox clears it. Every story also returns `requestedBy` and every comment
+`author`: the display name (the part of the email before the @) of the person who wrote it, or whose key did.
 
 Rate limit: 120 tool calls per minute per key, per Worker isolate.
 
@@ -77,6 +80,7 @@ fails if a tool is registered without a row in the table above, or documented wi
 
 | Version | Change                                                                                                       |
 | ------- | ------------------------------------------------------------------------------------------------------------ |
+| v1.8.0 | Team projects: a key reaches every project its user is a member of. `list_projects` returns `role` (owner, member or viewer); every write tool refuses a viewer with an error that says so; `update_project` is owners only; `move_story` needs owner or member on both projects. Stories return `requestedBy` and comments `author`; what a key writes, history included, records its user. Owners and members can revert a change on the board. |
 | v1.7.0 | Story history: every change to a story is recorded with who made it (API key name, person or the Pivotal import), the field and the old and new value. `get_story` returns the newest 20 as `history`. The board shows it on the open story, where the owner can revert a change. |
 | v1.6.1 | `list_stories` lists work in progress above unstarted stories, as the board shows them, even where older positions put an unstarted story higher. `create_story` with an in-progress state places the story at the top of its group, as `update_story` would, instead of at the bottom of Current. |
 | v1.6.0 | Agents on the board: a story started through the MCP records the key (`startedBy`, `startedAt`) and its card shows the name. `update_story` takes `proofUrl` (the PR or preview link shown beside Accept and Reject) and, with state `rejected`, a `reason` saved as a "Rejected: " comment; stories return `rejectionReason`. |

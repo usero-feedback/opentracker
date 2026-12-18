@@ -8,7 +8,7 @@ export const listLabels = defineTool({
 	inputSchema: { projectId: projectIdArg },
 	readOnly: true,
 	handler: async (args, ctx) => {
-		const access = await requireProjectAccess(ctx, args.projectId)
+		const access = await requireProjectAccess(ctx, args.projectId, 'read')
 		if (!access.ok) return { error: access.error }
 		const labels = await createTrackerDb(ctx.prisma, args.projectId).getAllLabels()
 		return { ok: { labels, totalCount: labels.length } }

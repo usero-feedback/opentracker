@@ -29,7 +29,7 @@ export const getStory = defineTool({
 	inputSchema: { projectId: projectIdArg, storyId: storyIdArg },
 	readOnly: true,
 	handler: async (args, ctx) => {
-		const access = await requireProjectAccess(ctx, args.projectId)
+		const access = await requireProjectAccess(ctx, args.projectId, 'read')
 		if (!access.ok) return { error: access.error }
 		const db = createTrackerDb(ctx.prisma, args.projectId)
 		const [story, history] = await Promise.all([db.getStoryById(args.storyId), db.getStoryHistory(args.storyId, HISTORY_LIMIT)])

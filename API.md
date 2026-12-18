@@ -27,7 +27,7 @@ Revoke a key from the same list if it leaks; the others keep working.
 
 ### GET /api/projects
 
-List all projects accessible to the authenticated user.
+List every project the key's user is a member of, newest first, with their role on it (`owner`, `member` or `viewer`).
 
 **Request:**
 
@@ -43,11 +43,13 @@ curl -X GET https://tracker.usero.io/api/projects \
 	"projects": [
 		{
 			"id": "clxyz123abc",
-			"name": "My Project"
+			"name": "My Project",
+			"role": "owner"
 		},
 		{
 			"id": "clxyz456def",
-			"name": "Another Project"
+			"name": "Another Project",
+			"role": "viewer"
 		}
 	]
 }
@@ -139,9 +141,11 @@ curl -X POST https://tracker.usero.io/api/projects/clxyz123abc/stories \
 
 ```json
 {
-	"error": "You do not have access to this project"
+	"error": "You are a viewer on this project, so you can read it but not change it."
 }
 ```
+
+Creating a story needs the owner or member role; a viewer's key gets this. A project the key's user is not a member of is a 404.
 
 ### 404 Not Found
 

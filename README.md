@@ -12,8 +12,13 @@ Runs on Cloudflare Workers with a D1 database, free tier is enough. Hosted versi
 
 It also has an MCP server.
 
-A board can be public: anyone with its link can view it read-only, and only the owner can change it. Turn it on under Sharing in
-the board sidebar, or with `update_project`.
+Invite your team from Members in the board sidebar: type an email and pick a role. Owners manage people and sharing, members
+change anything on the board, viewers read it. The invitee gets an email when email is set up (see below) and the owner always
+gets a link to copy; opening it signs them up or in and lands them on the board. Each person's stories and comments show their
+name.
+
+A board can be public: anyone with its link can view it read-only, and only its owners and members can change it. Owners turn it
+on under Sharing in the board sidebar, or with `update_project`.
 
 ## Connect an agent (optional)
 
@@ -25,9 +30,10 @@ claude mcp add --transport http tracker https://your-tracker.example.com/mcp --h
 
 Any MCP client that speaks streamable HTTP works the same way (Cursor, OpenCode). The tools are `list_projects`, `list_stories`,
 `get_story`, `next_story`, `create_story`, `update_story`, `add_comment`, `list_labels`, `create_label`, `move_story`,
-`create_project` and `update_project`. `update_story` handles the state changes: `started` when the agent begins (the card shows
-the API key's name and how long ago), `finished` when the work is done with `proofUrl` set to the PR or preview link (shown on the
-card beside Accept and Reject), and the agent leaves its notes with `add_comment`. To work the board in a loop, the agent calls
+`create_project` and `update_project`. A key acts as you on every project you are a member of, with your role there, so a viewer's
+key reads but cannot write. `update_story` handles the state changes: `started` when the agent begins (the card shows the API
+key's name and how long ago), `finished` when the work is done with `proofUrl` set to the PR or preview link (shown on the card
+beside Accept and Reject), and the agent leaves its notes with `add_comment`. To work the board in a loop, the agent calls
 `next_story` (rejected stories first, with the reviewer's `rejectionReason`, then the top of the queue, started for it so two
 agents never take the same one), does the work, marks it `finished` and calls `next_story` again. Delivered, accepted and rejected
 are the review steps a human usually takes on the board; a reject can carry a one-line reason, saved as a comment. Every change to
@@ -67,8 +73,9 @@ Optional secrets (`wrangler secret put`): `SES_AWS_ACCESS_KEY_ID` and `SES_AWS_S
 `GOOGLE_ANALYTICS_API_SECRET`. Optional vars in `wrangler.jsonc`: `DASHBOARD_URL`, `GOOGLE_ANALYTICS_ID`, `EMAIL_FROM`,
 `ADMIN_EMAIL`, `USERO_CLIENT_ID` (set to `""` to hide the feedback widget).
 
-Email is only used for admin notifications (new signups and the like, sent from `EMAIL_FROM` to `ADMIN_EMAIL`). Leave either
-address or the SES keys unset and it logs instead of sending.
+Email sends project invites (from `EMAIL_FROM`, the moment the owner invites) and admin notifications (new signups and the like,
+to `ADMIN_EMAIL`). Leave `EMAIL_FROM` or the SES keys unset and it logs instead of sending; invites still work through the link
+the Members page shows.
 
 ## Migrations
 
