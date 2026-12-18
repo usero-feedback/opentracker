@@ -8,6 +8,7 @@ import { createStory } from '~/mcp/tools/createStory'
 import { getStory } from '~/mcp/tools/getStory'
 import { listProjects } from '~/mcp/tools/listProjects'
 import { listStories } from '~/mcp/tools/listStories'
+import { moveStory } from '~/mcp/tools/moveStory'
 import { updateStory } from '~/mcp/tools/updateStory'
 import type { McpContext } from '~/mcp/types'
 import { resetToolCallRateLimit } from '~/mcp/rateLimit'
@@ -189,6 +190,16 @@ describe('REST reads', () => {
 			url: `http://localhost/tracker/${projectId}?story=1`,
 		})
 		expect(nextCursor).toBeNull()
+	})
+
+	it('never show a moved story in its old project, even for an edit recorded there as it moved', async () => {
+		const id = await file({ title: 'Secret plans' })
+		const toProjectId = await newProject('New home')
+		okOf(await runTool(moveStory, { projectId, storyId: id, toProjectId }, agent))
+		await prisma.storyEvent.create({ data: { storyId: id, projectId, actorLabel: 'late', field: 'title', newValue: 'Late' } })
+		expect((await get(activity)).body).toEqual({ activity: [], nextCursor: null })
+		const moved = Activity.parse((await get(activity, { params: { projectId: toProjectId } })).body)
+		expect(moved.activity.map(c => c.field)).toContain('project')
 	})
 
 	it('page activity without a repeat or a gap, through changes of the same moment and new ones arriving', async () => {

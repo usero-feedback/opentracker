@@ -200,7 +200,14 @@ export async function sendQueued(
 				requestPosts++
 				if (!retry) firstTries++
 				// Only first tries were reserved up front
-				return !retry || (await reservePosts(prisma, project.id, 1, hourOf(transport.now()))) === 1
+				if (!retry) return true
+				try {
+					return (await reservePosts(prisma, project.id, 1, hourOf(transport.now()))) === 1
+				} catch (error) {
+					// Costs this retry, not the other webhooks' deliveries
+					console.error(`Reserving a webhook retry failed (projectId=${project.id}):`, error)
+					return false
+				}
 			}
 			const sending: Sending = { transport, deadline, connect, takePost }
 			try {

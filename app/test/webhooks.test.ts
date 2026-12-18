@@ -515,6 +515,34 @@ describe('delivery', () => {
 		expect(await prisma.webhookDelivery.count({ where: { webhookId: other.id } })).toBe(0)
 	})
 
+	it('loses only the retry when reserving it fails, and still sends and saves every webhook', async () => {
+		const other = await prisma.webhook.create({ data: { projectId, slot: 2, url: 'https://other.example/', secret: 's' } })
+		const story = await addStory()
+		const logged = vi.spyOn(console, 'error').mockImplementation(() => {})
+		const reserve = vi.spyOn(prisma.webhookUsage, 'updateManyAndReturn')
+		const sent: string[] = []
+		const transport: Transport = {
+			...receiver().transport,
+			fetch: async url => {
+				sent.push(url)
+				// The first tries are reserved by now
+				reserve.mockRejectedValue(new Error('D1 is down'))
+				return new Response(null, { status: url === HOOK_URL ? 500 : 200 })
+			},
+		}
+		try {
+			await deliver(transport, comments(2, story.id))
+		} finally {
+			reserve.mockRestore()
+		}
+		expect(sent.filter(url => url === HOOK_URL)).toHaveLength(2)
+		expect(sent.filter(url => url === other.url)).toHaveLength(2)
+		expect(await hook()).toMatchObject({ lastStatus: 500, failures: 1 })
+		expect(await prisma.webhook.findUniqueOrThrow({ where: { id: other.id } })).toMatchObject({ lastStatus: 200, failures: 0 })
+		expect(logged).toHaveBeenCalledWith(expect.stringContaining('Reserving a webhook retry failed'), expect.any(Error))
+		logged.mockRestore()
+	})
+
 	it('starts the hour once when the first requests arrive together', async () => {
 		const logged = vi.spyOn(console, 'error')
 		const story = await addStory()

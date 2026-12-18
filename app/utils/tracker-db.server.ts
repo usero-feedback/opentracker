@@ -488,7 +488,8 @@ export function createTrackerDb(
 
 		/** Every story's changes, newest first, from just after `before` on. */
 		async getActivity(take: number, before?: { at: Date; id: string }) {
-			const where: Prisma.StoryEventWhereInput = { projectId }
+			// The story's project too: an edit racing a move can be recorded under the old one
+			const where: Prisma.StoryEventWhereInput = { projectId, story: { projectId } }
 			if (before) {
 				where.createdAt = { lte: before.at }
 				where.OR = [{ createdAt: { lt: before.at } }, { id: { lt: before.id } }]
