@@ -52,6 +52,8 @@ async function transition(page: Page, title: string, action: string) {
 
 // Drags a card by its handle onto a point of the target: the top or bottom quarter of a card, or the middle of a column
 async function drag(page: Page, from: Locator, to: Locator, where: 'top' | 'bottom' | 'middle' = 'middle', wait = true) {
+	// A trial hover waits out the slide from the last drop; measured mid-slide, the pointer lands on the wrong card
+	await from.hover({ trial: true })
 	const handle = await from.locator('> div').first().boundingBox()
 	const target = await to.boundingBox()
 	if (!handle || !target) throw new Error('no bounding box for drag')
