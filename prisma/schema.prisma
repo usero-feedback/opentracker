@@ -25,6 +25,7 @@ model User {
   apiKeys          ApiKey[]
   memberships      ProjectMember[]
   sentInvites      ProjectInvite[]
+  inviteEmails     InviteEmail[]
   requestedStories Story[]
   comments         Comment[]
 }
@@ -43,7 +44,21 @@ model ProjectMember {
   @@index([userId])
 }
 
-// One open invite per address per project; accepting stamps acceptedAt, re-inviting replaces the row
+// Every invite email sent, kept when invites are revoked or replaced, so the send limits can't be reset
+model InviteEmail {
+  id        String   @id @default(cuid())
+  // Who sent it
+  userId    String
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  // Lowercased
+  email     String
+  createdAt DateTime @default(now())
+
+  @@index([userId, createdAt])
+  @@index([email, createdAt])
+}
+
+// One open invite per address per project; inviting again keeps its link and refreshes its role and expiry
 model ProjectInvite {
   id              String    @id @default(cuid())
   projectId       String
