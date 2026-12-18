@@ -11,6 +11,8 @@ import { updateStory } from '~/mcp/tools/updateStory'
 import type { McpContext } from '~/mcp/types'
 import { action as boardAction, loader as boardLoader } from '~/routes/tracker.$projectId'
 import { jsonToFormData } from '~/utils/deserialise'
+import { ownerMembership } from '~/utils/members.server'
+import { loadExportStories } from '~/utils/pivotal-import/export.server'
 import { createTestDb } from './d1'
 import { sessionCookie, testContext } from './context'
 import { errorOf, mcpContext, okOf, runTool } from './mcp'
@@ -255,6 +257,53 @@ describe('what each visitor sees', () => {
 		])
 		expect(JSON.stringify(outsider)).not.toContain('person@example.com')
 	})
+})
+
+describe('a board with hundreds of owned stories', () => {
+	// Past ~98 stories Prisma splits the owners query and merges the parts itself
+	it('loads on the board, in list_stories and in the CSV export, owners in the order they were added', async () => {
+		const big = await prisma.project.create({
+			data: { name: 'Big', userId: users.owner.id, members: ownerMembership(users.owner.id) },
+			select: { id: true },
+		})
+		await prisma.projectMember.create({ data: { projectId: big.id, userId: users.member.id, role: 'member' } })
+		const ids = Array.from({ length: 250 }, (_, i) => `big-${i}`)
+		await prisma.story.createMany({
+			data: ids.map((id, i) => ({
+				id,
+				number: i + 1,
+				projectId: big.id,
+				title: id,
+				type: 'feature',
+				state: 'unstarted',
+				position: i,
+				requestedById: users.owner.id,
+			})),
+		})
+		const at = Date.now()
+		await prisma.storyOwner.createMany({
+			data: ids.flatMap(storyId => [
+				{ storyId, userId: users.owner.id, createdAt: new Date(at + 1) },
+				{ storyId, userId: users.member.id, createdAt: new Date(at) },
+			]),
+		})
+		const pair = [users.member.email, users.owner.email]
+
+		const request = new Request(`http://localhost/tracker/${big.id}`, { headers: { Cookie: users.owner.cookie } })
+		const { currentStories } = (await boardLoader({ request, params: { projectId: big.id }, context })).data
+		expect(currentStories).toHaveLength(250)
+		expect(currentStories.every(s => s.owners.map(o => o.email).join() === pair.join())).toBe(true)
+
+		const Listed = z.object({ stories: z.array(z.object({ owners: z.array(z.string()) })), totalCount: z.number() })
+		const listed = Listed.parse(okOf(await runTool(listStories, { projectId: big.id, owner: 'me', limit: 200 }, agents.owner)))
+		expect(listed).toMatchObject({ totalCount: 250 })
+		expect(listed.stories).toHaveLength(200)
+		expect(listed.stories.every(s => s.owners.join() === pair.join())).toBe(true)
+
+		const exported = await loadExportStories(prisma, big.id)
+		expect(exported).toHaveLength(250)
+		expect(exported.every(s => s.owners.join() === pair.join())).toBe(true)
+	}, 30_000)
 })
 
 describe('moving a story', () => {

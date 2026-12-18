@@ -5,7 +5,8 @@ import { recordStoryEvents, type Actor, type StoryChange } from './story-events.
 
 export const OWNERS_INCLUDE = {
 	orderBy: { createdAt: 'asc' },
-	select: { user: { select: { id: true, email: true } } },
+	// createdAt too: past ~98 stories Prisma splits the query and sorts in memory, and its engine panics without the field
+	select: { createdAt: true, user: { select: { id: true, email: true } } },
 } as const
 
 /** Starting a story nobody owns makes whoever started it the owner, as in Pivotal. */
