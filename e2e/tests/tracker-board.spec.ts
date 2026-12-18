@@ -1,5 +1,5 @@
 import { test, expect, type Locator, type Page } from '@playwright/test'
-import { boardActionSaved, createProject, signupFreshUser, waitForHydration } from '../utils/fixtures'
+import { boardActionSaved, clipboardText, createProject, signupFreshUser, waitForHydration } from '../utils/fixtures'
 
 type StoryType = 'Feature' | 'Bug' | 'Chore'
 
@@ -360,18 +360,16 @@ test.describe('Tracker board', () => {
 			await expect(field).toBeVisible()
 		})
 
-		test('copy link opens the same story', async ({ page, context }) => {
-			await context.grantPermissions(['clipboard-read', 'clipboard-write'])
+		test('copy link opens the same story', async ({ page }) => {
 			const first = `Linked first ${Date.now()}`
 			const second = `Linked second ${Date.now()}`
 			await addStory(page, first)
 			await addStory(page, second)
 			const card = await expandStory(page, second)
 			await card.getByRole('button', { name: 'Copy link to story' }).click()
-			const link = await page.evaluate(() => navigator.clipboard.readText())
-			expect(link).toMatch(/\?story=\d+$/)
+			await expect.poll(() => clipboardText(page)).toMatch(/\?story=\d+$/)
 
-			await page.goto(link)
+			await page.goto(await clipboardText(page))
 			await waitForHydration(page)
 			await expect(story(page, second).getByLabel('Story title')).toBeVisible()
 			await expect(story(page, first).getByLabel('Story title')).toBeHidden()

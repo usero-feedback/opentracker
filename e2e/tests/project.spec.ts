@@ -1,5 +1,5 @@
 import { test, expect } from '@playwright/test'
-import { boardActionSaved, createProject, PROJECT_URL, signupFreshUser, waitForHydration } from '../utils/fixtures'
+import { boardActionSaved, clipboardText, createProject, PROJECT_URL, signupFreshUser, waitForHydration } from '../utils/fixtures'
 
 // Each test signs up a fresh user so the project count is known exactly
 test.describe('Project flow', () => {
@@ -88,8 +88,7 @@ test.describe('Project flow', () => {
 		expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390)
 	})
 
-	test('Connect an agent only ever shows a command with a real key in it', async ({ page, context, baseURL }) => {
-		await context.grantPermissions(['clipboard-read', 'clipboard-write'])
+	test('Connect an agent only ever shows a command with a real key in it', async ({ page, baseURL }) => {
 		await signupFreshUser(page)
 		await createProject(page, `Agent Project ${Date.now()}`)
 		await page.getByRole('link', { name: 'Connect an agent' }).first().click()
@@ -108,7 +107,7 @@ test.describe('Project flow', () => {
 		await expect(command).toHaveText(fullCommand)
 		await expect(create).toHaveCount(0)
 		const first = (await command.textContent()) ?? ''
-		await expect.poll(() => page.evaluate(() => navigator.clipboard.readText())).toBe(first)
+		await expect.poll(() => clipboardText(page)).toBe(first)
 
 		// Coming back later: the key is gone for good, so the way to a working command is another key
 		await page.reload()

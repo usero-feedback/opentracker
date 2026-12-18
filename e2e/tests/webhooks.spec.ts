@@ -1,7 +1,7 @@
 import { createHmac } from 'node:crypto'
 import { createServer } from 'node:http'
 import { test, expect, type Page } from '@playwright/test'
-import { boardActionSaved, createProject, signupFreshUser, waitForHydration } from '../utils/fixtures'
+import { boardActionSaved, clipboardText, createProject, signupFreshUser, waitForHydration } from '../utils/fixtures'
 
 interface Delivery {
 	body: string
@@ -34,9 +34,8 @@ async function openSettings(page: Page, projectId: string) {
 }
 
 test.describe('Webhooks', () => {
-	test('an owner adds a webhook, a state change reaches it signed, and the page shows how it went', async ({ page, context }) => {
+	test('an owner adds a webhook, a state change reaches it signed, and the page shows how it went', async ({ page }) => {
 		test.setTimeout(90_000)
-		await context.grantPermissions(['clipboard-read', 'clipboard-write'])
 		const receiver = await startReceiver()
 		try {
 			await signupFreshUser(page)
@@ -57,7 +56,7 @@ test.describe('Webhooks', () => {
 			expect(secret).toMatch(/^whsec_/)
 			await page.getByRole('button', { name: 'Copy secret' }).click()
 			await expect(page.getByRole('button', { name: 'Copied' })).toBeVisible()
-			expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(secret)
+			expect(await clipboardText(page)).toBe(secret)
 
 			// Once means once
 			await page.reload()

@@ -38,6 +38,19 @@ export function errorToast(page: Page, message: string): Locator {
 	return page.locator('li[data-state="open"]').filter({ hasText: 'Error' }).filter({ hasText: message })
 }
 
+// Pastes instead of readText(), which Firefox and Safari put behind a prompt no test can answer
+export async function clipboardText(page: Page): Promise<string> {
+	const paste = await page.context().newPage()
+	try {
+		await paste.setContent('<textarea></textarea>')
+		const field = paste.locator('textarea')
+		await field.press('ControlOrMeta+v')
+		return await field.inputValue()
+	} finally {
+		await paste.close()
+	}
+}
+
 // Login and signup are rate limited per cf-connecting-ip (10/min). Locally every test shares one IP, so
 // give each auth attempt its own. Cloudflare overwrites this header in production, so it only matters here.
 export async function useFreshClientIp(page: Page): Promise<void> {
