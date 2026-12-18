@@ -2,10 +2,14 @@ import { z } from 'zod'
 import {
 	agentDb,
 	labelNamesArg,
+	ownersArg,
 	pointsArg,
 	projectIdArg,
+	requesterArg,
 	requireProjectAccess,
 	resolveLabels,
+	resolveOwnerArgs,
+	resolveMemberArg,
 	serializeStory,
 	storyIdArg,
 	storyStateArg,
@@ -20,7 +24,7 @@ import { defineTool } from '../types'
 export const updateStory = defineTool({
 	name: 'update_story',
 	description:
-		'Edit a story: any subset of title, description, type, points, labels (replaces the full set), blockedReason, proofUrl and state. A state change uses the same transition the board buttons use, so the story moves to the same column position the UI would give it: out of the icebox into the current iteration, started, finished, delivered and rejected to the top of their group, accepted to Done, unscheduled back to the icebox. Intermediate states are not required (unstarted to finished is fine). Starting a story shows this API key\'s name on its card. When you finish or deliver, pass proofUrl with the PR or preview URL so the reviewer can open it from the card. Rejecting takes an optional reason, saved as a "Rejected: " comment and returned as rejectionReason. Tasks are markdown checkbox lines in the description ("- [ ] todo", "- [x] done"); the board shows them as a checklist, so tick one by rewriting its line. Returns the updated story.',
+		'Edit a story: any subset of title, description, type, points, labels (replaces the full set), blockedReason, proofUrl, owners (replaces the full set), requester and state. A state change uses the same transition the board buttons use, so the story moves to the same column position the UI would give it: out of the icebox into the current iteration, started, finished, delivered and rejected to the top of their group, accepted to Done, unscheduled back to the icebox. Intermediate states are not required (unstarted to finished is fine). Starting a story shows this API key\'s name on its card, and when the story has no owners its owner becomes this key\'s user; pass owners in the same call to start it for someone else. Owners and requester are emails or "me"; the story returns owners as emails. When you finish or deliver, pass proofUrl with the PR or preview URL so the reviewer can open it from the card. Rejecting takes an optional reason, saved as a "Rejected: " comment and returned as rejectionReason. Tasks are markdown checkbox lines in the description ("- [ ] todo", "- [x] done"); the board shows them as a checklist, so tick one by rewriting its line. Returns the updated story.',
 	inputSchema: {
 		projectId: projectIdArg,
 		storyId: storyIdArg,
@@ -53,16 +57,18 @@ export const updateStory = defineTool({
 			.max(REJECTION_REASON_MAX)
 			.optional()
 			.describe('Only with state "rejected": what needs to change. Saved as a comment starting "Rejected: ".'),
+		owners: ownersArg.optional(),
+		requester: requesterArg.optional().describe('Who asked for the story: email of anyone on the project, or "me".'),
 	},
 	readOnly: false,
 	handler: async (args, ctx) => {
 		const access = await requireProjectAccess(ctx, args.projectId, 'write')
 		if (!access.ok) return { error: access.error }
-		const { projectId, storyId, state, labels: labelNames, reason, ...fields } = args
-		if (Object.values({ state, labelNames, reason, ...fields }).every(v => v === undefined)) {
+		const { projectId, storyId, state, labels: labelNames, reason, owners: ownerRefs, requester: requesterRef, ...fields } = args
+		if (Object.values({ state, labelNames, reason, ownerRefs, requesterRef, ...fields }).every(v => v === undefined)) {
 			return {
 				error:
-					'Nothing to update: pass at least one of title, description, type, points, labels, blockedReason, proofUrl or state.',
+					'Nothing to update: pass at least one of title, description, type, points, labels, blockedReason, proofUrl, owners, requester or state.',
 			}
 		}
 		if (reason !== undefined && state !== 'rejected') return { error: 'reason only goes with state "rejected".' }
@@ -90,8 +96,19 @@ export const updateStory = defineTool({
 			if (!resolved.ok) return { error: resolved.error }
 			updates.labels = resolved.labels
 		}
-		if (Object.keys(updates).length > 0) await db.updateStory(storyId, updates)
+		// Resolve people before writing anything, so a bad email changes nothing
+		const [owners, requester] = await Promise.all([
+			ownerRefs === undefined ? null : resolveOwnerArgs(ctx, projectId, storyId, ownerRefs),
+			requesterRef === undefined ? null : resolveMemberArg(ctx, projectId, requesterRef),
+		])
+		if (owners && !owners.ok) return { error: owners.error }
+		if (requester && !requester.ok) return { error: requester.error }
 
+		if (Object.keys(updates).length > 0) await db.updateStory(storyId, updates)
+		if (owners) await db.setOwners(storyId, owners.owners)
+		if (requester) await db.setRequester(storyId, requester.member)
+
+		// After owners, so a start with owners given keeps them instead of claiming the story
 		if (state !== undefined) await applyStoryState(db, storyId, current, state)
 		const comment = state === 'rejected' ? rejectionComment(reason) : null
 		if (comment) await db.addComment(storyId, comment)

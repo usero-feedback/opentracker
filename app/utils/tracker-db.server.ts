@@ -18,6 +18,8 @@ import {
 	type StoryChange,
 } from './story-events.server'
 import { parseTasks, setTaskDone } from './tasks'
+import { storyOwner, type StoryOwner } from './owners'
+import { OWNERS_INCLUDE, ownIfUnowned, replaceOwners } from './owners.server'
 import { projectChanged } from '~/live/notify.server'
 
 // Writes from a caller that named nobody still show in history
@@ -49,6 +51,8 @@ export type TaskToggleResult = { status: 'ok'; description: string } | { status:
 
 export type StoryType = 'feature' | 'bug' | 'chore' | 'release'
 export type StoryState = 'unscheduled' | 'unstarted' | 'started' | 'finished' | 'delivered' | 'accepted' | 'rejected'
+
+export type { StoryOwner }
 
 export interface Label {
 	id: string
@@ -94,6 +98,10 @@ export interface Story {
 	proofUrl: string | null
 	/** Display name of whoever filed it; null for the public or a deleted account */
 	requestedBy: string | null
+	/** null for the public or a deleted account */
+	requestedById: string | null
+	/** Who is doing it, in the order they were added */
+	owners: StoryOwner[]
 	createdAt: Date
 	updatedAt: Date
 }
@@ -122,22 +130,32 @@ export function stateChanges(
 	return changes
 }
 
-// Relation and columns every story read needs for presence and proof
-const PRESENCE_INCLUDE = { startedByKey: { select: { name: true } }, requestedBy: { select: { email: true } } } as const
+// Relations and columns every story read needs for presence, proof and people
+const PRESENCE_INCLUDE = {
+	startedByKey: { select: { name: true } },
+	requestedBy: { select: { email: true } },
+	owners: OWNERS_INCLUDE,
+} as const
 
 interface PresenceRecord {
 	startedAt: Date | null
 	proofUrl: string | null
 	startedByKey: { name: string } | null
+	requestedById: string | null
 	requestedBy: { email: string } | null
+	owners: Array<{ user: { id: string; email: string } }>
 }
 
-function presenceFields(record: PresenceRecord): Pick<Story, 'startedAt' | 'startedBy' | 'proofUrl' | 'requestedBy'> {
+function presenceFields(
+	record: PresenceRecord,
+): Pick<Story, 'startedAt' | 'startedBy' | 'proofUrl' | 'requestedBy' | 'requestedById' | 'owners'> {
 	return {
 		startedAt: record.startedAt,
 		startedBy: record.startedByKey ? keyDisplayName(record.startedByKey.name) : null,
 		proofUrl: record.proofUrl,
 		requestedBy: record.requestedBy ? displayName(record.requestedBy.email) : null,
+		requestedById: record.requestedBy ? record.requestedById : null,
+		owners: record.owners.map(o => storyOwner(o.user)),
 	}
 }
 
@@ -168,7 +186,9 @@ function mapStory(record: {
 	startedAt: Date | null
 	proofUrl: string | null
 	startedByKey: { name: string } | null
+	requestedById: string | null
 	requestedBy: { email: string } | null
+	owners: PresenceRecord['owners']
 	createdAt: Date
 	updatedAt: Date
 	labels: Array<{
@@ -230,7 +250,9 @@ function mapStoryWithoutComments(record: {
 	startedAt: Date | null
 	proofUrl: string | null
 	startedByKey: { name: string } | null
+	requestedById: string | null
 	requestedBy: { email: string } | null
+	owners: PresenceRecord['owners']
 	createdAt: Date
 	updatedAt: Date
 	labels: Array<{
@@ -637,6 +659,37 @@ export function createTrackerDb(
 			if (result.count === 0) return false
 			changed()
 			if (before) await recordChanges(id, stateChanges(before, fields))
+			// A move between projects re-places the story; only a real start takes ownership
+			if (record && fields.state === 'started' && before?.state !== 'started') {
+				await ownIfUnowned(prisma, actor, projectId, id)
+			}
+			return true
+		},
+
+		/** Replaces the owners; the caller has resolved them to people who may own stories here. */
+		async setOwners(id: string, owners: ReadonlyArray<{ userId: string; email: string }>): Promise<boolean> {
+			const story = await prisma.story.findFirst({ where: { id, projectId }, select: { id: true } })
+			if (!story) return false
+			const changes = await replaceOwners(prisma, id, owners)
+			if (changes.length > 0) changed()
+			await recordChanges(id, changes)
+			return true
+		},
+
+		/** The caller has checked the requester is on the project. */
+		async setRequester(id: string, requester: { userId: string; email: string }): Promise<boolean> {
+			const before = await prisma.story.findFirst({
+				where: { id, projectId },
+				select: { requestedById: true, requestedBy: { select: { email: true } } },
+			})
+			if (!before) return false
+			if (before.requestedById === requester.userId) return true
+			await prisma.story.updateMany({
+				where: { id, projectId },
+				data: { requestedById: requester.userId, updatedAt: new Date() },
+			})
+			changed()
+			await recordChanges(id, [{ field: 'requester', oldValue: before.requestedBy?.email ?? null, newValue: requester.email }])
 			return true
 		},
 

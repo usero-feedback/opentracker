@@ -1,6 +1,9 @@
 import type { PrismaClient } from '@prisma/client'
 import { projectChanged } from '~/live/notify.server'
 import { iterationNumberAt } from './iterations'
+import { listMembers } from './members.server'
+import { canOwnStories } from './owners'
+import { replaceOwners } from './owners.server'
 import { applyStoryState } from './story-state'
 import { recordStoryEvents, type Actor, type StoryChange } from './story-events.server'
 import { createWithRetry, reserveStoryNumber } from './story-number'
@@ -101,6 +104,12 @@ export async function moveStory(
 			},
 		})
 	})
+	// Owners who can't do work in the target project stop owning it there
+	const members = await listMembers(prisma, toProjectId)
+	const staying = story.owners.flatMap(o =>
+		members.filter(m => m.userId === o.userId && canOwnStories(m.role)).map(m => ({ userId: m.userId, email: m.email })),
+	)
+	const ownersDropped = await replaceOwners(prisma, storyId, staying)
 	projectChanged(prisma, fromProjectId, toProjectId)
 	// Work in flight ends in the state it had; an unstarted story lands in the icebox
 	// The story's history moves with it
@@ -108,6 +117,7 @@ export async function moveStory(
 	const changes: StoryChange[] = [{ field: 'project', oldValue: from.name, newValue: project.name }]
 	const finalState = placement.column === 'current' ? placement.state : fields.state
 	if (finalState !== story.state) changes.push({ field: 'state', oldValue: story.state, newValue: finalState })
+	changes.push(...ownersDropped)
 	await recordStoryEvents(prisma, actor, toProjectId, storyId, changes)
 
 	// Same placement the board gives a story entering that state

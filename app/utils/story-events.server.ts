@@ -33,6 +33,9 @@ export const STORY_FIELDS = [
 	'state',
 	'label',
 	'project',
+	// Values are the person's email
+	'owner',
+	'requester',
 ] as const
 export type StoryField = (typeof STORY_FIELDS)[number]
 
@@ -257,8 +260,8 @@ function actorNameOf(event: StoredEvent, kind: ActorKind, reader: HistoryReader)
 	}
 }
 
-// Text written before a board went public, and other projects' names, stay with the team
-const HIDDEN_FROM_VIEWERS: ReadonlySet<StoryField> = new Set(['title', 'description', 'project'])
+// Text written before a board went public, other projects' names and people's emails stay with the team
+const HIDDEN_FROM_VIEWERS: ReadonlySet<StoryField> = new Set(['title', 'description', 'project', 'owner', 'requester'])
 
 /** Display names for the reader: the team sees key names, people and every value; the public sees roles, never an email or old text. */
 export function historyEntries(events: StoredEvent[], reader: HistoryReader, current: CurrentValues): HistoryEntry[] {

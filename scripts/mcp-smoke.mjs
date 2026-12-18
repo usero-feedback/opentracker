@@ -274,5 +274,30 @@ check(
 	history,
 )
 
+// Owners: starting makes the key's user the owner, "me" and emails set them, list_stories filters by them
+const people = await call('create_project', { name: `smoke owners ${Date.now()}` })
+const owned = await call('create_story', { projectId: people.id, title: 'Owned on start', state: 'started' })
+const myEmail = owned.owners?.[0]
+check('starting a story nobody owns makes the key user its owner', owned.owners?.length === 1 && myEmail?.includes('@'), owned)
+const unowned = await call('create_story', { projectId: people.id, title: 'Nobody yet', state: 'unstarted' })
+check('an unstarted story has no owners', Array.isArray(unowned.owners) && unowned.owners.length === 0, unowned)
+const mine = await call('list_stories', { projectId: people.id, owner: 'me' })
+check('list_stories owner "me" lists only my stories', mine.stories?.length === 1 && mine.stories[0].id === owned.id, mine)
+const byEmail = await call('list_stories', { projectId: people.id, owner: myEmail })
+check('list_stories by owner email matches "me"', byEmail.stories?.length === 1, byEmail)
+const assigned = await call('update_story', { projectId: people.id, storyId: unowned.id, owners: ['me'], requester: 'me' })
+check('update_story owners "me" sets the owner', assigned.owners?.[0] === myEmail, assigned)
+const cleared = await call('update_story', { projectId: people.id, storyId: unowned.id, owners: [] })
+check('owners [] clears them', cleared.owners?.length === 0, cleared)
+const stranger = await call('update_story', { projectId: people.id, storyId: unowned.id, owners: ['nobody@example.invalid'] })
+check('an owner who is not on the project is a readable error', typeof stranger.error === 'string' && stranger.error.includes(myEmail), stranger)
+const ownerHistory = await call('get_story', { projectId: people.id, storyId: unowned.id })
+check(
+	'owner changes show in history',
+	ownerHistory.history?.some(e => e.field === 'owner' && e.newValue === myEmail) &&
+		ownerHistory.history?.some(e => e.field === 'owner' && e.oldValue === myEmail && e.newValue === null),
+	ownerHistory.history,
+)
+
 console.log(failures === 0 ? '\nALL PASSED' : `\n${failures} FAILED`)
 process.exit(failures === 0 ? 0 : 1)

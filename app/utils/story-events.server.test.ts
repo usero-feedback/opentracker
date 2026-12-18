@@ -111,6 +111,8 @@ describe('story history', () => {
 
 		expect((await events(story.id)).slice(1).map(e => [e.field, e.oldValue, e.newValue])).toEqual([
 			['state', 'unstarted', 'started'],
+			// Starting it with no owners made the starter its owner
+			['owner', null, 'will@example.com'],
 			['state', 'started', 'finished'],
 			['priority', 'false', 'true'],
 			['label', null, 'ui'],
@@ -131,6 +133,7 @@ describe('story history', () => {
 		expect((await events(storyId)).map(e => [e.field, e.newValue, e.actorLabel])).toEqual([
 			['created', 'Agent work', 'claude-laptop'],
 			['state', 'started', 'claude-laptop'],
+			['owner', 'will@example.com', 'claude-laptop'],
 			['points', '2', 'claude-laptop'],
 			['state', 'finished', 'claude-laptop'],
 		])
@@ -146,7 +149,8 @@ describe('story history', () => {
 		await moveStory(prisma, started.id, from, to, agentActor(agent))
 		await moveStory(prisma, unstarted.id, from, to, agentActor(agent))
 
-		expect((await events(started.id)).slice(2)).toEqual([
+		// Created, started and owned, then moved
+		expect((await events(started.id)).slice(3)).toEqual([
 			{ field: 'project', oldValue: 'Alpha', newValue: 'Beta', actorLabel: 'claude-laptop' },
 		])
 		expect((await events(unstarted.id)).slice(1)).toEqual([

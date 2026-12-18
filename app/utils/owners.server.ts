@@ -1,0 +1,127 @@
+import { Prisma, type PrismaClient } from '@prisma/client'
+import { listMembers, normaliseEmail, type MemberRow } from './members.server'
+import { canOwnStories, MAX_OWNERS } from './owners'
+import { recordStoryEvents, type Actor, type StoryChange } from './story-events.server'
+
+export const OWNERS_INCLUDE = {
+	orderBy: { createdAt: 'asc' },
+	select: { user: { select: { id: true, email: true } } },
+} as const
+
+/** Starting a story nobody owns makes whoever started it the owner, as in Pivotal. */
+export async function ownIfUnowned(prisma: PrismaClient, actor: Actor, projectId: string, storyId: string): Promise<boolean> {
+	if (actor.userId === null) return false
+	const [owners, user] = await Promise.all([
+		prisma.storyOwner.count({ where: { storyId } }),
+		prisma.user.findUnique({ where: { id: actor.userId }, select: { email: true } }),
+	])
+	if (owners > 0 || !user) return false
+	try {
+		await prisma.storyOwner.create({ data: { storyId, userId: actor.userId } })
+	} catch (error) {
+		// A double start by the same person: the first one already made them owner
+		if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2002') return false
+		throw error
+	}
+	await recordStoryEvents(prisma, actor, projectId, storyId, [{ field: 'owner', oldValue: null, newValue: user.email }])
+	return true
+}
+
+/** One change per owner added (null → email) or removed (email → null). */
+export function ownerChanges(before: string[], after: string[]): StoryChange[] {
+	const had = new Set(before)
+	const has = new Set(after)
+	return [
+		...after.filter(email => !had.has(email)).map(email => ({ field: 'owner' as const, oldValue: null, newValue: email })),
+		...before.filter(email => !has.has(email)).map(email => ({ field: 'owner' as const, oldValue: email, newValue: null })),
+	]
+}
+
+/** Replaces the story's owners; the caller has checked each one may own stories here. */
+export async function replaceOwners(
+	prisma: PrismaClient,
+	storyId: string,
+	owners: ReadonlyArray<{ userId: string; email: string }>,
+): Promise<StoryChange[]> {
+	const current = await prisma.storyOwner.findMany({ where: { storyId }, ...OWNERS_INCLUDE })
+	const before = current.map(o => o.user)
+	const wanted = new Set(owners.map(o => o.userId))
+	const removed = before.filter(u => !wanted.has(u.id)).map(u => u.id)
+	const had = new Set(before.map(u => u.id))
+	const added = owners.filter(o => !had.has(o.userId))
+	if (removed.length > 0) await prisma.storyOwner.deleteMany({ where: { storyId, userId: { in: removed } } })
+	const now = Date.now()
+	for (const [i, owner] of added.entries()) {
+		// upsert, so a quick double submit can't fail on the primary key; a millisecond apart keeps the order given
+		await prisma.storyOwner.upsert({
+			where: { storyId_userId: { storyId, userId: owner.userId } },
+			create: { storyId, userId: owner.userId, createdAt: new Date(now + i) },
+			update: {},
+		})
+	}
+	return ownerChanges(
+		before.map(u => u.email),
+		owners.map(o => o.email),
+	)
+}
+
+type OwnerRef = { userId: string; email: string }
+export type OwnerLookup = { ok: true; owners: OwnerRef[] } | { ok: false; error: string }
+
+/** Owners by user id (the board) or by email or "me" (the MCP); each must be an owner or member of the project, or own this story already. */
+export async function resolveOwners(
+	prisma: PrismaClient,
+	projectId: string,
+	storyId: string | null,
+	refs: { userIds: string[] } | { emails: string[]; me: string },
+): Promise<OwnerLookup> {
+	const [members, current] = await Promise.all([
+		listMembers(prisma, projectId),
+		storyId === null ? [] : prisma.storyOwner.findMany({ where: { storyId, story: { projectId } }, ...OWNERS_INCLUDE }),
+	])
+	const able: OwnerRef[] = members.filter(m => canOwnStories(m.role))
+	// Someone who left or became a viewer keeps what they own until they are taken off it
+	const allowed = [...able, ...current.map(o => ({ userId: o.user.id, email: o.user.email }))]
+	const matches = (key: string) => (person: OwnerRef) => {
+		if ('userIds' in refs) return person.userId === key
+		if (key.trim().toLowerCase() === 'me') return person.userId === refs.me
+		return normaliseEmail(person.email) === normaliseEmail(key)
+	}
+	const found: OwnerRef[] = []
+	const unknown: string[] = []
+	for (const key of 'userIds' in refs ? refs.userIds : refs.emails) {
+		const person = allowed.find(matches(key))
+		if (!person) unknown.push(key)
+		else if (!found.some(f => f.userId === person.userId)) found.push(person)
+	}
+	if (unknown.length > 0) {
+		// The board sends ids, which mean nothing to a reader
+		const who = 'userIds' in refs ? 'That person' : unknown.join(', ')
+		return {
+			ok: false,
+			error: `${who} can't own stories in this project. Story owners must be one of: ${able.map(m => m.email).join(', ')}.`,
+		}
+	}
+	if (found.length > MAX_OWNERS) return { ok: false, error: `A story can have at most ${MAX_OWNERS} owners.` }
+	return { ok: true, owners: found }
+}
+
+/** Anyone on the project, viewers included: a requester asks for work they may not do. */
+export async function resolveMember(
+	prisma: PrismaClient,
+	projectId: string,
+	ref: { userId: string } | { email: string; me: string },
+): Promise<{ ok: true; member: MemberRow } | { ok: false; error: string }> {
+	const members = await listMembers(prisma, projectId)
+	const member =
+		'userId' in ref
+			? members.find(m => m.userId === ref.userId)
+			: ref.email.trim().toLowerCase() === 'me'
+				? members.find(m => m.userId === ref.me)
+				: members.find(m => normaliseEmail(m.email) === normaliseEmail(ref.email))
+	if (!member) {
+		const label = 'userId' in ref ? 'That person' : ref.email
+		return { ok: false, error: `${label} is not on this project.` }
+	}
+	return { ok: true, member }
+}

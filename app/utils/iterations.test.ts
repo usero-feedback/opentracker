@@ -79,6 +79,8 @@ describe('groupStoriesIntoIterations', () => {
 		startedBy: null,
 		proofUrl: null,
 		requestedBy: null,
+		requestedById: null,
+		owners: [],
 		createdAt: start,
 		updatedAt: start,
 	})

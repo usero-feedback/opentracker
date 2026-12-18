@@ -1,6 +1,7 @@
 import type { PrismaClient } from '@prisma/client'
 import { z } from 'zod'
 import { projectChanged } from '~/live/notify.server'
+import { ownIfUnowned } from '~/utils/owners.server'
 import { latestRejectionReason } from '~/utils/rejection'
 import { applyStoryState } from '~/utils/story-state'
 import { recordStoryEvents, type Actor } from '~/utils/story-events.server'
@@ -74,6 +75,7 @@ export async function claimStory(prisma: PrismaClient, projectId: string, candid
 		},
 	}
 	await applyStoryState(conditional, candidate.id, candidate, 'started')
+	if (claimed) await ownIfUnowned(prisma, actor, projectId, candidate.id)
 	return claimed
 }
 

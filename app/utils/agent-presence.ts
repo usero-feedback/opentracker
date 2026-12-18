@@ -1,4 +1,5 @@
 import { seesNames, type BoardAccess } from './board-access'
+import { ownersFor, type StoryOwner } from './owners'
 
 // Key names are labels the owner chose; one that is an email shows only its local part on the board
 export function keyDisplayName(name: string): string {
@@ -11,14 +12,19 @@ export function startedByFor(access: BoardAccess, startedBy: string | null): str
 	return !seesNames(access) && startedBy !== null ? 'agent' : startedBy
 }
 
-/** Strips key and people names from stories for the public. */
-export function storiesFor<T extends { startedBy: string | null; requestedBy: string | null }>(
-	access: BoardAccess,
-	stories: T[],
-): T[] {
+/** Strips key and people names from stories for the public; owners keep only their initials. */
+export function storiesFor<
+	T extends { startedBy: string | null; requestedBy: string | null; requestedById: string | null; owners: StoryOwner[] },
+>(access: BoardAccess, stories: T[]): T[] {
 	return seesNames(access)
 		? stories
-		: stories.map(story => ({ ...story, startedBy: startedByFor(access, story.startedBy), requestedBy: null }))
+		: stories.map(story => ({
+				...story,
+				startedBy: startedByFor(access, story.startedBy),
+				requestedBy: null,
+				requestedById: null,
+				owners: ownersFor(access, story.owners),
+			}))
 }
 
 /** "now", "12m", "3h", "2d": how long a story has been started. */

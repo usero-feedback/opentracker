@@ -12,14 +12,21 @@ describe('who started a story, as each visitor sees it', () => {
 		expect(startedByFor('public', null)).toBeNull()
 	})
 
-	it('masks key and requester names on every story the public is sent and leaves the team’s untouched', () => {
+	it('masks key, requester and owner names on every story the public is sent and leaves the team’s untouched', () => {
+		const will = { userId: 'u1', email: 'will.smith@example.com', name: 'will.smith', initials: 'WS' }
 		const stories = [
-			{ id: 'a', startedBy: 'Laptop (will@example.com)', requestedBy: 'will' },
-			{ id: 'b', startedBy: null, requestedBy: null },
+			{ id: 'a', startedBy: 'Laptop (will@example.com)', requestedBy: 'will', requestedById: 'u1', owners: [will] },
+			{ id: 'b', startedBy: null, requestedBy: null, requestedById: null, owners: [] },
 		]
 		expect(storiesFor('public', stories)).toEqual([
-			{ id: 'a', startedBy: 'agent', requestedBy: null },
-			{ id: 'b', startedBy: null, requestedBy: null },
+			{
+				id: 'a',
+				startedBy: 'agent',
+				requestedBy: null,
+				requestedById: null,
+				owners: [{ userId: null, email: null, name: null, initials: 'WS' }],
+			},
+			{ id: 'b', startedBy: null, requestedBy: null, requestedById: null, owners: [] },
 		])
 		expect(storiesFor('owner', stories)).toBe(stories)
 		expect(storiesFor('viewer', stories)).toBe(stories)

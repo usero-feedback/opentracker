@@ -2,10 +2,14 @@ import { z } from 'zod'
 import {
 	agentDb,
 	labelNamesArg,
+	ownersArg,
 	pointsArg,
 	projectIdArg,
+	requesterArg,
 	requireProjectAccess,
 	resolveLabels,
+	resolveOwnerArgs,
+	resolveMemberArg,
 	serializeStory,
 	storyStateArg,
 	storyTypeArg,
@@ -16,7 +20,7 @@ import { defineTool } from '../types'
 export const createStory = defineTool({
 	name: 'create_story',
 	description:
-		'Create a story. By default it lands in the icebox (state "unscheduled"), same as the REST API; pass state to file it straight into the current iteration as unstarted, started, finished or any later state, placed as update_story would place it; started shows this API key\'s name on the card. Releases cannot carry points. Returns the story with its URL. Calls in parallel are safe.',
+		'Create a story. By default it lands in the icebox (state "unscheduled"), same as the REST API; pass state to file it straight into the current iteration as unstarted, started, finished or any later state, placed as update_story would place it; started shows this API key\'s name on the card and, without owners, makes this key\'s user the owner. owners and requester take emails or "me"; the requester defaults to this key\'s user. Releases cannot carry points. Returns the story with its URL. Calls in parallel are safe.',
 	inputSchema: {
 		projectId: projectIdArg,
 		title: z.string().trim().min(1).max(500),
@@ -32,6 +36,10 @@ export const createStory = defineTool({
 		state: storyStateArg
 			.default('unscheduled')
 			.describe('Starting state. unscheduled = icebox; anything else goes into the current iteration.'),
+		owners: ownersArg.optional(),
+		requester: requesterArg
+			.optional()
+			.describe('Who asked for the story: email of anyone on the project, or "me". Defaults to this key\'s user.'),
 	},
 	readOnly: false,
 	handler: async (args, ctx) => {
@@ -41,8 +49,14 @@ export const createStory = defineTool({
 			return { error: 'Releases cannot have points. Drop points or change the type.' }
 		if (args.type !== 'release' && args.deadline !== undefined) return { error: 'Only releases can have a deadline.' }
 
-		const labels = await resolveLabels(ctx, args.projectId, args.labels)
+		const [labels, owners, requester] = await Promise.all([
+			resolveLabels(ctx, args.projectId, args.labels),
+			args.owners === undefined ? null : resolveOwnerArgs(ctx, args.projectId, null, args.owners),
+			args.requester === undefined ? null : resolveMemberArg(ctx, args.projectId, args.requester),
+		])
 		if (!labels.ok) return { error: labels.error }
+		if (owners && !owners.ok) return { error: owners.error }
+		if (requester && !requester.ok) return { error: requester.error }
 
 		const db = agentDb(ctx, args.projectId)
 		const inIcebox = args.state === 'unscheduled'
@@ -59,8 +73,11 @@ export const createStory = defineTool({
 		}
 
 		const created = await db.createStory(data)
+		if (owners) await db.setOwners(created.id, owners.owners)
+		if (requester) await db.setRequester(created.id, requester.member)
 		await applyStoryState(db, created.id, created, args.state)
-		const story = args.state === data.state ? created : await db.getStoryById(created.id)
+		const unchanged = args.state === data.state && !owners && !requester
+		const story = unchanged ? created : await db.getStoryById(created.id)
 		if (!story) return { error: `Story ${created.id} disappeared after create.` }
 		return { ok: serializeStory(ctx, args.projectId, story, false) }
 	},

@@ -1,5 +1,7 @@
 import { z } from 'zod'
 import { canEdit, canManage, isMemberRole, type MemberRole } from '~/utils/board-access'
+import { MAX_OWNERS } from '~/utils/owners'
+import { resolveMember, resolveOwners } from '~/utils/owners.server'
 import { latestRejectionReason } from '~/utils/rejection'
 import { keyActor, type Actor } from '~/utils/story-events.server'
 import { createTrackerDb, type Label, type Story, type StoryState, type StoryType } from '~/utils/tracker-db.server'
@@ -32,6 +34,24 @@ export const storyStateArg = z.enum(STORY_STATES)
 /** The point values the UI offers. */
 export const pointsArg = z.union([z.literal(1), z.literal(2), z.literal(4), z.literal(8)])
 export const labelNamesArg = z.array(z.string().trim().min(1)).max(20).describe('Label names (exact, from list_labels).')
+const personArg = z.string().trim().min(1).max(320)
+export const ownersArg = z
+	.array(personArg)
+	.max(MAX_OWNERS)
+	.describe(
+		`Who is doing the story: emails of the project's owners or members, or "me" for this API key's user. At most ${MAX_OWNERS}; replaces the full set; [] clears it.`,
+	)
+export const requesterArg = personArg.describe('Email of anyone on the project, or "me".')
+
+/** Owners by email or "me"; storyId null for a story not created yet. */
+export async function resolveOwnerArgs(ctx: McpContext, projectId: string, storyId: string | null, owners: string[]) {
+	return resolveOwners(ctx.prisma, projectId, storyId, { emails: owners, me: ctx.user.id })
+}
+
+/** Anyone on the project by email or "me". */
+export async function resolveMemberArg(ctx: McpContext, projectId: string, email: string) {
+	return resolveMember(ctx.prisma, projectId, { email, me: ctx.user.id })
+}
 
 /** read: any member; write: owners and members; manage: owners. */
 export type ProjectNeed = 'read' | 'write' | 'manage'
@@ -140,6 +160,8 @@ export function serializeStory(ctx: McpContext, projectId: string, story: Story,
 		startedAt: story.startedAt?.toISOString() ?? null,
 		startedBy: story.startedBy,
 		requestedBy: story.requestedBy,
+		// Emails, so they can be passed straight back as owners
+		owners: story.owners.flatMap(o => (o.email === null ? [] : [o.email])),
 		proofUrl: story.proofUrl,
 		// Every caller loads at least the "Rejected: " comments of a rejected story
 		rejectionReason: story.state === 'rejected' ? latestRejectionReason(story.comments ?? []) : null,
