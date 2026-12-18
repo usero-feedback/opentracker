@@ -1,5 +1,11 @@
 import { useState, useEffect, useLayoutEffect, useRef, useMemo, useCallback } from 'react'
-import type { ActionFunctionArgs, LoaderFunctionArgs, MetaFunction, ShouldRevalidateFunction } from 'react-router'
+import type {
+	ActionFunctionArgs,
+	ClientActionFunctionArgs,
+	LoaderFunctionArgs,
+	MetaFunction,
+	ShouldRevalidateFunction,
+} from 'react-router'
 import { data, Link, redirect, useFetcher, useFetchers, useLoaderData, useSearchParams, useSubmit } from 'react-router'
 import { useToast } from '~/hooks/use-toast'
 import { ImportResultBanner } from '~/components/ImportResultBanner'
@@ -44,7 +50,8 @@ import { groupMyWork, myWorkCount } from '~/utils/my-work'
 import { getPrisma } from '~/utils/db.server'
 import { getLoginRedirectString, getUser } from '~/utils/session.server'
 import { storiesFor } from '~/utils/agent-presence'
-import { boardAccess, canEdit, canRunIntent, membershipOf, READ_INTENTS, seesNames } from '~/utils/board-access'
+import { boardAccess, canEdit, canRunIntent, isReadSubmission, membershipOf, seesNames } from '~/utils/board-access'
+import { runBoardAction } from '~/utils/board-action'
 import { deserialise, jsonToFormData, formDataToJson } from '~/utils/deserialise'
 import { epicDescriptionArg, epicNameArg, epicRankArg } from '~/utils/epics'
 import { createEpic, deleteEpic, listEpics, updateEpic } from '~/utils/epics.server'
@@ -390,15 +397,11 @@ const ActionSchema = z.discriminatedUnion('type', [
 export const ACTION_INTENTS = ActionSchema.options.map(option => option.shape.type.value)
 
 // Loading a story's comments changes nothing, so it must not reload the board (a late reload could undo a view switch)
-export const shouldRevalidate: ShouldRevalidateFunction = ({ formData, defaultShouldRevalidate }) => {
-	if (!formData?.has('json')) return defaultShouldRevalidate
-	try {
-		const intent = formDataToJson(formData).type
-		return typeof intent === 'string' && READ_INTENTS.has(intent) ? false : defaultShouldRevalidate
-	} catch {
-		return defaultShouldRevalidate
-	}
-}
+export const shouldRevalidate: ShouldRevalidateFunction = ({ formData, defaultShouldRevalidate }) =>
+	isReadSubmission(formData) ? false : defaultShouldRevalidate
+
+// Every board save passes through here, so one place shows a failure
+export const clientAction = ({ request, serverAction }: ClientActionFunctionArgs) => runBoardAction(request, serverAction)
 
 // Action
 export const action = async ({ params, request, context }: ActionFunctionArgs) => {
@@ -897,7 +900,6 @@ export default function Tracker() {
 		}
 	}, [allFetchersIdle, pendingReordersMap])
 
-	// Error feedback for failed requests
 	const { toast } = useToast()
 	const allFetchers = useFetchers()
 
@@ -919,19 +921,6 @@ export default function Tracker() {
 			sendReorder(move)
 		}
 	}, [allFetchers, sendReorder])
-	// Keyed by response object: each failed response toasts once, however long its fetcher keeps the data
-	const shownErrorsRef = useRef<WeakSet<object>>(new WeakSet())
-
-	useEffect(() => {
-		for (const f of allFetchers) {
-			const response: unknown = f.data
-			if (f.state !== 'idle' || typeof response !== 'object' || response === null) continue
-			if (!('error' in response) || typeof response.error !== 'string') continue
-			if (shownErrorsRef.current.has(response)) continue
-			shownErrorsRef.current.add(response)
-			toast({ title: 'Error', description: response.error, variant: 'destructive' })
-		}
-	}, [allFetchers, toast])
 
 	// Map-based optimistic merge
 	const { optimisticCurrentStories, optimisticIceboxStories, optimisticAcceptedStories } = useMemo(() => {

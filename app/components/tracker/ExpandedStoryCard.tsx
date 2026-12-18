@@ -1,5 +1,5 @@
-import { useState, useEffect, useRef } from 'react'
-import { useFetcher, useFetchers, useRevalidator, useSubmit } from 'react-router'
+import { useState, useEffect } from 'react'
+import { useFetcher, useFetchers, useSubmit } from 'react-router'
 import { z } from 'zod'
 import { X, Link2, Copy, Check, Trash2, Calendar, Pencil, Eye, OctagonX } from 'lucide-react'
 import { cn } from '~/lib/utils'
@@ -43,20 +43,6 @@ function useTaskTicks(storyId: string) {
 		const tick = TaskTick.safeParse(formDataToJson(f.formData))
 		if (tick.success && tick.data.storyId === storyId) pending.set(tick.data.line, tick.data.done)
 	}
-	// A refused tick (409) skips revalidation, so reload once to show what the server has
-	const revalidator = useRevalidator()
-	const handled = useRef(new WeakSet<object>())
-	const unhandled: object[] = []
-	for (const f of fetchers) {
-		const response: unknown = f.data
-		if (f.state !== 'idle' || typeof response !== 'object' || response === null) continue
-		if ('error' in response && !handled.current.has(response)) unhandled.push(response)
-	}
-	useEffect(() => {
-		if (unhandled.length === 0) return
-		for (const response of unhandled) handled.current.add(response)
-		void revalidator.revalidate()
-	})
 	return pending
 }
 

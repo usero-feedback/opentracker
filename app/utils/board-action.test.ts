@@ -1,0 +1,47 @@
+import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { toast } from '~/hooks/use-toast'
+import { runBoardAction } from './board-action'
+import { jsonToFormData } from './deserialise'
+
+vi.mock('~/hooks/use-toast', () => ({ toast: vi.fn() }))
+
+const request = (type: string, signal?: AbortSignal) =>
+	new Request('http://localhost/tracker/p', { method: 'POST', body: jsonToFormData({ type }), signal })
+const shown = () => vi.mocked(toast).mock.calls.map(([props]) => props.description)
+
+beforeEach(() => vi.mocked(toast).mockClear())
+
+describe('runBoardAction', () => {
+	it('passes a success through quietly', async () => {
+		const result = { success: true }
+		expect(await runBoardAction(request('update'), async () => result)).toBe(result)
+		expect(shown()).toEqual([])
+	})
+
+	it('shows a refusal once and lets the board reload', async () => {
+		const refusal = { error: 'That task has changed. Showing the latest version.' }
+		const result = await runBoardAction(request('toggleTask'), async () => refusal)
+		expect(result).toMatchObject({ data: refusal, init: { status: 200 } })
+		expect(shown()).toEqual([refusal.error])
+	})
+
+	it('shows a failure to reach the server, without a reload that would fail too', async () => {
+		const offline = async () => {
+			throw new TypeError('Failed to fetch')
+		}
+		const result = await runBoardAction(request('reorder'), offline)
+		expect(result).toMatchObject({ data: { error: 'Not saved', unsent: true }, init: { status: 503 } })
+		await runBoardAction(request('getComments'), offline)
+		expect(shown()).toEqual(['Not saved', 'Something went wrong'])
+	})
+
+	it('leaves redirects and cancelled requests to the router', async () => {
+		const redirect = new Response(null, { status: 302 })
+		await expect(runBoardAction(request('update'), () => Promise.reject(redirect))).rejects.toBe(redirect)
+		const controller = new AbortController()
+		controller.abort()
+		const aborted = new DOMException('Aborted', 'AbortError')
+		await expect(runBoardAction(request('update', controller.signal), () => Promise.reject(aborted))).rejects.toBe(aborted)
+		expect(shown()).toEqual([])
+	})
+})
