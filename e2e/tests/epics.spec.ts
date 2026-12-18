@@ -135,6 +135,32 @@ test.describe('Epics', () => {
 		await expect(story(page, 'Charge tax').getByRole('img', { name: 'Epic' })).toHaveCount(0)
 	})
 
+	test('a refused reorder says so and puts the order back', async ({ page }) => {
+		await signupFreshUser(page)
+		await createProject(page, 'Refused')
+		await waitForHydration(page)
+		await openView(page, 'Epics')
+		await addEpic(page, 'First')
+		await addEpic(page, 'Second')
+		// Names an epic that isn't there, as when someone else has just deleted it
+		await page.route('**/tracker/**', route => {
+			const body = route.request().postData() ?? ''
+			return body.includes('updateEpic')
+				? route.continue({ postData: body.replace(/(%22epicId%22%3A%22)[^%]+/, '$1gone') })
+				: route.fallback()
+		})
+		const handle = page.getByRole('button', { name: 'Move Second' })
+		await handle.focus()
+		await page.keyboard.press('Space')
+		await expect(handle).toHaveAttribute('aria-pressed', 'true')
+		await page.waitForTimeout(100)
+		await page.keyboard.press('ArrowUp')
+		await page.waitForTimeout(300)
+		await page.keyboard.press('Space')
+		await expect(page.getByText('Not moved. Epic not found')).toBeVisible()
+		expect(await epicOrder(page)).toEqual(['First', 'Second'])
+	})
+
 	test('a visitor reads epics at phone width and can change nothing', async ({ page, browser }) => {
 		test.setTimeout(90_000)
 		await signupFreshUser(page)
