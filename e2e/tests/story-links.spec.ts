@@ -6,6 +6,7 @@ import {
 	createProject,
 	mcp,
 	openBoard,
+	PROJECT_URL,
 	signupFreshUser,
 	waitForHydration,
 } from '../utils/fixtures'
@@ -140,6 +141,30 @@ test.describe('Story links', () => {
 		for (let i = 1; i <= 30; i++) await create(`Filler ${i}`, { state: 'unstarted' })
 		await follow(page, projectId, 20)
 		await expectOpen(page, 'Filler 20')
+	})
+
+	test('open a story in a far off iteration or deep in the Icebox, past the Show more cut', async ({ page }) => {
+		await signupFreshUser(page)
+		await waitForHydration(page)
+		const rows = Array.from({ length: 215 }, (_, i) => [
+			`${i + 1},Backlog ${i + 1},feature,unstarted,2`,
+			`${i + 1001},Frozen ${i + 1},feature,unscheduled,2`,
+		]).flat()
+		await page.getByLabel('Start from a Pivotal Tracker export').setInputFiles({
+			name: 'long_board.csv',
+			mimeType: 'text/csv',
+			buffer: Buffer.from(['Id,Title,Type,Current State,Estimate', ...rows].join('\n')),
+		})
+		await page.getByRole('button', { name: 'Import 430 stories' }).click()
+		await page.waitForURL(PROJECT_URL, { timeout: 30_000 })
+		const projectId = new URL(page.url()).pathname.split('/').pop() ?? ''
+		const key = await createApiKey(page)
+		const Found = z.object({ stories: z.array(z.object({ title: z.string(), number: z.number() })) })
+		for (const title of ['Backlog 215', 'Frozen 215']) {
+			const found = Found.parse(await mcp(page, key, 'list_stories', { projectId, search: title }))
+			await follow(page, projectId, found.stories[0].number)
+			await expectOpen(page, title)
+		}
 	})
 
 	test('say in one line that a story was deleted or moved, or never existed', async ({ page }) => {

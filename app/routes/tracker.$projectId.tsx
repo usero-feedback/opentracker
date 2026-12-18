@@ -1204,7 +1204,8 @@ export default function Tracker() {
 		requestAnimationFrame(() => card.scrollIntoView({ behavior: still ? 'auto' : 'smooth', block: 'start' }))
 		// The rest of Done lands above it, so scroll again once that has loaded
 		if (activeView !== 'done' || allDoneStories !== null) setScrollToStory(null)
-	}, [scrollToStory, expandedStoryNumber, activeView, allDoneStories])
+		// The limits, because a card past the cut is only drawn once its list has widened
+	}, [scrollToStory, expandedStoryNumber, activeView, allDoneStories, backlogLimit, iceboxLimit, doneLimit])
 
 	const handleSelectStory = (id: string, multi: boolean) => {
 		setSelectedStories(prev => {

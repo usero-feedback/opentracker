@@ -10,6 +10,8 @@ export function isPassing(error: unknown): boolean {
 
 /** The board on screen, so a reload that fails can keep it. Only ever used in the browser. */
 export class BoardCache<T> {
+	/** Loads started so far */
+	loads = 0
 	private shown: { projectId: string; board: T } | null = null
 	private failures = 0
 	private retryAt = 0
@@ -30,6 +32,7 @@ export class BoardCache<T> {
 
 	/** Loads the board, or hands back the same one when the load fails and there is one to keep. */
 	async load(projectId: string | undefined, signal: AbortSignal, fetchBoard: () => Promise<T>): Promise<T> {
+		this.loads++
 		try {
 			const board = await fetchBoard()
 			this.failures = 0

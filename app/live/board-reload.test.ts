@@ -38,15 +38,26 @@ describe('PendingReload', () => {
 		const reload = new PendingReload()
 		reload.changed()
 		reload.loadStarted(before)
-		reload.loadEnded(after)
+		reload.loadEnded(after, true)
 		expect(reload.pending).toBe(false)
+	})
+
+	it('owes nothing new after a navigation that fetched nothing, and forgets nothing it already owed', () => {
+		const reload = new PendingReload()
+		reload.loadStarted(before)
+		reload.loadEnded(before, false)
+		expect(reload.pending).toBe(false)
+		reload.changed()
+		reload.loadStarted(before)
+		reload.loadEnded(before, false)
+		expect(reload.pending).toBe(true)
 	})
 
 	it('keeps a change that arrives while a load is already running', () => {
 		const reload = new PendingReload()
 		reload.loadStarted(before)
 		reload.changed()
-		reload.loadEnded(after)
+		reload.loadEnded(after, true)
 		expect(reload.pending).toBe(true)
 	})
 
@@ -54,7 +65,7 @@ describe('PendingReload', () => {
 		const reload = new PendingReload()
 		reload.changed()
 		reload.loadStarted(before)
-		reload.loadEnded(before)
+		reload.loadEnded(before, true)
 		expect(reload.pending).toBe(true)
 	})
 })

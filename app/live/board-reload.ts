@@ -30,6 +30,7 @@ export function boardActivity(router: {
 /** Whether the board owes itself a reload: a change no load has covered, or a load that was cancelled. */
 export class PendingReload {
 	pending = false
+	private owedBefore = false
 	private dataBefore: unknown = undefined
 
 	changed(): void {
@@ -38,13 +39,17 @@ export class PendingReload {
 
 	/** A load that starts after the change already fetches it, so the sender's own echo costs nothing. */
 	loadStarted(data: unknown): void {
+		this.owedBefore = this.pending
 		this.pending = false
 		this.dataBefore = data
 	}
 
-	/** React Router drops a save's reload when a later fetcher lands first; the loader data is then the same object. */
-	loadEnded(data: unknown): void {
-		if (data === this.dataBefore) this.pending = true
+	/**
+	 * React Router drops a save's reload when a later fetcher lands first; the loader data is then the same object.
+	 * Opening a story is a navigation that fetches nothing, so it leaves things as they were.
+	 */
+	loadEnded(data: unknown, fetched: boolean): void {
+		if (data === this.dataBefore && (fetched || this.owedBefore)) this.pending = true
 		this.dataBefore = undefined
 	}
 

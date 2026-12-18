@@ -67,11 +67,13 @@ export function useLiveBoard(loaderData: TrackerLoaderData, { paused }: { paused
 	}, [reload, flushSoon])
 
 	const wasLoading = useRef(false)
+	const loadsSeen = useRef(boardCache.loads)
 	useEffect(() => {
 		if (loading === wasLoading.current) return
 		wasLoading.current = loading
-		if (loading) reload.loadStarted(loaderData)
-		else reload.loadEnded(loaderData)
+		if (loading) return reload.loadStarted(loaderData)
+		reload.loadEnded(loaderData, boardCache.loads !== loadsSeen.current)
+		loadsSeen.current = boardCache.loads
 	}, [loading, loaderData, reload])
 
 	useEffect(() => {
