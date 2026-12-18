@@ -22,7 +22,8 @@ export default defineConfig({
 	projects: [
 		{
 			name: 'chromium',
-			use: { ...devices['Desktop Chrome'] },
+			// Headless Chromium refuses a copy without this; the other two allow one from a click and don't know the name
+			use: { ...devices['Desktop Chrome'], permissions: ['clipboard-read', 'clipboard-write'] },
 		},
 		// On demand: --project=firefox, --project=webkit, or npm run test:e2e:all
 		{
