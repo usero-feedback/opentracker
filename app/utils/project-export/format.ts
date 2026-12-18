@@ -1,6 +1,8 @@
 import { z } from 'zod'
 import { BLOCKED_REASON_MAX } from '../blocked'
+import { deadlineArg } from '../deadline'
 import { DEFAULT_VELOCITY_WINDOW } from '../iterations'
+import { MAX_OWNERS } from '../owners'
 import { DEFAULT_POINT_SCALE, POINT_SCALE_NAMES, VELOCITY_WINDOWS } from '../project-settings'
 import { proofUrlArg } from '../proof-url'
 import { STORY_FIELDS } from '../story-fields'
@@ -48,14 +50,11 @@ export const ExportStorySchema = z.object({
 	iteration: z.number().int().min(-1_000_000).max(1_000_000).nullable(),
 	position: z.number().finite(),
 	labels: z.array(labelName).max(100),
-	deadline: z
-		.string()
-		.regex(/^\d{4}-\d{2}-\d{2}$/)
-		.nullable(),
+	deadline: deadlineArg.nullable(),
 	blockedReason: z.string().max(BLOCKED_REASON_MAX).nullable(),
 	proofUrl: proofUrlArg.nullable(),
 	requester: person.nullable(),
-	owners: z.array(person).max(20).default([]),
+	owners: z.array(person).max(MAX_OWNERS).default([]),
 	startedBy: person.nullable(),
 	createdAt: iso,
 	updatedAt: iso,

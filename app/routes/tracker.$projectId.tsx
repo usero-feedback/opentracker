@@ -22,6 +22,7 @@ import { z } from 'zod'
 import { Button } from '~/components/ui/button'
 import { createTrackerDb, type NewStory } from '~/utils/tracker-db.server'
 import { BLOCKED_REASON_MAX } from '~/utils/blocked'
+import { deadlineArg } from '~/utils/deadline'
 import { normaliseLabelName } from '~/utils/label-colors'
 import {
 	compareCurrentOrder,
@@ -266,7 +267,8 @@ const ActionSchema = z.discriminatedUnion('type', [
 		description: z.string().optional(),
 		storyType: z.enum(['feature', 'bug', 'chore', 'release']),
 		points: z.string().optional(),
-		deadline: z.string().optional(), // ISO date for releases
+		// Releases only; '' is none
+		deadline: z.union([z.literal(''), deadlineArg]).optional(),
 		iterationId: z.string().optional(),
 	}),
 	z.object({
@@ -281,8 +283,8 @@ const ActionSchema = z.discriminatedUnion('type', [
 		storyType: z.enum(['feature', 'bug', 'chore', 'release']).optional(),
 		state: z.enum(['unscheduled', 'unstarted', 'started', 'finished', 'delivered', 'accepted', 'rejected']).optional(),
 		points: z.string().optional(),
-		deadline: z.string().optional(), // ISO date for releases
-		// '' clears it
+		// Releases only; '' clears either
+		deadline: z.union([z.literal(''), deadlineArg]).optional(),
 		proofUrl: z.union([z.literal(''), proofUrlArg]).optional(),
 	}),
 	z.object({

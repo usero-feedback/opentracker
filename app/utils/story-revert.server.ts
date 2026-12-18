@@ -1,6 +1,9 @@
 import { z } from 'zod'
+import { BLOCKED_REASON_MAX } from './blocked'
+import { deadlineArg } from './deadline'
 import { findLabelByName } from './label-colors'
 import { isEstimable, pointsRefusal } from './project-settings'
+import { proofUrlArg } from './proof-url'
 import { applyStoryState } from './story-state'
 import { canRevert, isStoryField } from './story-events.server'
 import type { createTrackerDb, StoryEdits } from './tracker-db.server'
@@ -11,6 +14,10 @@ type RevertResult = { ok: true } | { error: string; status: number }
 const StoryTypeValue = z.enum(['feature', 'bug', 'chore', 'release'])
 const StoryStateValue = z.enum(['unscheduled', 'unstarted', 'started', 'finished', 'delivered', 'accepted', 'rejected'])
 const PointsValue = z.coerce.number().int().min(0)
+// An imported file can put any text in a story's history, so old values pass the checks an edit does
+const DeadlineValue = deadlineArg.nullable()
+const BlockedValue = z.string().trim().min(1).max(BLOCKED_REASON_MAX).nullable()
+const ProofValue = proofUrlArg.nullable()
 
 /** Sets the field an event changed back to its old value through the usual write paths, so the revert is recorded too. */
 export async function revertStoryEvent(db: TrackerDb, eventId: string): Promise<RevertResult> {
@@ -48,7 +55,7 @@ export async function revertStoryEvent(db: TrackerDb, eventId: string): Promise<
 			return { ok: true }
 		}
 		case 'title':
-			if (old === null) return { error: 'Cannot revert this change', status: 400 }
+			if (old === null || old.trim() === '') return { error: 'Cannot revert this change', status: 400 }
 			edits.title = old
 			break
 		case 'description':
@@ -77,12 +84,15 @@ export async function revertStoryEvent(db: TrackerDb, eventId: string): Promise<
 			break
 		}
 		case 'deadline':
+			if (!DeadlineValue.safeParse(old).success) return { error: 'Cannot revert this change', status: 400 }
 			edits.deadline = old
 			break
 		case 'blockedReason':
+			if (!BlockedValue.safeParse(old).success) return { error: 'Cannot revert this change', status: 400 }
 			edits.blockedReason = old
 			break
 		case 'proofUrl':
+			if (!ProofValue.safeParse(old).success) return { error: 'Cannot revert this change', status: 400 }
 			edits.proofUrl = old
 			break
 		case 'created':

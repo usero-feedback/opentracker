@@ -271,6 +271,24 @@ describe('revert', () => {
 		expect((await db.getStoryById(story.id))?.labels).toEqual([])
 	})
 
+	it('refuses an old value an edit would refuse, such as one from a crafted import', async () => {
+		const projectId = await project('Crafted')
+		const db = createTrackerDb(prisma, projectId, { actor: me })
+		const story = await db.createStory(draft('Release', { type: 'release' }))
+		const revertTo = async (field: string, oldValue: string) => {
+			const row = { projectId, storyId: story.id, actorLabel: 'import', field, oldValue, newValue: null }
+			return revertStoryEvent(db, (await prisma.storyEvent.create({ data: row, select: { id: true } })).id)
+		}
+		expect(await revertTo('proofUrl', 'javascript:alert(1)')).toMatchObject({ status: 400 })
+		expect(await revertTo('deadline', 'next week')).toMatchObject({ status: 400 })
+		expect(await revertTo('blockedReason', 'x'.repeat(5000))).toMatchObject({ status: 400 })
+		expect(await db.getStoryById(story.id)).toMatchObject({ proofUrl: null, deadline: null, blockedReason: null })
+
+		expect(await revertTo('proofUrl', 'https://example.com/pr/1')).toEqual({ ok: true })
+		expect(await revertTo('deadline', '2027-01-31')).toEqual({ ok: true })
+		expect(await db.getStoryById(story.id)).toMatchObject({ proofUrl: 'https://example.com/pr/1', deadline: '2027-01-31' })
+	})
+
 	it('refuses a change from another project', async () => {
 		const db = createTrackerDb(prisma, await project('Mine'), { actor: me })
 		const story = await db.createStory(draft('Private'))

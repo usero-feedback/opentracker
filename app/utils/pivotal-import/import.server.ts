@@ -2,6 +2,7 @@ import type { Prisma, PrismaClient } from '@prisma/client'
 import { z } from 'zod'
 import { projectChanged } from '~/live/notify.server'
 import { BLOCKED_REASON_MAX } from '../blocked'
+import { deadlineArg } from '../deadline'
 import { defaultLabelColor } from '../label-colors'
 import { boardAccess, canEdit, membershipOf } from '../board-access'
 import { listMembers, ownerMembership } from '../members.server'
@@ -55,10 +56,7 @@ const ImportStorySchema = z
 			.nullable(),
 		priority: z.boolean(),
 		position: z.number().finite(),
-		deadline: z
-			.string()
-			.regex(/^\d{4}-\d{2}-\d{2}$/)
-			.nullable(),
+		deadline: deadlineArg.nullable(),
 		createdAt: isoDate.nullable(),
 		acceptedAt: isoDate.nullable(),
 		blockedReason: z.string().trim().min(1).max(BLOCKED_REASON_MAX).nullable().default(null),
