@@ -104,7 +104,7 @@ model Project {
   members          ProjectMember[]
   invites          ProjectInvite[]
   velocity         Int             @default(10)
-  // Manual velocity set on the board; null means the 3-iteration average
+  // Manual velocity set on the board; null means the average over velocityWindow iterations
   velocityOverride Int?
   iterationLength  Int             @default(7)
   // JSON list of {from, start, length} once the length or start day has changed, so past iterations keep their dates; null = one schedule from createdAt

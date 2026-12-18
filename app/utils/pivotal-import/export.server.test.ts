@@ -192,10 +192,18 @@ describe('CSV export', () => {
 		const original = await seedProject('People', [{ title: 'Paired', state: 'started', position: 0 }])
 		const story = await prisma.story.findFirstOrThrow({ where: { projectId: original } })
 		await prisma.story.update({ where: { id: story.id }, data: { requestedById: teammate.id } })
+		const gone = await prisma.user.create({ data: { email: 'gone@example.com', password: 'x' } })
+		await prisma.projectMember.createMany({
+			data: [
+				{ projectId: original, userId, role: 'owner' },
+				{ projectId: original, userId: teammate.id, role: 'member' },
+			],
+		})
 		await prisma.storyOwner.createMany({
 			data: [
 				{ storyId: story.id, userId },
 				{ storyId: story.id, userId: teammate.id },
+				{ storyId: story.id, userId: gone.id },
 			],
 		})
 
@@ -203,6 +211,7 @@ describe('CSV export', () => {
 			{ name: 'People', url: `http://localhost/tracker/${original}`, calendar: fixedCalendar(daysAgo(60), 7) },
 			await loadExportStories(prisma, original),
 		)
+		expect(csv).not.toContain('gone@example.com')
 		const [header, row] = parseCsv(csv)
 		expect(header.filter(h => h === 'Owned By')).toHaveLength(2)
 		expect(row[header.indexOf('Requested By')]).toBe('sam.chen@example.com')

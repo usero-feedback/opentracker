@@ -1,5 +1,6 @@
 import type { PrismaClient } from '@prisma/client'
 import { iterationEndDate, iterationStartDate, type IterationCalendar } from '../iterations'
+import { listMembers } from '../members.server'
 import { OWNERS_INCLUDE } from '../owners.server'
 import { storyLink } from '../story-link'
 import { escapeFormula } from './csv'
@@ -125,19 +126,23 @@ export function exportFileName(projectName: string, now: Date): string {
 }
 
 export async function loadExportStories(prisma: PrismaClient, projectId: string): Promise<ExportStory[]> {
-	const stories = await prisma.story.findMany({
-		where: { projectId },
-		include: {
-			labels: { include: { label: { select: { name: true } } } },
-			comments: { select: { content: true, createdAt: true }, orderBy: { createdAt: 'asc' } },
-			requestedBy: { select: { email: true } },
-			owners: OWNERS_INCLUDE,
-		},
-	})
+	const [stories, members] = await Promise.all([
+		prisma.story.findMany({
+			where: { projectId },
+			include: {
+				labels: { include: { label: { select: { name: true } } } },
+				comments: { select: { content: true, createdAt: true }, orderBy: { createdAt: 'asc' } },
+				owners: OWNERS_INCLUDE,
+			},
+		}),
+		listMembers(prisma, projectId),
+	])
+	// Like the JSON export, only people on the project now are named
+	const emails = new Map(members.map(m => [m.userId, m.email]))
 	return stories.map(s => ({
 		...s,
 		labels: s.labels.map(l => l.label.name),
-		requestedBy: s.requestedBy?.email ?? null,
-		owners: s.owners.map(o => o.user.email),
+		requestedBy: s.requestedById === null ? null : (emails.get(s.requestedById) ?? null),
+		owners: s.owners.flatMap(o => (emails.has(o.user.id) ? [o.user.email] : [])),
 	}))
 }

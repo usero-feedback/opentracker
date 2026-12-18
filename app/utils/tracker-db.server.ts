@@ -54,8 +54,6 @@ export type TaskToggleResult = { status: 'ok'; description: string } | { status:
 export type StoryType = 'feature' | 'bug' | 'chore' | 'release'
 export type StoryState = 'unscheduled' | 'unstarted' | 'started' | 'finished' | 'delivered' | 'accepted' | 'rejected'
 
-export type { StoryOwner }
-
 export interface Label {
 	id: string
 	name: string
@@ -881,37 +879,14 @@ export function createTrackerDb(
 		},
 
 		// Stats
-		async getStats(): Promise<{
-			currentCount: number
-			currentPoints: number
-			backlogCount: number
-			backlogPoints: number
-			iceboxCount: number
-			doneCount: number
-		}> {
-			const groups = await prisma.story.groupBy({
-				by: ['state'],
-				where: { projectId },
-				_count: { _all: true },
-				_sum: { points: true },
-			})
-			const sum = (match: (state: StoryState) => boolean) => {
-				const matching = groups.filter(g => match(g.state as StoryState))
-				return {
-					count: matching.reduce((total, g) => total + g._count._all, 0),
-					points: matching.reduce((total, g) => total + (g._sum.points ?? 0), 0),
-				}
-			}
-			const current = sum(isCurrentColumnState)
-			const backlog = sum(state => state === 'unstarted')
-
+		async getStats(): Promise<{ currentCount: number; iceboxCount: number; doneCount: number }> {
+			const groups = await prisma.story.groupBy({ by: ['state'], where: { projectId }, _count: { _all: true } })
+			const count = (match: (state: StoryState) => boolean) =>
+				groups.filter(g => match(g.state as StoryState)).reduce((total, g) => total + g._count._all, 0)
 			return {
-				currentCount: current.count,
-				currentPoints: current.points,
-				backlogCount: backlog.count,
-				backlogPoints: backlog.points,
-				iceboxCount: sum(state => state === 'unscheduled').count,
-				doneCount: sum(state => state === 'accepted').count,
+				currentCount: count(isCurrentColumnState),
+				iceboxCount: count(state => state === 'unscheduled'),
+				doneCount: count(state => state === 'accepted'),
 			}
 		},
 	}

@@ -103,12 +103,9 @@ describe('toggleTask', () => {
 })
 
 describe('board loader queries', () => {
-	it('counts and sums each column with one aggregate', async () => {
+	it('counts each column with one aggregate', async () => {
 		expect(await createTrackerDb(prisma, projectId).getStats()).toEqual({
 			currentCount: 3,
-			currentPoints: 5,
-			backlogCount: 1,
-			backlogPoints: 4,
 			iceboxCount: 1,
 			doneCount: 3,
 		})
