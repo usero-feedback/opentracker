@@ -2,6 +2,7 @@ import type { PrismaClient } from '@prisma/client'
 import { keyDisplayName } from './agent-presence'
 import { seesNames, type BoardAccess, type MemberRole } from './board-access'
 import { EVENT_ROWS_PER_INSERT } from './pivotal-import/chunks'
+import { isStoryField, type StoryField } from './story-fields'
 
 /** Who is making a change: a person on the board, an API key (MCP or REST), or the Pivotal import. */
 export interface Actor {
@@ -20,28 +21,7 @@ export function keyActor(user: { id: string }, key: { id: string; name: string }
 	return { userId: user.id, keyId: key.id, label: key.name }
 }
 
-export const STORY_FIELDS = [
-	'created',
-	'title',
-	'description',
-	'type',
-	'points',
-	'priority',
-	'deadline',
-	'blockedReason',
-	'proofUrl',
-	'state',
-	'label',
-	'project',
-	// Values are the person's email
-	'owner',
-	'requester',
-] as const
-export type StoryField = (typeof STORY_FIELDS)[number]
-
-export function isStoryField(value: string): value is StoryField {
-	return (STORY_FIELDS as readonly string[]).includes(value)
-}
+export { isStoryField, STORY_FIELDS, type StoryField } from './story-fields'
 
 export interface StoryChange {
 	field: StoryField
@@ -100,6 +80,7 @@ export function labelChanges(before: string[], after: string[]): StoryChange[] {
 }
 
 export interface StoryEventRow {
+	id?: string
 	storyId: string
 	projectId: string
 	actorUserId: string | null
@@ -261,7 +242,14 @@ function actorNameOf(event: StoredEvent, kind: ActorKind, reader: HistoryReader)
 }
 
 // Text written before a board went public, other projects' names and people's emails stay with the team
-const HIDDEN_FROM_VIEWERS: ReadonlySet<StoryField> = new Set(['title', 'description', 'project', 'owner', 'requester'])
+const HIDDEN_FROM_VIEWERS: ReadonlySet<StoryField> = new Set([
+	'title',
+	'description',
+	'project',
+	'owner',
+	'requester',
+	'imported',
+])
 
 /** Display names for the reader: the team sees key names, people and every value; the public sees roles, never an email or old text. */
 export function historyEntries(events: StoredEvent[], reader: HistoryReader, current: CurrentValues): HistoryEntry[] {
