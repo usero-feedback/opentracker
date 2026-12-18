@@ -102,7 +102,7 @@ model Project {
   stories          Story[]
   labels           Label[]
   epics            Epic[]
-  members         ProjectMember[]
+  members          ProjectMember[]
   invites          ProjectInvite[]
   velocity         Int             @default(10)
   // Manual velocity set on the board; null means the average over velocityWindow iterations
