@@ -8,7 +8,7 @@ export const meta: MetaFunction = () => [
 	...pageMeta({
 		title: 'opentracker: open source Pivotal Tracker',
 		description:
-			'Pivotal Tracker shut down in April 2025. opentracker is the same board, open source: icebox, backlog, current iteration, 1/2/4/8 points and iterations planned from your velocity. Free hosted or self-hosted.',
+			'Pivotal Tracker shut down in April 2025. opentracker is the same board, open source: icebox, backlog, current iteration, 1/2/4/8 points and iterations planned from your velocity. Imports your Tracker CSV export. Free hosted or self-hosted.',
 		path: '/',
 	}),
 	feedLink(),

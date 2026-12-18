@@ -9,6 +9,10 @@ test.describe('Home page and blog', () => {
 		await expect(page).toHaveTitle('opentracker: open source Pivotal Tracker')
 		await expect(page.locator('link[rel="canonical"]')).toHaveAttribute('href', 'https://tracker.usero.io/')
 		await expect(page.locator('#home-signed-in-redirect')).toHaveCount(1)
+		await expect(page.getByRole('link', { name: 'See the board we build opentracker on' })).toHaveAttribute(
+			'href',
+			'https://tracker.usero.io/tracker/cmxrh85e90001sp0d2fguli3g',
+		)
 		await page.getByRole('contentinfo').getByRole('link', { name: 'Blog' }).click()
 		await expect(page).toHaveURL(/\/blog$/)
 	})

@@ -17,15 +17,16 @@ keep their deadlines. Labels and epics get created, and p0 and p1 stories get th
 
 ## What about points?
 
-opentracker only has 1, 2, 4 and 8. Tracker let each project pick a scale and a lot of teams ran 0, 1, 2, 3, 5, 8. Anything off
-the scale rounds **up**, so a 3 becomes a 4 and a 5 becomes an 8. Zero-point stories come in unestimated. A story whose estimate
-changed keeps a note of the original number, and once the import finishes the board tells you how many changed.
+Tracker let each project pick a scale, and the import picks whichever of linear, powers of 2 or Fibonacci fits your estimates with
+the fewest changes. Anything off that scale rounds **up**, or down to the top value if it's bigger than that, so on Fibonacci a 13
+becomes an 8. A story whose estimate changed keeps a note of the original number, and once the import finishes the board tells you
+how many changed.
 
 ## Who wrote that comment?
 
-Your old teammates don't have accounts here, so each comment starts with the author's name and the date from the export. Owners,
-requester, tasks, blockers, pull requests and git branches go into a short section at the bottom of the description, with the
-Pivotal story ID and link. The link is dead now that pivotaltracker.com is gone, but the ID is handy for searching old commit
+Your old teammates aren't on the new project yet, so each comment starts with the author's name and the date from the export.
+Owners, requester, tasks, blockers, pull requests and git branches go into a short section at the bottom of the description, with
+the Pivotal story ID and link. The link is dead now that pivotaltracker.com is gone, but the ID is handy for searching old commit
 messages.
 
 ## What doesn't come across?

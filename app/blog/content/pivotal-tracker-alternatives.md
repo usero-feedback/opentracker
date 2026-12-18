@@ -153,7 +153,7 @@ couldn't find velocity-based planning in either.
 ## opentracker
 
 This one's mine, so read this part with that in mind. [opentracker](https://github.com/usero-feedback/opentracker) is MIT licensed
-and copies Tracker's board: icebox, backlog, current iteration and done. Stories are 1, 2, 4 or 8 points, the backlog splits into
+and copies Tracker's board: icebox, backlog, current iteration and done. You pick the point scale, the backlog splits into
 iterations at your velocity, and stories go started, finished, delivered, then accepted or rejected. There's a free hosted version
 at [tracker.usero.io](https://tracker.usero.io).
 

@@ -51,7 +51,7 @@ export function BacklogDemo() {
 	const lastWeek = formatWeek(iterations[iterations.length - 1].start)
 
 	return (
-		<div className='min-w-0 rounded-xl border border-white/10 bg-slate-950 font-["JetBrains_Mono","SF_Mono","Fira_Code",monospace] text-slate-200 overflow-hidden'>
+		<div className="min-w-0 rounded border border-slate-700 bg-slate-900 font-['JetBrains_Mono',_'SF_Mono',_'Fira_Code',_monospace] text-slate-200 overflow-hidden">
 			<div className='flex items-center justify-between gap-4 border-b border-slate-800 px-4 py-3'>
 				<span className='text-sm font-semibold text-slate-100'>Backlog</span>
 				<div className='flex items-center gap-2'>
@@ -63,14 +63,14 @@ export function BacklogDemo() {
 						onClick={() => setVelocity(v => Math.max(MIN_VELOCITY, v - 1))}
 						disabled={velocity <= MIN_VELOCITY}
 						aria-label='Lower velocity'
-						className='inline-flex h-9 w-9 items-center justify-center rounded-md border border-slate-700 text-slate-300 hover:bg-slate-800 hover:text-white disabled:opacity-30 disabled:hover:bg-transparent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-400 transition-colors'
+						className='inline-flex h-9 w-9 items-center justify-center rounded-md border border-slate-700 text-slate-300 hover:bg-slate-800 hover:text-white disabled:opacity-30 disabled:hover:bg-transparent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-400 transition-colors'
 					>
 						<Minus className='h-4 w-4' />
 					</button>
 					<output
 						aria-labelledby='demo-velocity-label'
 						aria-live='polite'
-						className='w-8 text-center text-base font-semibold tabular-nums text-amber-300'
+						className='w-8 text-center text-base font-semibold tabular-nums text-blue-400'
 					>
 						{velocity}
 					</output>
@@ -79,7 +79,7 @@ export function BacklogDemo() {
 						onClick={() => setVelocity(v => Math.min(MAX_VELOCITY, v + 1))}
 						disabled={velocity >= MAX_VELOCITY}
 						aria-label='Raise velocity'
-						className='inline-flex h-9 w-9 items-center justify-center rounded-md border border-slate-700 text-slate-300 hover:bg-slate-800 hover:text-white disabled:opacity-30 disabled:hover:bg-transparent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-400 transition-colors'
+						className='inline-flex h-9 w-9 items-center justify-center rounded-md border border-slate-700 text-slate-300 hover:bg-slate-800 hover:text-white disabled:opacity-30 disabled:hover:bg-transparent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-400 transition-colors'
 					>
 						<Plus className='h-4 w-4' />
 					</button>
@@ -89,23 +89,22 @@ export function BacklogDemo() {
 			<ol>
 				{iterations.map(iteration => (
 					<li key={iteration.start}>
-						<div className='flex items-center justify-between bg-slate-900/80 px-4 py-2 text-xs border-b border-slate-800'>
-							<span className='text-slate-300'>{formatWeek(iteration.start)}</span>
-							<span className='tabular-nums text-slate-500'>
-								Pts: {iteration.points}
-								<span className='text-slate-600'> of {velocity}</span>
+						<div className='flex items-center justify-between bg-slate-800/90 px-4 py-2 text-xs border-b border-slate-600/50'>
+							<span className='font-semibold text-slate-300'>{formatWeek(iteration.start)}</span>
+							<span className='tabular-nums text-slate-400'>
+								Pts: {iteration.points} of {velocity}
 							</span>
 						</div>
 						<ul>
 							{iteration.stories.map(story => (
 								<li
 									key={story.title}
-									className='flex items-center gap-3 border-b border-slate-800/70 px-4 py-2.5 text-[13px] leading-snug'
+									className='flex items-center gap-3 border-b border-slate-700/50 bg-slate-800/60 px-4 py-2 text-[13px] leading-snug'
 								>
 									<TypeIcon type={story.type} />
 									<span
 										className={cn(
-											'w-5 shrink-0 rounded bg-slate-800 text-center text-xs tabular-nums text-slate-400',
+											'w-5 shrink-0 rounded bg-slate-700 text-center text-xs tabular-nums text-slate-300',
 											story.points === null && 'invisible',
 										)}
 									>
@@ -118,7 +117,7 @@ export function BacklogDemo() {
 					</li>
 				))}
 			</ol>
-			<p className='px-4 py-3 text-xs text-slate-500' aria-live='polite'>
+			<p className='px-4 py-3 text-xs text-slate-400' aria-live='polite'>
 				Last story lands the week of {lastWeek}.
 			</p>
 		</div>

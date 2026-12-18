@@ -7,7 +7,7 @@ It's called [opentracker](https://github.com/usero-feedback/opentracker). You ca
 [tracker.usero.io](https://tracker.usero.io) for free, or run your own copy. If you kept your CSV export from Tracker, you can
 [start a project from it](/blog/pivotal-tracker-csv-import).
 
-![An opentracker board: the current iteration with Accept, Reject, Deliver and Finish buttons, a release marker, the next iteration and the icebox](/imgs/opentracker-board.jpg)
+![An opentracker board: the current iteration with Accept, Reject, Deliver and Finish buttons, a release marker, the next iteration and the icebox](/imgs/sample-board.jpg)
 
 ## How do you run it?
 
@@ -43,10 +43,10 @@ The board layout is Tracker's. Current iteration, backlog and icebox, with done 
 happens and the state lives on the story, so a story in the current iteration can be unstarted, started, finished, delivered,
 accepted or rejected, each with its own button. A rejected story goes back to the top of the current iteration with its comments.
 
-Stories are features, bugs, chores or releases. Points are 1, 2, 4 or 8, the same as Tracker's powers of 2 scale minus the 0.
-Releases can have a deadline, and the marker says At Risk or Overdue when the iterations ahead of it say you'll miss it. Tracker's
-[release markers](https://web.archive.org/web/2025/https://www.pivotaltracker.com/help/articles/organizing_releases) turned red
-for the same reason.
+Stories are features, bugs, chores or releases. Points are 0, 1, 2, 4 or 8, or you can switch to Tracker's linear or Fibonacci
+scale. Releases can have a deadline, and the marker says At Risk or Overdue when the iterations ahead of it say you'll miss it.
+Tracker's [release markers](https://web.archive.org/web/2025/https://www.pivotaltracker.com/help/articles/organizing_releases)
+turned red for the same reason.
 
 The part I missed most is there. Velocity is the points you accepted, averaged over your last three iterations, and the backlog
 splits itself into iterations that fit it. Drag a story up and the ones below it can slip into the next iteration. There's a
@@ -57,16 +57,13 @@ wrote more about [how Tracker's velocity worked](/blog/pivotal-tracker-velocity-
 
 It has an MCP server. Coding agents (Claude Code, Cursor, anything that speaks MCP over HTTP) can list stories, pick one up, mark
 it started, leave notes and mark it finished. Delivering and accepting stays with a person. I use it this way every day, and it's
-how opentracker itself gets built. There's a REST API too.
+how opentracker itself gets built. There's a REST API and webhooks too.
 
 ## What's missing?
 
 A fair bit, and I'd rather say it up front.
 
-There's no team strength setting, and velocity always averages three iterations. Tracker let you pick anywhere from one to four.
-
-A project has one owner, with no team members, story owners or requesters. There are no file attachments or project history
-either.
+There's no team strength setting and no file attachments.
 
 It's also young. The public repo started in September 2026 and I'm the main user, so the paths I use are solid and the rest less
 so.

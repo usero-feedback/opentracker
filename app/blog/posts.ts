@@ -17,6 +17,7 @@ export const posts: BlogPost[] = [
 		description:
 			'opentracker can start a project from a Pivotal Tracker CSV export. What comes across, what changes, and what gets left behind.',
 		publishDate: '2026-12-17',
+		updatedDate: '2026-12-18',
 		readMinutes: 3,
 		author: 'Will Smith',
 	},
@@ -36,6 +37,7 @@ export const posts: BlogPost[] = [
 		description:
 			'opentracker is an MIT licensed rebuild of Pivotal Tracker that runs on Cloudflare Workers. How to run it, what matches Tracker and what is still missing.',
 		publishDate: '2026-12-17',
+		updatedDate: '2026-12-18',
 		readMinutes: 4,
 		author: 'Will Smith',
 	},
@@ -45,6 +47,7 @@ export const posts: BlogPost[] = [
 		description:
 			'Tracker planned your iterations from the points you accepted. How velocity was calculated, how the backlog split itself into weeks, and how opentracker does it.',
 		publishDate: '2026-12-17',
+		updatedDate: '2026-12-18',
 		readMinutes: 4,
 		author: 'Will Smith',
 	},
