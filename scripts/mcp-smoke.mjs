@@ -144,6 +144,33 @@ check('renaming an epic renames its label on stories', payments.totalCount === 1
 const twice = await call('create_epic', { projectId: epicBoard.id, name: 'Payments' })
 check('a second epic with the same name is a readable error', twice.error?.includes('update_epic'), twice)
 
+// Projected dates: a new project's velocity is 10, so each 8 point story fills a week
+const plan = await call('create_project', { name: `smoke dates ${Date.now()}` })
+const planned = { projectId: plan.id, state: 'unstarted' }
+await call('create_epic', { projectId: plan.id, name: 'billing' })
+await call('create_epic', { projectId: plan.id, name: 'empty' })
+await call('create_story', { ...planned, title: 'This week', points: 8 })
+const soon = await call('create_story', { ...planned, title: 'Beta', type: 'release' })
+await call('create_story', { ...planned, title: 'Next week', points: 8, labels: ['billing'] })
+const later = await call('create_story', { ...planned, title: 'Launch', type: 'release' })
+await call('create_story', { projectId: plan.id, title: 'Someday', labels: ['billing'] })
+const releases = (await call('list_stories', { projectId: plan.id, type: 'release' })).stories ?? []
+const soonDate = releases.find(s => s.id === soon.id)?.projectedDate
+const laterDate = releases.find(s => s.id === later.id)?.projectedDate
+check(
+	'list_stories dates each release to the end of its iteration',
+	/^\d{4}-\d{2}-\d{2}$/.test(soonDate) && new Date(laterDate) - new Date(soonDate) === 7 * 86_400_000,
+	releases,
+)
+const oneRelease = await call('get_story', { projectId: plan.id, storyId: later.id })
+check('get_story gives a release the same projectedDate', oneRelease.projectedDate === laterDate, oneRelease)
+const dated = (await call('list_epics', { projectId: plan.id })).epics ?? []
+check(
+	'list_epics dates an epic by its last planned story and counts the icebox apart',
+	dated[0]?.projectedDate === laterDate && dated[0].icebox === 1 && dated[1].projectedDate === null && dated[1].icebox === 0,
+	dated,
+)
+
 // Projects and moves: a scratch project per run, so the board under test only loses the stories moved out of it
 const scratch = await call('create_project', { name: `smoke ${Date.now()}`, iterationLengthDays: 14 })
 check(

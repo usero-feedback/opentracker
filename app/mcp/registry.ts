@@ -20,7 +20,7 @@ import type { McpContext, McpToolDefinition, McpToolResult } from './types'
 
 export const MCP_SERVER_NAME = 'tracker'
 /** Bump on every tool change and add a changelog row to docs/mcp.md. */
-export const MCP_SERVER_VERSION = '1.11.1'
+export const MCP_SERVER_VERSION = '1.12.0'
 
 /** Sent in the initialize result; Claude Code shows the model only tool names until it loads one, so this routes the workflow. */
 export const MCP_SERVER_INSTRUCTIONS = `Tracker is a lightweight story board (icebox, backlog, current iteration, done). Auth is an API key from https://tracker.usero.io/profile sent as "Authorization: Bearer lt_...". If a call returns 401, ask the user for a key; there is no signup flow here.
@@ -28,6 +28,8 @@ export const MCP_SERVER_INSTRUCTIONS = `Tracker is a lightweight story board (ic
 Workflow: list_projects for the projectId and your role on it (owner, member or viewer; a viewer can read but every write is refused), then list_stories (filter by state, type, label, search, or owner "me" for your own work) to read the board in board order (current iteration, backlog, then icebox, so the first unstarted story is the top of the queue) and get_story for one story with its comments and its recent history (who changed which field, from what to what). When you begin work on a story call update_story with state "started" (the card then shows your API key's name and how long ago, and a story with no owners becomes yours; owners takes member emails or "me" to set them yourself); when the work is done, state "finished" with proofUrl set to the PR or preview URL so the reviewer can open it from the card (delivered/accepted/rejected are the review steps a human usually takes). A rejected story carries rejectionReason, the reviewer's note on what to change. create_story files a new story into the icebox, or straight into the current iteration in any state when you pass state; add_comment leaves progress notes or PR links on a story; list_labels gives the exact label names update_story and create_story accept, and create_label adds a missing one. To work the board in a loop, call next_story (it takes rejected stories first, then the top unstarted one, skips stories someone else owns, and starts the one it picks so parallel agents never get the same story), do the work, update_story state "finished" with proofUrl, and repeat until it returns story: null. move_story moves a story with its comments and labels to another project you can edit.
 
 Epics: an epic is a label with a priority and a progress bar; every story with that label is in it. list_epics gives them highest priority first with accepted, in progress and unstarted stories and points; list_stories with label = the epic name lists its open stories; create_epic makes one (and its label if missing); update_epic renames it (the label too), describes it or moves it. Put a story in an epic by giving it the label.
+
+Dates: to answer "when will it ship", read projectedDate on a release (list_stories type "release", or get_story) or on an epic (list_epics). It comes from the order of the backlog and the current velocity, so it moves when either does.
 
 Projects: create_project makes a new board you own (private unless isPublic); update_project (owners only) renames one or makes it public (anyone with the URL can view it read-only, only its owners and members can change it) or private again. Inviting people happens on the board's Members page; iteration length, point scale and velocity on its Settings page.
 

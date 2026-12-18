@@ -1,4 +1,5 @@
 import { keyDisplayName } from '~/utils/agent-presence'
+import { loadProjectedDates, projectedDay } from '~/utils/projected-dates.server'
 import type { StoredEvent } from '~/utils/story-events.server'
 import { createTrackerDb } from '~/utils/tracker-db.server'
 import { projectIdArg, requireProjectAccess, serializeStory, storyIdArg, type StoryProject } from '../access'
@@ -27,12 +28,18 @@ export function serializeHistory(events: StoredEvent[]) {
 export async function fullStory(ctx: McpContext, project: StoryProject, storyId: string) {
 	const db = createTrackerDb(ctx.prisma, project.id)
 	const [story, history] = await Promise.all([db.getStoryById(storyId), db.getStoryHistory(storyId, HISTORY_LIMIT)])
-	return story ? { ...serializeStory(ctx, project, story, true), history: serializeHistory(history) } : null
+	if (!story) return null
+	const dates = story.type === 'release' ? await loadProjectedDates(ctx.prisma, project.id) : null
+	return {
+		...serializeStory(ctx, project, story, true),
+		projectedDate: projectedDay(dates?.get(story.id)),
+		history: serializeHistory(history),
+	}
 }
 
 export const getStory = defineTool({
 	name: 'get_story',
-	description: `One story in full: fields, label names, every comment oldest first, and history: the newest ${HISTORY_LIMIT} changes, newest first, each with at, actor (API key name, person, or "import"), actorType, field (created, title, description, type, points, priority, deadline, blockedReason, proofUrl, state, label, project, owner, requester, imported) and oldValue/newValue as text (null for none; a label or owner change has the name or email on one side; long values are cut at ${HISTORY_VALUE_MAX} characters). A rejected story carries rejectionReason, the newest "Rejected: " comment without the prefix (null when the reviewer gave none).`,
+	description: `One story in full: fields, label names, every comment oldest first, and history: the newest ${HISTORY_LIMIT} changes, newest first, each with at, actor (API key name, person, or "import"), actorType, field (created, title, description, type, points, priority, deadline, blockedReason, proofUrl, state, label, project, owner, requester, imported) and oldValue/newValue as text (null for none; a label or owner change has the name or email on one side; long values are cut at ${HISTORY_VALUE_MAX} characters). A rejected story carries rejectionReason, the newest "Rejected: " comment without the prefix (null when the reviewer gave none). A release in the current iteration or backlog has projectedDate, as in list_stories.`,
 	inputSchema: { projectId: projectIdArg, storyId: storyIdArg },
 	readOnly: true,
 	handler: async (args, ctx) => {

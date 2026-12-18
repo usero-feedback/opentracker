@@ -130,7 +130,8 @@ Accepted stories are left out unless you ask for `state=accepted`.
 			"commentCount": 1,
 			"createdAt": "2026-12-17T10:00:00.000Z",
 			"updatedAt": "2026-12-18T09:12:44.120Z",
-			"url": "https://tracker.usero.io/tracker/clxyz123abc?story=42"
+			"url": "https://tracker.usero.io/tracker/clxyz123abc?story=42",
+			"projectedDate": null
 		}
 	],
 	"totalCount": 1,
@@ -142,6 +143,9 @@ Accepted stories are left out unless you ask for `state=accepted`.
 ```
 
 While `hasMore` is true, ask again with `offset` set to `nextOffset`.
+
+On a release that isn't accepted or in the icebox, `projectedDate` (`YYYY-MM-DD`) is the last day of the iteration it lands in at
+the current velocity.
 
 ### GET /api/projects/:projectId/stories/:storyId
 

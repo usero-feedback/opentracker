@@ -4,6 +4,7 @@ import { keyDisplayName } from '~/utils/agent-presence'
 import { displayName } from '~/utils/board-access'
 import { storyOwner } from '~/utils/owners'
 import { OWNERS_INCLUDE } from '~/utils/owners.server'
+import { loadProjectedDates, projectedDay } from '~/utils/projected-dates.server'
 import { REJECTION_PREFIX } from '~/utils/rejection'
 import { WORK_IN_PROGRESS_STATES } from '~/utils/story-position'
 import type { Comment, StoryState, StoryType } from '~/utils/tracker-db.server'
@@ -102,12 +103,16 @@ export async function storyPage(ctx: McpContext, project: StoryProject, args: St
 		commentsByStory.set(c.storyId, [...(commentsByStory.get(c.storyId) ?? []), { ...c, author: null }])
 	}
 
+	// The plan needs the whole backlog, so only read it for a page with a planned release
+	const hasRelease = rows.some(r => r.type === 'release' && r.state !== 'unscheduled' && r.state !== 'accepted')
+	const dates = hasRelease ? await loadProjectedDates(ctx.prisma, project.id) : new Map<string, Date>()
+
 	const nextOffset = args.offset + rows.length
 	const hasMore = nextOffset < totalCount
 	return {
 		ok: {
-			stories: rows.map(r =>
-				serializeStory(
+			stories: rows.map(r => ({
+				...serializeStory(
 					ctx,
 					project,
 					{
@@ -123,7 +128,8 @@ export async function storyPage(ctx: McpContext, project: StoryProject, args: St
 					},
 					false,
 				),
-			),
+				projectedDate: r.type === 'release' ? projectedDay(dates.get(r.id)) : null,
+			})),
 			totalCount,
 			returned: rows.length,
 			offset: args.offset,
@@ -135,7 +141,7 @@ export async function storyPage(ctx: McpContext, project: StoryProject, args: St
 
 export const listStories = defineTool({
 	name: 'list_stories',
-	description: `List stories in a project in board order, without comments: the current iteration and backlog top to bottom (work in progress first, then unstarted), then the icebox top to bottom. Filter by state, type, label name, text or owner ("me" lists your own work); accepted stories are excluded unless you ask for state "accepted". Pages of ${LIST_STORIES_DEFAULT_LIMIT} (max ${LIST_STORIES_MAX_LIMIT}); when hasMore is true call again with offset = nextOffset. Use get_story for one story with its comments.`,
+	description: `List stories in a project in board order, without comments: the current iteration and backlog top to bottom (work in progress first, then unstarted), then the icebox top to bottom. Filter by state, type, label name, text or owner ("me" lists your own work); accepted stories are excluded unless you ask for state "accepted". Pages of ${LIST_STORIES_DEFAULT_LIMIT} (max ${LIST_STORIES_MAX_LIMIT}); when hasMore is true call again with offset = nextOffset. A release in the current iteration or backlog has projectedDate (YYYY-MM-DD), the last day of the iteration it lands in at the current velocity; compare it with deadline. It is null on everything else. Use get_story for one story with its comments.`,
 	inputSchema: { projectId: projectIdArg, ...STORY_FILTERS, ...pageArgs },
 	readOnly: true,
 	handler: async (args, ctx) => {
