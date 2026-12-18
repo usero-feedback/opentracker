@@ -60,11 +60,13 @@ describe('MCP tool definitions', () => {
 				.sort(),
 		).toEqual([
 			'add_comment',
+			'create_epic',
 			'create_label',
 			'create_project',
 			'create_story',
 			'move_story',
 			'next_story',
+			'update_epic',
 			'update_project',
 			'update_story',
 		])
@@ -127,6 +129,14 @@ describe('MCP tool definitions', () => {
 		expect(schema('create_label').safeParse({ projectId: 'p', name: 'ux', color: '#60a5fa' }).success).toBe(true)
 		expect(schema('create_label').safeParse({ projectId: 'p', name: 'ux', color: 'blue' }).success).toBe(false)
 		expect(schema('create_label').safeParse({ name: 'ux' }).success).toBe(false)
+	})
+
+	it('create_epic and update_epic take a name without commas and a position from 1', () => {
+		expect(schema('create_epic').safeParse({ projectId: 'p', name: 'Billing', position: 1 }).success).toBe(true)
+		expect(schema('create_epic').safeParse({ projectId: 'p', name: 'Billing, v2' }).success).toBe(false)
+		expect(schema('update_epic').safeParse({ projectId: 'p', epicId: 'e', description: '' }).success).toBe(true)
+		expect(schema('update_epic').safeParse({ projectId: 'p', epicId: 'e', position: 0 }).success).toBe(false)
+		expect(schema('update_epic').safeParse({ projectId: 'p', name: 'Billing' }).success).toBe(false)
 	})
 
 	it('update_story takes a partial patch with the schema state enum', () => {

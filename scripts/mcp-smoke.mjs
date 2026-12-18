@@ -116,6 +116,34 @@ check(
 const unknown = await call('create_story', { projectId, title: 'x', labels: ['nope'] })
 check('unknown label is a readable error', typeof unknown.error === 'string' && unknown.error.includes('create_label'), unknown)
 
+// Epics: on a scratch project, so ranks are known
+const epicBoard = await call('create_project', { name: `smoke epics ${Date.now()}` })
+const billing = await call('create_epic', { projectId: epicBoard.id, name: 'billing', description: 'Money' })
+check(
+	'create_epic makes the epic and its label',
+	billing.position === 1 && billing.stories?.total === 0 && billing.url?.endsWith(`?epic=${billing.id}`),
+	billing,
+)
+await call('create_epic', { projectId: epicBoard.id, name: 'onboarding', position: 1 })
+const inEpic = { projectId: epicBoard.id, labels: ['billing'], points: 2 }
+await call('create_story', { ...inEpic, title: 'Paid', state: 'accepted' })
+await call('create_story', { ...inEpic, title: 'Refund', state: 'started' })
+const listedEpics = await call('list_epics', { projectId: epicBoard.id })
+check(
+	'list_epics gives priority order and progress',
+	listedEpics.epics?.map(e => e.name).join() === 'onboarding,billing' &&
+		listedEpics.epics[1].points.accepted === 2 &&
+		listedEpics.epics[1].points.inProgress === 2 &&
+		listedEpics.epics[1].stories.total === 2,
+	listedEpics,
+)
+const renamed = await call('update_epic', { projectId: epicBoard.id, epicId: billing.id, name: 'payments', position: 1 })
+check('update_epic renames and moves', renamed.name === 'payments' && renamed.position === 1 && renamed.description === 'Money', renamed)
+const payments = await call('list_stories', { projectId: epicBoard.id, label: 'payments' })
+check('renaming an epic renames its label on stories', payments.totalCount === 1 && payments.stories[0].labels[0] === 'payments', payments)
+const twice = await call('create_epic', { projectId: epicBoard.id, name: 'Payments' })
+check('a second epic with the same name is a readable error', twice.error?.includes('update_epic'), twice)
+
 // Projects and moves: a scratch project per run, so the board under test only loses the stories moved out of it
 const scratch = await call('create_project', { name: `smoke ${Date.now()}`, iterationLengthDays: 14 })
 check(
