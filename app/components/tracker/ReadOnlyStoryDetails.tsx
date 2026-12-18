@@ -7,6 +7,7 @@ import { storyStateConfig, storyTypeConfig } from './constants'
 import { inDialog } from './BoardAccess'
 import { BlockedBanner } from './Blocked'
 import { CommentSection } from './CommentSection'
+import { StoryHistory } from './StoryHistory'
 import type { Story } from './types'
 
 const rowLabel = 'w-32 shrink-0 text-xs text-slate-400 uppercase tracking-wide'
@@ -145,6 +146,8 @@ export function ReadOnlyStoryDetails({ story, onClose }: { story: Story; onClose
 			)}
 
 			<CommentSection storyId={story.id} comments={story.comments} commentCount={story.commentCount} />
+
+			<StoryHistory storyId={story.id} />
 		</div>
 	)
 }

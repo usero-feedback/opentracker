@@ -1,0 +1,38 @@
+import { describe, expect, it } from 'vitest'
+import { lineDiff } from '~/utils/line-diff'
+import { describeChange } from './history-text'
+
+describe('history lines', () => {
+	it('reads like a sentence after the actor', () => {
+		expect(describeChange({ field: 'points', oldValue: '2', newValue: '4' }).text).toBe('changed points 2 → 4')
+		expect(describeChange({ field: 'points', oldValue: null, newValue: '1' }).text).toBe('estimated this at 1 point')
+		expect(describeChange({ field: 'state', oldValue: 'started', newValue: 'finished' }).text).toBe('finished this')
+		expect(describeChange({ field: 'state', oldValue: 'rejected', newValue: 'started' }).text).toBe('restarted this')
+		expect(describeChange({ field: 'state', oldValue: 'unscheduled', newValue: 'unstarted' }).text).toBe('scheduled this')
+		expect(describeChange({ field: 'label', oldValue: 'ui', newValue: null }).text).toBe('removed label ui')
+		expect(describeChange({ field: 'project', oldValue: null, newValue: null }).text).toBe('moved this here from another project')
+		expect(describeChange({ field: 'description', oldValue: 'a', newValue: 'b' })).toEqual({
+			text: 'edited the description',
+			detail: 'lines',
+		})
+	})
+
+	it('folds unchanged lines far from a change', () => {
+		const before = ['one', 'two', 'three', 'four', 'five', '- [ ] six'].join('\n')
+		const after = ['one', 'two', 'three', 'four', 'five', '- [x] six'].join('\n')
+		expect(lineDiff(before, after)).toEqual([
+			{ kind: 'gap', count: 4 },
+			{ kind: 'same', text: 'five' },
+			{ kind: 'removed', text: '- [ ] six' },
+			{ kind: 'added', text: '- [x] six' },
+		])
+	})
+
+	it('shows an added line between unchanged ones', () => {
+		expect(lineDiff('a\nc', 'a\nb\nc')).toEqual([
+			{ kind: 'same', text: 'a' },
+			{ kind: 'added', text: 'b' },
+			{ kind: 'same', text: 'c' },
+		])
+	})
+})

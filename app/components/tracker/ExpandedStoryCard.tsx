@@ -16,6 +16,7 @@ import { inDialog } from './BoardAccess'
 import { BlockedBanner, BlockedForm, confirmAcceptBlocked, useBlockedReason } from './Blocked'
 import { CommentSection } from './CommentSection'
 import { SaveMark } from './SaveMark'
+import { StoryHistory } from './StoryHistory'
 import { StoryLabels } from './StoryLabels'
 import { useAutosaveField } from './use-autosave-field'
 import { UserAvatar, useCurrentUserEmail } from './UserAvatar'
@@ -519,6 +520,8 @@ export function ExpandedStoryDetails({ story, allLabels, onClose }: ExpandedStor
 
 				{/* Comments - lazy-loaded when story is expanded */}
 				<CommentSection storyId={story.id} comments={story.comments} commentCount={story.commentCount} />
+
+				<StoryHistory storyId={story.id} />
 			</div>
 		</div>
 	)

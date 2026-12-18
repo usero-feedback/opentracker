@@ -284,14 +284,14 @@ describe('historyEntries', () => {
 			['will', 'agent', true],
 			['You', 'you', false],
 			['pip', 'person', false],
-			['import', 'import', false],
+			['Pivotal import', 'import', false],
 		])
 		expect(entries[2].oldValue).toBe('Secret')
 	})
 
 	it('never shows a public viewer an email, a key name or another project', () => {
 		const entries = historyEntries(events, { access: 'viewer', userId: null, ownerId: 'u1', canEdit: false }, now)
-		expect(entries.map(e => e.actor)).toEqual(['agent', 'owner', 'member', 'import'])
+		expect(entries.map(e => e.actor)).toEqual(['Agent', 'Owner', 'Member', 'Pivotal import'])
 		expect(entries.every(e => !e.revertible)).toBe(true)
 		expect(entries[2]).toMatchObject({ oldValue: null, newValue: null })
 		expect(JSON.stringify(entries)).not.toContain('@')

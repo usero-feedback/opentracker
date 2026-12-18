@@ -1,0 +1,73 @@
+import type { HistoryEntry } from '~/utils/story-events.server'
+
+export type ChangeDetail = 'lines' | 'text' | null
+
+const STATE_VERBS: Record<string, string> = {
+	started: 'started this',
+	finished: 'finished this',
+	delivered: 'delivered this',
+	accepted: 'accepted this',
+	rejected: 'rejected this',
+	unscheduled: 'moved this to the icebox',
+}
+
+const quote = (value: string) => `“${value.length > 80 ? `${value.slice(0, 79)}…` : value}”`
+
+function formatDate(iso: string): string {
+	const date = new Date(`${iso}T00:00:00`)
+	return Number.isNaN(date.getTime())
+		? iso
+		: date.toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' })
+}
+
+function stateText(from: string | null, to: string | null): string {
+	if (to === 'unstarted') return from === 'unscheduled' ? 'scheduled this' : 'moved this back to unstarted'
+	if (to === 'started' && from === 'rejected') return 'restarted this'
+	const verb: string | undefined = to === null ? undefined : STATE_VERBS[to]
+	return verb ?? `changed the state to ${to ?? 'none'}`
+}
+
+/** What the actor did, as the rest of the line after their name, and whether the change opens to show its text. */
+export function describeChange(entry: Pick<HistoryEntry, 'field' | 'oldValue' | 'newValue'>): {
+	text: string
+	detail: ChangeDetail
+} {
+	const { oldValue: from, newValue: to } = entry
+	switch (entry.field) {
+		case 'created':
+			return { text: 'created this', detail: null }
+		case 'title':
+			return { text: 'renamed this', detail: 'text' }
+		case 'description':
+			if (!from) return { text: 'added a description', detail: 'lines' }
+			if (!to) return { text: 'cleared the description', detail: 'lines' }
+			return { text: 'edited the description', detail: 'lines' }
+		case 'type':
+			return { text: `changed type ${from ?? 'none'} → ${to ?? 'none'}`, detail: null }
+		case 'points':
+			if (from === null) return { text: `estimated this at ${to} ${to === '1' ? 'point' : 'points'}`, detail: null }
+			if (to === null) return { text: `cleared the estimate (was ${from})`, detail: null }
+			return { text: `changed points ${from} → ${to}`, detail: null }
+		case 'priority':
+			return { text: to === 'true' ? 'marked this priority' : 'removed priority', detail: null }
+		case 'deadline':
+			if (from === null) return { text: `set the deadline to ${formatDate(to ?? '')}`, detail: null }
+			if (to === null) return { text: 'cleared the deadline', detail: null }
+			return { text: `moved the deadline ${formatDate(from)} → ${formatDate(to)}`, detail: null }
+		case 'blockedReason':
+			if (from === null) return { text: `blocked this: ${quote(to ?? '')}`, detail: null }
+			if (to === null) return { text: 'unblocked this', detail: null }
+			return { text: 'changed why this is blocked', detail: 'text' }
+		case 'proofUrl':
+			if (from === null) return { text: 'added a proof link', detail: 'text' }
+			if (to === null) return { text: 'removed the proof link', detail: 'text' }
+			return { text: 'changed the proof link', detail: 'text' }
+		case 'state':
+			return { text: stateText(from, to), detail: null }
+		case 'label':
+			return to !== null ? { text: `added label ${to}`, detail: null } : { text: `removed label ${from ?? ''}`, detail: null }
+		case 'project':
+			if (from === null || to === null) return { text: 'moved this here from another project', detail: null }
+			return { text: `moved this from ${from} to ${to}`, detail: null }
+	}
+}

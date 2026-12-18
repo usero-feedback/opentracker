@@ -274,7 +274,7 @@ describe('public board action', () => {
 			},
 		})
 		const visitor = await history(ids.publicProject, ids.story, null)
-		expect(visitor.entries[0]).toMatchObject({ actor: 'owner', revertible: false })
+		expect(visitor.entries[0]).toMatchObject({ actor: 'Owner', revertible: false })
 		expect(JSON.stringify(visitor)).not.toContain('@')
 		expect(await historyStatus(ids.privateProject, ids.story, strangerCookie)).toBe(404)
 		expect(await historyStatus(ids.privateProject, ids.story, ownerCookie)).toBe(404)

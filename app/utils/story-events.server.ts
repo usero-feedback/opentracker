@@ -240,19 +240,22 @@ export function historyEntries(
 					: event.actorUserId === reader.userId
 						? 'you'
 						: 'person'
+		// Starts the line as written; key and people names keep their own case
 		const actor =
 			kind === 'agent'
 				? viewer
-					? 'agent'
+					? 'Agent'
 					: keyDisplayName(event.actorLabel)
 				: kind === 'import'
-					? 'import'
+					? event.actorLabel === IMPORT_ACTOR.label
+						? 'Pivotal import'
+						: 'Someone'
 					: kind === 'you'
 						? 'You'
 						: viewer
 							? event.actorUserId === reader.ownerId
-								? 'owner'
-								: 'member'
+								? 'Owner'
+								: 'Member'
 							: keyDisplayName(event.actorLabel)
 		// Another project's name is private to its owner
 		const hideValues = viewer && event.field === 'project'
