@@ -4,6 +4,19 @@ export type SentryResult =
 	| { success: true; status: number; eventId?: string }
 	| { success: false; error: string; status?: number }
 
+let forwarding = false
+
+/** Sends console.error to Sentry too. Once per isolate: wrapping on every render sent each error once per render so far. */
+export function forwardConsoleErrors(dsn: string): void {
+	if (forwarding) return
+	forwarding = true
+	const originalConsoleError = console.error
+	console.error = (...args: unknown[]) => {
+		originalConsoleError(...args)
+		void sendToSentry(args, dsn)
+	}
+}
+
 // Function to send errors to Sentry via HTTP API
 export async function sendToSentry(args: unknown[], dsn: string): Promise<SentryResult> {
 	console.log('sending to sentry')

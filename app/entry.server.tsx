@@ -4,7 +4,7 @@ import type { AppLoadContext, EntryContext, HandleErrorFunction } from 'react-ro
 import { ServerRouter } from 'react-router'
 import { contextToBackendConfig } from '~/utils/backendConfig'
 import { errorToString, is404 } from '~/utils/errorToString'
-import { sendToSentry } from '~/utils/sentryUtils'
+import { forwardConsoleErrors, sendToSentry } from '~/utils/sentryUtils'
 
 export default async function handleRequest(
 	request: Request,
@@ -15,15 +15,7 @@ export default async function handleRequest(
 ) {
 	const backendConfig = contextToBackendConfig(loadContext)
 
-	// Monkey-patch console.error to capture in Sentry via HTTP API
-	const sentryDsn = backendConfig.sentryDsn
-	if (sentryDsn) {
-		const originalConsoleError = console.error
-		console.error = (...args) => {
-			originalConsoleError(...args)
-			sendToSentry(args, sentryDsn)
-		}
-	}
+	if (backendConfig.sentryDsn) forwardConsoleErrors(backendConfig.sentryDsn)
 
 	let shellRendered = false
 	const userAgent = request.headers.get('user-agent')
