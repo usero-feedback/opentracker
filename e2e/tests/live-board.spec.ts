@@ -388,6 +388,49 @@ test.describe('Live board', () => {
 		await expectNotReloaded(page)
 	})
 
+	test('new comments that fail to load are asked for again, but not from a hidden tab or a closed story', async ({ page }) => {
+		test.setTimeout(60_000)
+		await signupFreshUser(page)
+		const projectId = await createProject(page, `Flaky comments ${Date.now()}`)
+		await waitForHydration(page)
+		const key = await createApiKey(page)
+		const storyId = await mcp(page, key, 'create_story', { projectId, title: 'Discussed', state: 'started' })
+		await openBoard(page, projectId)
+		await story(page, 'Discussed').click()
+		await expect(page.getByText('No comments yet')).toBeVisible()
+
+		let tries = 0
+		await page.route(/\/comments\.data/, route => {
+			tries++
+			return route.abort()
+		})
+		await mcp(page, key, 'add_comment', { projectId, storyId, content: 'Worth the wait' })
+		await expect.poll(() => tries, { timeout: 10_000 }).toBeGreaterThan(1)
+
+		const setHidden = (hidden: boolean) =>
+			page.evaluate(value => {
+				Object.defineProperty(document, 'hidden', { value, configurable: true })
+				document.dispatchEvent(new Event('visibilitychange'))
+			}, hidden)
+		const quiet = async () => {
+			await page.waitForTimeout(500)
+			const before = tries
+			await page.waitForTimeout(5_000)
+			expect(tries).toBe(before)
+		}
+		await setHidden(true)
+		await quiet()
+		await setHidden(false)
+		const whenShown = tries
+		await expect.poll(() => tries, { timeout: 10_000 }).toBeGreaterThan(whenShown)
+		await page.getByRole('button', { name: 'Close story' }).click()
+		await quiet()
+
+		await page.unrouteAll()
+		await story(page, 'Discussed').click()
+		await expect(page.getByText('Worth the wait')).toBeVisible()
+	})
+
 	test('titles whose add fails go back in the row, one at a time', async ({ page }) => {
 		await signupFreshUser(page)
 		await createProject(page, `Unsaved titles ${Date.now()}`)

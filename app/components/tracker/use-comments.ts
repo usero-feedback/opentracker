@@ -1,9 +1,8 @@
 import { useEffect, useRef, useState } from 'react'
 import { useFetcher, useParams } from 'react-router'
+import { reconnectDelay } from '~/live/messages'
 import type { CommentsData } from '~/routes/tracker.$projectId_.comments'
 import type { Comment } from './types'
-
-const RETRY_MS = 5_000
 
 /** Every comment from either list, oldest first: a load that started before a new comment can land after it. */
 export function mergeComments(shown: readonly Comment[], loaded: readonly Comment[]): Comment[] {
@@ -43,16 +42,29 @@ export function useComments({
 		void load.current(comments === null ? url : `${url}&refresh`)
 	}, [paused, state, comments, count, url])
 
+	const failures = useRef(0)
 	const failed = data !== undefined && 'error' in data
 	useEffect(() => {
-		if (data && 'comments' in data) add(data.comments)
+		if (!data || !('comments' in data)) return
+		failures.current = 0
+		add(data.comments)
 	}, [data])
-	// A refresh that failed tries again by itself; the first load offers to
+	// A refresh that failed tries again by itself, less and less often and only while on screen; the first load offers to
 	useEffect(() => {
-		if (!failed || comments === null) return
-		const timer = setTimeout(() => void load.current(`${url}&refresh`), RETRY_MS)
-		return () => clearTimeout(timer)
-	}, [failed, data, comments === null, url])
+		if (!failed || paused || comments === null) return
+		let timer: ReturnType<typeof setTimeout> | undefined
+		const wait = reconnectDelay(failures.current++)
+		const schedule = () => {
+			clearTimeout(timer)
+			if (!document.hidden) timer = setTimeout(() => void load.current(`${url}&refresh`), wait)
+		}
+		schedule()
+		document.addEventListener('visibilitychange', schedule)
+		return () => {
+			clearTimeout(timer)
+			document.removeEventListener('visibilitychange', schedule)
+		}
+	}, [failed, data, paused, comments === null, url])
 
 	return {
 		comments,
