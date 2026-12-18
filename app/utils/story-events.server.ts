@@ -161,6 +161,8 @@ export interface HistoryEntry {
 	field: StoryField
 	oldValue: string | null
 	newValue: string | null
+	/** True for a public viewer, who sees that the text changed but not what it said */
+	valuesHidden: boolean
 	actor: string
 	actorKind: ActorKind
 	at: string
@@ -221,50 +223,53 @@ export function canRevert(event: { field: StoryField; oldValue: string | null; n
 	}
 }
 
-/** Display names for the reader: owners see key names and people, public viewers see "agent" and a role, never an email. */
-export function historyEntries(
-	events: StoredEvent[],
-	reader: { access: BoardAccess; userId: string | null; ownerId: string; canEdit: boolean },
-	current: CurrentValues,
-): HistoryEntry[] {
+interface HistoryReader {
+	access: BoardAccess
+	userId: string | null
+	ownerId: string
+	canEdit: boolean
+}
+
+function actorKindOf(event: StoredEvent, reader: HistoryReader): ActorKind {
+	if (event.actorKeyId !== null) return 'agent'
+	if (event.actorUserId === null) return 'import'
+	return event.actorUserId === reader.userId ? 'you' : 'person'
+}
+
+// Starts the line as written; key and people names keep their own case
+function actorNameOf(event: StoredEvent, kind: ActorKind, reader: HistoryReader): string {
 	const viewer = reader.access === 'viewer'
+	switch (kind) {
+		case 'agent':
+			return viewer ? 'Agent' : keyDisplayName(event.actorLabel)
+		case 'import':
+			return event.actorLabel === IMPORT_ACTOR.label ? 'Pivotal import' : 'Someone'
+		case 'you':
+			return 'You'
+		case 'person':
+			if (!viewer) return keyDisplayName(event.actorLabel)
+			return event.actorUserId === reader.ownerId ? 'Owner' : 'Member'
+	}
+}
+
+// Text written before a board went public, and other projects' names, stay with the owner
+const HIDDEN_FROM_VIEWERS: ReadonlySet<StoryField> = new Set(['title', 'description', 'project'])
+
+/** Display names for the reader: owners see key names, people and every value; public viewers see roles, never an email or old text. */
+export function historyEntries(events: StoredEvent[], reader: HistoryReader, current: CurrentValues): HistoryEntry[] {
 	return events.flatMap(event => {
 		if (!isStoryField(event.field)) return []
-		const kind: ActorKind =
-			event.actorKeyId !== null
-				? 'agent'
-				: event.actorUserId === null
-					? 'import'
-					: event.actorUserId === reader.userId
-						? 'you'
-						: 'person'
-		// Starts the line as written; key and people names keep their own case
-		const actor =
-			kind === 'agent'
-				? viewer
-					? 'Agent'
-					: keyDisplayName(event.actorLabel)
-				: kind === 'import'
-					? event.actorLabel === IMPORT_ACTOR.label
-						? 'Pivotal import'
-						: 'Someone'
-					: kind === 'you'
-						? 'You'
-						: viewer
-							? event.actorUserId === reader.ownerId
-								? 'Owner'
-								: 'Member'
-							: keyDisplayName(event.actorLabel)
-		// Another project's name is private to its owner
-		const hideValues = viewer && event.field === 'project'
+		const kind = actorKindOf(event, reader)
+		const valuesHidden = reader.access === 'viewer' && HIDDEN_FROM_VIEWERS.has(event.field)
 		const entry = { field: event.field, oldValue: event.oldValue, newValue: event.newValue }
 		return [
 			{
 				id: event.id,
 				field: event.field,
-				oldValue: hideValues ? null : event.oldValue,
-				newValue: hideValues ? null : event.newValue,
-				actor,
+				oldValue: valuesHidden ? null : event.oldValue,
+				newValue: valuesHidden ? null : event.newValue,
+				valuesHidden,
+				actor: actorNameOf(event, kind, reader),
 				actorKind: kind,
 				at: event.createdAt.toISOString(),
 				revertible: reader.canEdit && canRevert(entry, current),

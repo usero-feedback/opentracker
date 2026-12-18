@@ -17,6 +17,12 @@ describe('history lines', () => {
 		})
 	})
 
+	it('says the text changed, with nothing to open, when the values are hidden from a visitor', () => {
+		const hidden = { oldValue: null, newValue: null, valuesHidden: true }
+		expect(describeChange({ ...hidden, field: 'description' })).toEqual({ text: 'edited the description', detail: null })
+		expect(describeChange({ ...hidden, field: 'title' })).toEqual({ text: 'renamed this', detail: null })
+	})
+
 	it('folds unchanged lines far from a change', () => {
 		const before = ['one', 'two', 'three', 'four', 'five', '- [ ] six'].join('\n')
 		const after = ['one', 'two', 'three', 'four', 'five', '- [x] six'].join('\n')

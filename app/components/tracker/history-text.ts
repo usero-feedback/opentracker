@@ -28,17 +28,19 @@ function stateText(from: string | null, to: string | null): string {
 }
 
 /** What the actor did, as the rest of the line after their name, and whether the change opens to show its text. */
-export function describeChange(entry: Pick<HistoryEntry, 'field' | 'oldValue' | 'newValue'>): {
+export function describeChange(entry: Pick<HistoryEntry, 'field' | 'oldValue' | 'newValue'> & { valuesHidden?: boolean }): {
 	text: string
 	detail: ChangeDetail
 } {
 	const { oldValue: from, newValue: to } = entry
+	const hidden = entry.valuesHidden === true
 	switch (entry.field) {
 		case 'created':
 			return { text: 'created this', detail: null }
 		case 'title':
-			return { text: 'renamed this', detail: 'text' }
+			return { text: 'renamed this', detail: hidden ? null : 'text' }
 		case 'description':
+			if (hidden) return { text: 'edited the description', detail: null }
 			if (!from) return { text: 'added a description', detail: 'lines' }
 			if (!to) return { text: 'cleared the description', detail: 'lines' }
 			return { text: 'edited the description', detail: 'lines' }
@@ -67,7 +69,7 @@ export function describeChange(entry: Pick<HistoryEntry, 'field' | 'oldValue' | 
 		case 'label':
 			return to !== null ? { text: `added label ${to}`, detail: null } : { text: `removed label ${from ?? ''}`, detail: null }
 		case 'project':
-			if (from === null || to === null) return { text: 'moved this here from another project', detail: null }
+			if (hidden || from === null || to === null) return { text: 'moved this here from another project', detail: null }
 			return { text: `moved this from ${from} to ${to}`, detail: null }
 	}
 }
