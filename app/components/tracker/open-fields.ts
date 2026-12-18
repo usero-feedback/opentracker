@@ -8,6 +8,9 @@ const deleted = new Set<string>()
 /** A deleted story has nothing left to save to. */
 export const forgetStory = (storyId: string) => deleted.add(storyId)
 
+/** Still on screen, or only just taken off it by a move. */
+export const isOpen = (key: string) => open.has(key)
+
 /** Runs onLeave once the field is gone for good, not when its card only moved. */
 export function trackOpen(key: string, storyId: string, onLeave: () => void): () => void {
 	open.set(key, (open.get(key) ?? 0) + 1)

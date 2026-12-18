@@ -10,8 +10,10 @@ const DraftSchema = z.object({
 	base: z.string(),
 	// Earlier versions already sent; any of them may have been saved without us hearing back
 	sent: z.array(z.string()),
-	// The story's updatedAt when the page closed on this draft, sending it with nobody left to hear the answer
-	leftAt: z.string().optional(),
+	// The story's updatedAt while the typing was known to be up to date
+	since: z.string(),
+	// The story changed while the draft was closed: only the person decides what happens to it
+	held: z.boolean(),
 })
 export type Draft = z.infer<typeof DraftSchema>
 
@@ -48,19 +50,11 @@ export function isOvertaken(field: DraftField, draft: Draft, saved: string): boo
 	return savedVersion(field, [draft.text, draft.base, ...draft.sent], saved) === undefined
 }
 
-/** The draft holds nothing the saved text doesn't. */
-export function isSettled(field: DraftField, draft: Draft, saved: string): boolean {
-	if (trimmed(field, draft.text) === trimmed(field, saved)) return true
-	if (trimmed(field, draft.text) === trimmed(field, draft.base)) return true
-	// Saved, then a task was ticked on top; against an unchanged base the ticks are the draft's own
-	return draft.sent.includes(draft.text) && saved !== draft.base && isVersion(field, draft.text, saved)
-}
-
-/** Sent as the page closed, and the story has changed since: it was saved then undone, so sending it again would redo it. */
-export function isSpent(field: DraftField, draft: Draft, saved: string, updatedAt: string): boolean {
-	if (draft.leftAt === undefined || draft.leftAt === updatedAt) return false
-	// Over someone else's text nothing is sent unasked, so both can still be shown
-	return !isOvertaken(field, draft, saved)
+/** What to do with a draft when its story opens again. */
+export function onReopen(field: DraftField, draft: Draft, saved: string, updatedAt: string): 'clear' | 'resume' | 'ask' {
+	if (trimmed(field, draft.text) === trimmed(field, saved)) return 'clear'
+	// Any change since may be our own save undone, or a save that never arrived; nothing here can tell
+	return !draft.held && draft.since === updatedAt ? 'resume' : 'ask'
 }
 
 /** What is left in the comment box once `sent` has been posted: anything typed after it. */
@@ -155,7 +149,7 @@ export function readDraft(storyId: string, field: DraftField, userId: string | n
 	const stored = readStored(key)
 	if (!stored) return null
 	written.add(key)
-	return { text: stored.text, base: stored.base, sent: stored.sent, leftAt: stored.leftAt }
+	return DraftSchema.parse(stored)
 }
 
 export function writeDraft(storyId: string, field: DraftField, userId: string | null, draft: Draft): void {

@@ -4,9 +4,8 @@ import {
 	clearDraft,
 	clearSavedDraft,
 	isOvertaken,
-	isSettled,
-	isSpent,
 	markSent,
+	onReopen,
 	readDraft,
 	releaseDrafts,
 	savedVersion,
@@ -14,7 +13,7 @@ import {
 	type Draft,
 } from './story-drafts'
 
-const draft = (text: string, base: string, sent: string[] = []): Draft => ({ text, base, sent })
+const draft = (text: string, base: string, sent: string[] = []): Draft => ({ text, base, sent, since: 'monday', held: false })
 
 describe('isOvertaken', () => {
 	it('is false while the saved text is the one the typing started from', () => {
@@ -49,30 +48,35 @@ describe('savedVersion', () => {
 	})
 })
 
-describe('isSettled', () => {
-	it('is true once the draft is saved or was undone', () => {
-		expect(isSettled('title', draft('New ', 'Old'), 'New')).toBe(true)
-		expect(isSettled('title', draft('Old', 'Old'), 'Theirs')).toBe(true)
-		expect(isSettled('title', draft('New', 'Old'), 'Old')).toBe(false)
+describe('onReopen', () => {
+	const typed = draft('Mine', 'Agreed', ['Mine'])
+
+	it('clears a draft that is what is saved', () => {
+		expect(onReopen('title', draft('Mine ', 'Agreed'), 'Mine', 'tuesday')).toBe('clear')
 	})
 
-	it('counts a saved description with a task ticked since, but never drops a tick typed by hand', () => {
-		expect(isSettled('description', draft('- [ ] a\nb', '- [ ] a', ['- [ ] a\nb']), '- [x] a\nb')).toBe(true)
-		expect(isSettled('description', draft('- [x] a', '- [ ] a', ['- [x] a']), '- [ ] a')).toBe(false)
-	})
-})
-
-describe('isSpent', () => {
-	const left = { ...draft('New', 'Old', ['New']), leftAt: 'monday' }
-
-	it('drops a draft sent as the page closed once the story has moved on, so a revert is never undone', () => {
-		expect(isSpent('title', left, 'Old', 'tuesday')).toBe(true)
+	it('resumes while nothing about the story has changed, sent or not', () => {
+		expect(onReopen('title', typed, 'Agreed', 'monday')).toBe('resume')
+		expect(onReopen('title', draft('Mine', 'Agreed'), 'Agreed', 'monday')).toBe('resume')
 	})
 
-	it('keeps it while the story is unchanged, when it was never sent that way, or over someone else’s text', () => {
-		expect(isSpent('title', left, 'Old', 'monday')).toBe(false)
-		expect(isSpent('title', draft('New', 'Old', ['New']), 'Old', 'tuesday')).toBe(false)
-		expect(isSpent('title', left, 'Theirs', 'tuesday')).toBe(false)
+	it('asks when a teammate reverted the text a closing page had saved', () => {
+		expect(onReopen('description', draft('Mine', 'Agreed'), 'Agreed', 'tuesday')).toBe('ask')
+	})
+
+	it('asks, and never drops the only copy, when the closing save failed and something else changed', () => {
+		// The points changed, say; the text is still the one the typing started from
+		expect(onReopen('description', typed, 'Agreed', 'tuesday')).toBe('ask')
+	})
+
+	it('asks for a tab killed while hidden: its save was sent and nobody heard how it went', () => {
+		const killed = markSent(draft('Mine', 'Agreed'))
+		expect(onReopen('description', killed, 'Agreed', 'wednesday')).toBe('ask')
+		expect(onReopen('description', killed, 'Mine', 'tuesday')).toBe('clear')
+	})
+
+	it('keeps asking until someone picks', () => {
+		expect(onReopen('title', { ...typed, held: true }, 'Agreed', 'monday')).toBe('ask')
 	})
 })
 
@@ -142,8 +146,6 @@ describe('stored drafts', () => {
 		writeDraft('s1', 'title', 'me', draft('New', 'Old'))
 		releaseDrafts({ type: 'pagehide' })
 		expect(store.get('draft:me:s1:title')).toContain('"tab":null')
-		writeDraft('s1', 'title', 'me', { ...draft('New', 'Old', ['New']), leftAt: 'monday' })
-		expect(readDraft('s1', 'title', 'me')?.leftAt).toBe('monday')
 		releaseDrafts({ type: 'pageshow' })
 		writeDraft('s1', 'title', 'me', draft('Newer', 'Old'))
 		expect(store.get('draft:me:s1:title')).not.toContain('"tab":null')

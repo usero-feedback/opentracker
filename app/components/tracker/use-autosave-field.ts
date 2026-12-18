@@ -1,9 +1,9 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { useFetcher, useParams, useSubmit } from 'react-router'
 import { formDataToJson, jsonToFormData } from '~/utils/deserialise'
-import { clearDraft, isOvertaken, isSettled, isSpent, markSent, readDraft, writeDraft, type Draft } from '~/utils/story-drafts'
+import { clearDraft, isOvertaken, markSent, onReopen, readDraft, writeDraft, type Draft } from '~/utils/story-drafts'
 import { useBoardPeople } from './BoardAccess'
-import { trackOpen, wasFocused } from './open-fields'
+import { isOpen, trackOpen, wasFocused } from './open-fields'
 import { fieldUpdate, savedValue, type EditableField } from './story-update'
 import type { Story } from './types'
 
@@ -62,7 +62,7 @@ export function useAutosaveField(story: Story, field: EditableField): AutosaveFi
 	const pendingRaw = inFlight && fetcher.formData ? formDataToJson(fetcher.formData)[field] : undefined
 	const pending = typeof pendingRaw === 'string' ? (field === 'points' && pendingRaw === '' ? 'unestimated' : pendingRaw) : null
 	const shown = pending ?? landed ?? saved
-	const overtaken = drafted !== null && edit !== null && landed === null && isOvertaken(drafted, edit, saved)
+	const overtaken = drafted !== null && edit !== null && (edit.held || (landed === null && isOvertaken(drafted, edit, saved)))
 
 	// Kept in step on every write, so a blur in the same tick as Esc or Enter sees the latest edit
 	const editRef = useRef<Draft | null>(null)
@@ -70,9 +70,11 @@ export function useAutosaveField(story: Story, field: EditableField): AutosaveFi
 		editRef.current = next
 		setEditState(next)
 		if (drafted === null) return
-		if (next) writeDraft(story.id, drafted, userId, next)
+		if (next && (next.held || next.text !== next.base)) writeDraft(story.id, drafted, userId, next)
 		else clearDraft(story.id, drafted, userId)
 	}
+
+	const startDraft = (text: string, base: string): Draft => ({ text, base, sent: [], since: updatedAt, held: false })
 
 	const result: unknown = fetcher.data
 	useEffect(() => {
@@ -93,7 +95,7 @@ export function useAutosaveField(story: Story, field: EditableField): AutosaveFi
 		}
 		const current = editRef.current
 		// Typing that went on during the save stays an edit of its own
-		if (current && current.text !== sent.text) setEdit({ text: current.text, base: sent.text, sent: [] })
+		if (current && current.text !== sent.text) setEdit(startDraft(current.text, sent.text))
 		else setEdit(null)
 		if (sent.over === saved) setLanded(sent.text)
 		setStatus('saved')
@@ -130,8 +132,8 @@ export function useAutosaveField(story: Story, field: EditableField): AutosaveFi
 		const current = editRef.current
 		const text = next ?? current?.text
 		if (text === undefined) return
-		const draft = current ? { ...current, text } : { text, base: shown, sent: [] }
-		if (drafted !== null && landed === null && isOvertaken(drafted, draft, saved)) setEdit(draft)
+		const draft = current ? { ...current, text } : startDraft(text, shown)
+		if (drafted !== null && (draft.held || (landed === null && isOvertaken(drafted, draft, saved)))) setEdit(draft)
 		else send(draft)
 	}
 
@@ -141,11 +143,12 @@ export function useAutosaveField(story: Story, field: EditableField): AutosaveFi
 	// Before paint, so a reopened card never flashes the saved text first
 	useLayoutEffect(() => {
 		if (drafted === null) return
-		const stored = readDraft(story.id, drafted, userId)
-		const spent = stored && (isSettled(drafted, stored, saved) || isSpent(drafted, stored, saved, updatedAt))
-		if (spent) clearDraft(story.id, drafted, userId)
+		const stored = editRef.current === null ? readDraft(story.id, drafted, userId) : null
+		// A card that only moved goes on with its edit; a reopened one asks what became of the story meanwhile
+		const next = !stored ? null : isOpen(key) ? 'resume' : onReopen(drafted, stored, saved, updatedAt)
+		if (next === 'clear') clearDraft(story.id, drafted, userId)
 		else if (stored) {
-			const draft = { ...stored, leftAt: undefined }
+			const draft = { ...stored, held: stored.held || next === 'ask' }
 			editRef.current = draft
 			setEditState(draft)
 			// A save already on its way carries it; otherwise send it now, unless its card only moved mid-typing
@@ -160,38 +163,35 @@ export function useAutosaveField(story: Story, field: EditableField): AutosaveFi
 		if (drafted !== null && editRef.current?.text === saved && !sending.current) setEdit(null)
 	}, [saved])
 
+	// Seen live with the text it started from still in place, so the draft is up to date with this change too
+	useEffect(() => {
+		const current = editRef.current
+		if (!current || current.held || current.sent.length > 0 || current.base !== saved) return
+		if (current.since !== updatedAt) setEdit({ ...current, since: updatedAt })
+	}, [updatedAt])
+
 	// Leaving the page: the router's request would die with it, so this one is sent to outlive it
 	useEffect(() => {
 		if (drafted === null) return
-		// Unloading hides the page too, after pagehide has already sent the draft
-		let unloading = false
-		const onPageShow = () => {
-			unloading = false
-		}
 		const onPageHide = () => {
-			unloading = true
 			const draft = editRef.current
-			if (!draft || isOvertaken(drafted, draft, saved)) return
+			if (!draft || draft.held || isOvertaken(drafted, draft, saved)) return
 			const update = fieldUpdate(field, draft)
 			if (!update) return
-			// Offline it can't have been saved, so it stays an ordinary draft
-			writeDraft(story.id, drafted, userId, { ...markSent(draft), leftAt: navigator.onLine ? updatedAt : undefined })
 			const body = new URLSearchParams({ json: JSON.stringify({ type: 'update', storyId: story.id, ...update }) })
 			// The draft stays until a later visit sees it saved
 			fetch(`/tracker/${projectId}.data`, { method: 'POST', body, keepalive: true }).catch(() => {})
 		}
 		const onHidden = () => {
-			if (document.visibilityState === 'hidden' && !unloading) commitRef.current()
+			if (document.visibilityState === 'hidden') commitRef.current()
 		}
-		window.addEventListener('pageshow', onPageShow)
 		window.addEventListener('pagehide', onPageHide)
 		document.addEventListener('visibilitychange', onHidden)
 		return () => {
-			window.removeEventListener('pageshow', onPageShow)
 			window.removeEventListener('pagehide', onPageHide)
 			document.removeEventListener('visibilitychange', onHidden)
 		}
-	}, [drafted, field, projectId, saved, story.id, updatedAt, userId])
+	}, [drafted, field, projectId, saved, story.id])
 
 	return {
 		value: edit?.text ?? shown,
@@ -201,12 +201,12 @@ export function useAutosaveField(story: Story, field: EditableField): AutosaveFi
 		overtaken,
 		saved,
 		change: next => {
-			setEdit({ ...(editRef.current ?? { base: shown, sent: [] }), text: next })
+			setEdit({ ...(editRef.current ?? startDraft(next, shown)), text: next })
 			if (status === 'error') setStatus('idle')
 		},
 		commit,
 		saveDraft: () => {
-			if (editRef.current) send({ text: editRef.current.text, base: saved, sent: [] })
+			if (editRef.current) send(startDraft(editRef.current.text, saved))
 		},
 		revert: () => {
 			setEdit(null)

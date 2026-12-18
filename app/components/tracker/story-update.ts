@@ -38,7 +38,10 @@ function wireValue(field: EditableField, value: string): string {
  * The one-field update for an edit, or null when there is nothing to send. It diffs against the value the field had
  * when editing began, so a change someone else saved meanwhile is only replaced by a real edit.
  */
-export function fieldUpdate(field: EditableField, { text, base, sent }: Draft): StoryUpdate | null {
+export function fieldUpdate(
+	field: EditableField,
+	{ text, base, sent }: Pick<Draft, 'text' | 'base' | 'sent'>,
+): StoryUpdate | null {
 	const next = wireValue(field, text)
 	if (next === wireValue(field, base)) return null
 	// An emptied title keeps the saved one

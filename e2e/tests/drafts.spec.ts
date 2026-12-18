@@ -191,7 +191,7 @@ test.describe('Typing is never lost', () => {
 		await expect(note).toBeHidden()
 	})
 
-	test('text saved as the page closed, then reverted by someone else, is not saved again on reopening', async ({ page }) => {
+	test('text saved as the page closed, then reverted by someone else, waits for you to pick', async ({ page }) => {
 		const { projectId, change, saved } = await setup(page, { description: 'Agreed text' })
 		await openBoard(page, projectId)
 		await story(page, 'Checkout').click()
@@ -203,9 +203,39 @@ test.describe('Typing is never lost', () => {
 
 		await openBoard(page, projectId)
 		await story(page, 'Checkout').click()
-		await expect(page.locator('.prose').getByText('Agreed text', { exact: true })).toBeVisible()
+		const note = page.getByRole('group', { name: 'Description draft' })
+		await expect(note.getByText('Agreed text', { exact: true })).toBeVisible()
+		await expect(description(page)).toHaveValue('Agreed text, and mine')
+		await description(page).click()
+		await description(page).blur()
+		await page.getByRole('button', { name: 'Close story' }).click()
 		await page.waitForTimeout(1_000)
 		expect((await saved()).description).toBe('Agreed text')
+
+		await story(page, 'Checkout').click()
+		await note.getByRole('button', { name: 'Use this' }).click()
+		await expect(note).toBeHidden()
+		await expect(page.locator('.prose').getByText('Agreed text', { exact: true })).toBeVisible()
+	})
+
+	test('a closing save that failed is never dropped, even when the story has changed since', async ({ page }) => {
+		const { projectId, change, saved } = await setup(page, { description: 'Agreed text' })
+		await openBoard(page, projectId)
+		await story(page, 'Checkout').click()
+		await page.route(/\/tracker\/[^/]+\.data/, route => (route.request().method() === 'POST' ? route.abort() : route.fallback()))
+		await typeDescription(page, ', and mine')
+		await page.getByRole('button', { name: 'Close story' }).click()
+		await page.goto('/tracker?list')
+		await page.unrouteAll()
+		await change({ state: 'started' })
+
+		await openBoard(page, projectId)
+		await story(page, 'Checkout').click()
+		await expect(description(page)).toHaveValue('Agreed text, and mine')
+		const done = boardActionSaved(page, 'update')
+		await page.getByRole('group', { name: 'Description draft' }).getByRole('button', { name: 'Save draft' }).click()
+		await done
+		expect((await saved()).description).toBe('Agreed text, and mine')
 	})
 
 	test('a comment that fails to send stays in the box with the error', async ({ page }) => {
