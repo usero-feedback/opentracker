@@ -9,6 +9,8 @@ export function getPrisma({ context }: { context: AppLoadContext }) {
 	const adapter = new PrismaD1(context.cloudflare.env.DB)
 	// const prisma = new PrismaClient()
 	const prisma = new PrismaClient({ adapter })
+	// On the dev server a request that ends mid engine load, having run no query, leaves every later query hanging
+	if (import.meta.env.DEV) context.cloudflare.ctx.waitUntil(prisma.$connect())
 	notifyWritesThrough(prisma, context.liveChanges)
 	return prisma
 }

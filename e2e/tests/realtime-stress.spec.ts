@@ -95,7 +95,7 @@ test.describe('Realtime with several boards and agents', () => {
 			await openBoard(page, projectId)
 			await openBoard(other, projectId)
 			await story(page, 'Tasks').click()
-			await page.getByTitle('Edit').click()
+			await page.getByLabel('Edit description').click()
 			const editor = page.getByPlaceholder('Add a description... (Markdown supported)')
 			await editor.click()
 			await page.keyboard.press('ControlOrMeta+End')
@@ -107,7 +107,7 @@ test.describe('Realtime with several boards and agents', () => {
 			await ticked
 
 			const saved = boardActionSaved(page, 'update')
-			await page.getByRole('button', { name: 'Save', exact: true }).click()
+			await editor.blur()
 			await saved
 			const result = Saved.parse(await mcp(page, key, 'get_story', { projectId, storyId: id }))
 			expect(result.description).toBe('- [x] alpha\n- [ ] beta\n- [ ] gamma\nNotes from the first board')
