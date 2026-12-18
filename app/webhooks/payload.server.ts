@@ -7,13 +7,24 @@ import { countedPoints } from '~/utils/project-settings'
 import { IMPORT_ACTOR, type Actor, type StoryChange } from '~/utils/story-events.server'
 import type { QueuedEvent, StorySnapshot } from './queue.server'
 
+/** Events one request sends one by one; a `batch` event stands for the rest. */
+export const MAX_EVENTS = 50
+const MAX_BATCH_STORIES = 50
 // D1 binds at most about 98 values in a query
 const STORIES_PER_QUERY = 90
 
 type Value = string | number | boolean | null
 
 export interface WebhookPayload {
-	event: 'story.created' | 'story.updated' | 'story.state_changed' | 'story.deleted' | 'comment.added' | 'epic.changed' | 'import'
+	event:
+		| 'story.created'
+		| 'story.updated'
+		| 'story.state_changed'
+		| 'story.deleted'
+		| 'comment.added'
+		| 'epic.changed'
+		| 'import'
+		| 'batch'
 	at: string
 	project: { id: string; name: string }
 	actor: { type: 'person' | 'agent' | 'import'; name: string }
@@ -22,6 +33,8 @@ export interface WebhookPayload {
 	comment?: { id: string; content: string }
 	epic?: { id: string; name: string; description: string | null; url: string }
 	import?: { stories: number }
+	/** How many events were left out, and the numbers of up to 50 stories they were about */
+	batch?: { events: number; stories: number[] }
 }
 
 export interface PayloadProject {
@@ -111,6 +124,16 @@ function mergeStoryEvents(events: QueuedEvent[]): QueuedEvent[] {
 	return merged
 }
 
+/** The first 50 payloads, then one that sums up what is left. */
+export function capPayloads(payloads: WebhookPayload[]): WebhookPayload[] {
+	const rest = payloads.slice(MAX_EVENTS)
+	const last = rest.at(-1)
+	if (!last) return payloads
+	const stories = [...new Set(rest.flatMap(p => p.story?.number ?? []))].slice(0, MAX_BATCH_STORIES)
+	const { at, project, actor } = last
+	return [...payloads.slice(0, MAX_EVENTS), { event: 'batch', at, project, actor, batch: { events: rest.length, stories } }]
+}
+
 /** What to send for one project's changes; a story deleted by a later request is left to that request's event. */
 export function buildPayloads(
 	events: QueuedEvent[],
@@ -140,7 +163,8 @@ export function buildPayloads(
 			case 'story': {
 				const story = stories.get(event.storyId)
 				if (!story) return []
-				if (event.changes.some(c => c.field === 'created')) {
+				// A story moved here is new here; the change itself would name the project it came from
+				if (event.changes.some(c => c.field === 'created' || c.field === 'project')) {
 					return [{ event: 'story.created', ...base, story: storyPayload(story) }]
 				}
 				const changes = mergeChanges(event.changes)

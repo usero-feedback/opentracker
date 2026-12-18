@@ -15,32 +15,35 @@ const quietButton =
 const solidButton =
 	'inline-flex shrink-0 items-center justify-center gap-1.5 rounded-md bg-slate-100 font-medium text-slate-900 transition-colors hover:bg-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-slate-400 focus-visible:ring-offset-2 focus-visible:ring-offset-slate-950 disabled:cursor-not-allowed disabled:opacity-40'
 
-type Health = 'unsent' | 'ok' | 'failing' | 'off'
+type Health = 'unsent' | 'ok' | 'failing' | 'paused' | 'off'
 
 const DOT: Record<Health, string> = {
 	unsent: 'border border-slate-600',
 	ok: 'bg-emerald-400',
 	failing: 'bg-rose-400',
+	paused: 'bg-amber-400',
 	off: 'bg-amber-400',
 }
 const TEXT: Record<Health, string> = {
 	unsent: 'text-slate-500',
 	ok: 'text-slate-400',
 	failing: 'text-rose-300',
+	paused: 'text-amber-200',
 	off: 'text-amber-200',
 }
 
-function healthOf(hook: WebhookSummary): Health {
+function healthOf(hook: WebhookSummary, paused: boolean): Health {
 	if (hook.disabledAt !== null) return 'off'
+	if (paused) return 'paused'
 	if (hook.lastSentAt === null) return 'unsent'
 	return hook.lastStatus !== null && hook.lastStatus >= 200 && hook.lastStatus < 300 ? 'ok' : 'failing'
 }
 
-function statusLine(hook: WebhookSummary, now: Date): string {
+function statusLine(hook: WebhookSummary, health: Health, now: Date): string {
+	if (health === 'paused') return 'Paused: too many deliveries'
 	if (hook.lastSentAt === null) return 'Nothing sent yet'
-	const result = [hook.lastStatus, hook.lastError].filter(part => part !== null).join(' ')
-	const last = `${result}, ${startedAgoLong(hook.lastSentAt, now)}`
-	return hook.disabledAt === null ? last : `Turned off: ${last}`
+	const last = [hook.lastStatus, hook.lastError, startedAgoLong(hook.lastSentAt, now)].filter(part => part !== null).join(', ')
+	return health === 'off' ? `Turned off: ${last}` : last
 }
 
 function ErrorLine({ fetcher, id }: { fetcher: ReturnType<typeof useFetcher<SettingsActionData>>; id?: string }) {
@@ -52,11 +55,11 @@ function ErrorLine({ fetcher, id }: { fetcher: ReturnType<typeof useFetcher<Sett
 	)
 }
 
-function WebhookRow({ hook, now }: { hook: WebhookSummary; now: Date }) {
+function WebhookRow({ hook, paused, now }: { hook: WebhookSummary; paused: boolean; now: Date }) {
 	const fetcher = useFetcher<SettingsActionData>()
 	const [confirming, setConfirming] = useState(false)
 	const busy = fetcher.state !== 'idle'
-	const health = healthOf(hook)
+	const health = healthOf(hook, paused)
 	const submit = (type: 'deleteWebhook' | 'enableWebhook') =>
 		fetcher.submit(jsonToFormData({ type, id: hook.id }), { method: 'POST' })
 
@@ -69,7 +72,7 @@ function WebhookRow({ hook, now }: { hook: WebhookSummary; now: Date }) {
 					</p>
 					<p className={cn('mt-1 flex items-center gap-2 text-xs tabular-nums', TEXT[health])}>
 						<span aria-hidden className={cn('h-1.5 w-1.5 shrink-0 rounded-full', DOT[health])} />
-						{statusLine(hook, now)}
+						{statusLine(hook, health, now)}
 					</p>
 				</div>
 				<div className='-mr-2.5 flex items-center gap-1'>
@@ -140,7 +143,7 @@ function NewSecret({ secret }: { secret: string }) {
 	)
 }
 
-export function WebhooksSection({ webhooks, now }: { webhooks: WebhookSummary[]; now: Date }) {
+export function WebhooksSection({ webhooks, paused, now }: { webhooks: WebhookSummary[]; paused: boolean; now: Date }) {
 	const fetcher = useFetcher<SettingsActionData>({ key: 'add-webhook' })
 	const [url, setUrl] = useState('')
 	const adding = fetcher.state !== 'idle'
@@ -177,7 +180,7 @@ export function WebhooksSection({ webhooks, now }: { webhooks: WebhookSummary[];
 			{webhooks.length > 0 && (
 				<ul className='mt-3 divide-y divide-slate-800/80 border-y border-slate-800/80'>
 					{webhooks.map(hook => (
-						<WebhookRow key={hook.id} hook={hook} now={now} />
+						<WebhookRow key={hook.id} hook={hook} paused={paused} now={now} />
 					))}
 				</ul>
 			)}

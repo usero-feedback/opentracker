@@ -36,6 +36,7 @@ import {
 import { saveProjectSettings } from '~/utils/project-settings.server'
 import { requireUser } from '~/utils/session.server'
 import { urlRules } from '~/webhooks/deliver.server'
+import { deliveriesPaused } from '~/webhooks/usage.server'
 import { addWebhook, deleteWebhook, enableWebhook, listWebhooks } from '~/webhooks/webhooks.server'
 
 export const meta: MetaFunction<typeof loader> = ({ data }) => [
@@ -70,14 +71,16 @@ export const loader = async ({ params, request, context }: LoaderFunctionArgs) =
 	const { prisma, project } = await requireOwner(request, context, params.projectId ?? '')
 	const now = new Date()
 	const calendar = projectCalendar(project)
-	const [storyCount, webhooks] = await Promise.all([
+	const [storyCount, webhooks, webhooksPaused] = await Promise.all([
 		prisma.story.count({ where: { projectId: project.id } }),
 		listWebhooks(prisma, project.id),
+		deliveriesPaused(prisma, project.id, now),
 	])
 	return {
 		now,
 		storyCount,
 		webhooks,
+		webhooksPaused,
 		version: project.updatedAt.toISOString(),
 		calendar,
 		project: { id: project.id, name: project.name },
@@ -533,7 +536,7 @@ function DeleteProject({ name, storyCount }: { name: string; storyCount: number 
 }
 
 export default function Settings() {
-	const { project, settings, calendar, now, storyCount, version, webhooks } = useLoaderData<typeof loader>()
+	const { project, settings, calendar, now, storyCount, version, webhooks, webhooksPaused } = useLoaderData<typeof loader>()
 	// Held here so "Saved" outlives the form's remount
 	const saveFetcher = useFetcher<SettingsActionData>()
 
@@ -552,7 +555,7 @@ export default function Settings() {
 				{/* A save reloads the loader; remounting starts the form from what was saved */}
 				<SettingsForm key={version} fetcher={saveFetcher} initial={settings} calendar={calendar} now={now} />
 
-				<WebhooksSection webhooks={webhooks} now={now} />
+				<WebhooksSection webhooks={webhooks} paused={webhooksPaused} now={now} />
 
 				<DeleteProject name={project.name} storyCount={storyCount} />
 			</main>

@@ -16,7 +16,9 @@ import { jsonToFormData } from '~/utils/deserialise'
 import { importStories, startImport } from '~/utils/pivotal-import/import.server'
 import { flushWebhooks, MAX_FAILURES, sendQueued, signature, type Transport } from '~/webhooks/deliver.server'
 import { queueWebhooksThrough, type QueuedEvent } from '~/webhooks/queue.server'
-import { MAX_WEBHOOKS } from '~/webhooks/webhooks.server'
+import { MAX_EVENTS } from '~/webhooks/payload.server'
+import { deliveriesPaused, hourOf, MAX_POSTS_PER_HOUR } from '~/webhooks/usage.server'
+import { MAX_PER_HOST, MAX_WEBHOOKS } from '~/webhooks/webhooks.server'
 import { sessionCookie, testContext } from './context'
 import { createTestDb } from './d1'
 import { mcpContext, okOf, runTool } from './mcp'
@@ -60,7 +62,7 @@ async function newProject(name: string): Promise<string> {
 
 beforeEach(async () => {
 	projectId = await newProject('Acme')
-	hookId = (await prisma.webhook.create({ data: { projectId, url: HOOK_URL, secret: SECRET } })).id
+	hookId = (await prisma.webhook.create({ data: { projectId, slot: 1, url: HOOK_URL, secret: SECRET } })).id
 	context.webhookEvents.length = 0
 })
 
@@ -78,11 +80,13 @@ interface Sent {
 	payload: z.infer<typeof Payload>
 }
 
+const NOON = Date.parse('2026-12-18T12:00:00.000Z')
+
 /** A receiver answering with each reply in turn, then the last one again, on a clock that only sleeping or a timeout moves. */
 function receiver(...replies: Array<number | 'down' | 'hangs'>) {
 	const sent: Sent[] = []
 	const slept: number[] = []
-	let clock = Date.parse('2026-12-18T09:00:00.000Z')
+	let clock = NOON
 	const transport: Transport = {
 		fetch: async (url, init) => {
 			const body = String(init.body)
@@ -102,6 +106,28 @@ function receiver(...replies: Array<number | 'down' | 'hangs'>) {
 		now: () => clock,
 	}
 	return { sent, slept, transport }
+}
+
+/** A healthy receiver that takes `ms` to answer 200, and times out when given less. */
+function slowReceiver(ms: number) {
+	const sent: string[] = []
+	let clock = NOON
+	let allowed = 0
+	const timeout = vi.spyOn(AbortSignal, 'timeout').mockImplementation(limit => {
+		allowed = limit
+		return new AbortController().signal
+	})
+	const transport: Transport = {
+		fetch: async (_url, init) => {
+			sent.push(String(init.body))
+			clock += Math.min(ms, allowed)
+			if (ms > allowed) throw new DOMException('The operation timed out', 'TimeoutError')
+			return new Response(null, { status: 200 })
+		},
+		sleep: async wait => void (clock += wait),
+		now: () => clock,
+	}
+	return { sent, transport, restore: () => timeout.mockRestore() }
 }
 
 const prodRules = { dev: false, ownHosts: ['tracker.example'] }
@@ -224,9 +250,10 @@ describe('every write path queues its events once', () => {
 		])
 	})
 
-	it('tells the old project a moved story is gone, without saying where, and the new one it arrived', async () => {
+	it('tells the old project a moved story is gone and the new one it was created, neither naming the other', async () => {
+		await prisma.project.update({ where: { id: projectId }, data: { name: 'Hush hush' } })
 		const other = await newProject('Secret plans')
-		await prisma.webhook.create({ data: { projectId: other, url: 'https://other.example/hook', secret: 's' } })
+		await prisma.webhook.create({ data: { projectId: other, slot: 1, url: 'https://other.example/hook', secret: 's' } })
 		const story = await addStory()
 		okOf(await runTool(moveStory, { projectId, storyId: story.id, toProjectId: other }, await agent()))
 		const { sent, transport } = receiver()
@@ -235,7 +262,10 @@ describe('every write path queues its events once', () => {
 		expect(here.map(s => s.payload.event)).toEqual(['story.deleted'])
 		expect(here[0]?.body).not.toContain('Secret plans')
 		const there = sent.filter(s => s.url !== HOOK_URL)
-		expect(there.map(s => s.payload.changes?.[0])).toEqual([{ field: 'project', from: 'Acme', to: 'Secret plans' }])
+		expect(there.map(s => s.payload.event)).toEqual(['story.created'])
+		expect(there[0]?.body).not.toContain('Hush hush')
+		expect(there[0]?.body).not.toContain(projectId)
+		expect(there[0]?.payload).not.toHaveProperty('changes')
 	})
 
 	it('sends an import as one event, not one per story', async () => {
@@ -246,7 +276,7 @@ describe('every write path queues its events once', () => {
 			{ type: 'start', name: 'Old', projectStart: null, iterationLength: null, velocity: null, labels: [] },
 			'secret',
 		)
-		await prisma.webhook.create({ data: { projectId: imported, url: HOOK_URL, secret: SECRET } })
+		await prisma.webhook.create({ data: { projectId: imported, slot: 1, url: HOOK_URL, secret: SECRET } })
 		const row = {
 			pivotalId: null,
 			description: '',
@@ -319,6 +349,115 @@ describe('delivery', () => {
 		await deliver(transport)
 		expect(sent).toHaveLength(2)
 		expect(await hook()).toMatchObject({ lastStatus: null, lastError: 'Timed out', failures: 1 })
+	})
+
+	const comments = (count: number, storyId: string): QueuedEvent[] =>
+		Array.from({ length: count }, (_, i) => ({
+			projectId,
+			actor: { userId: users.owner.id, keyId: null, label: users.owner.email },
+			at: new Date(NOON),
+			kind: 'comment',
+			storyId,
+			comment: { id: `c${i}`, content: `Note ${i}` },
+		}))
+
+	it('stops at the deadline without failing a slow healthy receiver for what was never sent', async () => {
+		await prisma.webhook.update({ where: { id: hookId }, data: { failures: MAX_FAILURES - 1 } })
+		const story = await addStory()
+		const { sent, transport, restore } = slowReceiver(4_000)
+		try {
+			await deliver(transport, comments(30, story.id))
+		} finally {
+			restore()
+		}
+		// Six take 24 s; the seventh would be cut off by our deadline, not by the receiver
+		expect(sent.length).toBeLessThanOrEqual(7)
+		expect(await hook()).toMatchObject({ lastStatus: 200, lastError: '24 not sent', failures: 0, disabledAt: null })
+	})
+
+	it('sends 50 of a 100-event request and one batch event for the rest, and saves one result', async () => {
+		const stories: Array<{ id: string; number: number }> = []
+		for (let i = 0; i < 100; i++) stories.push(await addStory({ title: `S${i}` }))
+		const write = vi.spyOn(prisma.webhook, 'updateMany')
+		const { sent, transport } = receiver(200)
+		await deliver(
+			transport,
+			stories.flatMap(story => comments(1, story.id)),
+		)
+		expect(write).toHaveBeenCalledTimes(1)
+		write.mockRestore()
+		expect(sent).toHaveLength(MAX_EVENTS + 1)
+		expect(sent.slice(0, -1).every(s => s.payload.event === 'comment.added')).toBe(true)
+		expect(sent.at(-1)?.payload).toMatchObject({
+			event: 'batch',
+			actor: { type: 'person', name: 'owner' },
+			batch: { events: 50, stories: stories.slice(50).map(s => s.number) },
+		})
+		expect(await hook()).toMatchObject({ lastStatus: 200, lastError: null, failures: 0 })
+	})
+
+	it('counts one failure for a request, however many of its events failed', async () => {
+		const story = await addStory()
+		await deliver(receiver(500).transport, comments(10, story.id))
+		expect(await hook()).toMatchObject({ lastStatus: 500, failures: 1, disabledAt: null })
+	})
+
+	it('keeps at most six requests open, so a waiting one is not timed out', async () => {
+		await prisma.webhook.createMany({
+			data: Array.from({ length: 9 }, (_, i) => ({ projectId, slot: i + 2, url: `https://r${i}.example/`, secret: 's' })),
+		})
+		const story = await addStory()
+		const base = receiver(200).transport
+		let open = 0
+		let most = 0
+		const transport: Transport = {
+			...base,
+			fetch: async (url, init) => {
+				most = Math.max(most, ++open)
+				await new Promise(resolve => setTimeout(resolve, 5))
+				open--
+				return base.fetch(url, init)
+			},
+		}
+		await deliver(transport, comments(1, story.id))
+		expect(most).toBe(6)
+		expect(await prisma.webhook.count({ where: { projectId, lastStatus: 200 } })).toBe(10)
+	})
+
+	it('pauses a project past its hourly POSTs, counting retries, without failing its webhooks', async () => {
+		const story = await addStory()
+		const hour = new Date(NOON)
+		await prisma.webhookUsage.create({ data: { projectId, hour, posts: MAX_POSTS_PER_HOUR - 5 } })
+		// One event that takes three tries
+		await deliver(receiver(500, 500, 200).transport, comments(1, story.id))
+		expect((await prisma.webhookUsage.findUniqueOrThrow({ where: { projectId } })).posts).toBe(MAX_POSTS_PER_HOUR - 2)
+		expect(await deliveriesPaused(prisma, projectId, hour)).toBe(false)
+
+		const partly = receiver(200)
+		await deliver(partly.transport, comments(5, story.id))
+		expect(partly.sent).toHaveLength(2)
+		expect(await hook()).toMatchObject({ lastStatus: 200, lastError: '3 not sent', failures: 0 })
+		expect(await deliveriesPaused(prisma, projectId, hour)).toBe(true)
+
+		const over = receiver(500)
+		await deliver(over.transport, comments(5, story.id))
+		expect(over.sent).toEqual([])
+		expect(await hook()).toMatchObject({ lastStatus: 200, failures: 0 })
+
+		const nextHour = new Date(NOON + 60 * 60 * 1000)
+		expect(await deliveriesPaused(prisma, projectId, nextHour)).toBe(false)
+		const later = receiver(200)
+		await deliver({ ...later.transport, now: () => nextHour.getTime() }, comments(1, story.id))
+		expect(later.sent).toHaveLength(1)
+		expect(await prisma.webhookUsage.findUnique({ where: { projectId } })).toMatchObject({ hour: nextHour, posts: 1 })
+	})
+
+	it('never goes past the hourly POSTs when requests run at once', async () => {
+		const story = await addStory()
+		await prisma.webhookUsage.create({ data: { projectId, hour: new Date(NOON), posts: MAX_POSTS_PER_HOUR - 10 } })
+		const receivers = Array.from({ length: 5 }, () => receiver(200))
+		await Promise.all(receivers.map(r => deliver(r.transport, comments(4, story.id))))
+		expect(receivers.reduce((total, r) => total + r.sent.length, 0)).toBeLessThanOrEqual(10)
 	})
 
 	it('does not follow redirects', async () => {
@@ -411,14 +550,37 @@ describe('managing webhooks', () => {
 		expect(status(await settings('owner', { type: 'addWebhook', url: 'https://10.0.0.1/hook' }))).toBe(400)
 		expect(status(await settings('owner', { type: 'addWebhook', url: HOOK_URL }))).toBe(400)
 		await prisma.webhook.createMany({
-			data: Array.from({ length: MAX_WEBHOOKS - 1 }, (_, i) => ({ projectId, url: `https://r${i}.example/`, secret: 's' })),
+			data: Array.from({ length: MAX_WEBHOOKS - 1 }, (_, i) => ({
+				projectId,
+				slot: i + 2,
+				url: `https://r${i}.example/`,
+				secret: 's',
+			})),
 		})
 		expect(status(await settings('owner', { type: 'addWebhook', url: 'https://eleven.example/' }))).toBe(400)
 		expect(await prisma.webhook.count({ where: { projectId } })).toBe(MAX_WEBHOOKS)
 	})
 
+	it('holds the limits when many are added at once: ten per project, three per host', async () => {
+		const add = (url: string) => settings('owner', { type: 'addWebhook', url })
+		const sameHost = await Promise.all(Array.from({ length: 6 }, (_, i) => add(`https://RECEIVER.example:${9000 + i}/hook`)))
+		expect(sameHost.filter(r => status(r) === 200)).toHaveLength(MAX_PER_HOST - 1)
+		const anyHost = await Promise.all(Array.from({ length: 14 }, (_, i) => add(`https://r${i}.example/`)))
+		expect(anyHost.filter(r => status(r) === 200)).toHaveLength(MAX_WEBHOOKS - MAX_PER_HOST)
+		expect(await prisma.webhook.count({ where: { projectId } })).toBe(MAX_WEBHOOKS)
+	})
+
+	it('says on the settings page when deliveries are paused', async () => {
+		await prisma.webhookUsage.create({ data: { projectId, hour: hourOf(Date.now()), posts: MAX_POSTS_PER_HOUR } })
+		const page = await load('owner')
+		if (page instanceof Response) throw new Error(`settings got ${page.status}`)
+		expect(page.webhooksPaused).toBe(true)
+	})
+
 	it("deletes one of this project's webhooks, never another project's", async () => {
-		const other = await prisma.webhook.create({ data: { projectId: await newProject('Other'), url: HOOK_URL, secret: 's' } })
+		const other = await prisma.webhook.create({
+			data: { projectId: await newProject('Other'), slot: 1, url: HOOK_URL, secret: 's' },
+		})
 		await settings('owner', { type: 'deleteWebhook', id: other.id })
 		await settings('owner', { type: 'deleteWebhook', id: hookId })
 		expect(await prisma.webhook.count({ where: { id: other.id } })).toBe(1)

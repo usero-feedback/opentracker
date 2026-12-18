@@ -2,17 +2,22 @@ import type { PrismaClient } from '@prisma/client'
 import type { AppLoadContext } from 'react-router'
 import { contextToBackendConfig } from '~/utils/backendConfig'
 import { getPrisma } from '~/utils/db.server'
-import { buildPayloads, storySnapshots, type WebhookPayload } from './payload.server'
+import { buildPayloads, capPayloads, storySnapshots, type WebhookPayload } from './payload.server'
 import type { QueuedEvent } from './queue.server'
 import { webhookUrlError, type UrlRules } from './url'
+import { hourOf, reservePosts, settlePosts } from './usage.server'
 
-/** Failed deliveries in a row before a webhook is turned off. */
+/** Requests whose last delivery failed, in a row, before a webhook is turned off. */
 export const MAX_FAILURES = 20
 const RETRY_DELAYS_MS = [1_000, 5_000]
 const ATTEMPT_TIMEOUT_MS = 10_000
 // waitUntil is cut off 30 s after the response, so sending stops with time left to save the result
 const BUDGET_MS = 25_000
 const MIN_ATTEMPT_MS = 1_000
+// Across every project and webhook, to stay under the Worker's subrequest limit
+const MAX_POSTS_PER_REQUEST = 600
+// Workers hold a seventh fetch back, which would run down its timeout before it starts
+const MAX_CONNECTIONS = 6
 
 /** The outside world, so tests can fake the network and the clock. */
 export interface Transport {
@@ -33,6 +38,15 @@ interface Outcome {
 	error: string | null
 }
 
+/** What every delivery of one request shares. */
+interface Sending {
+	transport: Transport
+	deadline: number
+	connect<T>(run: () => Promise<T>): Promise<T>
+	/** False once the request or its project may make no more POSTs */
+	takePost(): boolean
+}
+
 /** "sha256=" and the hex HMAC of the body, as the receiver recomputes it. */
 export async function signature(secret: string, body: string): Promise<string> {
 	const encoder = new TextEncoder()
@@ -41,7 +55,32 @@ export async function signature(secret: string, body: string): Promise<string> {
 	return `sha256=${[...new Uint8Array(mac)].map(byte => byte.toString(16).padStart(2, '0')).join('')}`
 }
 
-async function attempt(transport: Transport, url: string, headers: HeadersInit, body: string, ms: number): Promise<Outcome> {
+/** Runs at most `size` at once; the rest wait their turn. */
+function limiter(size: number): Sending['connect'] {
+	let free = size
+	const waiting: Array<() => void> = []
+	return async run => {
+		if (free > 0) free--
+		else await new Promise<void>(resolve => waiting.push(resolve))
+		try {
+			return await run()
+		} finally {
+			const next = waiting.shift()
+			if (next) next()
+			else free++
+		}
+	}
+}
+
+/** One POST; null when our deadline cut it short, which says nothing about the receiver. */
+async function attempt(
+	{ transport, deadline }: Sending,
+	url: string,
+	headers: HeadersInit,
+	body: string,
+): Promise<Outcome | null> {
+	const ms = Math.min(ATTEMPT_TIMEOUT_MS, deadline - transport.now())
+	if (ms < MIN_ATTEMPT_MS) return null
 	try {
 		const response = await transport.fetch(url, {
 			method: 'POST',
@@ -57,36 +96,55 @@ async function attempt(transport: Transport, url: string, headers: HeadersInit, 
 		return { ok: response.ok, status: response.status, error: redirected ? 'Redirected' : null }
 	} catch (error) {
 		const timedOut = error instanceof Error && (error.name === 'TimeoutError' || error.name === 'AbortError')
+		if (timedOut && ms < ATTEMPT_TIMEOUT_MS) return null
 		return { ok: false, status: null, error: timedOut ? 'Timed out' : 'No connection' }
 	}
 }
 
-/** Up to three attempts, fewer when the receiver is slow enough to run out the request's time. */
-export async function sendWithRetry(
-	transport: Transport,
+/** Up to three attempts, fewer when the receiver is slow enough to run out the request's time; null when it was never sent. */
+async function sendWithRetry(
+	sending: Sending,
 	hook: { url: string; secret: string },
 	payload: WebhookPayload,
-	deadline: number,
-): Promise<Outcome> {
+): Promise<Outcome | null> {
 	const body = JSON.stringify(payload)
 	const headers = {
 		'content-type': 'application/json',
 		'user-agent': 'opentracker',
 		'x-opentracker-signature': await signature(hook.secret, body),
 	}
-	let outcome: Outcome = { ok: false, status: null, error: 'Timed out' }
+	let outcome: Outcome | null = null
 	for (const delay of [0, ...RETRY_DELAYS_MS]) {
-		const left = deadline - transport.now() - delay
-		if (left < MIN_ATTEMPT_MS) break
-		if (delay > 0) await transport.sleep(delay)
-		outcome = await attempt(transport, hook.url, headers, body, Math.min(ATTEMPT_TIMEOUT_MS, left))
+		if (sending.deadline - sending.transport.now() - delay < MIN_ATTEMPT_MS || !sending.takePost()) break
+		if (delay > 0) await sending.transport.sleep(delay)
+		const result = await sending.connect(() => attempt(sending, hook.url, headers, body))
+		if (result === null) break
+		outcome = result
 		if (outcome.ok) break
 	}
 	return outcome
 }
 
+/** Sends in order until the time or the POSTs run out; the last delivery made speaks for the request, and events never sent count for nothing. */
+async function sendAll(
+	sending: Sending,
+	hook: { url: string; secret: string },
+	payloads: WebhookPayload[],
+): Promise<Outcome | null> {
+	let last: Outcome | null = null
+	for (const [index, payload] of payloads.entries()) {
+		const outcome = await sendWithRetry(sending, hook, payload)
+		if (outcome === null) {
+			const unsent = payloads.length - index
+			return last?.ok ? { ...last, error: `${unsent} not sent` } : last
+		}
+		last = outcome
+	}
+	return last
+}
+
 /** updateMany, so a webhook deleted mid-delivery is no error. */
-export async function recordOutcome(prisma: PrismaClient, id: string, outcome: Outcome, at: Date): Promise<void> {
+async function recordOutcome(prisma: PrismaClient, id: string, outcome: Outcome, at: Date): Promise<void> {
 	const last = { lastStatus: outcome.status, lastError: outcome.error, lastSentAt: at }
 	if (outcome.ok) {
 		await prisma.webhook.updateMany({ where: { id }, data: { ...last, failures: 0 } })
@@ -106,6 +164,9 @@ export async function sendQueued(
 	{ origin, rules, transport = liveTransport }: { origin: string; rules: UrlRules; transport?: Transport },
 ): Promise<void> {
 	const deadline = transport.now() + BUDGET_MS
+	const hour = hourOf(transport.now())
+	const connect = limiter(MAX_CONNECTIONS)
+	let requestPosts = 0
 	const projects = await prisma.project.findMany({
 		where: { id: { in: [...new Set(events.map(e => e.projectId))] }, webhooks: { some: { disabledAt: null } } },
 		select: {
@@ -119,18 +180,31 @@ export async function sendQueued(
 		projects.map(async project => {
 			const own = events.filter(e => e.projectId === project.id)
 			const storyIds = own.flatMap(e => (e.kind === 'story' || e.kind === 'comment' ? [e.storyId] : []))
-			const payloads = buildPayloads(own, project, await storySnapshots(prisma, project.id, storyIds), origin)
-			await Promise.all(
-				project.webhooks.map(async hook => {
-					for (const payload of payloads) {
+			const payloads = capPayloads(buildPayloads(own, project, await storySnapshots(prisma, project.id, storyIds), origin))
+			if (payloads.length === 0) return
+
+			const planned = project.webhooks.length * payloads.length
+			const allowance = await reservePosts(prisma, project.id, planned, hour)
+			if (allowance === 0) return
+			let posts = 0
+			const takePost = () => {
+				if (posts >= allowance || requestPosts >= MAX_POSTS_PER_REQUEST) return false
+				posts++
+				requestPosts++
+				return true
+			}
+			const sending: Sending = { transport, deadline, connect, takePost }
+			try {
+				await Promise.all(
+					project.webhooks.map(async hook => {
 						const refusal = webhookUrlError(hook.url, rules)
-						const outcome = refusal
-							? { ok: false, status: null, error: refusal }
-							: await sendWithRetry(transport, hook, payload, deadline)
-						await recordOutcome(prisma, hook.id, outcome, new Date(transport.now()))
-					}
-				}),
-			)
+						const outcome = refusal ? { ok: false, status: null, error: refusal } : await sendAll(sending, hook, payloads)
+						if (outcome) await recordOutcome(prisma, hook.id, outcome, new Date(transport.now()))
+					}),
+				)
+			} finally {
+				await settlePosts(prisma, project.id, posts - planned, hour)
+			}
 		}),
 	)
 }

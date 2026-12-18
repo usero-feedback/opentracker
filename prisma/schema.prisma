@@ -105,6 +105,7 @@ model Project {
   members          ProjectMember[]
   invites          ProjectInvite[]
   webhooks         Webhook[]
+  webhookUsage     WebhookUsage?
   velocity         Int             @default(10)
   // Manual velocity set on the board; null means the average over velocityWindow iterations
   velocityOverride Int?
@@ -245,6 +246,8 @@ model Webhook {
   id         String    @id @default(cuid())
   projectId  String
   project    Project   @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  // 1 to 10; unique per project, so two adds at once can't pass the limit
+  slot       Int
   url        String
   // Signs each body; shown to the owner once
   secret     String
@@ -257,7 +260,16 @@ model Webhook {
   failures   Int       @default(0)
   disabledAt DateTime?
 
-  @@index([projectId])
+  @@unique([projectId, slot])
+}
+
+// How many webhook POSTs a project has made this hour, retries included
+model WebhookUsage {
+  projectId String   @id
+  project   Project  @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  // The start of the hour the count is for
+  hour      DateTime
+  posts     Int
 }
 
 model StoryLabel {
