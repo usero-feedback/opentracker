@@ -4,6 +4,7 @@ import { z } from 'zod'
 import { pointsArg, storyTypeArg } from '~/mcp/access'
 import { requireApiUser } from '~/utils/api-auth.server'
 import { getPrisma } from '~/utils/db.server'
+import { keyActor } from '~/utils/story-events.server'
 import { createTrackerDb } from '~/utils/tracker-db.server'
 
 // Request schema
@@ -82,7 +83,7 @@ export async function action({ params, request, context }: ActionFunctionArgs) {
 		}
 
 		// Create story using tracker DB
-		const trackerDb = createTrackerDb(prisma, projectId)
+		const trackerDb = createTrackerDb(prisma, projectId, { actor: keyActor(apiUser, apiUser.apiKey) })
 		const story = await trackerDb.createStory({
 			title: parsed.title,
 			description: parsed.description ?? '',

@@ -3,6 +3,7 @@ import type { AppLoadContext } from 'react-router'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { action, ACTION_INTENTS, loader } from '~/routes/tracker.$projectId'
 import { loader as exportLoader } from '~/routes/tracker.$projectId_.export[.]csv'
+import { loader as historyLoader } from '~/routes/tracker.$projectId_.history'
 import { jsonToFormData } from '~/utils/deserialise'
 import { createTestDb } from './d1'
 import { sessionCookie, testContext } from './context'
@@ -83,6 +84,27 @@ async function act(projectId: string, cookie: string | null, body: Record<string
 	return { status: result.init?.status ?? 200, data: result.data }
 }
 
+function historyRequest(projectId: string, storyId: string, cookie: string | null) {
+	const headers = new Headers()
+	if (cookie) headers.set('Cookie', cookie)
+	const req = new Request(`http://localhost/tracker/${projectId}/history?story=${storyId}`, { headers })
+	return historyLoader({ request: req, params: { projectId }, context })
+}
+
+async function history(projectId: string, storyId: string, cookie: string | null) {
+	return (await historyRequest(projectId, storyId, cookie)).data
+}
+
+async function historyStatus(projectId: string, storyId: string, cookie: string | null): Promise<number> {
+	try {
+		await historyRequest(projectId, storyId, cookie)
+		return 200
+	} catch (thrown) {
+		if (thrown instanceof Response) return thrown.status
+		throw thrown
+	}
+}
+
 // One valid payload per board intent; a new intent without one fails the coverage test below
 function payloads(): Record<string, Record<string, unknown>> {
 	const storyId = ids.story
@@ -102,6 +124,7 @@ function payloads(): Record<string, Record<string, unknown>> {
 		getComments: { type: 'getComments', storyId },
 		setPublic: { type: 'setPublic', isPublic: false },
 		setBlocked: { type: 'setBlocked', storyId, reason: 'Vandalised' },
+		revert: { type: 'revert', eventId: 'any-event' },
 	}
 }
 
@@ -217,6 +240,44 @@ describe('public board action', () => {
 		expect((await prisma.story.findUniqueOrThrow({ where: { id: storyId } })).description).toBe(
 			'- [ ] Ship it\n- [x] Tell people',
 		)
+	})
+
+	it('records board edits as the owner, and reverts one from history', async () => {
+		const projectId = ids.privateProject
+		const { id: storyId } = await prisma.story.create({
+			data: { projectId, number: 2, title: 'Estimate', type: 'feature', state: 'unstarted', iteration: 1, points: 2 },
+		})
+		expect((await act(projectId, ownerCookie, { type: 'update', storyId, points: '4' })).status).toBe(200)
+		const before = await history(projectId, storyId, ownerCookie)
+		expect(before.entries[0]).toMatchObject({ field: 'points', oldValue: '2', newValue: '4', actor: 'You', revertible: true })
+
+		expect((await act(projectId, ownerCookie, { type: 'revert', eventId: before.entries[0].id })).status).toBe(200)
+		expect((await prisma.story.findUniqueOrThrow({ where: { id: storyId } })).points).toBe(2)
+		const after = await history(projectId, storyId, ownerCookie)
+		expect(after.entries.map(e => [e.oldValue, e.newValue, e.revertible])).toEqual([
+			['4', '2', true],
+			['2', '4', false],
+		])
+		expect((await act(projectId, ownerCookie, { type: 'revert', eventId: 'missing' })).status).toBe(404)
+	})
+
+	it('shows a public story history to visitors without emails or revert, and hides a private one', async () => {
+		await prisma.storyEvent.create({
+			data: {
+				storyId: ids.story,
+				projectId: ids.publicProject,
+				actorUserId: (await prisma.user.findFirstOrThrow({ where: { email: 'owner@example.com' } })).id,
+				actorLabel: 'owner@example.com',
+				field: 'title',
+				oldValue: 'Draft',
+				newValue: 'Original title',
+			},
+		})
+		const visitor = await history(ids.publicProject, ids.story, null)
+		expect(visitor.entries[0]).toMatchObject({ actor: 'owner', revertible: false })
+		expect(JSON.stringify(visitor)).not.toContain('@')
+		expect(await historyStatus(ids.privateProject, ids.story, strangerCookie)).toBe(404)
+		expect(await historyStatus(ids.privateProject, ids.story, ownerCookie)).toBe(404)
 	})
 
 	it('lets the owner make the board private and public again', async () => {

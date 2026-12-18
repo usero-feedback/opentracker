@@ -6,11 +6,13 @@ import { defaultLabelColor } from '../label-colors'
 import { boardAccess } from '../board-access'
 import { iterationNumberAt, iterationStartDate } from '../iterations'
 import { proofUrlArg } from '../proof-url'
+import { eventRows, IMPORT_ACTOR, recordStoryEvents, type StoryChange, type StoryEventRow } from '../story-events.server'
 import { reserveStoryNumbers } from '../story-number'
 import { createImportToken, isValidImportToken } from './import-token'
 import { rewriteBlockerRefs, storyRefs } from './mapping'
 import {
 	COMMENT_ROWS_PER_INSERT,
+	EVENT_ROWS_PER_INSERT,
 	insertCount,
 	LABEL_ROWS_PER_INSERT,
 	MAX_INSERTS_PER_REQUEST,
@@ -164,6 +166,7 @@ export async function importStories(
 	const storyRows: Prisma.StoryCreateManyInput[] = []
 	const commentRows: Prisma.CommentCreateManyInput[] = []
 	const labelRows: Prisma.StoryLabelCreateManyInput[] = []
+	const createdEvents: StoryEventRow[] = []
 	const pivotalIdByStoryId = new Map<string, string>()
 	stories.forEach((story, i) => {
 		const id = crypto.randomUUID()
@@ -189,6 +192,7 @@ export async function importStories(
 			createdAt,
 			updatedAt: now,
 		})
+		createdEvents.push(...eventRows(IMPORT_ACTOR, projectId, id, [{ field: 'created', oldValue: null, newValue: story.title }]))
 		for (const comment of story.comments) {
 			commentRows.push({
 				storyId: id,
@@ -212,6 +216,7 @@ export async function importStories(
 	}
 	for (const rows of splitEvery(commentRows, COMMENT_ROWS_PER_INSERT)) await prisma.comment.createMany({ data: rows })
 	for (const rows of splitEvery(labelRows, LABEL_ROWS_PER_INSERT)) await prisma.storyLabel.createMany({ data: rows })
+	for (const rows of splitEvery(createdEvents, EVENT_ROWS_PER_INSERT)) await prisma.storyEvent.createMany({ data: rows })
 	projectChanged(prisma, projectId)
 	return { imported: stories.length, numbers }
 }
@@ -243,11 +248,19 @@ export async function linkImportedBlockers(
 			? []
 			: [{ id: story.id, description: next.description, blockedReason }]
 	})
+	const before = new Map(candidates.map(story => [story.id, story]))
 	for (const story of changed) {
 		await prisma.story.updateMany({
 			where: { id: story.id, projectId },
 			data: { description: story.description, blockedReason: story.blockedReason },
 		})
+		const old = before.get(story.id)
+		const changes: StoryChange[] = []
+		if (old && old.description !== story.description)
+			changes.push({ field: 'description', oldValue: old.description, newValue: story.description })
+		if (old && old.blockedReason !== story.blockedReason)
+			changes.push({ field: 'blockedReason', oldValue: old.blockedReason, newValue: story.blockedReason })
+		await recordStoryEvents(prisma, IMPORT_ACTOR, projectId, story.id, changes)
 	}
 	if (changed.length > 0) projectChanged(prisma, projectId)
 	return { linked: changed.length }

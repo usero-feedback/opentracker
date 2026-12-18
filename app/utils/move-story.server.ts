@@ -2,6 +2,7 @@ import type { PrismaClient } from '@prisma/client'
 import { projectChanged } from '~/live/notify.server'
 import { iterationNumberAt } from './iterations'
 import { applyStoryState } from './story-state'
+import { recordStoryEvents, type Actor, type StoryChange } from './story-events.server'
 import { createWithRetry, reserveStoryNumber } from './story-number'
 import { createTrackerDb, type Label, type Story, type StoryState } from './tracker-db.server'
 
@@ -53,14 +54,20 @@ export async function moveStory(
 	storyId: string,
 	fromProjectId: string,
 	toProjectId: string,
+	actor: Actor,
 ): Promise<Story | undefined> {
 	const story = await createTrackerDb(prisma, fromProjectId).getStoryById(storyId)
 	if (!story) return undefined
-	const target = createTrackerDb(prisma, toProjectId)
+	// Re-placing it in the target is part of the move, not a state change of its own
+	const target = createTrackerDb(prisma, toProjectId, { actor, record: false })
 	const placement = movePlacement(story)
-	const [labelIds, project, presence] = await Promise.all([
+	const [labelIds, project, from, presence] = await Promise.all([
 		labelsInTarget(prisma, toProjectId, story.labels),
-		prisma.project.findUniqueOrThrow({ where: { id: toProjectId }, select: { createdAt: true, iterationLength: true } }),
+		prisma.project.findUniqueOrThrow({
+			where: { id: toProjectId },
+			select: { name: true, createdAt: true, iterationLength: true },
+		}),
+		prisma.project.findUniqueOrThrow({ where: { id: fromProjectId }, select: { name: true } }),
 		prisma.story.findUniqueOrThrow({ where: { id: storyId }, select: { startedAt: true, startedByKeyId: true } }),
 	])
 	const currentIteration = iterationNumberAt(project.createdAt, project.iterationLength, new Date())
@@ -95,6 +102,11 @@ export async function moveStory(
 		})
 	})
 	projectChanged(prisma, fromProjectId, toProjectId)
+	// Work in flight ends in the state it had; an unstarted story lands in the icebox
+	const changes: StoryChange[] = [{ field: 'project', oldValue: from.name, newValue: project.name }]
+	const finalState = placement.column === 'current' ? placement.state : fields.state
+	if (finalState !== story.state) changes.push({ field: 'state', oldValue: story.state, newValue: finalState })
+	await recordStoryEvents(prisma, actor, toProjectId, storyId, changes)
 
 	// Same placement the board gives a story entering that state
 	if (placement.column === 'current') {

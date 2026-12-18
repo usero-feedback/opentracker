@@ -1,0 +1,37 @@
+import type { LoaderFunctionArgs } from 'react-router'
+import { data } from 'react-router'
+import { z } from 'zod'
+import { boardAccess } from '~/utils/board-access'
+import { getPrisma } from '~/utils/db.server'
+import { getUser } from '~/utils/session.server'
+import { HISTORY_PAGE, historyEntries, type HistoryData } from '~/utils/story-events.server'
+import { createTrackerDb } from '~/utils/tracker-db.server'
+
+const Query = z.object({ story: z.string().min(1), limit: z.coerce.number().int().min(1).max(500).default(HISTORY_PAGE) })
+
+// One story's changes for its open card, loaded when History is expanded; the board's live reloads refresh it
+export const loader = async ({ params, request, context }: LoaderFunctionArgs) => {
+	const projectId = params.projectId
+	const query = Query.safeParse(Object.fromEntries(new URL(request.url).searchParams))
+	if (!projectId || !query.success) throw new Response('Bad request', { status: 400 })
+
+	const prisma = getPrisma({ context })
+	const [user, project] = await Promise.all([
+		getUser(request, context),
+		prisma.project.findUnique({ where: { id: projectId }, select: { userId: true, isPublic: true } }),
+	])
+	const access = boardAccess(project, user?.id ?? null)
+	if (!project || !access) throw new Response('Project not found', { status: 404 })
+
+	const db = createTrackerDb(prisma, projectId)
+	const { story: storyId, limit } = query.data
+	const [story, events] = await Promise.all([db.getStoryById(storyId), db.getStoryHistory(storyId, limit + 1)])
+	if (!story) throw new Response('Story not found', { status: 404 })
+
+	const current = { ...story, labels: story.labels.map(l => l.name) }
+	const reader = { access, userId: user?.id ?? null, ownerId: project.userId, canEdit: access !== 'viewer' }
+	return data<HistoryData>({
+		entries: historyEntries(events.slice(0, limit), reader, current),
+		hasMore: events.length > limit,
+	})
+}

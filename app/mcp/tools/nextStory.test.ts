@@ -3,6 +3,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { z } from 'zod'
 import { createTestDb } from '~/test/d1'
 import { errorOf, mcpContext, okOf, runTool } from '~/test/mcp'
+import { agentActor } from '../access'
 import type { McpContext } from '../types'
 import { createProject } from './createProject'
 import { createStory } from './createStory'
@@ -116,7 +117,7 @@ describe('next_story', () => {
 		if (!candidate) return
 		// Another agent starts it between the pick and the claim
 		await runTool(updateStory, { projectId: p, storyId: id, state: 'started' }, me)
-		expect(await claimStory(prisma, p, candidate, null)).toBe(false)
+		expect(await claimStory(prisma, p, candidate, agentActor(me))).toBe(false)
 		expect(await pickNext(prisma, p, undefined, [])).toBeNull()
 	})
 

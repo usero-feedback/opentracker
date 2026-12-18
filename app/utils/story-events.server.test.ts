@@ -1,0 +1,305 @@
+import type { PrismaClient } from '@prisma/client'
+import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+import { createTestDb } from '~/test/d1'
+import { mcpContext, okOf, runTool } from '~/test/mcp'
+import { agentActor } from '~/mcp/access'
+import { createStory as createStoryTool } from '~/mcp/tools/createStory'
+import { getStory } from '~/mcp/tools/getStory'
+import { nextStory } from '~/mcp/tools/nextStory'
+import { updateStory as updateStoryTool } from '~/mcp/tools/updateStory'
+import type { McpContext } from '~/mcp/types'
+import { moveStory } from './move-story.server'
+import { canRevert, historyEntries, userActor, type Actor, type CurrentValues } from './story-events.server'
+import { revertStoryEvent } from './story-revert.server'
+import { applyStoryState } from './story-state'
+import { createTrackerDb, type NewStory } from './tracker-db.server'
+
+let prisma: PrismaClient
+let dispose: () => Promise<void>
+let owner: { id: string; email: string }
+let me: Actor
+let agent: McpContext
+
+beforeAll(async () => {
+	const db = await createTestDb()
+	prisma = db.prisma
+	dispose = db.dispose
+	owner = await prisma.user.create({ data: { email: 'will@example.com', password: 'x' }, select: { id: true, email: true } })
+	me = userActor(owner)
+	agent = await mcpContext(prisma, owner, 'claude-laptop')
+})
+
+afterAll(async () => {
+	await prisma.$disconnect()
+	await dispose()
+})
+
+async function project(name: string): Promise<string> {
+	return (await prisma.project.create({ data: { name, userId: owner.id } })).id
+}
+
+const draft = (title: string, overrides: Partial<NewStory> = {}): NewStory => ({
+	title,
+	description: '',
+	type: 'feature',
+	state: 'unstarted',
+	points: null,
+	priority: false,
+	iteration: 1,
+	deadline: null,
+	labels: [],
+	...overrides,
+})
+
+/** Oldest first, as the fields that matter to a reader. */
+async function events(storyId: string) {
+	const rows = await prisma.storyEvent.findMany({
+		where: { storyId },
+		orderBy: [{ createdAt: 'asc' }, { id: 'asc' }],
+		select: { field: true, oldValue: true, newValue: true, actorLabel: true },
+	})
+	return rows
+}
+
+describe('story history', () => {
+	it('records creation and each changed field, never an unchanged one', async () => {
+		const db = createTrackerDb(prisma, await project('Fields'), { actor: me })
+		const story = await db.createStory(draft('Checkout'))
+		await db.updateStory(story.id, { title: 'Checkout', points: 2 })
+		await db.updateStory(story.id, { points: 4, blockedReason: 'Waiting on keys', proofUrl: 'https://example.com/pr/1' })
+		await db.updateStory(story.id, { type: 'bug', blockedReason: null })
+
+		expect(await events(story.id)).toEqual([
+			{ field: 'created', oldValue: null, newValue: 'Checkout', actorLabel: 'will@example.com' },
+			{ field: 'points', oldValue: null, newValue: '2', actorLabel: 'will@example.com' },
+			{ field: 'points', oldValue: '2', newValue: '4', actorLabel: 'will@example.com' },
+			{ field: 'blockedReason', oldValue: null, newValue: 'Waiting on keys', actorLabel: 'will@example.com' },
+			{ field: 'proofUrl', oldValue: null, newValue: 'https://example.com/pr/1', actorLabel: 'will@example.com' },
+			{ field: 'type', oldValue: 'feature', newValue: 'bug', actorLabel: 'will@example.com' },
+			{ field: 'blockedReason', oldValue: 'Waiting on keys', newValue: null, actorLabel: 'will@example.com' },
+		])
+	})
+
+	it('records a task tick as the full description before and after', async () => {
+		const db = createTrackerDb(prisma, await project('Ticks'), { actor: me })
+		const story = await db.createStory(draft('Tasks', { description: '- [ ] One\n- [ ] Two' }))
+		await db.toggleTask(story.id, 1, true, 'Two')
+		expect((await events(story.id)).at(-1)).toEqual({
+			field: 'description',
+			oldValue: '- [ ] One\n- [ ] Two',
+			newValue: '- [ ] One\n- [x] Two',
+			actorLabel: 'will@example.com',
+		})
+	})
+
+	it('records state transitions, priority and labels added or removed', async () => {
+		const db = createTrackerDb(prisma, await project('States'), { actor: me })
+		const story = await db.createStory(draft('Flow'))
+		await applyStoryState(db, story.id, story, 'started')
+		await applyStoryState(db, story.id, { state: 'started', iteration: 1 }, 'finished')
+		await db.togglePriority(story.id)
+		const ui = await db.findOrCreateLabel('ui')
+		await db.addLabelToStory(story.id, ui.id)
+		await db.addLabelToStory(story.id, ui.id)
+		await db.removeLabelFromStory(story.id, ui.id)
+		await db.removeLabelFromStory(story.id, ui.id)
+		// A full label set replace records each difference
+		const api = await db.findOrCreateLabel('api')
+		await db.updateStory(story.id, { labels: [ui, api] })
+		await db.updateStory(story.id, { labels: [api] })
+
+		expect((await events(story.id)).slice(1).map(e => [e.field, e.oldValue, e.newValue])).toEqual([
+			['state', 'unstarted', 'started'],
+			['state', 'started', 'finished'],
+			['priority', 'false', 'true'],
+			['label', null, 'ui'],
+			['label', 'ui', null],
+			['label', null, 'ui'],
+			['label', null, 'api'],
+			['label', 'ui', null],
+		])
+	})
+
+	it('names the API key for MCP writes, including a claim by next_story', async () => {
+		const projectId = await project('Agent')
+		const created = okOf(await runTool(createStoryTool, { projectId, title: 'Agent work', state: 'unstarted' }, agent))
+		const storyId = String(created.id)
+		await runTool(nextStory, { projectId }, agent)
+		await runTool(updateStoryTool, { projectId, storyId, state: 'finished', points: 2 }, agent)
+
+		expect((await events(storyId)).map(e => [e.field, e.newValue, e.actorLabel])).toEqual([
+			['created', 'Agent work', 'claude-laptop'],
+			['state', 'started', 'claude-laptop'],
+			['points', '2', 'claude-laptop'],
+			['state', 'finished', 'claude-laptop'],
+		])
+	})
+
+	it('records a move between projects once, with both project names', async () => {
+		const [from, to] = await Promise.all([project('Alpha'), project('Beta')])
+		const db = createTrackerDb(prisma, from, { actor: me })
+		const started = await db.createStory(draft('Moving'))
+		await applyStoryState(db, started.id, started, 'started')
+		const unstarted = await db.createStory(draft('Parked'))
+
+		await moveStory(prisma, started.id, from, to, agentActor(agent))
+		await moveStory(prisma, unstarted.id, from, to, agentActor(agent))
+
+		expect((await events(started.id)).slice(2)).toEqual([
+			{ field: 'project', oldValue: 'Alpha', newValue: 'Beta', actorLabel: 'claude-laptop' },
+		])
+		expect((await events(unstarted.id)).slice(1)).toEqual([
+			{ field: 'project', oldValue: 'Alpha', newValue: 'Beta', actorLabel: 'claude-laptop' },
+			{ field: 'state', oldValue: 'unstarted', newValue: 'unscheduled', actorLabel: 'claude-laptop' },
+		])
+	})
+
+	it('get_story returns the newest 20 changes, newest first', async () => {
+		const projectId = await project('Get')
+		const db = createTrackerDb(prisma, projectId, { actor: me })
+		const story = await db.createStory(draft('Many'))
+		for (let i = 1; i <= 22; i++) await db.updateStory(story.id, { title: `Many ${i}` })
+		const result = okOf(await runTool(getStory, { projectId, storyId: story.id }, agent))
+		const history = result.history
+		expect(Array.isArray(history) && history.length).toBe(20)
+		expect(Array.isArray(history) && history[0]).toMatchObject({
+			field: 'title',
+			oldValue: 'Many 21',
+			newValue: 'Many 22',
+			actor: 'will',
+		})
+	})
+})
+
+describe('revert', () => {
+	async function lastEventId(storyId: string): Promise<string> {
+		const event = await prisma.storyEvent.findFirstOrThrow({
+			where: { storyId },
+			orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
+			select: { id: true },
+		})
+		return event.id
+	}
+
+	it('sets the field back and records the revert as a new change', async () => {
+		const db = createTrackerDb(prisma, await project('Revert'), { actor: me })
+		const story = await db.createStory(draft('Revert me', { points: 2 }))
+		const agentDb = createTrackerDb(prisma, (await prisma.story.findUniqueOrThrow({ where: { id: story.id } })).projectId, {
+			actor: agentActor(agent),
+		})
+		await agentDb.updateStory(story.id, { points: 4 })
+		const pointsChange = await lastEventId(story.id)
+
+		expect(await revertStoryEvent(db, pointsChange)).toEqual({ ok: true })
+		expect((await db.getStoryById(story.id))?.points).toBe(2)
+		expect((await events(story.id)).at(-1)).toEqual({
+			field: 'points',
+			oldValue: '4',
+			newValue: '2',
+			actorLabel: 'will@example.com',
+		})
+		// Nothing left to undo
+		expect(await revertStoryEvent(db, pointsChange)).toMatchObject({ status: 409 })
+	})
+
+	it('reverts a state change through the transition path, and a label change', async () => {
+		const db = createTrackerDb(prisma, await project('Revert state'), { actor: me })
+		const story = await db.createStory(draft('Finish me'))
+		await applyStoryState(db, story.id, story, 'started')
+		await applyStoryState(db, story.id, { state: 'started', iteration: 1 }, 'finished')
+		expect(await revertStoryEvent(db, await lastEventId(story.id))).toEqual({ ok: true })
+		const reverted = await db.getStoryById(story.id)
+		expect(reverted?.state).toBe('started')
+		expect(reverted?.startedAt).not.toBeNull()
+
+		const ui = await db.findOrCreateLabel('ui')
+		await db.addLabelToStory(story.id, ui.id)
+		await revertStoryEvent(db, await lastEventId(story.id))
+		expect((await db.getStoryById(story.id))?.labels).toEqual([])
+		await revertStoryEvent(db, await lastEventId(story.id))
+		expect((await db.getStoryById(story.id))?.labels.map(l => l.name)).toEqual(['ui'])
+	})
+
+	it('refuses a change from another project', async () => {
+		const db = createTrackerDb(prisma, await project('Mine'), { actor: me })
+		const story = await db.createStory(draft('Private'))
+		await db.updateStory(story.id, { title: 'Private 2' })
+		const elsewhere = createTrackerDb(prisma, await project('Elsewhere'), { actor: me })
+		expect(await revertStoryEvent(elsewhere, await lastEventId(story.id))).toMatchObject({ status: 404 })
+	})
+})
+
+describe('historyEntries', () => {
+	const now: CurrentValues = {
+		title: 'T',
+		description: '',
+		type: 'release',
+		points: null,
+		priority: false,
+		deadline: null,
+		blockedReason: null,
+		proofUrl: null,
+		state: 'started',
+		labels: ['ui'],
+	}
+	const at = new Date('2026-12-18T00:00:00Z')
+	const base = { createdAt: at, oldValue: null, newValue: null }
+	const events = [
+		{
+			...base,
+			id: '1',
+			field: 'state',
+			oldValue: 'unstarted',
+			newValue: 'started',
+			actorUserId: 'u1',
+			actorKeyId: 'k1',
+			actorLabel: 'will@example.com',
+		},
+		{
+			...base,
+			id: '2',
+			field: 'points',
+			oldValue: '2',
+			newValue: null,
+			actorUserId: 'u1',
+			actorKeyId: null,
+			actorLabel: 'will@example.com',
+		},
+		{
+			...base,
+			id: '3',
+			field: 'project',
+			oldValue: 'Secret',
+			newValue: 'Public',
+			actorUserId: 'u2',
+			actorKeyId: null,
+			actorLabel: 'pip@example.com',
+		},
+		{ ...base, id: '4', field: 'created', newValue: 'T', actorUserId: null, actorKeyId: null, actorLabel: 'import' },
+	]
+
+	it('shows owners key names and people, and offers revert only where it changes something', () => {
+		const entries = historyEntries(events, { access: 'owner', userId: 'u1', ownerId: 'u1', canEdit: true }, now)
+		expect(entries.map(e => [e.actor, e.actorKind, e.revertible])).toEqual([
+			['will', 'agent', true],
+			['You', 'you', false],
+			['pip', 'person', false],
+			['import', 'import', false],
+		])
+		expect(entries[2].oldValue).toBe('Secret')
+	})
+
+	it('never shows a public viewer an email, a key name or another project', () => {
+		const entries = historyEntries(events, { access: 'viewer', userId: null, ownerId: 'u1', canEdit: false }, now)
+		expect(entries.map(e => e.actor)).toEqual(['agent', 'owner', 'member', 'import'])
+		expect(entries.every(e => !e.revertible)).toBe(true)
+		expect(entries[2]).toMatchObject({ oldValue: null, newValue: null })
+		expect(JSON.stringify(entries)).not.toContain('@')
+	})
+
+	it('a label revert depends on whether the story still has it', () => {
+		expect(canRevert({ field: 'label', oldValue: null, newValue: 'ui' }, now)).toBe(true)
+		expect(canRevert({ field: 'label', oldValue: 'ui', newValue: null }, now)).toBe(false)
+		expect(canRevert({ field: 'created', oldValue: null, newValue: 'T' }, now)).toBe(false)
+	})
+})

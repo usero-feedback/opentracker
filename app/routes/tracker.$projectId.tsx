@@ -33,6 +33,8 @@ import {
 	type DropPlacement,
 } from '~/utils/story-position'
 import { ACTION_TO_STATE, applyStoryState, isTransitionAction } from '~/utils/story-state'
+import { userActor } from '~/utils/story-events.server'
+import { revertStoryEvent } from '~/utils/story-revert.server'
 import { getPrisma } from '~/utils/db.server'
 import { getLoginRedirectString, getUser } from '~/utils/session.server'
 import { storiesFor } from '~/utils/agent-presence'
@@ -297,6 +299,11 @@ const ActionSchema = z.discriminatedUnion('type', [
 		// null unblocks
 		reason: z.string().trim().min(1).max(BLOCKED_REASON_MAX).nullable(),
 	}),
+	z.object({
+		// Sets one history change's field back to its old value, as a new change
+		type: z.literal('revert'),
+		eventId: z.string(),
+	}),
 ])
 
 export const ACTION_INTENTS = ActionSchema.options.map(option => option.shape.type.value)
@@ -312,7 +319,8 @@ export const action = async ({ params, request, context }: ActionFunctionArgs) =
 	}
 
 	const prisma = getPrisma({ context })
-	const trackerDb = createTrackerDb(prisma, projectId)
+	// Writes are owner-only below, so a signed-out request never reaches one
+	const trackerDb = user ? createTrackerDb(prisma, projectId, { actor: userActor(user) }) : createTrackerDb(prisma, projectId)
 
 	// Parse action data first so we know which queries to run
 	let actionData: z.infer<typeof ActionSchema>
@@ -479,6 +487,11 @@ export const action = async ({ params, request, context }: ActionFunctionArgs) =
 			case 'setBlocked': {
 				const story = await trackerDb.updateStory(actionData.storyId, { blockedReason: actionData.reason })
 				if (!story) return data({ error: 'Story not found' }, { status: 404 })
+				break
+			}
+			case 'revert': {
+				const result = await revertStoryEvent(trackerDb, actionData.eventId)
+				if ('error' in result) return data({ error: result.error }, { status: result.status })
 				break
 			}
 			case 'getComments': {

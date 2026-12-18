@@ -7,8 +7,42 @@ import { iterationNumberAt } from './iterations'
 import { defaultLabelColor, findLabelByName, normaliseLabelName } from './label-colors'
 import { CURRENT_COLUMN_STATES, endPosition, isCurrentColumnState, transitionPosition } from './story-position'
 import { createWithRetry, reserveStoryNumber } from './story-number'
+import {
+	asText,
+	fieldChanges,
+	labelChanges,
+	recordStoryEvents,
+	type Actor,
+	type StoredEvent,
+	type StoryChange,
+} from './story-events.server'
 import { parseTasks, setTaskDone } from './tasks'
 import { projectChanged } from '~/live/notify.server'
+
+// Writes from a caller that named nobody still show in history
+const UNKNOWN_ACTOR: Actor = { userId: null, keyId: null, label: 'someone' }
+
+const FIELD_VALUES_SELECT = {
+	title: true,
+	description: true,
+	type: true,
+	points: true,
+	priority: true,
+	deadline: true,
+	blockedReason: true,
+	proofUrl: true,
+} as const
+
+const EVENT_SELECT = {
+	id: true,
+	field: true,
+	oldValue: true,
+	newValue: true,
+	actorUserId: true,
+	actorKeyId: true,
+	actorLabel: true,
+	createdAt: true,
+} as const
 
 export type TaskToggleResult = { status: 'ok'; description: string } | { status: 'conflict' } | { status: 'notFound' }
 
@@ -62,6 +96,19 @@ export function startStamp(
 	if (state === 'started') return { startedAt: now, startedByKeyId: actorKeyId }
 	if (state === 'unstarted' || state === 'unscheduled') return { startedAt: null, startedByKeyId: null }
 	return { startedAt: undefined, startedByKeyId: undefined }
+}
+
+/** History rows for a state or priority write; the same value again is no change. */
+export function stateChanges(
+	before: { state: string; priority: boolean },
+	fields: { state?: StoryState; priority?: boolean },
+): StoryChange[] {
+	const changes: StoryChange[] = []
+	if (fields.state !== undefined && fields.state !== before.state)
+		changes.push({ field: 'state', oldValue: before.state, newValue: fields.state })
+	if (fields.priority !== undefined && fields.priority !== before.priority)
+		changes.push({ field: 'priority', oldValue: asText(before.priority), newValue: asText(fields.priority) })
+	return changes
 }
 
 // Relation and columns every story read needs for presence and proof
@@ -212,14 +259,18 @@ function mapStoryWithoutComments(record: {
 // Public API - Multi-tenant tracker database
 // ============================================================================
 
-// actorKeyId: the API key making the changes, recorded on any story it starts
+// actor: who is making the changes, for story history; its key, if any, is recorded on any story it starts.
+// record false: internal re-placement (a move between projects) that is not a change of its own
 export function createTrackerDb(
 	prisma: PrismaClient,
 	projectId: string,
-	{ actorKeyId = null }: { actorKeyId?: string | null } = {},
+	{ actor = UNKNOWN_ACTOR, record = true }: { actor?: Actor; record?: boolean } = {},
 ) {
+	const actorKeyId = actor.keyId
 	// Every write below calls this once it lands, so open boards reload
 	const changed = () => projectChanged(prisma, projectId)
+	const recordChanges = (storyId: string, changes: StoryChange[]) =>
+		record ? recordStoryEvents(prisma, actor, projectId, storyId, changes) : Promise.resolve()
 	return {
 		// Stories - query methods
 		async getCurrentStories(): Promise<Story[]> {
@@ -377,6 +428,27 @@ export function createTrackerDb(
 			}))
 		},
 
+		/** Newest first; empty for a story outside this project. */
+		async getStoryHistory(storyId: string, take: number): Promise<StoredEvent[]> {
+			const story = await prisma.story.findFirst({ where: { id: storyId, projectId }, select: { id: true } })
+			if (!story) return []
+			return prisma.storyEvent.findMany({
+				where: { storyId },
+				orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
+				take,
+				select: EVENT_SELECT,
+			})
+		},
+
+		/** One event, only while its story is in this project. */
+		async getStoryEvent(eventId: string): Promise<(StoredEvent & { storyId: string }) | undefined> {
+			const event = await prisma.storyEvent.findFirst({
+				where: { id: eventId, story: { projectId } },
+				select: { ...EVENT_SELECT, storyId: true },
+			})
+			return event ?? undefined
+		},
+
 		// Stories - mutation methods
 		// Numbers come from a per-project counter, so deleting the newest story never frees its number
 		async createStory(data: NewStory): Promise<Story> {
@@ -429,6 +501,7 @@ export function createTrackerDb(
 				return mapStory(story)
 			})
 			changed()
+			await recordChanges(created.id, [{ field: 'created', oldValue: null, newValue: created.title }])
 			return created
 		},
 
@@ -443,8 +516,14 @@ export function createTrackerDb(
 				updatedAt: new Date(),
 			}
 
-			// Use updateMany with projectId in where clause to combine ownership check with update
-			// This eliminates the separate ownership verification query
+			// The values before the write, so history records what changed
+			const before = await prisma.story.findFirst({
+				where: { id, projectId },
+				select: { ...FIELD_VALUES_SELECT, labels: { select: { label: { select: { name: true } } } } },
+			})
+			if (!before) return undefined
+
+			// updateMany with projectId keeps the ownership check in the write
 			const result = await prisma.story.updateMany({
 				where: { id, projectId },
 				data: updateData,
@@ -473,6 +552,17 @@ export function createTrackerDb(
 			}
 			changed()
 
+			const changes = fieldChanges(before, otherUpdates)
+			if (labels !== undefined) {
+				changes.push(
+					...labelChanges(
+						before.labels.map(l => l.label.name),
+						labels.map(l => l.name),
+					),
+				)
+			}
+			await recordChanges(id, changes)
+
 			// Fetch and return the updated story
 			return this.getStoryById(id)
 		},
@@ -492,6 +582,7 @@ export function createTrackerDb(
 				})
 				if (result.count > 0) {
 					changed()
+					await recordChanges(id, [{ field: 'description', oldValue: story.description, newValue: description }])
 					return { status: 'ok', description }
 				}
 			}
@@ -525,6 +616,11 @@ export function createTrackerDb(
 			// Leaving accepted clears the acceptance date so velocity stops counting it
 			const acceptedAt = fields.state !== undefined && fields.state !== 'accepted' ? null : fields.acceptedAt
 			const now = new Date()
+			// History needs the state or priority this replaces; position-only moves skip the read
+			const before =
+				fields.state !== undefined || fields.priority !== undefined
+					? await prisma.story.findFirst({ where: { id, projectId }, select: { state: true, priority: true } })
+					: null
 			const result = await prisma.story.updateMany({
 				where: { id, projectId },
 				data: {
@@ -534,8 +630,10 @@ export function createTrackerDb(
 					updatedAt: now,
 				},
 			})
-			if (result.count > 0) changed()
-			return result.count > 0
+			if (result.count === 0) return false
+			changed()
+			if (before) await recordChanges(id, stateChanges(before, fields))
+			return true
 		},
 
 		async positionAfterTransition(id: string, target: StoryState): Promise<number> {
@@ -684,6 +782,7 @@ export function createTrackerDb(
 				},
 			})
 			changed()
+			await recordChanges(storyId, [{ field: 'label', oldValue: null, newValue: label.name }])
 
 			return this.getStoryById(storyId)
 		},
@@ -693,8 +792,10 @@ export function createTrackerDb(
 			if (!story) return undefined
 
 			// deleteMany so a double click doesn't throw on the second request
-			await prisma.storyLabel.deleteMany({ where: { storyId, labelId } })
+			const removed = await prisma.storyLabel.deleteMany({ where: { storyId, labelId } })
 			changed()
+			const label = story.labels.find(l => l.id === labelId)
+			if (removed.count > 0 && label) await recordChanges(storyId, [{ field: 'label', oldValue: label.name, newValue: null }])
 
 			return this.getStoryById(storyId)
 		},

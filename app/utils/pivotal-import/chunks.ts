@@ -6,6 +6,8 @@ export const STORY_ROWS_PER_INSERT = Math.floor(BIND_LIMIT / 15)
 export const COMMENT_ROWS_PER_INSERT = Math.floor(BIND_LIMIT / 5)
 export const LABEL_ROWS_PER_INSERT = Math.floor(BIND_LIMIT / 2)
 export const NEW_LABEL_ROWS_PER_INSERT = Math.floor(BIND_LIMIT / 5)
+// One "imported" history row per story
+export const EVENT_ROWS_PER_INSERT = Math.floor(BIND_LIMIT / 10)
 
 // A Worker invocation may run 1000 D1 queries; one request stays far below that
 export const MAX_INSERTS_PER_REQUEST = 300
@@ -14,6 +16,7 @@ const MAX_REQUEST_BYTES = 1_500_000
 function inserts(stories: number, comments: number, labels: number): number {
 	return (
 		Math.ceil(stories / STORY_ROWS_PER_INSERT) +
+		Math.ceil(stories / EVENT_ROWS_PER_INSERT) +
 		Math.ceil(comments / COMMENT_ROWS_PER_INSERT) +
 		Math.ceil(labels / LABEL_ROWS_PER_INSERT)
 	)

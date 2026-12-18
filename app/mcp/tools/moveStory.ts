@@ -1,4 +1,4 @@
-import { projectIdArg, requireProjectAccess, serializeStory, storyIdArg } from '../access'
+import { agentActor, projectIdArg, requireProjectAccess, serializeStory, storyIdArg } from '../access'
 import { moveStory as moveStoryBetweenProjects } from '~/utils/move-story.server'
 import { defineTool } from '../types'
 
@@ -18,7 +18,7 @@ export const moveStory = defineTool({
 		const [from, to] = await Promise.all([requireProjectAccess(ctx, args.projectId), requireProjectAccess(ctx, args.toProjectId)])
 		if (!from.ok) return { error: from.error }
 		if (!to.ok) return { error: to.error }
-		const story = await moveStoryBetweenProjects(ctx.prisma, args.storyId, args.projectId, args.toProjectId)
+		const story = await moveStoryBetweenProjects(ctx.prisma, args.storyId, args.projectId, args.toProjectId, agentActor(ctx))
 		if (!story) return { error: `Story ${args.storyId} not found in project ${args.projectId}.` }
 		return { ok: serializeStory(ctx, args.toProjectId, story, false) }
 	},

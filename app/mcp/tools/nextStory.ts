@@ -3,8 +3,9 @@ import { z } from 'zod'
 import { projectChanged } from '~/live/notify.server'
 import { latestRejectionReason } from '~/utils/rejection'
 import { applyStoryState } from '~/utils/story-state'
-import { createTrackerDb, startStamp, type StoryState, type StoryType } from '~/utils/tracker-db.server'
-import { projectIdArg, requireProjectAccess, serializeStory } from '../access'
+import { recordStoryEvents, type Actor } from '~/utils/story-events.server'
+import { createTrackerDb, startStamp, stateChanges, type StoryState, type StoryType } from '~/utils/tracker-db.server'
+import { agentActor, projectIdArg, requireProjectAccess, serializeStory } from '../access'
 import type { McpContext } from '../types'
 import { defineTool } from '../types'
 
@@ -46,13 +47,8 @@ export async function pickNext(
 }
 
 /** Starts the story through applyStoryState, but only if it is still in the picked state; false when someone got there first. */
-export async function claimStory(
-	prisma: PrismaClient,
-	projectId: string,
-	candidate: Candidate,
-	actorKeyId: string | null,
-): Promise<boolean> {
-	const db = createTrackerDb(prisma, projectId, { actorKeyId })
+export async function claimStory(prisma: PrismaClient, projectId: string, candidate: Candidate, actor: Actor): Promise<boolean> {
+	const db = createTrackerDb(prisma, projectId, { actor })
 	let claimed = false
 	const conditional: typeof db = {
 		...db,
@@ -60,10 +56,20 @@ export async function claimStory(
 			const now = new Date()
 			const result = await prisma.story.updateMany({
 				where: { id, projectId, state: candidate.state },
-				data: { ...fields, acceptedAt: null, ...startStamp(fields.state, actorKeyId, now), updatedAt: now },
+				data: { ...fields, acceptedAt: null, ...startStamp(fields.state, actor.keyId, now), updatedAt: now },
 			})
 			claimed = result.count > 0
-			if (claimed) projectChanged(prisma, projectId)
+			if (claimed) {
+				projectChanged(prisma, projectId)
+				// The where clause pinned the state it replaced
+				await recordStoryEvents(
+					prisma,
+					actor,
+					projectId,
+					id,
+					stateChanges({ state: candidate.state, priority: false }, { state: fields.state }),
+				)
+			}
 			return claimed
 		},
 	}
@@ -118,7 +124,7 @@ export const nextStory = defineTool({
 		for (let attempt = 0; attempt < MAX_CLAIM_ATTEMPTS; attempt++) {
 			const candidate = await pickNext(ctx.prisma, args.projectId, args.type, lost)
 			if (!candidate) return { ok: await nothingToPickUp(ctx, args.projectId, args.type) }
-			if (args.start && !(await claimStory(ctx.prisma, args.projectId, candidate, ctx.user.apiKey.id))) {
+			if (args.start && !(await claimStory(ctx.prisma, args.projectId, candidate, agentActor(ctx)))) {
 				lost.push(candidate.id)
 				continue
 			}

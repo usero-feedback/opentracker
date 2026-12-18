@@ -1,11 +1,16 @@
 import { z } from 'zod'
 import { latestRejectionReason } from '~/utils/rejection'
+import { keyActor, type Actor } from '~/utils/story-events.server'
 import { createTrackerDb, type Label, type Story, type StoryState, type StoryType } from '~/utils/tracker-db.server'
 import type { McpContext } from './types'
 
-/** The project's db acting as this API key, so a story it starts records the key. */
+export function agentActor(ctx: McpContext): Actor {
+	return keyActor(ctx.user, ctx.user.apiKey)
+}
+
+/** The project's db acting as this API key, so a story it starts and its history record the key. */
 export function agentDb(ctx: McpContext, projectId: string) {
-	return createTrackerDb(ctx.prisma, projectId, { actorKeyId: ctx.user.apiKey.id })
+	return createTrackerDb(ctx.prisma, projectId, { actor: agentActor(ctx) })
 }
 
 export const STORY_TYPES = ['feature', 'bug', 'chore', 'release'] as const satisfies readonly StoryType[]

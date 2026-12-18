@@ -151,6 +151,23 @@ describe('linkImportedBlockers', () => {
 			const invoice = await prisma.story.findFirstOrThrow({ where: { projectId, title: 'Invoice PDF export' } })
 			expect(invoice.blockedReason).toBe(`TR-${csvExport.number}`)
 			expect(numbers).toContainEqual({ pivotalId: '187000109', number: csvExport.number })
+
+			// History names the import for the story it created and the link it rewrote
+			const events = await prisma.storyEvent.findMany({
+				where: { storyId: invoice.id },
+				orderBy: { createdAt: 'asc' },
+				select: { field: true, actorLabel: true, actorUserId: true, newValue: true },
+			})
+			expect(events[0]).toEqual({ field: 'created', actorLabel: 'import', actorUserId: null, newValue: 'Invoice PDF export' })
+			expect(events).toContainEqual({
+				field: 'blockedReason',
+				actorLabel: 'import',
+				actorUserId: null,
+				newValue: `TR-${csvExport.number}`,
+			})
+			expect(await prisma.storyEvent.count({ where: { projectId, field: 'created', actorLabel: 'import' } })).toBe(
+				plan.stories.length,
+			)
 		} finally {
 			await prisma.$disconnect()
 			await dispose()

@@ -1,0 +1,273 @@
+import type { PrismaClient } from '@prisma/client'
+import { keyDisplayName } from './agent-presence'
+import type { BoardAccess } from './board-access'
+
+/** Who is making a change: a person on the board, an API key (MCP or REST), or the Pivotal import. */
+export interface Actor {
+	userId: string | null
+	keyId: string | null
+	label: string
+}
+
+export const IMPORT_ACTOR: Actor = { userId: null, keyId: null, label: 'import' }
+
+export function userActor(user: { id: string; email: string }): Actor {
+	return { userId: user.id, keyId: null, label: user.email }
+}
+
+export function keyActor(user: { id: string }, key: { id: string; name: string }): Actor {
+	return { userId: user.id, keyId: key.id, label: key.name }
+}
+
+export const STORY_FIELDS = [
+	'created',
+	'title',
+	'description',
+	'type',
+	'points',
+	'priority',
+	'deadline',
+	'blockedReason',
+	'proofUrl',
+	'state',
+	'label',
+	'project',
+] as const
+export type StoryField = (typeof STORY_FIELDS)[number]
+
+export function isStoryField(value: string): value is StoryField {
+	return (STORY_FIELDS as readonly string[]).includes(value)
+}
+
+export interface StoryChange {
+	field: StoryField
+	oldValue: string | null
+	newValue: string | null
+}
+
+/** The editable fields as history compares them. */
+export interface FieldValues {
+	title: string
+	description: string
+	type: string
+	points: number | null
+	priority: boolean
+	deadline: string | null
+	blockedReason: string | null
+	proofUrl: string | null
+}
+
+const VALUE_FIELDS = [
+	'title',
+	'description',
+	'type',
+	'points',
+	'priority',
+	'deadline',
+	'blockedReason',
+	'proofUrl',
+] as const satisfies ReadonlyArray<keyof FieldValues & StoryField>
+
+export function asText(value: string | number | boolean | null): string | null {
+	return value === null ? null : String(value)
+}
+
+/** One change per field whose value differs; fields left undefined in `after` were not touched. */
+export function fieldChanges(before: FieldValues, after: Partial<FieldValues>): StoryChange[] {
+	const changes: StoryChange[] = []
+	for (const field of VALUE_FIELDS) {
+		const next = after[field]
+		if (next === undefined) continue
+		const oldValue = asText(before[field])
+		const newValue = asText(next)
+		if (oldValue !== newValue) changes.push({ field, oldValue, newValue })
+	}
+	return changes
+}
+
+/** A label added is (null → name), a label removed is (name → null). */
+export function labelChanges(before: string[], after: string[]): StoryChange[] {
+	const had = new Set(before)
+	const has = new Set(after)
+	return [
+		...[...has].filter(name => !had.has(name)).map(name => ({ field: 'label' as const, oldValue: null, newValue: name })),
+		...[...had].filter(name => !has.has(name)).map(name => ({ field: 'label' as const, oldValue: name, newValue: null })),
+	]
+}
+
+// D1 caps a statement at 98 bound values; an event row binds 10
+export const EVENT_ROWS_PER_INSERT = Math.floor(98 / 10)
+
+export interface StoryEventRow {
+	storyId: string
+	projectId: string
+	actorUserId: string | null
+	actorKeyId: string | null
+	actorLabel: string
+	field: StoryField
+	oldValue: string | null
+	newValue: string | null
+	createdAt?: Date
+}
+
+export function eventRows(actor: Actor, projectId: string, storyId: string, changes: StoryChange[]): StoryEventRow[] {
+	return changes.map(change => ({
+		storyId,
+		projectId,
+		actorUserId: actor.userId,
+		actorKeyId: actor.keyId,
+		actorLabel: actor.label,
+		field: change.field,
+		oldValue: change.oldValue,
+		newValue: change.newValue,
+	}))
+}
+
+export async function insertEventRows(prisma: PrismaClient, rows: StoryEventRow[]): Promise<void> {
+	for (let i = 0; i < rows.length; i += EVENT_ROWS_PER_INSERT) {
+		await prisma.storyEvent.createMany({ data: rows.slice(i, i + EVENT_ROWS_PER_INSERT) })
+	}
+}
+
+/** Runs after the write lands; a failure is logged, never thrown, so the change itself still succeeds. */
+export async function recordStoryEvents(
+	prisma: PrismaClient,
+	actor: Actor,
+	projectId: string,
+	storyId: string,
+	changes: StoryChange[],
+): Promise<void> {
+	if (changes.length === 0) return
+	try {
+		await insertEventRows(prisma, eventRows(actor, projectId, storyId, changes))
+	} catch (error) {
+		console.error(`recordStoryEvents failed (storyId=${storyId}):`, error)
+	}
+}
+
+export interface StoredEvent {
+	id: string
+	field: string
+	oldValue: string | null
+	newValue: string | null
+	actorUserId: string | null
+	actorKeyId: string | null
+	actorLabel: string
+	createdAt: Date
+}
+
+export type ActorKind = 'you' | 'person' | 'agent' | 'import'
+
+export interface HistoryEntry {
+	id: string
+	field: StoryField
+	oldValue: string | null
+	newValue: string | null
+	actor: string
+	actorKind: ActorKind
+	at: string
+	revertible: boolean
+}
+
+export const HISTORY_PAGE = 50
+
+/** One page of a story's history for its open card. */
+export interface HistoryData {
+	entries: HistoryEntry[]
+	hasMore: boolean
+}
+
+/** The story as it is now, to tell which changes a revert would still undo. */
+export interface CurrentValues extends FieldValues {
+	state: string
+	labels: string[]
+}
+
+const REVERTIBLE: ReadonlySet<StoryField> = new Set([
+	'title',
+	'description',
+	'type',
+	'points',
+	'priority',
+	'deadline',
+	'blockedReason',
+	'proofUrl',
+	'state',
+	'label',
+])
+
+/** False when reverting would change nothing, or cannot apply (points on a release, an empty title). */
+export function canRevert(event: { field: StoryField; oldValue: string | null; newValue: string | null }, now: CurrentValues) {
+	if (!REVERTIBLE.has(event.field)) return false
+	switch (event.field) {
+		case 'label':
+			return event.oldValue === null
+				? event.newValue !== null && now.labels.includes(event.newValue)
+				: !now.labels.includes(event.oldValue)
+		case 'state':
+		case 'title':
+		case 'type':
+			return event.oldValue !== null && event.oldValue !== now[event.field]
+		case 'points':
+			if (now.type === 'release' && event.oldValue !== null) return false
+			return event.oldValue !== asText(now.points)
+		case 'description':
+			return (event.oldValue ?? '') !== now.description
+		case 'priority':
+		case 'deadline':
+		case 'blockedReason':
+		case 'proofUrl':
+			return event.oldValue !== asText(now[event.field])
+		default:
+			return false
+	}
+}
+
+/** Display names for the reader: owners see key names and people, public viewers see "agent" and a role, never an email. */
+export function historyEntries(
+	events: StoredEvent[],
+	reader: { access: BoardAccess; userId: string | null; ownerId: string; canEdit: boolean },
+	current: CurrentValues,
+): HistoryEntry[] {
+	const viewer = reader.access === 'viewer'
+	return events.flatMap(event => {
+		if (!isStoryField(event.field)) return []
+		const kind: ActorKind =
+			event.actorKeyId !== null
+				? 'agent'
+				: event.actorUserId === null
+					? 'import'
+					: event.actorUserId === reader.userId
+						? 'you'
+						: 'person'
+		const actor =
+			kind === 'agent'
+				? viewer
+					? 'agent'
+					: keyDisplayName(event.actorLabel)
+				: kind === 'import'
+					? 'import'
+					: kind === 'you'
+						? 'You'
+						: viewer
+							? event.actorUserId === reader.ownerId
+								? 'owner'
+								: 'member'
+							: keyDisplayName(event.actorLabel)
+		// Another project's name is private to its owner
+		const hideValues = viewer && event.field === 'project'
+		const entry = { field: event.field, oldValue: event.oldValue, newValue: event.newValue }
+		return [
+			{
+				id: event.id,
+				field: event.field,
+				oldValue: hideValues ? null : event.oldValue,
+				newValue: hideValues ? null : event.newValue,
+				actor,
+				actorKind: kind,
+				at: event.createdAt.toISOString(),
+				revertible: reader.canEdit && canRevert(entry, current),
+			},
+		]
+	})
+}
