@@ -33,10 +33,12 @@ export const clientLoader = async ({ request, serverLoader }: ClientLoaderFuncti
 		return await serverLoader<typeof loader>()
 	} catch (error) {
 		if (request.signal.aborted) throw error
-		toast({ title: 'Error', description: 'Something went wrong', variant: 'destructive' })
+		// A refresh of comments already shown tries again by itself
+		if (!new URL(request.url).searchParams.has('refresh'))
+			toast({ title: 'Error', description: 'Something went wrong', variant: 'destructive' })
 		return { error: 'Something went wrong' }
 	}
 }
 
-// Loaded once per open card; comments posted from it come back with the save
+// The open card asks again when the board counts more comments, so a board reload never loads them for nothing
 export const shouldRevalidate = () => false

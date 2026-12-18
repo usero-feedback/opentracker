@@ -1,14 +1,15 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
-import { useFetcher, useParams } from 'react-router'
+import { useFetcher } from 'react-router'
 import { Loader2, MessageSquare } from 'lucide-react'
 import { Textarea } from '~/components/ui/textarea'
 import { Button } from '~/components/ui/button'
 import { Markdown } from '~/components/ui/markdown'
-import type { CommentsData } from '~/routes/tracker.$projectId_.comments'
 import { formDataToJson, jsonToFormData } from '~/utils/deserialise'
 import { afterSending, clearDraft, readDraft, writeDraft } from '~/utils/story-drafts'
 import { useBoardPeople, useBoardViewer } from './BoardAccess'
+import { HoldTyping } from './HoldTyping'
 import { useKeptFocus } from './open-fields'
+import { useComments } from './use-comments'
 import { UserAvatar, useCurrentUserName } from './UserAvatar'
 import type { Comment } from './types'
 
@@ -39,8 +40,6 @@ export function CommentSection({ storyId, comments: initialComments, commentCoun
 	const { readOnly } = useBoardViewer()
 	// Keyed, so a card that moves while a comment posts still hears the answer
 	const fetcher = useFetcher<CommentsResponse>({ key: `comment-${storyId}` })
-	const { projectId } = useParams()
-	const commentsFetcher = useFetcher<CommentsData>()
 	const userId = useBoardPeople().me?.userId ?? null
 	const [newComment, setNewComment] = useState('')
 	const [error, setError] = useState<string | null>(null)
@@ -76,23 +75,18 @@ export function CommentSection({ storyId, comments: initialComments, commentCoun
 		else setError(answer && 'error' in answer ? answer.error : 'Not saved')
 	}, [state, answer, formData])
 
-	// addComment answers with the full list, so it's the freshest source once it has run
-	const postedComments = fetcher.data && 'comments' in fetcher.data ? fetcher.data.comments : undefined
-	const fetchedComments = commentsFetcher.data && 'comments' in commentsFetcher.data ? commentsFetcher.data.comments : undefined
-	const loadedComments = postedComments ?? initialComments ?? fetchedComments
-	const needsToLoadComments = !loadedComments && commentsFetcher.state === 'idle' && !commentsFetcher.data
-	const isLoadingComments = needsToLoadComments || (!loadedComments && commentsFetcher.state !== 'idle')
-
-	const comments = loadedComments ?? []
-
-	// Lazy-load comments when section is expanded and comments haven't been loaded yet
+	const { comments, add, failed, retry } = useComments({
+		storyId,
+		initial: initialComments,
+		count: commentCount,
+		paused: isCollapsed,
+	})
+	// addComment answers with the full list, so a posted comment shows at once
 	useEffect(() => {
-		if (!isCollapsed && needsToLoadComments && projectId) {
-			void commentsFetcher.load(`/tracker/${projectId}/comments?story=${encodeURIComponent(storyId)}`)
-		}
-	}, [isCollapsed, needsToLoadComments, projectId, storyId, commentsFetcher])
+		if (answer && 'comments' in answer) add(answer.comments)
+	}, [answer])
 
-	const isSubmitting = fetcher.state !== 'idle'
+	const isSubmitting = state === 'submitting'
 
 	const handleSubmit = (e?: React.FormEvent) => {
 		e?.preventDefault()
@@ -109,10 +103,11 @@ export function CommentSection({ storyId, comments: initialComments, commentCoun
 		}
 	}
 
-	const displayCount = loadedComments ? loadedComments.length : commentCount
+	const displayCount = comments?.length ?? commentCount
 
 	return (
 		<div className='px-3 py-3 border-t border-slate-700'>
+			<HoldTyping />
 			{/* Section Header */}
 			<button
 				type='button'
@@ -126,7 +121,16 @@ export function CommentSection({ storyId, comments: initialComments, commentCoun
 			{!isCollapsed && (
 				<>
 					{/* Loading State */}
-					{isLoadingComments && (
+					{comments === null && failed && (
+						<button
+							type='button'
+							onClick={retry}
+							className='mb-4 rounded py-1 text-xs text-slate-400 hover:text-slate-100 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-slate-400'
+						>
+							Not loaded. Try again
+						</button>
+					)}
+					{comments === null && !failed && (
 						<div className='py-6 text-center mb-4'>
 							<Loader2 className='h-6 w-6 text-slate-500 mx-auto mb-2 animate-spin' />
 							<p className='text-sm text-slate-500'>Loading comments...</p>
@@ -134,7 +138,7 @@ export function CommentSection({ storyId, comments: initialComments, commentCoun
 					)}
 
 					{/* Comments List */}
-					{!isLoadingComments && comments.length > 0 && (
+					{comments !== null && comments.length > 0 && (
 						<div className='space-y-0 mb-4' aria-label='Comments'>
 							{comments.map(comment => (
 								<CommentRow key={comment.id} author={comment.author} time={formatRelativeTime(comment.createdAt)}>
@@ -145,7 +149,7 @@ export function CommentSection({ storyId, comments: initialComments, commentCoun
 					)}
 
 					{/* Empty State */}
-					{!isLoadingComments && comments.length === 0 && (
+					{comments !== null && comments.length === 0 && (
 						<div className='py-6 text-center mb-4'>
 							<MessageSquare className='h-8 w-8 text-slate-600 mx-auto mb-2' />
 							<p className='text-sm text-slate-500'>No comments yet</p>

@@ -86,6 +86,7 @@ import {
 } from '~/components/tracker'
 import { Wordmark } from '~/components/Wordmark'
 import { DoneView, windowDone } from '~/components/tracker/DoneView'
+import { HoldTyping } from '~/components/tracker/HoldTyping'
 import { MissingStory } from '~/components/tracker/MissingStory'
 import { ShowMore } from '~/components/tracker/ShowMore'
 import { LIST_WINDOW, windowIterations, windowList } from '~/utils/list-window'
@@ -1645,6 +1646,7 @@ export default function Tracker() {
 							)}
 
 							<div className='flex-1 flex gap-2 overflow-hidden'>
+								<HoldTyping />
 								{/* Current + Icebox side by side - Desktop shows both, Mobile shows based on tab */}
 								{activeView === 'current' && (
 									<>

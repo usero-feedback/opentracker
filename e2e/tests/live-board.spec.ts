@@ -347,6 +347,45 @@ test.describe('Live board', () => {
 		await expectNotReloaded(page)
 	})
 
+	test('an open story shows comments as they arrive, and what you are typing stays put', async ({ page }) => {
+		await signupFreshUser(page)
+		const projectId = await createProject(page, `Comments ${Date.now()}`)
+		await waitForHydration(page)
+		const key = await createApiKey(page)
+		for (let i = 1; i <= 6; i++) await mcp(page, key, 'create_story', { projectId, title: `Below ${i}` })
+		const storyId = await mcp(page, key, 'create_story', { projectId, title: 'Discussed', state: 'started' })
+		await openBoard(page, projectId)
+		await story(page, 'Discussed').click()
+		await expect(page.getByText('No comments yet')).toBeVisible()
+		const top = async (field: Locator) => Math.round((await field.boundingBox())?.y ?? NaN)
+
+		// Typing a comment: new ones go in above it
+		const box = page.getByRole('textbox', { name: 'New comment' })
+		await box.fill('My own thought')
+		const boxTop = await top(box)
+		const long = 'A long answer.\n\n'.repeat(12)
+		await mcp(page, key, 'add_comment', { projectId, storyId, content: 'On it now' })
+		await expect(page.getByLabel('Comments').getByText('On it now')).toBeAttached({ timeout: 5_000 })
+		await mcp(page, key, 'add_comment', { projectId, storyId, content: long })
+		await expect(page.getByLabel('Comments').getByText('A long answer.')).toHaveCount(12, { timeout: 5_000 })
+		await expect(box).toHaveValue('My own thought')
+		await expect(box).toBeFocused()
+		await page.waitForTimeout(300)
+		expect(Math.abs((await top(box)) - boxTop)).toBeLessThanOrEqual(1)
+
+		// Typing the description: the card's own header grows above it
+		await page.getByRole('button', { name: 'Edit description' }).click()
+		const description = page.getByRole('textbox', { name: 'Description' })
+		await description.fill('Half a sentence')
+		const descriptionTop = await top(description)
+		await mcp(page, key, 'update_story', { projectId, storyId, blockedReason: 'Waiting on bank keys' })
+		await expect(page.getByText('Waiting on bank keys').first()).toBeVisible({ timeout: 5_000 })
+		await page.waitForTimeout(300)
+		expect(Math.abs((await top(description)) - descriptionTop)).toBeLessThanOrEqual(1)
+		await expect(description).toHaveValue('Half a sentence')
+		await expectNotReloaded(page)
+	})
+
 	test('titles whose add fails go back in the row, one at a time', async ({ page }) => {
 		await signupFreshUser(page)
 		await createProject(page, `Unsaved titles ${Date.now()}`)
