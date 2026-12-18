@@ -26,6 +26,7 @@ import {
 	type EpicProgress,
 	type EpicSummary,
 } from '~/utils/epics'
+import { formatProjectedDate, type EpicProjection } from '~/utils/iteration-planning'
 import { LIST_WINDOW } from '~/utils/list-window'
 import { useBoardViewer } from './BoardAccess'
 import { storyAnnouncements } from './dnd-announcements'
@@ -119,6 +120,25 @@ function ProgressText({ stories, unestimated }: EpicProgress) {
 			<span className='whitespace-nowrap'>{i < parts.length - 1 ? `${part},` : part}</span>{' '}
 		</Fragment>
 	))
+}
+
+/** "24 Jan +2 in Icebox" */
+function Projection({ date, icebox }: EpicProjection) {
+	return (
+		<>
+			{date && (
+				<span title='Projected finish' className='whitespace-nowrap text-slate-300'>
+					{formatProjectedDate(date)}
+				</span>
+			)}{' '}
+			{icebox > 0 && (
+				<span className='whitespace-nowrap'>
+					{date && '+'}
+					{icebox} in Icebox
+				</span>
+			)}
+		</>
+	)
 }
 
 const markdownClass = 'text-xs [&>:first-child]:mt-0 [&>:last-child]:mb-0'
@@ -217,13 +237,15 @@ function Group({ group, renderStory }: { group: StoryGroup; renderStory: (story:
 
 interface EpicRowProps {
 	epic: EpicSummary
+	/** None once every story is accepted, or with no stories */
+	projection: EpicProjection | undefined
 	isOpen: boolean
 	onOpen: (epicId: string | null) => void
 	groups: StoryGroup[]
 	renderStory: (story: Story) => ReactNode
 }
 
-function EpicRow({ epic, isOpen, onOpen, groups, renderStory }: EpicRowProps) {
+function EpicRow({ epic, projection, isOpen, onOpen, groups, renderStory }: EpicRowProps) {
 	const { readOnly } = useBoardViewer()
 	const deleteFetcher = useFetcher()
 	const { progress } = epic
@@ -278,7 +300,7 @@ function EpicRow({ epic, isOpen, onOpen, groups, renderStory }: EpicRowProps) {
 						<GripVertical className='h-4 w-4' />
 					</button>
 				)}
-				<div className='grid min-w-0 flex-1 grid-cols-[minmax(0,1fr)_auto] items-center gap-x-3 gap-y-1.5 md:grid-cols-[minmax(0,1fr)_minmax(8rem,18rem)_6.5rem] md:gap-x-5 md:gap-y-0.5'>
+				<div className='grid min-w-0 flex-1 grid-cols-[minmax(0,1fr)_auto] items-center gap-x-3 gap-y-1.5 md:grid-cols-[minmax(0,1fr)_minmax(8rem,18rem)_8rem] md:gap-x-5 md:gap-y-0.5'>
 					<div className='flex min-w-0 items-center gap-2'>
 						<EpicIcon aria-hidden className='h-4 w-4 shrink-0' style={{ color: epic.color }} />
 						<div className='min-w-0 flex-1'>
@@ -291,7 +313,8 @@ function EpicRow({ epic, isOpen, onOpen, groups, renderStory }: EpicRowProps) {
 					</div>
 					<span
 						className={cn(
-							'text-right text-xs tabular-nums md:col-start-3 md:row-span-2 md:row-start-1',
+							'text-right text-xs tabular-nums md:col-start-3 md:row-start-1',
+							!projection && 'md:row-span-2',
 							complete ? 'text-emerald-400' : 'text-slate-300',
 						)}
 					>
@@ -300,9 +323,19 @@ function EpicRow({ epic, isOpen, onOpen, groups, renderStory }: EpicRowProps) {
 					<div className='col-span-2 md:col-span-1 md:col-start-2 md:row-span-2 md:row-start-1'>
 						<ProgressBar progress={progress} />
 					</div>
-					<p className='col-span-2 text-xs text-slate-400 md:col-span-1 md:col-start-1 md:row-start-2 md:pl-6'>
+					<p
+						className={cn(
+							'text-xs text-slate-400 md:col-span-1 md:col-start-1 md:row-start-2 md:pl-6',
+							!projection && 'col-span-2',
+						)}
+					>
 						<ProgressText {...progress} />
 					</p>
+					{projection && (
+						<p data-testid='epic-date' className='self-start text-right text-xs text-slate-400 md:col-start-3 md:row-start-2'>
+							<Projection {...projection} />
+						</p>
+					)}
 				</div>
 				<button
 					type='button'
@@ -376,6 +409,8 @@ function NewEpic({ autoFocus }: { autoFocus: boolean }) {
 
 interface EpicsViewProps {
 	epics: EpicSummary[]
+	/** By label id */
+	projections: ReadonlyMap<string, EpicProjection>
 	openId: string | null
 	onOpen: (epicId: string | null) => void
 	/** The board's stories in board order; an epic shows the ones with its label */
@@ -391,6 +426,7 @@ interface EpicsViewProps {
 
 export function EpicsView({
 	epics,
+	projections,
 	openId,
 	onOpen,
 	current,
@@ -467,6 +503,7 @@ export function EpicsView({
 								<EpicRow
 									key={epic.id}
 									epic={epic}
+									projection={projections.get(epic.labelId)}
 									isOpen={epic.id === openId}
 									onOpen={onOpen}
 									groups={epic.id === openId ? groupsOf(epic) : []}

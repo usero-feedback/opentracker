@@ -1829,6 +1829,7 @@ export default function Tracker() {
 								{activeView === 'epics' && (
 									<EpicsView
 										epics={epics}
+										projections={epicDates}
 										openId={openEpicId}
 										onOpen={openEpic}
 										current={optimisticCurrentStories}
