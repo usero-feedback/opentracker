@@ -28,6 +28,7 @@ model User {
   inviteEmails     InviteEmail[]
   requestedStories Story[]
   comments         Comment[]
+  ownedStories     StoryOwner[]
 }
 
 // Who can open a project and what they may do; the source of truth for access
@@ -142,6 +143,7 @@ model Story {
   // Whoever filed it, by the board or through their API key
   requestedById  String?
   requestedBy    User?        @relation(fields: [requestedById], references: [id], onDelete: SetNull)
+  owners         StoryOwner[]
   comments       Comment[]
   events         StoryEvent[]
   createdAt      DateTime     @default(now())
@@ -152,6 +154,18 @@ model Story {
   @@index([projectId, state])
   @@index([projectId, iteration])
   @@index([startedByKeyId])
+}
+
+// Who is doing a story: zero or more of the project's owners and members, often a pair
+model StoryOwner {
+  storyId   String
+  story     Story    @relation(fields: [storyId], references: [id], onDelete: Cascade)
+  userId    String
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  createdAt DateTime @default(now())
+
+  @@id([storyId, userId])
+  @@index([userId])
 }
 
 model Comment {
