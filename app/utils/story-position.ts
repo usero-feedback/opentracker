@@ -31,7 +31,7 @@ export function comparePosition(a: Ordered, b: Ordered): number {
 	return a.position - b.position || (a.number ?? 0) - (b.number ?? 0) || a.id.localeCompare(b.id)
 }
 
-interface Ordered extends Positioned {
+export interface Ordered extends Positioned {
 	id: string
 	number?: number
 }

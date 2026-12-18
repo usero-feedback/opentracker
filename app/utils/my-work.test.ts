@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { groupMyWork, myWorkCount } from './my-work'
+import { groupMyWork, myWorkCount, windowMyWork } from './my-work'
 import type { StoryState } from './tracker-db.server'
 
 const ME = 'me'
@@ -47,5 +47,30 @@ describe('groupMyWork', () => {
 			ME,
 		)
 		expect(groups).toEqual([{ state: 'started', stories: [expect.objectContaining({ id: 'pair' })] }])
+	})
+
+	it('breaks a tie in position by story number, as the board does', () => {
+		const tied = [
+			{ ...story('a', 'started', 1), number: 9 },
+			{ ...story('b', 'started', 1), number: 2 },
+		]
+		expect(groupMyWork(tied, ME)[0].stories.map(s => s.id)).toEqual(['b', 'a'])
+	})
+})
+
+describe('windowMyWork', () => {
+	const groups = groupMyWork(
+		[story('r1', 'rejected', 1), story('s1', 'started', 1), story('s2', 'started', 2), story('u1', 'unstarted', 1)],
+		ME,
+	)
+	const shown = (limit: number) => {
+		const { groups: windowed, hidden } = windowMyWork(groups, limit)
+		return { ids: windowed.map(g => g.shown.map(s => s.id)), counts: windowed.map(g => g.stories.length), hidden }
+	}
+
+	it('cuts the list at the limit, keeping each shown group whole in its count', () => {
+		expect(shown(2)).toEqual({ ids: [['r1'], ['s1']], counts: [1, 2], hidden: 2 })
+		expect(shown(3)).toEqual({ ids: [['r1'], ['s1', 's2']], counts: [1, 2], hidden: 1 })
+		expect(shown(200)).toEqual({ ids: [['r1'], ['s1', 's2'], ['u1']], counts: [1, 2, 1], hidden: 0 })
 	})
 })

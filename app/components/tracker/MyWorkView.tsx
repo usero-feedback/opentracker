@@ -1,7 +1,9 @@
-import type { ReactNode } from 'react'
+import { useState, type ReactNode } from 'react'
 import { cn } from '~/lib/utils'
-import type { MyWorkGroup, MyWorkState } from '~/utils/my-work'
+import { LIST_WINDOW } from '~/utils/list-window'
+import { windowMyWork, type MyWorkGroup, type MyWorkState } from '~/utils/my-work'
 import { storyStateConfig } from './constants'
+import { ShowMore } from './ShowMore'
 import type { Story } from './types'
 
 const DOT: Record<MyWorkState, string> = {
@@ -13,6 +15,7 @@ const DOT: Record<MyWorkState, string> = {
 }
 
 export function MyWorkView({ groups, renderStory }: { groups: MyWorkGroup<Story>[]; renderStory: (story: Story) => ReactNode }) {
+	const [limit, setLimit] = useState(LIST_WINDOW)
 	if (groups.length === 0) {
 		return (
 			<div className='px-6 py-16 text-center text-sm text-slate-500'>
@@ -21,7 +24,8 @@ export function MyWorkView({ groups, renderStory }: { groups: MyWorkGroup<Story>
 			</div>
 		)
 	}
-	return groups.map(group => {
+	const windowed = windowMyWork(groups, limit)
+	const sections = windowed.groups.map(group => {
 		const config = storyStateConfig[group.state]
 		const points = group.stories.reduce((sum, s) => sum + (s.points ?? 0), 0)
 		return (
@@ -37,8 +41,14 @@ export function MyWorkView({ groups, renderStory }: { groups: MyWorkGroup<Story>
 						</span>
 					)}
 				</div>
-				{group.stories.map(renderStory)}
+				{group.shown.map(renderStory)}
 			</section>
 		)
 	})
+	return (
+		<>
+			{sections}
+			<ShowMore hidden={windowed.hidden} onShowMore={() => setLimit(n => n + LIST_WINDOW)} />
+		</>
+	)
 }

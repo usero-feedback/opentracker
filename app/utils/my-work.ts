@@ -1,3 +1,4 @@
+import { comparePosition, type Ordered } from './story-position'
 import type { StoryState } from './tracker-db.server'
 
 // Rework first, then what is in hand, then what waits on review, then what is next
@@ -16,15 +17,30 @@ export interface MyWorkGroup<T> {
 }
 
 /** Stories this person owns that aren't accepted or in the icebox, grouped by state in board order; empty groups are left out. */
-export function groupMyWork<T extends { state: StoryState; position: number; owners: ReadonlyArray<{ userId: string | null }> }>(
+export function groupMyWork<T extends Ordered & { state: StoryState; owners: ReadonlyArray<{ userId: string | null }> }>(
 	stories: readonly T[],
 	userId: string,
 ): MyWorkGroup<T>[] {
 	const mine = stories.filter(s => s.owners.some(o => o.userId === userId))
 	return MY_WORK_STATES.flatMap(state => {
-		const inState = mine.filter(s => s.state === state).sort((a, b) => a.position - b.position)
+		const inState = mine.filter(s => s.state === state).sort(comparePosition)
 		return inState.length > 0 ? [{ state, stories: inState }] : []
 	})
+}
+
+/** The first `limit` stories across the groups as each group's `shown`; `stories` stays whole for its count and points. */
+export function windowMyWork<T>(
+	groups: ReadonlyArray<MyWorkGroup<T>>,
+	limit: number,
+): { groups: Array<MyWorkGroup<T> & { shown: T[] }>; hidden: number } {
+	let room = limit
+	const windowed = groups.flatMap(group => {
+		if (room <= 0) return []
+		const shown = group.stories.slice(0, room)
+		room -= shown.length
+		return [{ ...group, shown }]
+	})
+	return { groups: windowed, hidden: Math.max(0, myWorkCount(groups) - limit) }
 }
 
 export function myWorkCount(groups: ReadonlyArray<MyWorkGroup<unknown>>): number {
