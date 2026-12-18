@@ -26,7 +26,6 @@ export async function listEpics(
 		select: { id: true, labelId: true, description: true, label: { select: { name: true, color: true } } },
 	})
 	if (epics.length === 0) return []
-	// By label id, so both read the StoryLabel(labelId) index and never other projects' rows
 	const pages = await Promise.all(
 		splitEvery(
 			epics.map(e => e.labelId),
@@ -35,7 +34,8 @@ export async function listEpics(
 			Promise.all([
 				prisma.storyLabel.findMany({ where: { labelId: { in: labelIds } }, select: { storyId: true, labelId: true } }),
 				prisma.story.findMany({
-					where: { projectId, labels: { some: { labelId: { in: labelIds } } } },
+					// Not a plain `in`: SQLite then probes every label for every story instead of reading the story's own labels
+					where: { projectId, labels: { some: { NOT: { labelId: { notIn: labelIds } } } } },
 					select: { id: true, type: true, state: true, points: true },
 				}),
 			]),

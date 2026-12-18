@@ -11,6 +11,7 @@ import type { McpContext } from '~/mcp/types'
 import { action, loader } from '~/routes/tracker.$projectId'
 import type { MemberRole } from '~/utils/board-access'
 import { jsonToFormData } from '~/utils/deserialise'
+import { epicProgress } from '~/utils/epics'
 import { listEpics } from '~/utils/epics.server'
 import { sessionCookie, testContext } from './context'
 import { createTestDb } from './d1'
@@ -164,6 +165,57 @@ describe('epics on the board', () => {
 		}
 	})
 
+	it("counts exactly the stories with each epic's label, in one epic, several or none", async () => {
+		const labelIn = (id: string, name: string) => prisma.label.create({ data: { projectId: id, name } })
+		const [a, b, empty, plain] = await Promise.all(['a', 'b', 'empty', 'plain'].map(name => labelIn(projectId, name)))
+		for (const [position, label] of [a, b, empty].entries()) {
+			await prisma.epic.create({ data: { projectId, labelId: label.id, position } })
+		}
+		const elsewhere = await prisma.project.create({ data: { name: 'Elsewhere', userId: users.owner.id } })
+		const theirs = await labelIn(elsewhere.id, 'a')
+		await prisma.epic.create({ data: { projectId: elsewhere.id, labelId: theirs.id, position: 0 } })
+		await prisma.story.create({
+			data: {
+				projectId: elsewhere.id,
+				number: 1,
+				title: 'X',
+				type: 'feature',
+				points: 8,
+				labels: { create: [{ labelId: theirs.id }] },
+			},
+		})
+
+		const states = ['accepted', 'started', 'finished', 'delivered', 'rejected', 'unstarted', 'unscheduled'] as const
+		const types = ['feature', 'bug', 'chore', 'release'] as const
+		const points = [null, 0, 1, 2, 8]
+		const labelSets = [[a], [b], [a, b], [a, plain], [plain], [], [plain, b, a]]
+		const stories = Array.from({ length: 140 }, (_, i) => ({
+			state: states[i % 7],
+			type: types[i % 4],
+			points: points[i % 5],
+			labels: labelSets[(i + Math.floor(i / 7)) % 7],
+		}))
+		for (const { state, type, points, labels } of stories) {
+			number++
+			const create = labels.map(label => ({ labelId: label.id }))
+			await prisma.story.create({ data: { projectId, number, title: 'S', state, type, points, labels: { create } } })
+		}
+		for (const estimateBugsAndChores of [false, true]) {
+			const rules = { estimateBugsAndChores }
+			const epics = await listEpics(prisma, projectId, rules)
+			expect(epics.map(e => [e.name, e.progress])).toEqual(
+				[a, b, empty].map(label => [
+					label.name,
+					epicProgress(
+						stories.filter(s => s.labels.includes(label)),
+						rules,
+					),
+				]),
+			)
+			expect(epics[0].progress.stories.accepted).toBeGreaterThan(0)
+		}
+	})
+
 	it('loads with one query when there are no epics, and never scans every StoryLabel', async () => {
 		const rules = { estimateBugsAndChores: false }
 		const queries: Array<{ sql: string; values: unknown[] }> = []
@@ -187,7 +239,8 @@ describe('epics on the board', () => {
 			expect(queries).toHaveLength(1)
 
 			await act({ type: 'createEpic', name: 'Billing' })
-			const { labelId } = await prisma.epic.findFirstOrThrow({ where: { projectId } })
+			await act({ type: 'createEpic', name: 'Onboarding' })
+			const { labelId } = await prisma.epic.findFirstOrThrow({ where: { projectId }, orderBy: { position: 'asc' } })
 			await addStory('started', 2, labelId)
 			queries.length = 0
 			expect((await listEpics(client, projectId, rules))[0].progress.points.inProgress).toBe(2)
@@ -199,10 +252,8 @@ describe('epics on the board', () => {
 					.bind(...values)
 					.all<{ detail: string }>()
 				const steps = plan.results.map(step => step.detail)
-				// StoryLabel is only ever looked up by label or story id
-				expect(steps.join('\n')).toMatch(
-					/SEARCH .*(StoryLabel_labelId_idx \(labelId=\?\)|StoryLabel_1 \(storyId=\? AND labelId=\?\))/,
-				)
+				// StoryLabel is looked up by label or by story, never once per story and label
+				expect(steps.join('\n')).toMatch(/SEARCH .*StoryLabel\w* \((labelId|storyId)=\?\)/)
 				expect(steps.filter(step => step.startsWith('SCAN'))).toEqual([])
 			}
 		} finally {
