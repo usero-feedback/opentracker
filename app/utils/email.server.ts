@@ -25,6 +25,12 @@ function logUnsentEmail(emailData: EmailData) {
 	})
 }
 
+/** SES credentials and EMAIL_FROM are all set, so sendEmailViaSES really sends. */
+export function isEmailConfigured(context: AppLoadContext): boolean {
+	const config = contextToBackendConfig(context)
+	return Boolean(config.sesAccessKeyId && config.sesSecretAccessKey && config.emailFrom)
+}
+
 export interface EmailData {
 	to: string
 	subject: string

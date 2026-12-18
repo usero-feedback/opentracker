@@ -2,7 +2,16 @@ import { zodResolver } from '@hookform/resolvers/zod'
 import { Eye, EyeOff } from 'lucide-react'
 import { useState } from 'react'
 import { useForm } from 'react-hook-form'
-import { Link, useFetcher, redirect, useSearchParams, type ActionFunctionArgs, type MetaFunction } from 'react-router'
+import {
+	Link,
+	useFetcher,
+	redirect,
+	useLoaderData,
+	useSearchParams,
+	type ActionFunctionArgs,
+	type LoaderFunctionArgs,
+	type MetaFunction,
+} from 'react-router'
 import { z } from 'zod'
 import { passwordService } from '~/backend/passwordService'
 import { RHFError } from '~/components/ErrorText'
@@ -14,6 +23,7 @@ import { EmailSchema, getRedirectToFromSearchParams, PasswordSchema } from '~/ty
 import { trackEvent } from '~/utils/events.server'
 import { getPrisma } from '~/utils/db.server'
 import { deserialise, jsonToFormData } from '~/utils/deserialise'
+import { inviteForRedirect } from '~/utils/members.server'
 import { authRateLimitResponse } from '~/utils/rateLimit.server'
 import { pageMeta } from '~/utils/seo'
 import { routes } from '~/utils/routes'
@@ -36,6 +46,10 @@ export const meta: MetaFunction = () =>
 		path: '/signup',
 		noindex: true,
 	})
+
+export const loader = async ({ request, context }: LoaderFunctionArgs) => ({
+	invite: await inviteForRedirect(getPrisma({ context }), getRedirectToFromSearchParams(new URL(request.url).searchParams)),
+})
 
 export const action = async ({ request, context }: ActionFunctionArgs) => {
 	const limited = await authRateLimitResponse(request, context, 'signup')
@@ -75,7 +89,10 @@ export default function Component() {
 	const fetcher = useFetcher()
 	const { toast } = useToast()
 	const [searchParams] = useSearchParams()
-	const redirectTo = getRedirectToFromSearchParams(searchParams)
+	const { invite } = useLoaderData<typeof loader>()
+	// An invite link arrives with the invited address
+	const prefillEmail = searchParams.get('email') ?? ''
+	const prefilled = prefillEmail !== ''
 	const [showPassword, setShowPassword] = useState(false)
 
 	const onSubmit = async (data: SubmitAuthRequest) => {
@@ -90,23 +107,33 @@ export default function Component() {
 		formState: { errors },
 	} = useForm<SubmitAuthRequest>({
 		resolver: zodResolver(SubmitAuthRequest),
-		defaultValues: {},
+		defaultValues: { email: prefillEmail },
 	})
 
 	return (
 		<div className='container flex flex-col justify-center pb-32 pt-20 mx-auto  px-4'>
 			<div className='text-center'>
 				<h1 className='text-h1'>Sign up</h1>
+				{invite && (
+					<p className='mt-3 text-sm text-slate-300'>
+						{invite.inviterName} invited you to {invite.projectName}.
+					</p>
+				)}
 			</div>
 			<div className='mx-auto mt-8 min-w-full max-w-sm sm:min-w-[368px]'>
 				<form onSubmit={handleSubmit(onSubmit)}>
 					<div>
-						<Input {...register('email')} placeholder='Email' type='email' autoFocus />
+						<Input {...register('email')} placeholder='Email' type='email' autoFocus={!prefilled} />
 						<RHFError errors={errors} name='email' />
 					</div>
 					<div>
 						<div className='relative'>
-							<Input {...register('password')} placeholder='Password' type={showPassword ? 'text' : 'password'} />
+							<Input
+								{...register('password')}
+								placeholder='Password'
+								type={showPassword ? 'text' : 'password'}
+								autoFocus={prefilled}
+							/>
 							<button
 								type='button'
 								onClick={() => setShowPassword(!showPassword)}
@@ -127,7 +154,7 @@ export default function Component() {
 				</form>
 				<p className='mt-4 text-center text-sm'>
 					Already have an account?{' '}
-					<Link to={`${routes.login}?redirectTo=${encodeURIComponent(redirectTo ?? '/')}`} className='underline'>
+					<Link to={`${routes.login}?${searchParams.toString()}`} className='underline'>
 						Login
 					</Link>
 				</p>
