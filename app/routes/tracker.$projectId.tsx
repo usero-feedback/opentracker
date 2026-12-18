@@ -1777,7 +1777,7 @@ export default function Tracker() {
 															to='/profile#api-keys'
 															className='mx-3 my-4 inline-block text-xs text-slate-400 underline decoration-slate-700 underline-offset-4 transition-colors hover:text-slate-200 hover:decoration-slate-400'
 														>
-															Connect a coding agent
+															Connect an agent
 														</Link>
 													) : (
 														visibleIceboxStories.length === 0 && (

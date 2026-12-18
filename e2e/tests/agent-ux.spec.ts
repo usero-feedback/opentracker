@@ -99,8 +99,7 @@ test.describe('Agents on the board', () => {
 	test('a story an agent starts through the MCP shows the key name on its card', async ({ page }) => {
 		await page.goto('/profile')
 		await waitForHydration(page)
-		await page.getByLabel('Key name').fill('claude-laptop')
-		await page.getByRole('button', { name: 'Create key' }).click()
+		await page.getByRole('button', { name: 'Create a key and copy the command' }).click()
 		const command = page.getByLabel('Command to connect Claude Code')
 		await expect(command).toContainText('Bearer lt_')
 		const key = /Bearer (lt_[\w-]+)/.exec((await command.textContent()) ?? '')?.[1]
@@ -119,9 +118,9 @@ test.describe('Agents on the board', () => {
 		await page.goto(`/tracker/${projectId}`)
 		await waitForHydration(page)
 		const presence = story(page, 'Apple Pay').getByTestId('started-by')
-		await expect(presence).toContainText('claude-laptop')
+		await expect(presence).toContainText('Claude Code')
 		await expect(presence).toContainText('now')
-		await expect(presence).toHaveAttribute('aria-label', 'Started by claude-laptop just now')
+		await expect(presence).toHaveAttribute('aria-label', 'Started by Claude Code just now')
 
 		await transition(page, 'Apple Pay', 'Finish')
 		await expect(story(page, 'Apple Pay').getByTestId('started-by')).toHaveCount(0)

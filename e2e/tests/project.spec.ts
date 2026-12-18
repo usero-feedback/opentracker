@@ -36,8 +36,8 @@ test.describe('Project flow', () => {
 		// Each column's add row says where the story goes, and stays put for the next one
 		const toIcebox = page.getByRole('textbox', { name: 'Add a story to the Icebox' })
 		await expect(toIcebox).toBeFocused()
-		await expect(page.getByRole('link', { name: 'Connect a coding agent' })).toHaveAttribute('href', '/profile#api-keys')
 		const icebox = page.locator('[data-column="icebox-column"]')
+		await expect(icebox.getByRole('link', { name: 'Connect an agent' })).toHaveAttribute('href', '/profile#api-keys')
 		for (const title of ['Invite teammates by email', 'Pay by card']) {
 			await page.keyboard.type(title)
 			await page.keyboard.press('Enter')
@@ -88,32 +88,40 @@ test.describe('Project flow', () => {
 		expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390)
 	})
 
-	test('Connect an agent leads to a key with the full claude mcp add command', async ({ page, baseURL }) => {
+	test('Connect an agent only ever shows a command with a real key in it', async ({ page, context, baseURL }) => {
+		await context.grantPermissions(['clipboard-read', 'clipboard-write'])
 		await signupFreshUser(page)
 		await createProject(page, `Agent Project ${Date.now()}`)
-		await page.getByRole('link', { name: 'Connect an agent' }).click()
+		await page.getByRole('link', { name: 'Connect an agent' }).first().click()
 		await page.waitForURL('/profile#api-keys')
 		await waitForHydration(page)
-		await page.getByLabel('Key name').fill('Claude Code')
-		await page.getByRole('button', { name: 'Create key' }).click()
 		const command = page.getByLabel('Command to connect Claude Code')
-		await expect(command).toHaveText(
-			new RegExp(`^claude mcp add --transport http tracker ${baseURL}/mcp --header "Authorization: Bearer lt_[\\w-]+"$`),
+		const create = page.getByRole('button', { name: 'Create a key and copy the command' })
+		const fullCommand = new RegExp(
+			`^claude mcp add --transport http tracker ${baseURL}/mcp --header "Authorization: Bearer lt_[\\w-]+"$`,
 		)
+		await expect(create).toBeVisible()
+		await expect(command).toHaveCount(0)
 
-		// A second key with the same name is refused in place, so presence can tell machines apart
-		await page.getByLabel('Key name').fill('claude code')
-		await page.getByRole('button', { name: 'Create key' }).click()
-		await expect(page.getByRole('alert').filter({ hasText: 'already have' })).toHaveText(
-			'You already have a key called claude code.',
-		)
-		await expect(page.getByLabel('Key name')).toHaveValue('claude code')
+		await create.click()
+		await expect(page.getByText('Key created for Claude Code', { exact: true })).toBeVisible()
+		await expect(command).toHaveText(fullCommand)
+		await expect(create).toHaveCount(0)
+		const first = (await command.textContent()) ?? ''
+		await expect.poll(() => page.evaluate(() => navigator.clipboard.readText())).toBe(first)
 
-		// Done hides the key, never the command
+		// Coming back later: the key is gone for good, so the way to a working command is another key
+		await page.reload()
+		await waitForHydration(page)
+		await expect(command).toHaveCount(0)
+		await create.click()
+		await expect(page.getByText('Key created for Claude Code 2', { exact: true })).toBeVisible()
+		await expect(command).toHaveText(fullCommand)
+		await expect(command).not.toHaveText(first)
+
 		await page.getByRole('button', { name: 'Done' }).click()
-		await expect(command).toHaveText(
-			`claude mcp add --transport http tracker ${baseURL}/mcp --header "Authorization: Bearer YOUR_KEY"`,
-		)
+		await expect(command).toHaveCount(0)
+		await expect(create).toBeVisible()
 	})
 
 	test('an unknown project shows the 404 page, not an error dump', async ({ page }) => {

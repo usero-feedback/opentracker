@@ -31,8 +31,7 @@ async function addStory(page: Page, title: string): Promise<void> {
 async function createApiKey(page: Page): Promise<string> {
 	await page.goto('/profile')
 	await waitForHydration(page)
-	await page.getByLabel('Key name').fill('live e2e')
-	await page.getByRole('button', { name: 'Create key' }).click()
+	await page.getByRole('button', { name: 'Create a key and copy the command' }).click()
 	const command = page.getByLabel('Command to connect Claude Code')
 	await expect(command).toContainText('Bearer lt_')
 	return z.string().parse(/Bearer (lt_[\w-]+)/.exec((await command.textContent()) ?? '')?.[1])
@@ -111,9 +110,9 @@ test.describe('Live board', () => {
 				await expect(story(board, 'Filed by an agent')).toBeVisible({ timeout: 5_000 })
 			}
 			// A public viewer learns an agent is on it, never the owner's key name
-			await expect(story(page, 'Filed by an agent').getByTestId('started-by')).toContainText('live e2e')
+			await expect(story(page, 'Filed by an agent').getByTestId('started-by')).toContainText('Claude Code')
 			await expect(story(guest.page, 'Filed by an agent').getByTestId('started-by')).toContainText('agent')
-			await expect(guest.page.getByText('live e2e')).toHaveCount(0)
+			await expect(guest.page.getByText('Claude Code')).toHaveCount(0)
 
 			await mcp(page, key, 'update_story', { projectId, storyId, title: 'Renamed by an agent', state: 'finished' })
 			for (const board of [page, other, guest.page]) {
@@ -177,8 +176,8 @@ test.describe('Live board', () => {
 		await expect(description).toHaveValue('Typed while the agent worked')
 		await expect(description).toBeFocused()
 		const history = edited.getByRole('region', { name: 'History' })
-		await expect(history.getByRole('listitem').filter({ hasText: 'live e2e finished this' })).toBeVisible()
-		await expect(history.getByRole('listitem').filter({ hasText: 'live e2e added a proof link' })).toBeVisible()
+		await expect(history.getByRole('listitem').filter({ hasText: 'Claude Code finished this' })).toBeVisible()
+		await expect(history.getByRole('listitem').filter({ hasText: 'Claude Code added a proof link' })).toBeVisible()
 
 		const done = boardActionSaved(page, 'update')
 		await description.blur()

@@ -17,8 +17,7 @@ async function openBoard(page: Page, projectId: string): Promise<void> {
 async function createApiKey(page: Page): Promise<string> {
 	await page.goto('/profile')
 	await waitForHydration(page)
-	await page.getByLabel('Key name').fill('stress e2e')
-	await page.getByRole('button', { name: 'Create key' }).click()
+	await page.getByRole('button', { name: 'Create a key and copy the command' }).click()
 	const command = page.getByLabel('Command to connect Claude Code')
 	await expect(command).toContainText('Bearer lt_')
 	return z.string().parse(/Bearer (lt_[\w-]+)/.exec((await command.textContent()) ?? '')?.[1])

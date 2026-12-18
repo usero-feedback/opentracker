@@ -6,9 +6,9 @@ started and finished, and leave comments, without leaving the editor.
 
 ## Setup
 
-1. Sign in to [tracker.usero.io/profile](https://tracker.usero.io/profile) and create an API key (`lt_...`), named for the machine
-   or agent using it. It is shown once. You can hold several keys and revoke one without touching the others.
-2. Register the server:
+1. Sign in to [tracker.usero.io/profile](https://tracker.usero.io/profile) and click "Create a key and copy the command". The key
+   (`lt_...`) is shown once. You can hold several keys and revoke one without touching the others.
+2. Run the command in your project. It looks like this:
 
 ```bash
 claude mcp add --transport http tracker https://tracker.usero.io/mcp --header "Authorization: Bearer <key>"

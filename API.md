@@ -14,9 +14,9 @@ Authorization: Bearer YOUR_API_KEY
 
 ### API keys
 
-Keys are managed under Profile (`/profile`), in the "API keys" section. You can hold several at once, each with a name (one per
-agent or integration is a good habit). Click "Create key", name it, and copy the key: it is shown once and only a hash is stored.
-Revoke a key from the same list if it leaks; the others keep working.
+Keys are managed under Profile (`/profile`), in the "Connect an agent" section. You can hold several at once (one per agent or
+integration is a good habit). Click "Create a key and copy the command" and take the `lt_...` key from the command: it is shown
+once and only a hash is stored. Revoke a key from the same list if it leaks; the others keep working.
 
 ## Base URL
 

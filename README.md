@@ -36,7 +36,8 @@ on under Sharing in the board sidebar, or with `update_project`.
 
 ## Connect an agent (optional)
 
-Sign in, open `/profile`, create an API key (`lt_...`, shown once, one per machine or agent), then:
+Sign in, open `/profile` and click "Create a key and copy the command". The key (`lt_...`) is shown once; make one per machine or
+agent. The command looks like this:
 
 ```sh
 claude mcp add --transport http tracker https://your-tracker.example.com/mcp --header "Authorization: Bearer lt_..."

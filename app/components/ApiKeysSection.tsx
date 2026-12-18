@@ -5,8 +5,6 @@ import { useFetcher } from 'react-router'
 import { StatusButton } from '~/components/StatusButton'
 import { Button } from '~/components/ui/button'
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '~/components/ui/card'
-import { Input } from '~/components/ui/input'
-import { cn } from '~/lib/utils'
 import { jsonToFormData } from '~/utils/deserialise'
 
 export type ApiKeySummary = {
@@ -45,42 +43,67 @@ function ago(iso: string) {
 	return formatDistanceToNow(new Date(iso), { addSuffix: true })
 }
 
-const KEY_PLACEHOLDER = 'YOUR_KEY'
+export function nextKeyName(taken: string[]): string {
+	const base = 'Claude Code'
+	let name = base
+	for (let n = 2; taken.some(t => sameKeyName(t, name)); n++) name = `${base} ${n}`
+	return name
+}
 
-export function mcpAddCommand(mcpUrl: string, key: string): string {
+function mcpAddCommand(mcpUrl: string, key: string): string {
 	return `claude mcp add --transport http tracker ${mcpUrl} --header "Authorization: Bearer ${key}"`
+}
+
+// Safari only allows a copy that starts in the click, so the text is handed over as a promise
+async function copyWhenReady(text: Promise<string>): Promise<void> {
+	const blob = text.then(t => new Blob([t], { type: 'text/plain' }))
+	blob.catch(() => {})
+	await navigator.clipboard.write([new ClipboardItem({ 'text/plain': blob })])
 }
 
 export function ApiKeysSection({ apiKeys, mcpUrl }: { apiKeys: ApiKeySummary[]; mcpUrl: string }) {
 	const createFetcher = useFetcher()
 	const revokeFetcher = useFetcher()
-	const [name, setName] = useState('')
 	// Seeded from fetcher.data, then owned here so revalidation and later submits cannot clear it.
 	const [created, setCreated] = useState<CreatedKey | null>(null)
 	const [confirmingId, setConfirmingId] = useState<string | null>(null)
-	const [nameError, setNameError] = useState<string | null>(null)
+	const [copied, setCopied] = useState(false)
+	const pendingCopy = useRef<{ resolve: (command: string) => void; reject: () => void } | null>(null)
 
 	useEffect(() => {
 		const next = readCreatedKey(createFetcher.data)
 		if (next) {
 			setCreated(next)
-			setName('')
+			pendingCopy.current?.resolve(mcpAddCommand(mcpUrl, next.key))
+		} else {
+			pendingCopy.current?.reject()
 		}
-		setNameError(readKeyNameError(createFetcher.data))
-	}, [createFetcher.data])
+		pendingCopy.current = null
+	}, [createFetcher.data, mcpUrl])
+
+	useEffect(() => {
+		if (!copied) return
+		const t = setTimeout(() => setCopied(false), 2000)
+		return () => clearTimeout(t)
+	}, [copied])
 
 	const creating = createFetcher.state !== 'idle'
 	const revoking = revokeFetcher.state !== 'idle'
+	const nameError = creating ? null : readKeyNameError(createFetcher.data)
 
 	const handleCreate = (e: React.FormEvent<HTMLFormElement>) => {
 		e.preventDefault()
-		const trimmed = name.trim()
-		if (!trimmed || creating) return
-		if (apiKeys.some(k => sameKeyName(k.name, trimmed))) {
-			setNameError(duplicateKeyNameMessage(trimmed))
-			return
-		}
-		createFetcher.submit(jsonToFormData({ type: 'createApiKey', name: trimmed }), { method: 'post' })
+		if (creating) return
+		const command = new Promise<string>((resolve, reject) => {
+			pendingCopy.current = { resolve, reject }
+		})
+		// If the browser refuses, the Copy button beside the command is still there
+		copyWhenReady(command).then(
+			() => setCopied(true),
+			() => {},
+		)
+		const name = nextKeyName(apiKeys.map(k => k.name))
+		createFetcher.submit(jsonToFormData({ type: 'createApiKey', name }), { method: 'post' })
 	}
 
 	const handleRevoke = (id: string) => {
@@ -132,60 +155,50 @@ export function ApiKeysSection({ apiKeys, mcpUrl }: { apiKeys: ApiKeySummary[]; 
 					</ul>
 				)}
 
-				<form onSubmit={handleCreate}>
-					<div className='flex gap-2'>
-						<Input
-							aria-label='Key name'
-							placeholder='Name, e.g. Claude Code on laptop'
-							value={name}
-							maxLength={60}
-							disabled={creating}
-							aria-invalid={nameError !== null}
-							aria-describedby={nameError ? 'key-name-error' : undefined}
-							onChange={e => {
-								setName(e.target.value)
-								setNameError(null)
-							}}
+				<div role='status'>
+					{created ? (
+						<ConnectCommand
+							created={created}
+							mcpUrl={mcpUrl}
+							copied={copied}
+							onCopied={() => setCopied(true)}
+							onDismiss={() => setCreated(null)}
 						/>
-						<StatusButton type='submit' status={createFetcher.state} disabled={!name.trim() || creating} className='shrink-0'>
-							Create key
-						</StatusButton>
-					</div>
-					{nameError && (
-						<p id='key-name-error' role='alert' className='mt-1.5 text-sm text-destructive'>
-							{nameError}
-						</p>
+					) : (
+						<form onSubmit={handleCreate}>
+							<StatusButton type='submit' status={createFetcher.state} disabled={creating} className='w-full sm:w-auto'>
+								Create a key and copy the command
+							</StatusButton>
+							{nameError && (
+								<p role='alert' className='mt-1.5 text-sm text-destructive'>
+									{nameError}
+								</p>
+							)}
+						</form>
 					)}
-				</form>
-
-				<ConnectCommand created={created} mcpUrl={mcpUrl} onDismiss={() => setCreated(null)} />
+				</div>
 			</CardContent>
 		</Card>
 	)
 }
 
 interface ConnectCommandProps {
-	/** The key just made, shown this once; null shows the command with a placeholder */
-	created: CreatedKey | null
+	/** The key just made, shown this once */
+	created: CreatedKey
 	mcpUrl: string
+	copied: boolean
+	onCopied: () => void
 	onDismiss: () => void
 }
 
-function ConnectCommand({ created, mcpUrl, onDismiss }: ConnectCommandProps) {
-	const [copied, setCopied] = useState(false)
+function ConnectCommand({ created, mcpUrl, copied, onCopied, onDismiss }: ConnectCommandProps) {
 	const commandRef = useRef<HTMLElement>(null)
-	const command = mcpAddCommand(mcpUrl, created?.key ?? KEY_PLACEHOLDER)
-
-	useEffect(() => {
-		if (!copied) return
-		const t = setTimeout(() => setCopied(false), 2000)
-		return () => clearTimeout(t)
-	}, [copied])
+	const command = mcpAddCommand(mcpUrl, created.key)
 
 	const copy = async () => {
 		try {
 			await navigator.clipboard.writeText(command)
-			setCopied(true)
+			onCopied()
 		} catch {
 			// Clipboard blocked (permissions, insecure context): select the text so Cmd+C still works.
 			const el = commandRef.current
@@ -194,29 +207,22 @@ function ConnectCommand({ created, mcpUrl, onDismiss }: ConnectCommandProps) {
 	}
 
 	return (
-		<div
-			role='status'
-			className={cn('rounded-lg border p-4 transition-colors', created && 'border-amber-400/40 bg-amber-400/10')}
-		>
-			{created ? (
-				<div className='flex items-start justify-between gap-4'>
-					<div>
-						<p className='font-medium text-amber-100'>Key created for {created.name}</p>
-						<p className='mt-0.5 text-xs text-amber-200/80'>Run this in your project. The key is shown once.</p>
-					</div>
-					<Button
-						type='button'
-						variant='ghost'
-						size='sm'
-						onClick={onDismiss}
-						className='shrink-0 text-amber-200 hover:bg-amber-400/15 hover:text-amber-100'
-					>
-						Done
-					</Button>
+		<div className='rounded-lg border border-amber-400/40 bg-amber-400/10 p-4'>
+			<div className='flex items-start justify-between gap-4'>
+				<div>
+					<p className='font-medium text-amber-100'>Key created for {created.name}</p>
+					<p className='mt-0.5 text-xs text-amber-200/80'>Run this in your project. The key is shown once.</p>
 				</div>
-			) : (
-				<p className='text-sm font-medium'>Run this in your project</p>
-			)}
+				<Button
+					type='button'
+					variant='ghost'
+					size='sm'
+					onClick={onDismiss}
+					className='shrink-0 text-amber-200 hover:bg-amber-400/15 hover:text-amber-100'
+				>
+					Done
+				</Button>
+			</div>
 			<div className='mt-3 flex flex-col gap-2 sm:flex-row sm:items-start'>
 				<code
 					ref={commandRef}
@@ -225,7 +231,7 @@ function ConnectCommand({ created, mcpUrl, onDismiss }: ConnectCommandProps) {
 				>
 					{command}
 				</code>
-				<Button type='button' variant='outline' onClick={copy} className='w-24 shrink-0 self-end sm:self-start'>
+				<Button type='button' variant='outline' autoFocus onClick={copy} className='w-24 shrink-0 self-end sm:self-start'>
 					{copied ? (
 						<>
 							<Check className='h-4 w-4' aria-hidden /> Copied
