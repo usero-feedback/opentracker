@@ -1,11 +1,12 @@
 import { formatDistanceToNow } from 'date-fns'
-import { Check, Copy, KeyRound } from 'lucide-react'
+import { Check, Copy } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
 import { useFetcher } from 'react-router'
 import { StatusButton } from '~/components/StatusButton'
 import { Button } from '~/components/ui/button'
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '~/components/ui/card'
 import { Input } from '~/components/ui/input'
+import { cn } from '~/lib/utils'
 import { jsonToFormData } from '~/utils/deserialise'
 
 export type ApiKeySummary = {
@@ -43,6 +44,8 @@ function readKeyNameError(data: unknown): string | null {
 function ago(iso: string) {
 	return formatDistanceToNow(new Date(iso), { addSuffix: true })
 }
+
+const KEY_PLACEHOLDER = 'YOUR_KEY'
 
 export function mcpAddCommand(mcpUrl: string, key: string): string {
 	return `claude mcp add --transport http tracker ${mcpUrl} --header "Authorization: Bearer ${key}"`
@@ -83,25 +86,19 @@ export function ApiKeysSection({ apiKeys, mcpUrl }: { apiKeys: ApiKeySummary[]; 
 	const handleRevoke = (id: string) => {
 		revokeFetcher.submit(jsonToFormData({ type: 'revokeApiKey', id }), { method: 'post' })
 		setConfirmingId(null)
+		// A revoked key must not stay in the command
+		const revoked = apiKeys.find(k => k.id === id)
+		if (created && revoked && created.key.startsWith(revoked.prefix)) setCreated(null)
 	}
 
 	return (
 		<Card id='api-keys' className='scroll-mt-6'>
 			<CardHeader>
 				<CardTitle>Connect an agent</CardTitle>
-				<CardDescription>
-					Create a key for Claude Code or any MCP client. It acts as you on every project you're a member of.
-				</CardDescription>
+				<CardDescription>One key works for every project you're on.</CardDescription>
 			</CardHeader>
 			<CardContent className='space-y-5'>
-				{created && <NewKeyPanel created={created} mcpUrl={mcpUrl} onDismiss={() => setCreated(null)} />}
-
-				{apiKeys.length === 0 ? (
-					<div className='flex items-center gap-3 rounded-lg border border-dashed px-4 py-5 text-sm text-muted-foreground'>
-						<KeyRound className='h-4 w-4 shrink-0' aria-hidden />
-						<span>No keys yet. Name one below to get started.</span>
-					</div>
-				) : (
+				{apiKeys.length > 0 && (
 					<ul className='divide-y rounded-lg border'>
 						{apiKeys.map(key => (
 							<li key={key.id} className='px-4 py-3 text-sm'>
@@ -160,15 +157,24 @@ export function ApiKeysSection({ apiKeys, mcpUrl }: { apiKeys: ApiKeySummary[]; 
 						</p>
 					)}
 				</form>
+
+				<ConnectCommand created={created} mcpUrl={mcpUrl} onDismiss={() => setCreated(null)} />
 			</CardContent>
 		</Card>
 	)
 }
 
-function NewKeyPanel({ created, mcpUrl, onDismiss }: { created: CreatedKey; mcpUrl: string; onDismiss: () => void }) {
+interface ConnectCommandProps {
+	/** The key just made, shown this once; null shows the command with a placeholder */
+	created: CreatedKey | null
+	mcpUrl: string
+	onDismiss: () => void
+}
+
+function ConnectCommand({ created, mcpUrl, onDismiss }: ConnectCommandProps) {
 	const [copied, setCopied] = useState(false)
 	const commandRef = useRef<HTMLElement>(null)
-	const command = mcpAddCommand(mcpUrl, created.key)
+	const command = mcpAddCommand(mcpUrl, created?.key ?? KEY_PLACEHOLDER)
 
 	useEffect(() => {
 		if (!copied) return
@@ -188,22 +194,29 @@ function NewKeyPanel({ created, mcpUrl, onDismiss }: { created: CreatedKey; mcpU
 	}
 
 	return (
-		<div role='status' className='rounded-lg border border-amber-400/40 bg-amber-400/10 p-4'>
-			<div className='flex items-start justify-between gap-4'>
-				<div>
-					<p className='font-medium text-amber-100'>Key created for {created.name}</p>
-					<p className='mt-0.5 text-xs text-amber-200/80'>Run this in your project. The key is shown once.</p>
+		<div
+			role='status'
+			className={cn('rounded-lg border p-4 transition-colors', created && 'border-amber-400/40 bg-amber-400/10')}
+		>
+			{created ? (
+				<div className='flex items-start justify-between gap-4'>
+					<div>
+						<p className='font-medium text-amber-100'>Key created for {created.name}</p>
+						<p className='mt-0.5 text-xs text-amber-200/80'>Run this in your project. The key is shown once.</p>
+					</div>
+					<Button
+						type='button'
+						variant='ghost'
+						size='sm'
+						onClick={onDismiss}
+						className='shrink-0 text-amber-200 hover:bg-amber-400/15 hover:text-amber-100'
+					>
+						Done
+					</Button>
 				</div>
-				<Button
-					type='button'
-					variant='ghost'
-					size='sm'
-					onClick={onDismiss}
-					className='shrink-0 text-amber-200 hover:bg-amber-400/15 hover:text-amber-100'
-				>
-					Done
-				</Button>
-			</div>
+			) : (
+				<p className='text-sm font-medium'>Run this in your project</p>
+			)}
 			<div className='mt-3 flex flex-col gap-2 sm:flex-row sm:items-start'>
 				<code
 					ref={commandRef}
