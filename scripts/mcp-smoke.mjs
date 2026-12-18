@@ -131,6 +131,11 @@ check(
 	listed.projects?.some(p => p.id === scratch.id && p.isPublic === true),
 	listed,
 )
+check(
+	'list_projects shows your role',
+	listed.projects?.every(p => ['owner', 'member', 'viewer'].includes(p.role)) && listed.projects?.some(p => p.id === scratch.id && p.role === 'owner'),
+	listed,
+)
 const boardUrl = `${new URL(BASE).origin}/tracker/${scratch.id}`
 const publicPage = await fetch(boardUrl)
 const publicHtml = await publicPage.text()
@@ -142,7 +147,9 @@ check(
 const empty = await call('update_project', { projectId: scratch.id })
 check('update_project with nothing to change is an error', typeof empty.error === 'string', empty)
 
-await call('add_comment', { projectId, storyId: finished.id, content: 'Moving this' })
+const note = await call('add_comment', { projectId, storyId: finished.id, content: 'Moving this' })
+check('add_comment records the key user as author', typeof note.author === 'string' && note.author.length > 0, note)
+check('stories record who filed them', typeof finished.requestedBy === 'string' && finished.requestedBy === note.author, finished)
 const moved = await call('move_story', { projectId, storyId: finished.id, toProjectId: scratch.id })
 check(
 	'move_story keeps a finished story finished, with labels, comments and a new number',

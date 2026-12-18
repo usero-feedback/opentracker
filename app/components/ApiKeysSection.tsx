@@ -89,7 +89,9 @@ export function ApiKeysSection({ apiKeys, mcpUrl }: { apiKeys: ApiKeySummary[]; 
 		<Card id='api-keys' className='scroll-mt-6'>
 			<CardHeader>
 				<CardTitle>Connect an agent</CardTitle>
-				<CardDescription>Create a key for Claude Code or any MCP client. It can change every project you own.</CardDescription>
+				<CardDescription>
+					Create a key for Claude Code or any MCP client. It acts as you on every project you're a member of.
+				</CardDescription>
 			</CardHeader>
 			<CardContent className='space-y-5'>
 				{created && <NewKeyPanel created={created} mcpUrl={mcpUrl} onDismiss={() => setCreated(null)} />}
