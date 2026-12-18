@@ -3,20 +3,21 @@
 A webhook is a URL that gets a signed JSON `POST` when something changes in a project, whoever made the change: a person on the
 board, an agent over MCP, or the REST API.
 
-Project owners add them under Settings, Webhooks, up to 10 per project. The signing secret (`whsec_...`) is shown once, when you
+Project owners add them under Settings, Webhooks, up to 10 per project and 3 per host. The signing secret (`whsec_...`) is shown once, when you
 add the URL. The URL must be `https` and on the public internet; a local dev server also takes `http` and `localhost`.
 
 ## Events
 
 | Event                 | Sent when                                                                                  |
 | --------------------- | ------------------------------------------------------------------------------------------ |
-| `story.created`       | A story is added                                                                           |
+| `story.created`       | A story is added, or moved here from another project                                       |
 | `story.updated`       | Any field changes except the state                                                         |
 | `story.state_changed` | The state changes; `changes` also lists anything else the same request changed             |
 | `story.deleted`       | A story is deleted or moved to another project. `story` is how it was before that          |
 | `comment.added`       | A comment is added, including the one a reject with a reason leaves                        |
 | `epic.changed`        | An epic is added, renamed, described, moved or deleted                                     |
-| `import`              | Stories are imported. `import.stories` is how many; a large import is sent in a few batches |
+| `import`              | Stories are imported. `import.stories` is how many; a large import sends a few of these |
+| `batch` | One request made more than 50 events. The first 50 are sent, then this one for the rest |
 
 One request sends at most one event per story, plus one per comment. Dragging a story within its column sends nothing.
 
@@ -47,13 +48,14 @@ One request sends at most one event per story, plus one per comment. Dragging a 
 ```
 
 - `actor.type` is `person`, `agent` (an API key, by its name) or `import`.
-- `story` is the story once the request has finished. It is left out of `epic.changed` and `import`.
+- `story` is the story once the request has finished. It is left out of `epic.changed`, `import` and `batch`.
 - `changes` is on `story.updated`, `story.state_changed` and `epic.changed`. Story fields are `title`, `description`, `type`,
-  `points`, `priority`, `deadline`, `blockedReason`, `proofUrl`, `state`, `label`, `owner`, `requester` and `project`. Each label
+  `points`, `priority`, `deadline`, `blockedReason`, `proofUrl`, `state`, `label`, `owner` and `requester`. Each label
   or owner added is its own entry with `from: null`; each one removed has `to: null`.
 - `comment.added` also has `comment: { id, content }`.
 - `epic.changed` has `epic: { id, name, description, url }`. Its fields are `created`, `name`, `description`, `position` (1 is the
   top) and `deleted`.
+- `batch` has `batch: { events, stories }`: how many events were left out, and the numbers of up to 50 stories they were about.
 - Story owners are emails. Everyone else is the part of their email before the `@`.
 
 ## Check the signature
@@ -93,5 +95,13 @@ Every try sends the same body, so a repeat has the same signature.
 
 Events from one request arrive in order. Events from different requests can overtake each other; sort by `at` if that matters.
 
-Settings shows how the last delivery went. After 20 failed deliveries in a row the webhook is turned off until an owner enables it
-again. Events from while it was off, and ones that failed every try, are not sent later.
+One request has about 25 seconds to send all its events, so a slow receiver can miss the end of a large one. Settings then shows
+how many were not sent. They don't count as failures.
+
+Settings shows how the last delivery went. After 20 requests in a row whose last delivery failed, the webhook is turned off until
+an owner enables it again.
+
+A project can make 600 deliveries an hour, tries included. Past that, Settings shows "Paused: too many deliveries" and nothing is
+sent until the next hour starts.
+
+Events that failed every try, or came while a webhook was off or paused, are not sent later.
