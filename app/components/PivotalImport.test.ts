@@ -4,7 +4,8 @@ import fixture from '../../e2e/fixtures/acme_web_20250320_0915.csv?raw'
 import { importResultKey } from '~/components/ImportResultBanner'
 import { buildImportPlan } from '~/utils/pivotal-import/mapping'
 import { parsePivotalCsv } from '~/utils/pivotal-import/pivotal'
-import { runPivotalImport } from './PivotalImport'
+import type { ProjectExport } from '~/utils/project-export/format'
+import { runExportImport, runPivotalImport } from './PivotalImport'
 
 const Body = z.object({ type: z.string() })
 
@@ -17,7 +18,7 @@ function stubImportServer(failing: string[]) {
 		const { type } = Body.parse(JSON.parse(String(init.body.get('json'))))
 		sent.push(type)
 		if (failing.includes(type)) return Response.json({ error: 'Nope' }, { status: 500 })
-		if (type === 'start') return Response.json({ projectId: 'p1', importToken: 't' })
+		if (type === 'start' || type === 'startExport') return Response.json({ projectId: 'p1', importToken: 't' })
 		if (type === 'stories') return Response.json({ imported: 1, numbers: [{ pivotalId: '187000109', number: 7 }] })
 		return Response.json({ ok: true })
 	})
@@ -49,5 +50,64 @@ describe('runPivotalImport', () => {
 		const { sent } = stubImportServer(['stories'])
 		await expect(runPivotalImport('Acme', plan, () => undefined)).rejects.toThrow('Nope')
 		expect(sent).toEqual(['start', 'stories', 'abort'])
+	})
+})
+
+describe('runExportImport', () => {
+	const at = '2026-12-18T00:00:00.000Z'
+	const data: ProjectExport = {
+		format: 'opentracker-export',
+		version: 1,
+		exportedAt: at,
+		project: {
+			id: 'p0',
+			name: 'Acme',
+			velocity: 10,
+			velocityOverride: null,
+			iterationLength: 7,
+			nextStoryNumber: 2,
+			isPublic: false,
+			createdAt: at,
+		},
+		labels: [{ id: 'l1', name: 'ux', color: '#60a5fa' }],
+		stories: [
+			{
+				id: 's1',
+				number: 1,
+				type: 'feature',
+				title: 'One',
+				description: '',
+				state: 'unstarted',
+				points: null,
+				priority: false,
+				iteration: 1,
+				position: 0,
+				labels: ['ux'],
+				deadline: null,
+				blockedReason: null,
+				proofUrl: null,
+				requester: null,
+				startedBy: null,
+				createdAt: at,
+				updatedAt: at,
+				acceptedAt: null,
+				startedAt: null,
+				comments: [{ id: 'c1', author: null, body: 'Hi', createdAt: at }],
+				history: [],
+			},
+		],
+	}
+
+	it('sends the stories in chunks and leaves a result line', async () => {
+		const { sent, stored } = stubImportServer([])
+		expect(await runExportImport('Acme', data, () => undefined)).toBe('p1')
+		expect(sent).toEqual(['startExport', 'exportStories'])
+		expect(stored.get(importResultKey('p1'))).toBe('Imported 1 story, 1 label, 1 comment.')
+	})
+
+	it('deletes the half-made project when a chunk fails', async () => {
+		const { sent } = stubImportServer(['exportStories'])
+		await expect(runExportImport('Acme', data, () => undefined)).rejects.toThrow('Nope')
+		expect(sent).toEqual(['startExport', 'exportStories', 'abort'])
 	})
 })

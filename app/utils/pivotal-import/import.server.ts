@@ -323,7 +323,7 @@ export async function linkImportedBlockers(
 	return { linked: changed.length }
 }
 
-async function requireImportProject(prisma: PrismaClient, userId: string, projectId: string, auth: ImportAuth, now: Date) {
+export async function requireImportProject(prisma: PrismaClient, userId: string, projectId: string, auth: ImportAuth, now: Date) {
 	await requireImportToken(userId, projectId, auth, now)
 	const project = await prisma.project.findUnique({
 		where: { id: projectId },
@@ -351,7 +351,12 @@ export async function abortImport(
 	await prisma.project.deleteMany({ where: { id: projectId, userId } })
 }
 
-async function createLabels(prisma: PrismaClient, projectId: string, names: string[]): Promise<void> {
-	const rows = names.map(name => ({ projectId, name, color: defaultLabelColor(name) }))
+export async function createLabels(
+	prisma: PrismaClient,
+	projectId: string,
+	names: string[],
+	colors: ReadonlyMap<string, string> = new Map(),
+): Promise<void> {
+	const rows = names.map(name => ({ projectId, name, color: colors.get(name) ?? defaultLabelColor(name) }))
 	for (const chunk of splitEvery(rows, NEW_LABEL_ROWS_PER_INSERT)) await prisma.label.createMany({ data: chunk })
 }

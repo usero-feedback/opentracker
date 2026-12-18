@@ -7,22 +7,24 @@ import {
 	abortImport,
 	ImportNotFoundError,
 	ImportRejectedError,
-	type ImportRequest,
 	ImportRequestSchema,
 	importStories,
 	linkImportedBlockers,
 	startImport,
 } from '~/utils/pivotal-import/import.server'
+import { ExportImportRequestSchema, importExportStories, startExportImport } from '~/utils/project-export/import.server'
 import { getUser } from '~/utils/session.server'
 
-// Resource route: /tracker/new posts a Pivotal import here one chunk at a time, since one Worker invocation can't insert thousands of stories
+const RequestSchema = z.discriminatedUnion('type', [...ImportRequestSchema.options, ...ExportImportRequestSchema.options])
+
+// Resource route: /tracker/new posts a Pivotal or full-export import here one chunk at a time, since one Worker invocation can't insert thousands of stories
 export const action = async ({ request, context }: ActionFunctionArgs) => {
 	const user = await getUser(request, context)
 	if (!user) return Response.json({ error: 'Your session ended. Log in and import again.' }, { status: 401 })
 
-	let input: ImportRequest
+	let input: z.infer<typeof RequestSchema>
 	try {
-		input = await deserialise(request, ImportRequestSchema)
+		input = await deserialise(request, RequestSchema)
 	} catch (error) {
 		const issue = error instanceof z.ZodError ? error.issues[0] : undefined
 		const message = issue ? `${issue.path.join('.') || 'request'}: ${issue.message}` : 'The import request could not be read.'
@@ -42,6 +44,12 @@ export const action = async ({ request, context }: ActionFunctionArgs) => {
 			case 'links':
 				return Response.json(
 					await linkImportedBlockers(prisma, user.id, input.projectId, input.numbers, { secret, token: input.importToken }),
+				)
+			case 'startExport':
+				return Response.json(await startExportImport(prisma, user.id, input, secret))
+			case 'exportStories':
+				return Response.json(
+					await importExportStories(prisma, user, input.projectId, input.stories, { secret, token: input.importToken }),
 				)
 			case 'abort':
 				await abortImport(prisma, user.id, input.projectId, { secret, token: input.importToken })

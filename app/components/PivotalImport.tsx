@@ -4,15 +4,22 @@ import { z } from 'zod'
 import { importResultKey } from '~/components/ImportResultBanner'
 import { cn } from '~/lib/utils'
 import { jsonToFormData } from '~/utils/deserialise'
-import { chunkStories } from '~/utils/pivotal-import/chunks'
-import { scaleValues, type PointScale } from '~/utils/project-settings'
-import { buildImportPlan, type ImportPlan, type ImportSummary } from '~/utils/pivotal-import/mapping'
+import { chunkExportStories, chunkStories } from '~/utils/pivotal-import/chunks'
+import { DEFAULT_POINT_SCALE, scaleValues, type PointScale } from '~/utils/project-settings'
+import { buildImportPlan, type ImportPlan, type ImportSummary, projectNameFromFileName } from '~/utils/pivotal-import/mapping'
 import { parsePivotalCsv, PivotalImportError } from '~/utils/pivotal-import/pivotal'
+import { ExportFileError, nextNumberAfter, type ProjectExport, readProjectExport } from '~/utils/project-export/format'
 
 const MAX_FILE_BYTES = 50 * 1024 * 1024
+// A full export carries every story's history, so it runs larger than a Pivotal CSV
+const MAX_EXPORT_BYTES = 250 * 1024 * 1024
 const IMPORT_URL = '/tracker/import'
 
-export type PivotalFile = { status: 'ready'; name: string; plan: ImportPlan } | { status: 'invalid'; name: string; error: string }
+export type ImportSource = { kind: 'pivotal'; plan: ImportPlan } | { kind: 'export'; data: ProjectExport }
+
+export type PivotalFile =
+	| { status: 'ready'; name: string; source: ImportSource; summary: ImportSummary; projectName: string }
+	| { status: 'invalid'; name: string; error: string }
 
 export type ImportProgress = { done: number; total: number } | null
 
@@ -35,14 +42,37 @@ export function resultLine(summary: ImportSummary, pointScale: PointScale, block
 	return `Imported ${summaryLine(summary)}.${estimates}${blockers}`
 }
 
+function exportSummary(data: ProjectExport): ImportSummary {
+	const comments = data.stories.reduce((n, s) => n + s.comments.length, 0)
+	return {
+		stories: data.stories.length,
+		labels: data.labels.length,
+		comments,
+		estimatesAdjusted: 0,
+		epics: 0,
+	}
+}
+
+async function readExportFile(file: File): Promise<PivotalFile> {
+	if (file.size > MAX_EXPORT_BYTES) return { status: 'invalid', name: file.name, error: 'This file is over 250 MB.' }
+	try {
+		const raw: unknown = JSON.parse(await file.text())
+		const data = readProjectExport(raw)
+		const source = { kind: 'export' as const, data }
+		return { status: 'ready', name: file.name, source, summary: exportSummary(data), projectName: data.project.name }
+	} catch (error) {
+		const message = error instanceof ExportFileError ? error.message : "This file isn't an opentracker export."
+		return { status: 'invalid', name: file.name, error: message }
+	}
+}
+
 export async function readPivotalFile(file: File, memberEmails: readonly string[] = []): Promise<PivotalFile> {
+	if (/\.json$/i.test(file.name) || file.type === 'application/json') return readExportFile(file)
 	if (file.size > MAX_FILE_BYTES) return { status: 'invalid', name: file.name, error: 'This file is over 50 MB.' }
 	try {
-		return {
-			status: 'ready',
-			name: file.name,
-			plan: buildImportPlan(parsePivotalCsv(await file.text()), new Date(), memberEmails),
-		}
+		const plan = buildImportPlan(parsePivotalCsv(await file.text()), new Date(), memberEmails)
+		const projectName = projectNameFromFileName(file.name)
+		return { status: 'ready', name: file.name, source: { kind: 'pivotal', plan }, summary: plan.summary, projectName }
 	} catch (error) {
 		if (error instanceof PivotalImportError) return { status: 'invalid', name: file.name, error: error.message }
 		return { status: 'invalid', name: file.name, error: "This file couldn't be read as a Pivotal Tracker CSV export." }
@@ -65,6 +95,43 @@ async function post(body: Record<string, unknown>): Promise<unknown> {
 }
 
 /** Creates the project, then sends stories in D1-sized chunks; a failed chunk deletes the half-made project. */
+export function runImport(name: string, source: ImportSource, onProgress: (done: number) => void): Promise<string> {
+	return source.kind === 'pivotal'
+		? runPivotalImport(name, source.plan, onProgress)
+		: runExportImport(name, source.data, onProgress)
+}
+
+export async function runExportImport(name: string, data: ProjectExport, onProgress: (done: number) => void): Promise<string> {
+	const { project } = data
+	const { projectId, importToken } = StartResponse.parse(
+		await post({
+			type: 'startExport',
+			name,
+			project: {
+				velocity: project.velocity,
+				velocityOverride: project.velocityOverride,
+				iterationLength: project.iterationLength,
+				nextStoryNumber: nextNumberAfter(data),
+				createdAt: project.createdAt,
+			},
+			labels: data.labels.map(l => ({ name: l.name, color: l.color })),
+		}),
+	)
+	try {
+		let done = 0
+		for (const stories of chunkExportStories(data.stories)) {
+			await post({ type: 'exportStories', projectId, importToken, stories })
+			done += stories.length
+			onProgress(done)
+		}
+	} catch (error) {
+		await post({ type: 'abort', projectId, importToken }).catch(() => undefined)
+		throw error
+	}
+	sessionStorage.setItem(importResultKey(projectId), resultLine(exportSummary(data), DEFAULT_POINT_SCALE))
+	return projectId
+}
+
 export async function runPivotalImport(name: string, plan: ImportPlan, onProgress: (done: number) => void): Promise<string> {
 	const { projectId, importToken } = StartResponse.parse(
 		await post({
@@ -135,11 +202,11 @@ export function PivotalDropZone({ onFile }: { onFile: (file: File) => void }) {
 			</span>
 			<span>
 				<span className='block text-base font-medium text-slate-100'>Start from a Pivotal Tracker export</span>
-				<span className='mt-1 block text-xs text-slate-500'>Drop the .csv here</span>
+				<span className='mt-1 block text-xs text-slate-500'>Drop the .csv, or an opentracker .json</span>
 			</span>
 			<input
 				type='file'
-				accept='.csv,text/csv'
+				accept='.csv,text/csv,.json,application/json'
 				className='sr-only'
 				onChange={event => {
 					const file = event.target.files?.[0]
@@ -173,7 +240,7 @@ export function PivotalFileSummary({
 					<p className='truncate text-sm text-slate-200' title={file.name}>
 						{file.name}
 					</p>
-					{file.status === 'ready' && <p className='mt-0.5 text-xs text-slate-400'>{summaryLine(file.plan.summary)}</p>}
+					{file.status === 'ready' && <p className='mt-0.5 text-xs text-slate-400'>{summaryLine(file.summary)}</p>}
 					{message && (
 						<p role='alert' className='mt-1 text-xs leading-relaxed text-red-300'>
 							{message}

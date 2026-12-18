@@ -13,7 +13,7 @@ import {
 	type PivotalFile,
 	PivotalFileSummary,
 	readPivotalFile,
-	runPivotalImport,
+	runImport,
 } from '~/components/PivotalImport'
 import { StatusButton } from '~/components/StatusButton'
 import { TrackerHeader } from '~/components/tracker/TrackerHeader'
@@ -23,7 +23,6 @@ import { Label } from '~/components/ui/label'
 import { getPrisma } from '~/utils/db.server'
 import { deserialise, jsonToFormData } from '~/utils/deserialise'
 import { ownerMembership } from '~/utils/members.server'
-import { projectNameFromFileName } from '~/utils/pivotal-import/mapping'
 import { requireUser } from '~/utils/session.server'
 import { showToastOnError } from '~/utils/showToastOnError'
 
@@ -122,7 +121,7 @@ export default function NewProject() {
 		setPivotalFile(read)
 		const name = getValues('name').trim()
 		if (read.status === 'ready' && (name === '' || name === prefilledName.current)) {
-			prefilledName.current = projectNameFromFileName(file.name)
+			prefilledName.current = read.projectName
 			setValue('name', prefilledName.current, { shouldValidate: true })
 		}
 	}
@@ -139,11 +138,11 @@ export default function NewProject() {
 			return
 		}
 		if (pivotalFile.status !== 'ready' || progress) return
-		const total = pivotalFile.plan.stories.length
+		const total = pivotalFile.summary.stories
 		setImportError(null)
 		setProgress({ done: 0, total })
 		try {
-			const projectId = await runPivotalImport(data.name, pivotalFile.plan, done => setProgress({ done, total }))
+			const projectId = await runImport(data.name, pivotalFile.source, done => setProgress({ done, total }))
 			navigate(`/tracker/${projectId}`)
 		} catch (error) {
 			setImportError(error instanceof Error ? error.message : 'Saving the import failed. Try again.')
@@ -151,7 +150,7 @@ export default function NewProject() {
 		}
 	}
 
-	const storyCount = pivotalFile?.status === 'ready' ? pivotalFile.plan.stories.length : null
+	const storyCount = pivotalFile?.status === 'ready' ? pivotalFile.summary.stories : null
 	const submitLabel = progress
 		? `Importing ${progress.done.toLocaleString('en-US')} of ${progress.total.toLocaleString('en-US')}`
 		: storyCount !== null
