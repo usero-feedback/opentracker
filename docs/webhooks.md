@@ -98,7 +98,8 @@ Events from one request arrive in order. Events from different requests can over
 One request has about 25 seconds to send all its events, so a slow receiver can miss the end of a large one. Settings then shows
 how many were not sent. They don't count as failures.
 
-Settings shows how the last delivery went. After 20 requests in a row whose last delivery failed, the webhook is turned off until
+Settings shows how the last delivery went; click it for the webhook's last 20, each with its time, event and the status or error
+its last try got. Bodies are not kept. After 20 requests in a row whose last delivery failed, the webhook is turned off until
 an owner enables it again.
 
 A project can make 600 deliveries an hour, tries included. Past that, Settings shows "Paused: too many deliveries" and nothing is

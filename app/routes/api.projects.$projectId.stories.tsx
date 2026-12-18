@@ -1,8 +1,10 @@
-import type { ActionFunctionArgs } from 'react-router'
+import type { ActionFunctionArgs, LoaderFunctionArgs } from 'react-router'
 import { data } from 'react-router'
 import { z } from 'zod'
 import { pointsArg, storyTypeArg } from '~/mcp/access'
+import { LIST_STORIES_DEFAULT_LIMIT, LIST_STORIES_MAX_LIMIT, STORY_FILTERS, storyPage } from '~/mcp/tools/listStories'
 import { requireApiUser } from '~/utils/api-auth.server'
+import { apiProjectRead, queryOf } from '~/utils/api-read.server'
 import { canEdit, isMemberRole } from '~/utils/board-access'
 import { getPrisma } from '~/utils/db.server'
 import { checkPoints } from '~/utils/project-settings.server'
@@ -25,6 +27,16 @@ interface CreateStoryResponse {
 	url: string
 	title: string
 }
+
+// list_stories' filters and paging, as query parameters
+const ListStoriesQuery = z.strictObject({
+	...STORY_FILTERS,
+	limit: z.coerce.number().int().min(1).max(LIST_STORIES_MAX_LIMIT).default(LIST_STORIES_DEFAULT_LIMIT),
+	offset: z.coerce.number().int().min(0).default(0),
+})
+
+export const loader = (args: LoaderFunctionArgs) =>
+	apiProjectRead(args, 400, async (ctx, { project }) => storyPage(ctx, project, ListStoriesQuery.parse(queryOf(args.request))))
 
 export async function action({ params, request, context }: ActionFunctionArgs) {
 	// Only allow POST requests

@@ -118,6 +118,16 @@ test.describe('Webhooks', () => {
 			await expect.poll(() => receiver.deliveries.length, { timeout: 20_000 }).toBe(6)
 			await showsStatus('500, just now')
 
+			const log = row.getByRole('table', { name: 'Recent deliveries, newest first' }).locator('tbody tr')
+			// The log is saved just after the status
+			await expect(async () => {
+				await openSettings(page, projectId)
+				await row.getByRole('button', { name: /^Recent deliveries: 500/ }).click({ timeout: 1_000 })
+				await expect(log).toHaveCount(4, { timeout: 1_000 })
+			}).toPass({ timeout: 20_000 })
+			await expect(log.first()).toContainText('story.state_changed500')
+			await expect(log.last()).toContainText('story.created200')
+
 			await row.getByRole('button', { name: 'Delete' }).click()
 			await row.getByRole('button', { name: 'Delete webhook' }).click()
 			await expect(row).toHaveCount(0)

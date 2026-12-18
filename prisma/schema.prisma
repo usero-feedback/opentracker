@@ -211,6 +211,8 @@ model StoryEvent {
   createdAt   DateTime @default(now())
 
   @@index([storyId, createdAt])
+  // A project's activity, newest first
+  @@index([projectId, createdAt])
 }
 
 model Label {
@@ -259,8 +261,23 @@ model Webhook {
   // Failed deliveries in a row; enough of them set disabledAt
   failures   Int       @default(0)
   disabledAt DateTime?
+  deliveries WebhookDelivery[]
 
   @@unique([projectId, slot])
+}
+
+// How one event's delivery went, after its retries; only each webhook's newest few are kept, and never the body
+model WebhookDelivery {
+  id        String   @id @default(cuid())
+  webhookId String
+  webhook   Webhook  @relation(fields: [webhookId], references: [id], onDelete: Cascade)
+  event     String
+  // The HTTP status, or null when there was none
+  status    Int?
+  error     String?
+  sentAt    DateTime
+
+  @@index([webhookId, sentAt])
 }
 
 // How many webhook POSTs a project has made this hour, retries included

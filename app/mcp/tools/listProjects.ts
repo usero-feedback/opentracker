@@ -1,6 +1,27 @@
+import type { PrismaClient } from '@prisma/client'
 import { isMemberRole } from '~/utils/board-access'
 import { PROJECT_SELECT, serializeProject } from '../access'
 import { defineTool } from '../types'
+
+/** Story counts per state, by project id; a project with no stories is missing. */
+export async function storiesByState(prisma: PrismaClient, projectIds: string[]): Promise<Map<string, Record<string, number>>> {
+	// D1 caps a statement's bound values near 100, and Prisma doesn't split a groupBy
+	const chunks = Array.from({ length: Math.ceil(projectIds.length / 90) }, (_, i) => projectIds.slice(i * 90, (i + 1) * 90))
+	const counts = (
+		await Promise.all(
+			chunks.map(chunk =>
+				prisma.story.groupBy({ by: ['projectId', 'state'], where: { projectId: { in: chunk } }, _count: { id: true } }),
+			),
+		)
+	).flat()
+	const byProject = new Map<string, Record<string, number>>()
+	for (const row of counts) {
+		const entry = byProject.get(row.projectId) ?? {}
+		entry[row.state] = row._count.id
+		byProject.set(row.projectId, entry)
+	}
+	return byProject
+}
 
 export const listProjects = defineTool({
 	name: 'list_projects',
@@ -14,25 +35,13 @@ export const listProjects = defineTool({
 			select: { role: true, project: { select: PROJECT_SELECT } },
 			orderBy: { project: { createdAt: 'desc' } },
 		})
-		const ids = memberships.map(m => m.project.id)
-		// D1 caps a statement's bound values near 100, and Prisma doesn't split a groupBy
-		const chunks = Array.from({ length: Math.ceil(ids.length / 90) }, (_, i) => ids.slice(i * 90, (i + 1) * 90))
-		const counts = (
-			await Promise.all(
-				chunks.map(chunk =>
-					ctx.prisma.story.groupBy({ by: ['projectId', 'state'], where: { projectId: { in: chunk } }, _count: { id: true } }),
-				),
-			)
-		).flat()
-		const byProject = new Map<string, Record<string, number>>()
-		for (const row of counts) {
-			const entry = byProject.get(row.projectId) ?? {}
-			entry[row.state] = row._count.id
-			byProject.set(row.projectId, entry)
-		}
+		const counts = await storiesByState(
+			ctx.prisma,
+			memberships.map(m => m.project.id),
+		)
 		const projects = memberships.flatMap(m =>
 			isMemberRole(m.role)
-				? [{ ...serializeProject(ctx, m.project, m.role), storiesByState: byProject.get(m.project.id) ?? {} }]
+				? [{ ...serializeProject(ctx, m.project, m.role), storiesByState: counts.get(m.project.id) ?? {} }]
 				: [],
 		)
 		return { ok: { projects, totalCount: projects.length } }

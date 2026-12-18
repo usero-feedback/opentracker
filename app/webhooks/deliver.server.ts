@@ -2,6 +2,7 @@ import type { PrismaClient } from '@prisma/client'
 import type { AppLoadContext } from 'react-router'
 import { contextToBackendConfig } from '~/utils/backendConfig'
 import { getPrisma } from '~/utils/db.server'
+import { logDeliveries, type Delivery } from './log.server'
 import { buildPayloads, capPayloads, storySnapshots, type WebhookPayload } from './payload.server'
 import type { QueuedEvent } from './queue.server'
 import { webhookUrlError, type UrlRules } from './url'
@@ -125,22 +126,29 @@ async function sendWithRetry(
 	return outcome
 }
 
-/** Sends in order until the time or the POSTs run out; the last delivery made speaks for the request, and events never sent count for nothing. */
-async function sendAll(
-	sending: Sending,
-	hook: { url: string; secret: string },
-	payloads: WebhookPayload[],
-): Promise<Outcome | null> {
+interface Sent {
+	/** The last delivery made speaks for the request; null when there was none */
+	last: Outcome | null
+	deliveries: Delivery[]
+}
+
+/** Sends in order until the time or the POSTs run out; events never sent count for nothing. */
+async function sendAll(sending: Sending, hook: { url: string; secret: string }, payloads: WebhookPayload[]): Promise<Sent> {
 	let last: Outcome | null = null
+	const deliveries: Delivery[] = []
+	let sentAt = 0
 	for (const [index, payload] of payloads.entries()) {
 		const outcome = await sendWithRetry(sending, hook, payload)
 		if (outcome === null) {
 			const unsent = payloads.length - index
-			return last?.ok ? { ...last, error: `${unsent} not sent` } : last
+			return { last: last?.ok ? { ...last, error: `${unsent} not sent` } : last, deliveries }
 		}
 		last = outcome
+		// At least a millisecond apart, which keeps the order sent
+		sentAt = Math.max(sending.transport.now(), sentAt + 1)
+		deliveries.push({ event: payload.event, status: outcome.status, error: outcome.error, sentAt: new Date(sentAt) })
 	}
-	return last
+	return { last, deliveries }
 }
 
 /** updateMany, so a webhook deleted mid-delivery is no error. */
@@ -199,8 +207,14 @@ export async function sendQueued(
 				await Promise.all(
 					project.webhooks.map(async hook => {
 						const refusal = webhookUrlError(hook.url, rules)
-						const outcome = refusal ? { ok: false, status: null, error: refusal } : await sendAll(sending, hook, payloads)
-						if (outcome) await recordOutcome(prisma, hook.id, outcome, new Date(transport.now()))
+						if (refusal) {
+							const at = new Date(transport.now())
+							await recordOutcome(prisma, hook.id, { ok: false, status: null, error: refusal }, at)
+							return
+						}
+						const { last, deliveries } = await sendAll(sending, hook, payloads)
+						if (last) await recordOutcome(prisma, hook.id, last, new Date(transport.now()))
+						await logDeliveries(prisma, hook.id, deliveries)
 					}),
 				)
 			} finally {

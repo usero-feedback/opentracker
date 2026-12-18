@@ -57,6 +57,157 @@ curl -X GET https://tracker.usero.io/api/projects \
 }
 ```
 
+### GET /api/projects/:projectId
+
+One project, with the key user's `role` and its story counts per state.
+
+```bash
+curl https://tracker.usero.io/api/projects/clxyz123abc \
+  -H "Authorization: Bearer YOUR_API_KEY"
+```
+
+```json
+{
+	"id": "clxyz123abc",
+	"name": "My Project",
+	"role": "owner",
+	"isPublic": false,
+	"velocity": 10,
+	"iterationLengthDays": 7,
+	"pointScale": "powers",
+	"pointValues": [0, 1, 2, 4, 8],
+	"estimateBugsAndChores": false,
+	"createdAt": "2026-12-01T09:00:00.000Z",
+	"url": "https://tracker.usero.io/tracker/clxyz123abc",
+	"storiesByState": { "unscheduled": 12, "started": 2, "accepted": 40 }
+}
+```
+
+### GET /api/projects/:projectId/stories
+
+A project's stories in board order, without comments: work in progress, then unstarted, then the icebox.
+
+```bash
+curl "https://tracker.usero.io/api/projects/clxyz123abc/stories?state=started&label=backend&limit=20" \
+  -H "Authorization: Bearer YOUR_API_KEY"
+```
+
+| Parameter | Default | Description                                                                              |
+| --------- | ------- | ---------------------------------------------------------------------------------------- |
+| `state`   | -       | `unscheduled`, `unstarted`, `started`, `finished`, `delivered`, `accepted` or `rejected` |
+| `type`    | -       | `feature`, `bug`, `chore` or `release`                                                   |
+| `label`   | -       | Exact label name                                                                         |
+| `search`  | -       | Text in the title or description, any case                                               |
+| `owner`   | -       | Email of someone on the project, or `me` for the key's user                              |
+| `limit`   | `50`    | 1 to 200                                                                                 |
+| `offset`  | `0`     | Stories to skip                                                                          |
+
+Accepted stories are left out unless you ask for `state=accepted`.
+
+```json
+{
+	"stories": [
+		{
+			"id": "0b6f3c1e-7d0a-4c55-9b39-2f6f0f4f9a11",
+			"number": 42,
+			"title": "Add user authentication",
+			"description": "Implement OAuth2 login flow",
+			"type": "feature",
+			"state": "started",
+			"points": 2,
+			"priority": false,
+			"iteration": 3,
+			"deadline": null,
+			"acceptedAt": null,
+			"blockedReason": null,
+			"startedAt": "2026-12-18T09:12:44.120Z",
+			"startedBy": "Claude Code",
+			"requestedBy": "ana",
+			"owners": ["ana@example.com"],
+			"proofUrl": null,
+			"rejectionReason": null,
+			"labels": ["backend"],
+			"commentCount": 1,
+			"createdAt": "2026-12-17T10:00:00.000Z",
+			"updatedAt": "2026-12-18T09:12:44.120Z",
+			"url": "https://tracker.usero.io/tracker/clxyz123abc?story=42"
+		}
+	],
+	"totalCount": 1,
+	"returned": 1,
+	"offset": 0,
+	"hasMore": false,
+	"nextOffset": null
+}
+```
+
+While `hasMore` is true, ask again with `offset` set to `nextOffset`.
+
+### GET /api/projects/:projectId/stories/:storyId
+
+One story by its `id` (not its number): every field above, its comments oldest first, and `history`, its newest 20 changes.
+
+```bash
+curl https://tracker.usero.io/api/projects/clxyz123abc/stories/0b6f3c1e-7d0a-4c55-9b39-2f6f0f4f9a11 \
+  -H "Authorization: Bearer YOUR_API_KEY"
+```
+
+The response is the story, plus:
+
+```json
+{
+	"comments": [{ "id": "clc1", "content": "Half done", "author": "ana", "createdAt": "2026-12-18T09:20:00.000Z" }],
+	"history": [
+		{
+			"at": "2026-12-18T09:12:44.120Z",
+			"actor": "Claude Code",
+			"actorType": "apiKey",
+			"field": "state",
+			"oldValue": "unstarted",
+			"newValue": "started"
+		}
+	]
+}
+```
+
+### GET /api/projects/:projectId/activity
+
+Every change to the project's stories, newest first. `limit` is 1 to 200, default 50.
+
+```bash
+curl "https://tracker.usero.io/api/projects/clxyz123abc/activity?limit=50" \
+  -H "Authorization: Bearer YOUR_API_KEY"
+```
+
+```json
+{
+	"activity": [
+		{
+			"id": "cmxevent1",
+			"story": {
+				"id": "0b6f3c1e-7d0a-4c55-9b39-2f6f0f4f9a11",
+				"number": 42,
+				"title": "Add user authentication",
+				"url": "https://tracker.usero.io/tracker/clxyz123abc?story=42"
+			},
+			"at": "2026-12-18T09:12:44.120Z",
+			"actor": "Claude Code",
+			"actorType": "apiKey",
+			"field": "state",
+			"oldValue": "unstarted",
+			"newValue": "started"
+		}
+	],
+	"nextCursor": "2026-12-18T09:12:44.120Z_cmxevent1"
+}
+```
+
+- For the next page, pass `nextCursor` as `cursor`. It is null on the last page.
+- `actorType` is `person`, `apiKey` (by its name) or `import`.
+- `field` is `created`, `title`, `description`, `type`, `points`, `priority`, `deadline`, `blockedReason`, `proofUrl`, `state`,
+  `label`, `owner`, `requester`, `project` (moved from another project) or `imported`. Values are text, cut at 500 characters.
+- Comments and deleted stories are not in it. A [webhook](docs/webhooks.md) sends both.
+
 ### POST /api/projects/:projectId/stories
 
 Create a new story in a project.
@@ -133,6 +284,8 @@ curl -X POST https://tracker.usero.io/api/projects/clxyz123abc/stories \
 }
 ```
 
+A GET with a parameter it doesn't know gets this too.
+
 ### 401 Unauthorized
 
 ```json
@@ -149,7 +302,8 @@ curl -X POST https://tracker.usero.io/api/projects/clxyz123abc/stories \
 }
 ```
 
-Creating a story needs the owner or member role; a viewer's key gets this. A project the key's user is not a member of is a 404.
+Creating a story needs the owner or member role; a viewer's key gets this, and can use every GET. A project the key's user is not
+a member of is a 404, public boards included.
 
 ### 404 Not Found
 
@@ -201,7 +355,7 @@ async function createStoryFromFeedback(feedback) {
 
 ## Rate Limits
 
-Currently, there are no explicit rate limits. However, please be respectful and avoid excessive requests.
+About 120 requests a minute per key. Past that you get a 429 with `Retry-After` in seconds.
 
 ## Support
 

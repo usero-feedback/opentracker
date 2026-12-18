@@ -10,6 +10,7 @@ export const EPIC_ROWS_PER_INSERT = Math.floor(BIND_LIMIT / 6)
 // Story history rows (10 columns); the import writes one "created" row per story
 export const EVENT_ROWS_PER_INSERT = Math.floor(BIND_LIMIT / 10)
 export const OWNER_ROWS_PER_INSERT = Math.floor(BIND_LIMIT / 3)
+export const DELIVERY_ROWS_PER_INSERT = Math.floor(BIND_LIMIT / 6)
 // A full export's story rows also carry startedAt and startedByKeyId, its comments their id and author
 export const EXPORT_STORY_ROWS_PER_INSERT = Math.floor(BIND_LIMIT / 20)
 export const EXPORT_COMMENT_ROWS_PER_INSERT = Math.floor(BIND_LIMIT / 6)

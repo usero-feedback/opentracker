@@ -1,5 +1,5 @@
-import { Check, Copy } from 'lucide-react'
-import { useEffect, useState } from 'react'
+import { Check, ChevronDown, Copy } from 'lucide-react'
+import { useEffect, useId, useState } from 'react'
 import { useFetcher } from 'react-router'
 import { GITHUB_URL } from '~/components/SiteFooter'
 import { cn } from '~/lib/utils'
@@ -32,11 +32,15 @@ const TEXT: Record<Health, string> = {
 	off: 'text-amber-200',
 }
 
+function isSuccess(status: number | null): boolean {
+	return status !== null && status >= 200 && status < 300
+}
+
 function healthOf(hook: WebhookSummary, paused: boolean): Health {
 	if (hook.disabledAt !== null) return 'off'
 	if (paused) return 'paused'
 	if (hook.lastSentAt === null) return 'unsent'
-	return hook.lastStatus !== null && hook.lastStatus >= 200 && hook.lastStatus < 300 ? 'ok' : 'failing'
+	return isSuccess(hook.lastStatus) ? 'ok' : 'failing'
 }
 
 function statusLine(hook: WebhookSummary, health: Health, now: Date): string {
@@ -55,13 +59,60 @@ function ErrorLine({ fetcher, id }: { fetcher: ReturnType<typeof useFetcher<Sett
 	)
 }
 
+// "21:12:44" today, "17 Dec 21:12" before, in the reader's time zone
+function deliveryTime(sentAt: Date, now: Date): string {
+	const today = sentAt.toDateString() === now.toDateString()
+	const time = sentAt.toLocaleTimeString('en-GB', today ? undefined : { hour: '2-digit', minute: '2-digit' })
+	return today ? time : `${sentAt.toLocaleDateString('en-GB', { day: 'numeric', month: 'short' })} ${time}`
+}
+
+/** Only rendered once opened in the browser, so local times never differ from the server's HTML. */
+function DeliveryLog({ id, deliveries, now }: { id: string; deliveries: WebhookSummary['deliveries']; now: Date }) {
+	return (
+		<table id={id} className='mt-3 w-full text-left text-xs leading-6 tabular-nums'>
+			<caption className='sr-only'>Recent deliveries, newest first</caption>
+			<thead className='sr-only'>
+				<tr>
+					<th scope='col'>Time</th>
+					<th scope='col'>Event</th>
+					<th scope='col'>Result</th>
+				</tr>
+			</thead>
+			<tbody>
+				{deliveries.map(delivery => {
+					const ok = isSuccess(delivery.status)
+					return (
+						<tr key={delivery.id} className='align-top'>
+							<td className='whitespace-nowrap pr-3 text-slate-400'>
+								<time dateTime={delivery.sentAt.toISOString()}>{deliveryTime(delivery.sentAt, now)}</time>
+							</td>
+							<td className='whitespace-nowrap pr-3 text-slate-200'>{delivery.event}</td>
+							<td className={cn('w-full text-right', ok ? TEXT.ok : TEXT.failing)}>
+								{[delivery.status, delivery.error].filter(part => part !== null).join(', ')}
+							</td>
+						</tr>
+					)
+				})}
+			</tbody>
+		</table>
+	)
+}
+
 function WebhookRow({ hook, paused, now }: { hook: WebhookSummary; paused: boolean; now: Date }) {
 	const fetcher = useFetcher<SettingsActionData>()
 	const [confirming, setConfirming] = useState(false)
+	const [open, setOpen] = useState(false)
+	const logId = useId()
 	const busy = fetcher.state !== 'idle'
 	const health = healthOf(hook, paused)
 	const submit = (type: 'deleteWebhook' | 'enableWebhook') =>
 		fetcher.submit(jsonToFormData({ type, id: hook.id }), { method: 'POST' })
+	const status = (
+		<>
+			<span aria-hidden className={cn('h-1.5 w-1.5 shrink-0 rounded-full', DOT[health])} />
+			{statusLine(hook, health, now)}
+		</>
+	)
 
 	return (
 		<li aria-label={hook.url} className={cn('py-3 transition-opacity', busy && 'opacity-50')}>
@@ -70,10 +121,30 @@ function WebhookRow({ hook, paused, now }: { hook: WebhookSummary; paused: boole
 					<p title={hook.url} className='truncate text-sm text-slate-100'>
 						{hook.url}
 					</p>
-					<p className={cn('mt-1 flex items-center gap-2 text-xs tabular-nums', TEXT[health])}>
-						<span aria-hidden className={cn('h-1.5 w-1.5 shrink-0 rounded-full', DOT[health])} />
-						{statusLine(hook, health, now)}
-					</p>
+					{hook.deliveries.length > 0 ? (
+						<button
+							type='button'
+							aria-expanded={open}
+							aria-controls={open ? logId : undefined}
+							onClick={() => setOpen(!open)}
+							className={cn(
+								'group -mx-1.5 mt-0.5 inline-flex max-w-full items-center gap-2 rounded px-1.5 py-1 text-left text-xs tabular-nums transition-colors hover:bg-slate-800 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-slate-500',
+								TEXT[health],
+							)}
+						>
+							<span className='sr-only'>Recent deliveries:</span>
+							{status}
+							<ChevronDown
+								aria-hidden
+								className={cn(
+									'h-3.5 w-3.5 shrink-0 text-slate-500 transition-transform group-hover:text-slate-300 motion-reduce:transition-none',
+									open && 'rotate-180',
+								)}
+							/>
+						</button>
+					) : (
+						<p className={cn('mt-1 flex items-center gap-2 text-xs tabular-nums', TEXT[health])}>{status}</p>
+					)}
 				</div>
 				<div className='-mr-2.5 flex items-center gap-1'>
 					{confirming ? (
@@ -111,6 +182,7 @@ function WebhookRow({ hook, paused, now }: { hook: WebhookSummary; paused: boole
 				</div>
 			</div>
 			<ErrorLine fetcher={fetcher} />
+			{open && <DeliveryLog id={logId} deliveries={hook.deliveries} now={now} />}
 		</li>
 	)
 }

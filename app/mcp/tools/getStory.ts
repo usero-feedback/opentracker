@@ -1,8 +1,8 @@
 import { keyDisplayName } from '~/utils/agent-presence'
 import type { StoredEvent } from '~/utils/story-events.server'
 import { createTrackerDb } from '~/utils/tracker-db.server'
-import { projectIdArg, requireProjectAccess, serializeStory, storyIdArg } from '../access'
-import { defineTool } from '../types'
+import { projectIdArg, requireProjectAccess, serializeStory, storyIdArg, type StoryProject } from '../access'
+import { defineTool, type McpContext } from '../types'
 
 const HISTORY_LIMIT = 20
 // Descriptions are stored whole; an agent rarely needs more than the start of each version
@@ -23,6 +23,13 @@ export function serializeHistory(events: StoredEvent[]) {
 	}))
 }
 
+/** One story with its comments and newest history, for get_story and the REST API; the caller has checked access. */
+export async function fullStory(ctx: McpContext, project: StoryProject, storyId: string) {
+	const db = createTrackerDb(ctx.prisma, project.id)
+	const [story, history] = await Promise.all([db.getStoryById(storyId), db.getStoryHistory(storyId, HISTORY_LIMIT)])
+	return story ? { ...serializeStory(ctx, project, story, true), history: serializeHistory(history) } : null
+}
+
 export const getStory = defineTool({
 	name: 'get_story',
 	description: `One story in full: fields, label names, every comment oldest first, and history: the newest ${HISTORY_LIMIT} changes, newest first, each with at, actor (API key name, person, or "import"), actorType, field (created, title, description, type, points, priority, deadline, blockedReason, proofUrl, state, label, project, owner, requester, imported) and oldValue/newValue as text (null for none; a label or owner change has the name or email on one side; long values are cut at ${HISTORY_VALUE_MAX} characters). A rejected story carries rejectionReason, the newest "Rejected: " comment without the prefix (null when the reviewer gave none).`,
@@ -31,9 +38,7 @@ export const getStory = defineTool({
 	handler: async (args, ctx) => {
 		const access = await requireProjectAccess(ctx, args.projectId, 'read')
 		if (!access.ok) return { error: access.error }
-		const db = createTrackerDb(ctx.prisma, args.projectId)
-		const [story, history] = await Promise.all([db.getStoryById(args.storyId), db.getStoryHistory(args.storyId, HISTORY_LIMIT)])
-		if (!story) return { error: `Story ${args.storyId} not found in project ${args.projectId}.` }
-		return { ok: { ...serializeStory(ctx, access.project, story, true), history: serializeHistory(history) } }
+		const story = await fullStory(ctx, access.project, args.storyId)
+		return story ? { ok: story } : { error: `Story ${args.storyId} not found in project ${args.projectId}.` }
 	},
 })

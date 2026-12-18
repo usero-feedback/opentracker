@@ -486,6 +486,22 @@ export function createTrackerDb(
 			return withKeyNames(prisma, events)
 		},
 
+		/** Every story's changes, newest first, from just after `before` on. */
+		async getActivity(take: number, before?: { at: Date; id: string }) {
+			const where: Prisma.StoryEventWhereInput = { projectId }
+			if (before) {
+				where.createdAt = { lte: before.at }
+				where.OR = [{ createdAt: { lt: before.at } }, { id: { lt: before.id } }]
+			}
+			const events = await prisma.storyEvent.findMany({
+				where,
+				orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
+				take,
+				select: { ...EVENT_SELECT, story: { select: { id: true, number: true, title: true } } },
+			})
+			return withKeyNames(prisma, events)
+		},
+
 		/** One event, only while its story is in this project. */
 		async getStoryEvent(eventId: string): Promise<(StoredEvent & { storyId: string }) | undefined> {
 			const event = await prisma.storyEvent.findFirst({

@@ -18,7 +18,8 @@ import { flushWebhooks, MAX_FAILURES, sendQueued, signature, type Transport } fr
 import { queueWebhooksThrough, type QueuedEvent } from '~/webhooks/queue.server'
 import { MAX_EVENTS } from '~/webhooks/payload.server'
 import { deliveriesPaused, hourOf, MAX_POSTS_PER_HOUR } from '~/webhooks/usage.server'
-import { MAX_PER_HOST, MAX_WEBHOOKS } from '~/webhooks/webhooks.server'
+import { MAX_LOGGED } from '~/webhooks/log.server'
+import { listWebhooks, MAX_PER_HOST, MAX_WEBHOOKS } from '~/webhooks/webhooks.server'
 import { sessionCookie, testContext } from './context'
 import { createTestDb } from './d1'
 import { mcpContext, okOf, runTool } from './mcp'
@@ -479,6 +480,39 @@ describe('delivery', () => {
 
 		expect(logged).not.toHaveBeenCalled()
 		logged.mockRestore()
+	})
+
+	it('logs how each delivery went, newest first, with no body or secret', async () => {
+		const story = await addStory()
+		await deliver(receiver('down', 'down', 'down', 200).transport, [
+			...comments(1, story.id),
+			{ ...comments(1, story.id)[0], kind: 'import', stories: 3 },
+		])
+		const [logged] = await listWebhooks(prisma, projectId)
+		expect(logged?.deliveries).toMatchObject([
+			{ event: 'import', status: 200, error: null },
+			{ event: 'comment.added', status: null, error: 'No connection' },
+		])
+		const rows = JSON.stringify(await prisma.webhookDelivery.findMany({ where: { webhookId: hookId } }))
+		expect(rows).not.toContain('Note 0')
+		expect(rows).not.toContain(SECRET)
+	})
+
+	it('keeps the newest 20 deliveries of each webhook, and none of one that is deleted', async () => {
+		const other = await prisma.webhook.create({ data: { projectId, slot: 2, url: 'https://other.example/', secret: 's' } })
+		const story = await addStory()
+		await deliver(receiver(500, 500, 500, 200).transport, comments(1, story.id))
+		const later = (minutes: number) => ({ ...receiver(204).transport, now: () => NOON + minutes * 60_000 })
+		await deliver(later(1), comments(45, story.id))
+		await deliver(later(2), comments(3, story.id))
+		for (const webhookId of [hookId, other.id]) {
+			const rows = await prisma.webhookDelivery.findMany({ where: { webhookId }, orderBy: { sentAt: 'desc' } })
+			expect(rows).toHaveLength(MAX_LOGGED)
+			expect(rows.every(r => r.status === 204)).toBe(true)
+			expect(rows.filter(r => r.sentAt.getTime() >= NOON + 120_000)).toHaveLength(3)
+		}
+		await settings('owner', { type: 'deleteWebhook', id: other.id })
+		expect(await prisma.webhookDelivery.count({ where: { webhookId: other.id } })).toBe(0)
 	})
 
 	it('starts the hour once when the first requests arrive together', async () => {

@@ -1,4 +1,5 @@
 import { Prisma, type PrismaClient } from '@prisma/client'
+import { MAX_LOGGED } from './log.server'
 import { webhookUrlError, type UrlRules } from './url'
 
 export const MAX_WEBHOOKS = 10
@@ -10,7 +11,19 @@ export function listWebhooks(prisma: PrismaClient, projectId: string) {
 	return prisma.webhook.findMany({
 		where: { projectId },
 		orderBy: [{ createdAt: 'asc' }, { id: 'asc' }],
-		select: { id: true, url: true, lastStatus: true, lastError: true, lastSentAt: true, disabledAt: true },
+		select: {
+			id: true,
+			url: true,
+			lastStatus: true,
+			lastError: true,
+			lastSentAt: true,
+			disabledAt: true,
+			deliveries: {
+				orderBy: [{ sentAt: 'desc' }, { id: 'desc' }],
+				take: MAX_LOGGED,
+				select: { id: true, event: true, status: true, error: true, sentAt: true },
+			},
+		},
 	})
 }
 

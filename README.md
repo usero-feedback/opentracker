@@ -57,8 +57,8 @@ takes on the board; a reject can carry a one-line reason, saved as a comment. Ev
 which `get_story` returns and the open story shows with a revert per change. Details, transport and the env var config in
 [docs/mcp.md](docs/mcp.md).
 
-A REST API is also available, see `API.md`. Webhooks send a project's changes to your own URL as signed JSON, see
-[docs/webhooks.md](docs/webhooks.md).
+A REST API reads projects, stories and activity and creates stories, with the same keys: see [API.md](API.md). Webhooks send a
+project's changes to your own URL as signed JSON, see [docs/webhooks.md](docs/webhooks.md).
 
 ## Run it locally
 
