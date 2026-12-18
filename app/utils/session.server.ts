@@ -90,6 +90,8 @@ export async function createUserSessionAndRedirect(
 }
 
 function isSecureEnvironment(context: AppLoadContext): boolean {
+	// Safari drops Secure cookies on http://localhost, so nobody could sign in to a dev server
+	if (import.meta.env.DEV) return false
 	return !['dev', 'local'].includes(contextToBackendConfig(context).environment)
 }
 export async function createUserSession(user: UserSessionInfo, context: AppLoadContext, request?: Request) {
