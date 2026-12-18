@@ -24,9 +24,10 @@ export const posts: BlogPost[] = [
 		slug: 'pivotal-tracker-alternatives',
 		title: 'Pivotal Tracker alternatives in 2026',
 		description:
-			'Shortcut, Linear, Jira, GitHub Projects and the open source Tracker clones, compared on what Tracker did best: planning iterations from velocity.',
+			'LiteTracker, Velocity Tracker, BARD and the other Tracker successors, plus Shortcut, Linear, Jira and the open source clones, compared on planning iterations from velocity.',
 		publishDate: '2026-12-17',
-		readMinutes: 5,
+		updatedDate: '2026-12-18',
+		readMinutes: 8,
 		author: 'Will Smith',
 	},
 	{
