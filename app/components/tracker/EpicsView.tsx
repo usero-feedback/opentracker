@@ -300,7 +300,7 @@ function EpicRow({ epic, projection, isOpen, onOpen, groups, renderStory }: Epic
 						<GripVertical className='h-4 w-4' />
 					</button>
 				)}
-				<div className='grid min-w-0 flex-1 grid-cols-[minmax(0,1fr)_auto] items-center gap-x-3 gap-y-1.5 md:grid-cols-[minmax(0,1fr)_minmax(8rem,18rem)_8rem] md:gap-x-5 md:gap-y-0.5 lg:grid-cols-[minmax(0,1fr)_minmax(8rem,18rem)_10rem]'>
+				<div className='grid min-w-0 flex-1 grid-cols-[minmax(0,1fr)_auto] items-center gap-x-3 gap-y-1.5 lg:grid-cols-[minmax(0,1fr)_minmax(8rem,18rem)_10rem] lg:gap-x-5 lg:gap-y-0.5'>
 					<div className='flex min-w-0 items-center gap-2'>
 						<EpicIcon aria-hidden className='h-4 w-4 shrink-0' style={{ color: epic.color }} />
 						<div className='min-w-0 flex-1'>
@@ -313,23 +313,23 @@ function EpicRow({ epic, projection, isOpen, onOpen, groups, renderStory }: Epic
 					</div>
 					<span
 						className={cn(
-							'text-right text-xs tabular-nums md:col-start-3 md:row-start-1',
-							!projection && 'md:row-span-2',
+							'text-right text-xs tabular-nums lg:col-start-3 lg:row-start-1',
+							!projection && 'lg:row-span-2',
 							complete ? 'text-emerald-400' : 'text-slate-300',
 						)}
 					>
 						{points > 0 && `${progress.points.accepted} of ${points} pts`}
 					</span>
-					<div className='col-span-2 md:col-span-1 md:col-start-2 md:row-span-2 md:row-start-1'>
+					<div className='col-span-2 lg:col-span-1 lg:col-start-2 lg:row-span-2 lg:row-start-1'>
 						<ProgressBar progress={progress} />
 					</div>
-					{/* On a phone the date drops below the counts when both don't fit */}
-					<div className='col-span-2 flex flex-wrap gap-x-3 gap-y-0.5 text-xs text-slate-400 md:contents'>
-						<p className='md:col-start-1 md:row-start-2 md:pl-6'>
+					{/* Below lg the date drops under the counts when both don't fit */}
+					<div className='col-span-2 flex flex-wrap gap-x-3 gap-y-0.5 text-xs text-slate-400 lg:contents'>
+						<p className='lg:col-start-1 lg:row-start-2 lg:pl-6'>
 							<ProgressText {...progress} />
 						</p>
 						{projection && (
-							<p data-testid='epic-date' className='ml-auto text-right md:col-start-3 md:row-start-2 md:self-start'>
+							<p data-testid='epic-date' className='ml-auto text-right lg:col-start-3 lg:row-start-2 lg:self-start'>
 								<Projection {...projection} />
 							</p>
 						)}
