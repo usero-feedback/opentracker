@@ -23,7 +23,7 @@ import { EmailSchema, getRedirectToFromSearchParams, PasswordSchema } from '~/ty
 import { trackEvent } from '~/utils/events.server'
 import { getPrisma } from '~/utils/db.server'
 import { deserialise, jsonToFormData } from '~/utils/deserialise'
-import { inviteForRedirect } from '~/utils/members.server'
+import { inviteForRedirect, normaliseEmail } from '~/utils/members.server'
 import { authRateLimitResponse } from '~/utils/rateLimit.server'
 import { pageMeta } from '~/utils/seo'
 import { routes } from '~/utils/routes'
@@ -61,8 +61,10 @@ export const action = async ({ request, context }: ActionFunctionArgs) => {
 
 			const parsed = await deserialise(request, SubmitAuthRequest)
 			if (parsed.website) return redirect(redirectTo)
+			// Stored lowercase, so invites and logins match whatever case is typed
+			const email = normaliseEmail(parsed.email)
 			const existingUser = await prisma.user.findUnique({
-				where: { email: parsed.email },
+				where: { email },
 			})
 			if (!isNullOrUndefined(existingUser)) {
 				throw new Error(`Email already registered`)
@@ -71,7 +73,7 @@ export const action = async ({ request, context }: ActionFunctionArgs) => {
 			const newUser = await prisma.user.create({
 				data: {
 					password: hashedPassword,
-					email: parsed.email,
+					email,
 				},
 			})
 

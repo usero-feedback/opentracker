@@ -16,6 +16,7 @@ import { EmailSchema, PasswordSchema } from '~/types'
 import { createApiKey } from '~/utils/api-key-create.server'
 import { getPrisma } from '~/utils/db.server'
 import { deserialise, jsonToFormData } from '~/utils/deserialise'
+import { normaliseEmail } from '~/utils/members.server'
 import { createUserSessionAndRedirect, requireUser } from '~/utils/session.server'
 import { showToastOnError } from '~/utils/showToastOnError'
 
@@ -124,7 +125,7 @@ export const action = ({ request, context }: ActionFunctionArgs) =>
 				const password = parsed.newPassword ? await passwordService.hashPassword(parsed.newPassword) : undefined
 				const updated = await prisma.user.update({
 					where: { id: user.id },
-					data: { email: parsed.email, password },
+					data: { email: normaliseEmail(parsed.email), password },
 				})
 
 				// The session cookie carries the email, so refresh it after a change.
