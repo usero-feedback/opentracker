@@ -1,4 +1,5 @@
 import type { PrismaClient } from '@prisma/client'
+import { queueWebhook } from '~/webhooks/queue.server'
 import { keyDisplayName } from './agent-presence'
 import { seesNames, type BoardAccess, type MemberRole } from './board-access'
 import { EVENT_ROWS_PER_INSERT } from './pivotal-import/chunks'
@@ -120,6 +121,7 @@ export async function recordStoryEvents(
 	changes: StoryChange[],
 ): Promise<void> {
 	if (changes.length === 0) return
+	queueWebhook(prisma, projectId, actor, { kind: 'story', storyId, changes })
 	try {
 		await insertEventRows(prisma, eventRows(actor, projectId, storyId, changes))
 	} catch (error) {

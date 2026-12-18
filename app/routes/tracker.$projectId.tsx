@@ -618,18 +618,19 @@ export const action = async ({ params, request, context }: ActionFunctionArgs) =
 				break
 			}
 			case 'createEpic': {
-				const result = await createEpic(prisma, projectId, { name: actionData.name })
+				const result = await createEpic(prisma, projectId, { name: actionData.name }, trackerDb.actor)
 				if (!result.ok) return data({ error: result.error }, { status: result.status })
 				break
 			}
 			case 'updateEpic': {
 				const { epicId, name, description, rank } = actionData
-				const result = await updateEpic(prisma, projectId, epicId, { name, description, rank })
+				const result = await updateEpic(prisma, projectId, epicId, { name, description, rank }, trackerDb.actor)
 				if (!result.ok) return data({ error: result.error }, { status: result.status })
 				break
 			}
 			case 'deleteEpic': {
-				if (!(await deleteEpic(prisma, projectId, actionData.epicId))) return data({ error: 'Epic not found' }, { status: 404 })
+				const deleted = await deleteEpic(prisma, projectId, actionData.epicId, trackerDb.actor)
+				if (!deleted) return data({ error: 'Epic not found' }, { status: 404 })
 				break
 			}
 			case 'getComments': {

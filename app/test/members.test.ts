@@ -94,6 +94,7 @@ beforeAll(async () => {
 	context = {
 		cloudflare: { ...base.cloudflare, env, ctx: { ...base.cloudflare.ctx, waitUntil } },
 		liveChanges: new Set<string>(),
+		webhookEvents: [],
 	}
 	for (const who of WHO) {
 		const user = await prisma.user.create({ data: { email: `${who}@example.com`, password: 'x' } })

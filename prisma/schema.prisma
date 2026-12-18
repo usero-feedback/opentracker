@@ -104,6 +104,7 @@ model Project {
   epics            Epic[]
   members          ProjectMember[]
   invites          ProjectInvite[]
+  webhooks         Webhook[]
   velocity         Int             @default(10)
   // Manual velocity set on the board; null means the average over velocityWindow iterations
   velocityOverride Int?
@@ -237,6 +238,26 @@ model Epic {
   createdAt   DateTime @default(now())
 
   @@index([projectId, position])
+}
+
+// A URL that gets a signed POST when the project's stories, comments or epics change
+model Webhook {
+  id         String    @id @default(cuid())
+  projectId  String
+  project    Project   @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  url        String
+  // Signs each body; shown to the owner once
+  secret     String
+  createdAt  DateTime  @default(now())
+  // The last delivery: its HTTP status, or why there was none
+  lastStatus Int?
+  lastError  String?
+  lastSentAt DateTime?
+  // Failed deliveries in a row; enough of them set disabledAt
+  failures   Int       @default(0)
+  disabledAt DateTime?
+
+  @@index([projectId])
 }
 
 model StoryLabel {

@@ -1,6 +1,6 @@
 import { z } from 'zod'
 import { updateEpic as updateProjectEpic } from '~/utils/epics.server'
-import { projectIdArg, requireProjectAccess } from '../access'
+import { agentActor, projectIdArg, requireProjectAccess } from '../access'
 import { epicDescriptionMcpArg, epicNameMcpArg, epicPositionArg, projectEpic } from '../epics'
 import { defineTool } from '../types'
 
@@ -23,7 +23,8 @@ export const updateEpic = defineTool({
 		}
 		const access = await requireProjectAccess(ctx, projectId, 'write')
 		if (!access.ok) return { error: access.error }
-		const result = await updateProjectEpic(ctx.prisma, projectId, epicId, { name, description, rank: position })
+		const changes = { name, description, rank: position }
+		const result = await updateProjectEpic(ctx.prisma, projectId, epicId, changes, agentActor(ctx))
 		if (!result.ok) {
 			return {
 				error: result.status === 404 ? `Epic ${epicId} not found in project ${projectId}. Call list_epics.` : result.error,

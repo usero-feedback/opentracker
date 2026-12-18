@@ -23,6 +23,8 @@ import { keepTheirTicks, parseTasks, setTaskDone } from './tasks'
 import { storyOwner, type StoryOwner } from './owners'
 import { OWNERS_INCLUDE, ownIfUnowned, replaceOwners } from './owners.server'
 import { projectChanged } from '~/live/notify.server'
+import { storySnapshots } from '~/webhooks/payload.server'
+import { queueWebhook } from '~/webhooks/queue.server'
 
 // Writes from a caller that named nobody still show in history
 const UNKNOWN_ACTOR: Actor = { userId: null, keyId: null, label: 'someone' }
@@ -307,6 +309,8 @@ export function createTrackerDb(
 	const recordChanges = (storyId: string, changes: StoryChange[]) =>
 		record ? recordStoryEvents(prisma, actor, projectId, storyId, changes) : Promise.resolve()
 	return {
+		actor,
+
 		// Stories - query methods
 		async getCurrentStories(): Promise<Story[]> {
 			const stories = await prisma.story.findMany({
@@ -654,11 +658,13 @@ export function createTrackerDb(
 
 		async deleteStory(id: string): Promise<boolean> {
 			try {
+				const story = (await storySnapshots(prisma, projectId, [id])).get(id)
 				// Use deleteMany with projectId in where clause to combine ownership check with delete
 				const result = await prisma.story.deleteMany({
 					where: { id, projectId },
 				})
 				if (result.count > 0) changed()
+				if (result.count > 0 && story) queueWebhook(prisma, projectId, actor, { kind: 'deleted', story })
 				return result.count > 0
 			} catch {
 				return false
@@ -904,6 +910,7 @@ export function createTrackerDb(
 				include: COMMENTS_INCLUDE.include,
 			})
 			changed()
+			queueWebhook(prisma, projectId, actor, { kind: 'comment', storyId, comment: { id: comment.id, content } })
 			return mapComment(comment)
 		},
 

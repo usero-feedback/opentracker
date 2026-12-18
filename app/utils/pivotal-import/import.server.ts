@@ -1,6 +1,7 @@
 import type { Prisma, PrismaClient } from '@prisma/client'
 import { z } from 'zod'
 import { projectChanged } from '~/live/notify.server'
+import { queueWebhook } from '~/webhooks/queue.server'
 import { BLOCKED_REASON_MAX } from '../blocked'
 import { deadlineArg } from '../deadline'
 import { EPIC_DESCRIPTION_MAX } from '../epics'
@@ -278,6 +279,7 @@ export async function importStories(
 	for (const rows of splitEvery(ownerRows, OWNER_ROWS_PER_INSERT)) await prisma.storyOwner.createMany({ data: rows })
 	await insertEventRows(prisma, createdEvents)
 	projectChanged(prisma, projectId)
+	queueWebhook(prisma, projectId, IMPORT_ACTOR, { kind: 'import', stories: stories.length })
 	return { imported: stories.length, numbers }
 }
 

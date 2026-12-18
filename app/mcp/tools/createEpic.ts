@@ -1,5 +1,5 @@
 import { createEpic as createProjectEpic } from '~/utils/epics.server'
-import { projectIdArg, requireProjectAccess } from '../access'
+import { agentActor, projectIdArg, requireProjectAccess } from '../access'
 import { epicDescriptionMcpArg, epicNameMcpArg, epicPositionArg, projectEpic } from '../epics'
 import { defineTool } from '../types'
 
@@ -17,11 +17,8 @@ export const createEpic = defineTool({
 	handler: async (args, ctx) => {
 		const access = await requireProjectAccess(ctx, args.projectId, 'write')
 		if (!access.ok) return { error: access.error }
-		const result = await createProjectEpic(ctx.prisma, args.projectId, {
-			name: args.name,
-			description: args.description,
-			rank: args.position,
-		})
+		const input = { name: args.name, description: args.description, rank: args.position }
+		const result = await createProjectEpic(ctx.prisma, args.projectId, input, agentActor(ctx))
 		if (!result.ok) return { error: `${result.error} Call list_epics for its id and update_epic to change it.` }
 		const epic = await projectEpic(ctx, args.projectId, result.epicId)
 		return epic ? { ok: epic } : { error: `Epic ${result.epicId} disappeared after create.` }

@@ -1,5 +1,6 @@
 import type { PrismaClient } from '@prisma/client'
 import { projectChanged } from '~/live/notify.server'
+import { queueWebhook } from '~/webhooks/queue.server'
 import { iterationNumberAt } from './iterations'
 import { listMembers } from './members.server'
 import { canOwnStories } from './owners'
@@ -113,6 +114,11 @@ export async function moveStory(
 	)
 	const ownersDropped = await replaceOwners(prisma, storyId, staying)
 	projectChanged(prisma, fromProjectId, toProjectId)
+	// To the old project's webhooks the story is gone; they never learn where it went
+	queueWebhook(prisma, fromProjectId, actor, {
+		kind: 'deleted',
+		story: { ...story, labels: story.labels.map(l => l.name), owners: story.owners.flatMap(o => o.email ?? []) },
+	})
 	// Work in flight ends in the state it had; an unstarted story lands in the icebox
 	// The story's history moves with it
 	await prisma.storyEvent.updateMany({ where: { storyId }, data: { projectId: toProjectId } })

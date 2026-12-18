@@ -1,0 +1,180 @@
+import type { Prisma, PrismaClient } from '@prisma/client'
+import { keyDisplayName } from '~/utils/agent-presence'
+import { displayName } from '~/utils/board-access'
+import { OWNERS_INCLUDE } from '~/utils/owners.server'
+import { splitEvery } from '~/utils/pivotal-import/chunks'
+import { countedPoints } from '~/utils/project-settings'
+import { IMPORT_ACTOR, type Actor, type StoryChange } from '~/utils/story-events.server'
+import type { QueuedEvent, StorySnapshot } from './queue.server'
+
+// D1 binds at most about 98 values in a query
+const STORIES_PER_QUERY = 90
+
+type Value = string | number | boolean | null
+
+export interface WebhookPayload {
+	event: 'story.created' | 'story.updated' | 'story.state_changed' | 'story.deleted' | 'comment.added' | 'epic.changed' | 'import'
+	at: string
+	project: { id: string; name: string }
+	actor: { type: 'person' | 'agent' | 'import'; name: string }
+	story?: StorySnapshot & { url: string }
+	changes?: Array<{ field: string; from: Value; to: Value }>
+	comment?: { id: string; content: string }
+	epic?: { id: string; name: string; description: string | null; url: string }
+	import?: { stories: number }
+}
+
+export interface PayloadProject {
+	id: string
+	name: string
+	estimateBugsAndChores: boolean
+}
+
+/** The stories as payloads show them, by id. */
+export async function storySnapshots(
+	prisma: PrismaClient,
+	projectId: string,
+	storyIds: string[],
+): Promise<Map<string, StorySnapshot>> {
+	const read = (where: Prisma.StoryWhereInput) =>
+		prisma.story.findMany({
+			where: { projectId, ...where },
+			select: {
+				id: true,
+				number: true,
+				title: true,
+				type: true,
+				state: true,
+				points: true,
+				labels: { select: { label: { select: { name: true } } } },
+				owners: OWNERS_INCLUDE,
+			},
+		})
+	const pages = await Promise.all(splitEvery([...new Set(storyIds)], STORIES_PER_QUERY).map(ids => read({ id: { in: ids } })))
+	return new Map(
+		pages
+			.flat()
+			.map(story => [
+				story.id,
+				{ ...story, labels: story.labels.map(l => l.label.name), owners: story.owners.map(o => o.user.email) },
+			]),
+	)
+}
+
+// Story owners are the only people shown by email
+function actorPayload(actor: Actor): WebhookPayload['actor'] {
+	if (actor.keyId !== null) return { type: 'agent', name: keyDisplayName(actor.label) }
+	if (actor.userId === null && actor.label === IMPORT_ACTOR.label) return { type: 'import', name: 'Pivotal import' }
+	return { type: 'person', name: displayName(actor.label) }
+}
+
+// History keeps every value as text
+function typedValue(field: string, value: string | null): Value {
+	if (value === null) return null
+	if (field === 'points') return Number(value)
+	if (field === 'priority') return value === 'true'
+	return field === 'requester' ? displayName(value) : value
+}
+
+// One entry per label or owner added or removed
+const SET_FIELDS: ReadonlySet<string> = new Set(['label', 'owner'])
+
+/** A field changed twice in one request goes from its first value to its last. */
+function mergeChanges(changes: StoryChange[]): StoryChange[] {
+	const merged: StoryChange[] = []
+	for (const change of changes) {
+		const earlier = SET_FIELDS.has(change.field) ? -1 : merged.findIndex(c => c.field === change.field)
+		if (earlier === -1) merged.push(change)
+		else merged[earlier] = { ...merged[earlier], newValue: change.newValue }
+	}
+	return merged.filter(c => c.oldValue !== c.newValue)
+}
+
+/** One event per story for everything a request changed on it, where the first change was. */
+function mergeStoryEvents(events: QueuedEvent[]): QueuedEvent[] {
+	const merged: QueuedEvent[] = []
+	const indexByStory = new Map<string, number>()
+	for (const event of events) {
+		if (event.kind !== 'story') {
+			merged.push(event)
+			continue
+		}
+		const index = indexByStory.get(event.storyId)
+		const earlier = index === undefined ? undefined : merged[index]
+		if (index === undefined || earlier?.kind !== 'story') {
+			indexByStory.set(event.storyId, merged.length)
+			merged.push(event)
+		} else {
+			merged[index] = { ...earlier, changes: [...earlier.changes, ...event.changes] }
+		}
+	}
+	return merged
+}
+
+/** What to send for one project's changes; a story deleted by a later request is left to that request's event. */
+export function buildPayloads(
+	events: QueuedEvent[],
+	project: PayloadProject,
+	stories: ReadonlyMap<string, StorySnapshot>,
+	origin: string,
+): WebhookPayload[] {
+	const board = `${origin}/tracker/${project.id}`
+	const storyPayload = (story: StorySnapshot) => ({
+		number: story.number,
+		id: story.id,
+		title: story.title,
+		type: story.type,
+		state: story.state,
+		points: countedPoints(story, project),
+		labels: story.labels,
+		owners: story.owners,
+		url: `${board}?story=${story.number}`,
+	})
+	return mergeStoryEvents(events).flatMap((event): WebhookPayload[] => {
+		const base = {
+			at: event.at.toISOString(),
+			project: { id: project.id, name: project.name },
+			actor: actorPayload(event.actor),
+		}
+		switch (event.kind) {
+			case 'story': {
+				const story = stories.get(event.storyId)
+				if (!story) return []
+				if (event.changes.some(c => c.field === 'created')) {
+					return [{ event: 'story.created', ...base, story: storyPayload(story) }]
+				}
+				const changes = mergeChanges(event.changes)
+				if (changes.length === 0) return []
+				return [
+					{
+						event: changes.some(c => c.field === 'state') ? 'story.state_changed' : 'story.updated',
+						...base,
+						story: storyPayload(story),
+						changes: changes.map(c => ({
+							field: c.field,
+							from: typedValue(c.field, c.oldValue),
+							to: typedValue(c.field, c.newValue),
+						})),
+					},
+				]
+			}
+			case 'deleted':
+				return [{ event: 'story.deleted', ...base, story: storyPayload(event.story) }]
+			case 'comment': {
+				const story = stories.get(event.storyId)
+				return story ? [{ event: 'comment.added', ...base, story: storyPayload(story), comment: event.comment }] : []
+			}
+			case 'epic':
+				return [
+					{
+						event: 'epic.changed',
+						...base,
+						epic: { ...event.epic, url: `${board}?epic=${event.epic.id}` },
+						changes: event.changes,
+					},
+				]
+			case 'import':
+				return [{ event: 'import', ...base, import: { stories: event.stories } }]
+		}
+	})
+}

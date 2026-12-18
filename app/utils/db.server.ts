@@ -2,6 +2,7 @@ import { PrismaD1 } from '@prisma/adapter-d1'
 import { PrismaClient } from '@prisma/client'
 import { AppLoadContext } from 'react-router'
 import { notifyWritesThrough } from '~/live/notify.server'
+import { queueWebhooksThrough } from '~/webhooks/queue.server'
 
 export type { PrismaClient }
 
@@ -12,5 +13,6 @@ export function getPrisma({ context }: { context: AppLoadContext }) {
 	// On the dev server a request that ends mid engine load, having run no query, leaves every later query hanging
 	if (import.meta.env.DEV) context.cloudflare.ctx.waitUntil(prisma.$connect())
 	notifyWritesThrough(prisma, context.liveChanges)
+	queueWebhooksThrough(prisma, context.webhookEvents)
 	return prisma
 }

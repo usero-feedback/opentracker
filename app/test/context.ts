@@ -8,6 +8,7 @@ export function testContext(db: unknown): AppLoadContext {
 	return {
 		cloudflare: { env, ctx: { waitUntil: () => {}, passThroughOnException: () => {} } },
 		liveChanges: new Set<string>(),
+		webhookEvents: [],
 	} as unknown as AppLoadContext
 }
 

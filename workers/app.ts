@@ -4,6 +4,8 @@ import { handleLiveSocket, liveSocketProjectId } from '../app/live/socket.server
 import { safeEnv } from '../app/utils/localEnv.server'
 import { getUser } from '../app/utils/session.server'
 import { withSignedInHint } from '../app/utils/signedInHint'
+import { flushWebhooks } from '../app/webhooks/deliver.server'
+import type { QueuedEvent } from '../app/webhooks/queue.server'
 
 declare module 'react-router' {
 	export interface AppLoadContext {
@@ -13,6 +15,8 @@ declare module 'react-router' {
 		}
 		/** Projects this request changed; their open boards hear once, after the response */
 		liveChanges: Set<string>
+		/** What this request changed, sent to the projects' webhooks after the response */
+		webhookEvents: QueuedEvent[]
 	}
 }
 
@@ -23,7 +27,7 @@ const requestHandler = createRequestHandler(() => import('virtual:react-router/s
 export default {
 	async fetch(request, workerEnv, ctx) {
 		const env = safeEnv(workerEnv, request, import.meta.env.DEV)
-		const context = { cloudflare: { env, ctx }, liveChanges: new Set<string>() }
+		const context = { cloudflare: { env, ctx }, liveChanges: new Set<string>(), webhookEvents: [] }
 		const liveProjectId = liveSocketProjectId(new URL(request.url).pathname)
 		if (liveProjectId !== null) return handleLiveSocket(request, context, liveProjectId)
 		try {
@@ -31,6 +35,7 @@ export default {
 			return withSignedInHint(request, response, async () => (await getUser(request, context)) !== null)
 		} finally {
 			flushProjectChanges(env, ctx, context.liveChanges)
+			flushWebhooks(request, context)
 		}
 	},
 } satisfies ExportedHandler<Env>

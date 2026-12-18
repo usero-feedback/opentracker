@@ -4,12 +4,16 @@ import { epicProgress, placeAtRank, type EpicStory, type EpicSummary } from './e
 import { findLabelByName, normaliseLabelName } from './label-colors'
 import { splitEvery } from './pivotal-import/chunks'
 import type { EstimateRules } from './project-settings'
+import type { Actor } from './story-events.server'
 import { createTrackerDb, type StoryState, type StoryType } from './tracker-db.server'
+import { queueWebhook, type EpicChange } from '~/webhooks/queue.server'
 
 type EpicResult = { ok: true; epicId: string } | { ok: false; error: string; status: number }
 
 // D1 binds at most about 98 values in a query; the story read also binds the project
 const LABELS_PER_QUERY = 90
+
+const EPIC_VALUES_SELECT = { labelId: true, description: true, label: { select: { name: true } } } as const
 
 /** Priority order. */
 export const EPIC_ORDER = [{ position: 'asc' }, { createdAt: 'asc' }, { id: 'asc' }] as const
@@ -64,8 +68,13 @@ export async function listEpics(
 	}))
 }
 
-/** Makes room at a rank (null is last) and returns the position to save there. */
-async function positionAtRank(prisma: PrismaClient, projectId: string, epicId: string, rank: number | null): Promise<number> {
+/** Makes room at a rank (null is last) and returns the position to save there, with the ranks it moves from (0 for a new epic) and to. */
+async function positionAtRank(
+	prisma: PrismaClient,
+	projectId: string,
+	epicId: string,
+	rank: number | null,
+): Promise<{ position: number; from: number; to: number }> {
 	const epics = await prisma.epic.findMany({
 		where: { projectId },
 		orderBy: [...EPIC_ORDER],
@@ -78,7 +87,8 @@ async function positionAtRank(prisma: PrismaClient, projectId: string, epicId: s
 	for (const epic of shifted.reverse()) {
 		await prisma.epic.updateMany({ where: { id: epic.id, projectId }, data: { position: epic.position } })
 	}
-	return position
+	const last = others.length + 1
+	return { position, from: epics.findIndex(e => e.id === epicId) + 1, to: Math.min(rank ?? last, last) }
 }
 
 /** Makes an epic of the label with this name, creating the label if needed; last unless given a rank. */
@@ -86,28 +96,27 @@ export async function createEpic(
 	prisma: PrismaClient,
 	projectId: string,
 	input: { name: string; description?: string; rank?: number },
+	actor: Actor,
 ): Promise<EpicResult> {
 	const label = await createTrackerDb(prisma, projectId).findOrCreateLabel(input.name)
 	const taken = { ok: false as const, error: `There is already an epic called "${label.name}".`, status: 409 }
 	if (await prisma.epic.findUnique({ where: { labelId: label.id }, select: { id: true } })) return taken
 	const epicId = crypto.randomUUID()
-	const position = await positionAtRank(prisma, projectId, epicId, input.rank ?? null)
+	const { position } = await positionAtRank(prisma, projectId, epicId, input.rank ?? null)
+	const description = input.description?.trim() ? input.description : null
 	try {
-		await prisma.epic.create({
-			data: {
-				id: epicId,
-				projectId,
-				labelId: label.id,
-				position,
-				description: input.description?.trim() ? input.description : null,
-			},
-		})
+		await prisma.epic.create({ data: { id: epicId, projectId, labelId: label.id, position, description } })
 	} catch (error) {
 		// Two people adding the same epic at once: the label is unique, so the second one loses
 		if (await prisma.epic.findUnique({ where: { labelId: label.id }, select: { id: true } })) return taken
 		throw error
 	}
 	projectChanged(prisma, projectId)
+	queueWebhook(prisma, projectId, actor, {
+		kind: 'epic',
+		epic: { id: epicId, name: label.name, description },
+		changes: [{ field: 'created', from: null, to: label.name }],
+	})
 	return { ok: true, epicId }
 }
 
@@ -117,35 +126,53 @@ export async function updateEpic(
 	projectId: string,
 	epicId: string,
 	changes: { name?: string; description?: string; rank?: number },
+	actor: Actor,
 ): Promise<EpicResult> {
 	const [epic, labels] = await Promise.all([
-		prisma.epic.findFirst({ where: { id: epicId, projectId }, select: { labelId: true } }),
+		prisma.epic.findFirst({ where: { id: epicId, projectId }, select: EPIC_VALUES_SELECT }),
 		changes.name === undefined ? [] : prisma.label.findMany({ where: { projectId }, select: { id: true, name: true } }),
 	])
 	if (!epic) return { ok: false, error: 'Epic not found', status: 404 }
+	const after = { id: epicId, name: epic.label.name, description: epic.description }
+	const sent: EpicChange[] = []
 	if (changes.name !== undefined) {
 		const clash = findLabelByName(
 			labels.filter(l => l.id !== epic.labelId),
 			changes.name,
 		)
 		if (clash) return { ok: false, error: `There is already a label called "${clash.name}".`, status: 409 }
-		await prisma.label.updateMany({
-			where: { id: epic.labelId, projectId },
-			data: { name: normaliseLabelName(changes.name) },
-		})
+		after.name = normaliseLabelName(changes.name)
+		await prisma.label.updateMany({ where: { id: epic.labelId, projectId }, data: { name: after.name } })
+		sent.push({ field: 'name', from: epic.label.name, to: after.name })
 	}
 	if (changes.description !== undefined || changes.rank !== undefined) {
-		const description = changes.description === undefined ? undefined : changes.description.trim() ? changes.description : null
-		const position = changes.rank === undefined ? undefined : await positionAtRank(prisma, projectId, epicId, changes.rank)
-		await prisma.epic.updateMany({ where: { id: epicId, projectId }, data: { description, position } })
+		if (changes.description !== undefined) {
+			after.description = changes.description.trim() ? changes.description : null
+			sent.push({ field: 'description', from: epic.description, to: after.description })
+		}
+		const placed = changes.rank === undefined ? undefined : await positionAtRank(prisma, projectId, epicId, changes.rank)
+		if (placed) sent.push({ field: 'position', from: placed.from, to: placed.to })
+		await prisma.epic.updateMany({
+			where: { id: epicId, projectId },
+			data: { description: changes.description === undefined ? undefined : after.description, position: placed?.position },
+		})
 	}
 	projectChanged(prisma, projectId)
+	const differing = sent.filter(change => change.from !== change.to)
+	if (differing.length > 0) queueWebhook(prisma, projectId, actor, { kind: 'epic', epic: after, changes: differing })
 	return { ok: true, epicId }
 }
 
 /** Removes the epic only; its label stays on its stories. */
-export async function deleteEpic(prisma: PrismaClient, projectId: string, epicId: string): Promise<boolean> {
+export async function deleteEpic(prisma: PrismaClient, projectId: string, epicId: string, actor: Actor): Promise<boolean> {
+	const epic = await prisma.epic.findFirst({ where: { id: epicId, projectId }, select: EPIC_VALUES_SELECT })
 	const { count } = await prisma.epic.deleteMany({ where: { id: epicId, projectId } })
-	if (count > 0) projectChanged(prisma, projectId)
-	return count > 0
+	if (!epic || count === 0) return false
+	projectChanged(prisma, projectId)
+	queueWebhook(prisma, projectId, actor, {
+		kind: 'epic',
+		epic: { id: epicId, name: epic.label.name, description: epic.description },
+		changes: [{ field: 'deleted', from: epic.label.name, to: null }],
+	})
+	return true
 }
