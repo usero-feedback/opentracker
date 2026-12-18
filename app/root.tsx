@@ -13,6 +13,7 @@ import {
 import { HOME_REDIRECT_SCRIPT } from '~/utils/signedInHint'
 
 import { Route } from '.react-router/types/app/routes/+types/_'
+import { userTest } from '@usero/sdk/plugins/user-test'
 import { UseroFeedbackWidget } from '@usero/sdk/react'
 import { CloudflareWebAnalytics } from '~/components/CloudflareWebAnalytics'
 import { RootErrorBoundary } from '~/components/GeneralErrorBoundary'
@@ -23,6 +24,9 @@ import { buildFrontendConfig } from '~/utils/frontendConfig'
 import { getUser } from '~/utils/session.server'
 import interFont from './fonts/inter-latin-roman.woff2?url'
 import './app.css'
+
+// Records Usero user test sessions; idle unless the page was opened from a test link
+const useroPlugins = [userTest()]
 
 export async function loader({ context, request }: Route.LoaderArgs) {
 	const frontendConfig = buildFrontendConfig(context.cloudflare.env)
@@ -74,6 +78,7 @@ export function Layout({ children }: { children: ReactNode }) {
 					<UseroFeedbackWidget
 						clientId={frontendConfig.useroClientId}
 						environment={frontendConfig.environment}
+						plugins={useroPlugins}
 						user={data?.user ? { id: data.user.id, email: data.user.email } : null}
 					/>
 				)}
