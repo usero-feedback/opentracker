@@ -30,7 +30,10 @@ const story: Story = {
 
 describe('fieldUpdate', () => {
 	it('sends only the field that changed, and nothing for an unchanged one', () => {
-		expect(fieldUpdate('description', 'New', 'Old description')).toEqual({ description: 'New' })
+		expect(fieldUpdate('description', 'New', 'Old description')).toEqual({
+			description: 'New',
+			baseDescription: 'Old description',
+		})
 		expect(fieldUpdate('points', '2', savedValue('points', story))).toBeNull()
 		expect(fieldUpdate('title', '  Old title ', 'Old title')).toBeNull()
 	})

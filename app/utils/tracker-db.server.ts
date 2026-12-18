@@ -19,7 +19,7 @@ import {
 	type StoredEvent,
 	type StoryChange,
 } from './story-events.server'
-import { parseTasks, setTaskDone } from './tasks'
+import { keepTheirTicks, parseTasks, setTaskDone } from './tasks'
 import { storyOwner, type StoryOwner } from './owners'
 import { OWNERS_INCLUDE, ownIfUnowned, replaceOwners } from './owners.server'
 import { projectChanged } from '~/live/notify.server'
@@ -612,6 +612,26 @@ export function createTrackerDb(
 				}
 			}
 			return { status: 'conflict' }
+		},
+
+		// Saves an edit begun from `base`, keeping task ticks saved meanwhile; compare-and-swap like toggleTask
+		async editDescription(id: string, base: string, description: string): Promise<boolean> {
+			for (let attempt = 0; attempt < 3; attempt++) {
+				const story = await prisma.story.findFirst({ where: { id, projectId }, select: { description: true } })
+				if (!story) return false
+				const merged = keepTheirTicks(base, story.description, description)
+				if (merged === story.description) return true
+				const result = await prisma.story.updateMany({
+					where: { id, projectId, description: story.description },
+					data: { description: merged, updatedAt: new Date() },
+				})
+				if (result.count > 0) {
+					changed()
+					await recordChanges(id, [{ field: 'description', oldValue: story.description, newValue: merged }])
+					return true
+				}
+			}
+			return (await this.updateStory(id, { description })) !== undefined
 		},
 
 		async deleteStory(id: string): Promise<boolean> {

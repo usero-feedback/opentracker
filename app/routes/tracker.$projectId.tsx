@@ -280,6 +280,8 @@ const ActionSchema = z.discriminatedUnion('type', [
 		storyId: z.string(),
 		title: z.string().optional(),
 		description: z.string().optional(),
+		// The description the edit began from, so task ticks saved meanwhile are kept
+		baseDescription: z.string().optional(),
 		storyType: z.enum(['feature', 'bug', 'chore', 'release']).optional(),
 		state: z.enum(['unscheduled', 'unstarted', 'started', 'finished', 'delivered', 'accepted', 'rejected']).optional(),
 		points: z.string().optional(),
@@ -478,7 +480,8 @@ export const action = async ({ params, request, context }: ActionFunctionArgs) =
 			case 'update': {
 				const updates: Parameters<typeof trackerDb.updateStory>[1] = {}
 				if (actionData.title) updates.title = actionData.title
-				if (actionData.description !== undefined) updates.description = actionData.description
+				const { description, baseDescription } = actionData
+				if (description !== undefined && baseDescription === undefined) updates.description = description
 				if (actionData.storyType) updates.type = actionData.storyType
 				const rules = await loadEstimateRules(prisma, projectId)
 				// A type that takes no points (releases, and bugs and chores unless estimated) drops them
@@ -499,6 +502,12 @@ export const action = async ({ params, request, context }: ActionFunctionArgs) =
 				// Only releases have a deadline
 				if (actionData.storyType !== undefined && actionData.storyType !== 'release') updates.deadline = null
 				if (actionData.proofUrl !== undefined) updates.proofUrl = actionData.proofUrl === '' ? null : actionData.proofUrl
+				// After the checks above, so a refused edit saves nothing
+				if (description !== undefined && baseDescription !== undefined) {
+					if (!(await trackerDb.editDescription(actionData.storyId, baseDescription, description))) {
+						return data({ error: 'Story not found' }, { status: 404 })
+					}
+				}
 				const updated = await trackerDb.updateStory(actionData.storyId, updates)
 				if (!updated) return data({ error: 'Story not found' }, { status: 404 })
 				if (actionData.state !== undefined) {
@@ -1566,41 +1575,41 @@ export default function Tracker() {
 													))}
 
 												<DroppableColumn id='current-column' stories={visibleCurrentStories}>
+													{/* One flat keyed list, so a card that changes iteration keeps its open edit and focus */}
 													{iterations.length > 0
-														? iterations.map(iteration => (
-																<div key={iteration.index}>
-																	<IterationHeader
-																		iteration={iteration}
-																		isCollapsed={collapsedIterations.has(iteration.index)}
-																		onToggleCollapse={() => toggleIterationCollapse(iteration.index)}
-																	/>
-																	{!collapsedIterations.has(iteration.index) && (
-																		<>
-																			{iteration.stories.length > 0 ? (
-																				iteration.stories.map(story => (
-																					<div key={story.id} ref={getStoryRef(story.id)} data-story-number={story.number}>
-																						<StoryCard
-																							story={story}
-																							isSelected={selectedStories.has(story.id)}
-																							onSelect={handleSelectStory}
-																							isExpanded={expandedStoryNumber === story.number}
-																							onExpand={handleExpandStory}
-																							allLabels={labels}
-																							isOptimistic={
-																								pendingReorders.some(p => p.storyId === story.id) ||
-																								pendingTransitions.some(p => p.storyId === story.id)
-																							}
-																							releaseRisk={story.type === 'release' ? releaseRisks.get(story.id) : undefined}
-																						/>
-																					</div>
-																				))
-																			) : (
-																				<div className='px-3 py-2 text-xs text-slate-500 italic'>No stories</div>
-																			)}
-																		</>
-																	)}
-																</div>
-															))
+														? iterations.flatMap(iteration => [
+																<IterationHeader
+																	key={`iteration-${iteration.index}`}
+																	iteration={iteration}
+																	isCollapsed={collapsedIterations.has(iteration.index)}
+																	onToggleCollapse={() => toggleIterationCollapse(iteration.index)}
+																/>,
+																...(collapsedIterations.has(iteration.index)
+																	? []
+																	: iteration.stories.length > 0
+																		? iteration.stories.map(story => (
+																				<div key={story.id} ref={getStoryRef(story.id)} data-story-number={story.number}>
+																					<StoryCard
+																						story={story}
+																						isSelected={selectedStories.has(story.id)}
+																						onSelect={handleSelectStory}
+																						isExpanded={expandedStoryNumber === story.number}
+																						onExpand={handleExpandStory}
+																						allLabels={labels}
+																						isOptimistic={
+																							pendingReorders.some(p => p.storyId === story.id) ||
+																							pendingTransitions.some(p => p.storyId === story.id)
+																						}
+																						releaseRisk={story.type === 'release' ? releaseRisks.get(story.id) : undefined}
+																					/>
+																				</div>
+																			))
+																		: [
+																				<div key={`empty-${iteration.index}`} className='px-3 py-2 text-xs text-slate-500 italic'>
+																					No stories
+																				</div>,
+																			]),
+															])
 														: !projectIsEmpty && (
 																<div className='p-4 text-center text-sm text-slate-500'>Nothing in progress</div>
 															)}

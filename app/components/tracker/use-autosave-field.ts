@@ -75,7 +75,7 @@ export function useAutosaveField(story: Story, field: EditableField): AutosaveFi
 		if (draftRef.current === submitted.current) {
 			setEdit(null)
 			baseline.current = null
-		}
+		} else baseline.current = submitted.current
 		submitted.current = null
 		setStatus('saved')
 		setError(null)

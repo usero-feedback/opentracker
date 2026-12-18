@@ -3,7 +3,8 @@ import type { Story } from './types'
 /** The open story's fields that save on their own, by the name the board's update action takes. */
 export type EditableField = 'title' | 'description' | 'storyType' | 'state' | 'points' | 'deadline' | 'proofUrl'
 
-export type StoryUpdate = Partial<Record<EditableField, string>>
+/** baseDescription is the text a description edit began from, so the server keeps task ticks saved meanwhile. */
+export type StoryUpdate = Partial<Record<EditableField | 'baseDescription', string>>
 
 /** The field's saved value as its control shows it. */
 export function savedValue(field: EditableField, story: Story): string {
@@ -41,6 +42,7 @@ export function fieldUpdate(field: EditableField, value: string, baseline: strin
 	if (next === wireValue(field, baseline)) return null
 	// An emptied title keeps the saved one
 	if (field === 'title' && next === '') return null
+	if (field === 'description') return { description: next, baseDescription: baseline }
 	return { [field]: next }
 }
 
