@@ -460,6 +460,36 @@ describe('delivery', () => {
 		expect(receivers.reduce((total, r) => total + r.sent.length, 0)).toBeLessThanOrEqual(10)
 	})
 
+	it('holds the hourly POSTs when many failing requests retry at once, and logs no database error once paused', async () => {
+		const logged = vi.spyOn(console, 'error')
+		const story = await addStory()
+		await prisma.webhookUsage.create({ data: { projectId, hour: new Date(NOON), posts: MAX_POSTS_PER_HOUR - 10 } })
+		const receivers = Array.from({ length: 20 }, () => receiver(500))
+		await Promise.all(receivers.map(r => deliver(r.transport, comments(1, story.id))))
+		expect(receivers.reduce((total, r) => total + r.sent.length, 0)).toBe(10)
+		expect((await prisma.webhookUsage.findUniqueOrThrow({ where: { projectId } })).posts).toBe(MAX_POSTS_PER_HOUR)
+
+		// With room for every try, all 60 are made and counted
+		await prisma.webhookUsage.update({ where: { projectId }, data: { posts: 0 } })
+		await prisma.webhook.update({ where: { id: hookId }, data: { failures: 0, disabledAt: null } })
+		const roomy = Array.from({ length: 20 }, () => receiver(500))
+		await Promise.all(roomy.map(r => deliver(r.transport, comments(1, story.id))))
+		expect(roomy.reduce((total, r) => total + r.sent.length, 0)).toBe(60)
+		expect((await prisma.webhookUsage.findUniqueOrThrow({ where: { projectId } })).posts).toBe(60)
+
+		expect(logged).not.toHaveBeenCalled()
+		logged.mockRestore()
+	})
+
+	it('starts the hour once when the first requests arrive together', async () => {
+		const logged = vi.spyOn(console, 'error')
+		const story = await addStory()
+		await Promise.all(Array.from({ length: 10 }, () => deliver(receiver(200).transport, comments(1, story.id))))
+		expect((await prisma.webhookUsage.findUniqueOrThrow({ where: { projectId } })).posts).toBe(10)
+		expect(logged).not.toHaveBeenCalled()
+		logged.mockRestore()
+	})
+
 	it('does not follow redirects', async () => {
 		await comment()
 		const { transport } = receiver(302)

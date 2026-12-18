@@ -5,7 +5,7 @@ import { getPrisma } from '~/utils/db.server'
 import { buildPayloads, capPayloads, storySnapshots, type WebhookPayload } from './payload.server'
 import type { QueuedEvent } from './queue.server'
 import { webhookUrlError, type UrlRules } from './url'
-import { hourOf, reservePosts, settlePosts } from './usage.server'
+import { hourOf, releasePosts, reservePosts } from './usage.server'
 
 /** Requests whose last delivery failed, in a row, before a webhook is turned off. */
 export const MAX_FAILURES = 20
@@ -44,7 +44,7 @@ interface Sending {
 	deadline: number
 	connect<T>(run: () => Promise<T>): Promise<T>
 	/** False once the request or its project may make no more POSTs */
-	takePost(): boolean
+	takePost(retry: boolean): Promise<boolean>
 }
 
 /** "sha256=" and the hex HMAC of the body, as the receiver recomputes it. */
@@ -115,7 +115,7 @@ async function sendWithRetry(
 	}
 	let outcome: Outcome | null = null
 	for (const delay of [0, ...RETRY_DELAYS_MS]) {
-		if (sending.deadline - sending.transport.now() - delay < MIN_ATTEMPT_MS || !sending.takePost()) break
+		if (sending.deadline - sending.transport.now() - delay < MIN_ATTEMPT_MS || !(await sending.takePost(delay > 0))) break
 		if (delay > 0) await sending.transport.sleep(delay)
 		const result = await sending.connect(() => attempt(sending, hook.url, headers, body))
 		if (result === null) break
@@ -186,12 +186,13 @@ export async function sendQueued(
 			const planned = project.webhooks.length * payloads.length
 			const allowance = await reservePosts(prisma, project.id, planned, hour)
 			if (allowance === 0) return
-			let posts = 0
-			const takePost = () => {
-				if (posts >= allowance || requestPosts >= MAX_POSTS_PER_REQUEST) return false
-				posts++
+			let firstTries = 0
+			const takePost = async (retry: boolean) => {
+				if (requestPosts >= MAX_POSTS_PER_REQUEST || (!retry && firstTries >= allowance)) return false
 				requestPosts++
-				return true
+				if (!retry) firstTries++
+				// Only first tries were reserved up front
+				return !retry || (await reservePosts(prisma, project.id, 1, hourOf(transport.now()))) === 1
 			}
 			const sending: Sending = { transport, deadline, connect, takePost }
 			try {
@@ -203,7 +204,7 @@ export async function sendQueued(
 					}),
 				)
 			} finally {
-				await settlePosts(prisma, project.id, posts - planned, hour)
+				await releasePosts(prisma, project.id, planned - firstTries, hour)
 			}
 		}),
 	)

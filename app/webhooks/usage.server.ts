@@ -8,7 +8,7 @@ export function hourOf(time: number): Date {
 	return new Date(Math.floor(time / HOUR_MS) * HOUR_MS)
 }
 
-/** Counts `count` POSTs before they are made and returns how many this caller may make; 0 (and nothing counted) once the hour's are spent. */
+/** Counts `count` POSTs before they are made and returns how many of them may be; 0 (and nothing counted) once the hour's are spent. */
 export async function reservePosts(prisma: PrismaClient, projectId: string, count: number, hour: Date): Promise<number> {
 	// One conditional update, so requests at the same time each see the others' reservations
 	const reserve = () =>
@@ -19,18 +19,18 @@ export async function reservePosts(prisma: PrismaClient, projectId: string, coun
 		})
 	let [usage] = await reserve()
 	if (!usage) {
-		// The hour's first delivery, unless it is spent. The create fails when the row exists, which is fine.
-		await prisma.webhookUsage.create({ data: { projectId, hour, posts: 0 } }).catch(() => {})
+		// The hour's first delivery, unless it is spent. With an empty update Prisma reads then inserts, which can race.
+		await prisma.webhookUsage.upsert({ where: { projectId }, create: { projectId, hour, posts: 0 }, update: { projectId } })
 		await prisma.webhookUsage.updateMany({ where: { projectId, hour: { lt: hour } }, data: { hour, posts: 0 } })
 		;[usage] = await reserve()
 	}
-	return usage ? MAX_POSTS_PER_HOUR - (usage.posts - count) : 0
+	return usage ? Math.min(count, MAX_POSTS_PER_HOUR - (usage.posts - count)) : 0
 }
 
-/** Corrects a reservation to the POSTs made: up for retries, down for events that were not sent. */
-export async function settlePosts(prisma: PrismaClient, projectId: string, difference: number, hour: Date): Promise<void> {
-	if (difference === 0) return
-	await prisma.webhookUsage.updateMany({ where: { projectId, hour }, data: { posts: { increment: difference } } })
+/** Gives back reserved POSTs that were never made. */
+export async function releasePosts(prisma: PrismaClient, projectId: string, count: number, hour: Date): Promise<void> {
+	if (count === 0) return
+	await prisma.webhookUsage.updateMany({ where: { projectId, hour }, data: { posts: { decrement: count } } })
 }
 
 /** True while the project has used up the current hour. */
