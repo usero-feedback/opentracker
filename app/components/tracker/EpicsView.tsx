@@ -323,19 +323,17 @@ function EpicRow({ epic, projection, isOpen, onOpen, groups, renderStory }: Epic
 					<div className='col-span-2 md:col-span-1 md:col-start-2 md:row-span-2 md:row-start-1'>
 						<ProgressBar progress={progress} />
 					</div>
-					<p
-						className={cn(
-							'text-xs text-slate-400 md:col-span-1 md:col-start-1 md:row-start-2 md:pl-6',
-							!projection && 'col-span-2',
-						)}
-					>
-						<ProgressText {...progress} />
-					</p>
-					{projection && (
-						<p data-testid='epic-date' className='self-start text-right text-xs text-slate-400 md:col-start-3 md:row-start-2'>
-							<Projection {...projection} />
+					{/* On a phone the date drops below the counts when both don't fit */}
+					<div className='col-span-2 flex flex-wrap gap-x-3 gap-y-0.5 text-xs text-slate-400 md:contents'>
+						<p className='md:col-start-1 md:row-start-2 md:pl-6'>
+							<ProgressText {...progress} />
 						</p>
-					)}
+						{projection && (
+							<p data-testid='epic-date' className='ml-auto text-right md:col-start-3 md:row-start-2 md:self-start'>
+								<Projection {...projection} />
+							</p>
+						)}
+					</div>
 				</div>
 				<button
 					type='button'
