@@ -9,6 +9,8 @@ import { STORY_FIELDS } from '../story-fields'
 export const EXPORT_FORMAT = 'opentracker-export'
 export const EXPORT_VERSION = 1
 
+const DAY_MS = 24 * 60 * 60 * 1000
+
 const iso = z.iso.datetime()
 const id = z.string().min(1).max(100)
 const labelName = z.string().trim().min(1).max(100)
@@ -70,18 +72,23 @@ export const ExportLabelSchema = z.object({
 	color: z.string().regex(/^#[0-9a-fA-F]{3,8}$/),
 })
 
+// Older than any tracker; an ancient start would mean thousands of iterations to report on
+const EARLIEST_START = Date.UTC(2000, 0, 1)
+const startDate = iso.refine(value => Date.parse(value) >= EARLIEST_START, 'Dates before 2000 are not supported')
+
 const ExportScheduleSchema = z
-	.array(z.object({ from: z.number().int().min(1).max(1_000_000), start: iso, length: z.number().int().min(1).max(60) }))
+	.array(z.object({ from: z.number().int().min(0), start: startDate, length: z.number().int().min(1).max(60) }))
 	.min(1)
 	.max(1000)
-	.refine(
-		segments =>
-			segments[0]?.from === 1 &&
-			segments.every(
-				(s, i) => i === 0 || (s.from > segments[i - 1].from && Date.parse(s.start) > Date.parse(segments[i - 1].start)),
-			),
-		'The iteration schedule must start at iteration 1 and run in order',
-	)
+	.refine(segments => {
+		const [first] = segments
+		if (!first || first.from > 1) return false
+		return segments.slice(1).every((segment, i) => {
+			const before = segments[i]
+			const leadsTo = Date.parse(before.start) + (segment.from - before.from) * before.length * DAY_MS
+			return segment.from > before.from && Date.parse(segment.start) === leadsTo
+		})
+	}, 'The iteration schedule must start at iteration 1 (or 0) and each stretch must start where the one before ends')
 
 export const ExportProjectSchema = z.object({
 	id,
@@ -102,7 +109,7 @@ export const ExportProjectSchema = z.object({
 		.default(DEFAULT_VELOCITY_WINDOW),
 	nextStoryNumber: z.number().int().min(1).max(10_000_001),
 	isPublic: z.boolean(),
-	createdAt: iso,
+	createdAt: startDate,
 })
 
 export const ProjectExportSchema = z

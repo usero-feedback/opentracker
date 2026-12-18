@@ -13,7 +13,10 @@ export interface IterationSegment {
 	length: number
 }
 
-/** Ascending by `from`, never empty; the first segment starts iteration 1 on the project's first day. */
+/**
+ * Ascending by `from`, never empty, each segment starting where the one before leads. Iteration 1 starts on the project's first
+ * day; a first segment from 0 dates the accepts from before it.
+ */
 export type IterationCalendar = readonly IterationSegment[]
 
 export function fixedCalendar(projectStart: Date, lengthDays: number): IterationCalendar {
@@ -21,7 +24,7 @@ export function fixedCalendar(projectStart: Date, lengthDays: number): Iteration
 }
 
 export function calendarStart(calendar: IterationCalendar): Date {
-	return new Date(calendar[0].start)
+	return iterationStartDate(calendar, 1)
 }
 
 /** The length future iterations get. */
@@ -87,7 +90,15 @@ export function replanCalendar(calendar: IterationCalendar, now: Date, lengthDay
 					{ from: current, start: new Date(currentStart), length: firstLength },
 					{ from: current + 1, start: new Date(next), length: lengthDays },
 				]
-	return mergeSegments([...calendar.filter(segment => segment.from < current), ...added])
+	const planned = mergeSegments([...calendar.filter(segment => segment.from < current), ...added])
+	const [first] = planned
+	const { length } = calendar[0]
+	// Back to one length from day one
+	if (first.from === 0 && planned.length === 1) return fixedCalendar(calendarStart(calendar), first.length)
+	// A change in iteration 1: accepts from before the project, such as an import's, keep the weeks they had
+	if (first.from === 1 && first.length !== length)
+		return [{ from: 0, start: new Date(currentStart - length * DAY_MS), length }, ...planned]
+	return planned
 }
 
 // Drops a segment that only continues the one before it
@@ -108,6 +119,15 @@ function mergeSegments(segments: IterationSegment[]): IterationSegment[] {
 /** The UTC weekday future iterations start on. */
 export function startWeekday(calendar: IterationCalendar, now: Date): number {
 	return iterationStartDate(calendar, iterationNumberAt(calendar, now) + 1).getUTCDay()
+}
+
+/** The most iterations a velocity report covers: ten years of weeks. */
+export const MAX_REPORTED_ITERATIONS = 520
+
+/** Iteration numbers from `first` to `current`, the newest MAX_REPORTED_ITERATIONS of them. */
+export function reportedIterations(first: number, current: number): number[] {
+	const from = Math.max(first, current - MAX_REPORTED_ITERATIONS + 1)
+	return Array.from({ length: Math.max(0, current - from + 1) }, (_, i) => from + i)
 }
 
 export const DEFAULT_VELOCITY_WINDOW = 3

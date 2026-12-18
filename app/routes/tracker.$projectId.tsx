@@ -82,6 +82,7 @@ import {
 	isOwnAccept,
 	iterationNumberAt,
 	iterationStartDate,
+	reportedIterations,
 } from '~/utils/iterations'
 import {
 	CALENDAR_SELECT,
@@ -200,24 +201,23 @@ export const loader = async ({ params, request, context }: LoaderFunctionArgs) =
 		// One bar per iteration from the first accept to the current one, empty iterations included
 		const byIteration = acceptedPointsByIteration(accepted, calendar)
 		const firstIteration = Math.min(currentIteration, ...byIteration.keys())
-		const velocityData = Array.from({ length: accepted.length > 0 ? currentIteration - firstIteration + 1 : 0 }, (_, i) => {
-			const iteration = firstIteration + i
-			return {
-				iteration,
-				points: byIteration.get(iteration) ?? 0,
-				startDate: iterationStartDate(calendar, iteration),
-				endDate: iterationEndDate(calendar, iteration),
-			}
-		})
+		const reported = accepted.length > 0 ? reportedIterations(firstIteration, currentIteration) : []
+		const velocityData = reported.map(iteration => ({
+			iteration,
+			points: byIteration.get(iteration) ?? 0,
+			startDate: iterationStartDate(calendar, iteration),
+			endDate: iterationEndDate(calendar, iteration),
+		}))
+		const countedCurrent = counted(currentStories)
 
 		return data<TrackerLoaderData>({
-			currentStories: storiesFor(access, counted(currentStories)),
+			currentStories: storiesFor(access, countedCurrent),
 			iceboxStories: storiesFor(access, counted(iceboxStories)),
 			acceptedStories: storiesFor(access, counted(acceptedStories)),
 			doneStories: doneStories && storiesFor(access, counted(doneStories)),
 			labels,
 			// Summed from the counted points, so the header agrees with the iterations below it
-			stats: { ...stats, currentPoints: counted(currentStories).reduce((sum, s) => sum + (s.points ?? 0), 0) },
+			stats: { ...stats, currentPoints: countedCurrent.reduce((sum, s) => sum + (s.points ?? 0), 0) },
 			project: {
 				name: project.name,
 				velocity: project.velocityOverride ?? computedVelocity,
@@ -316,7 +316,7 @@ const ActionSchema = z.discriminatedUnion('type', [
 	}),
 	z.object({
 		type: z.literal('setVelocity'),
-		// null goes back to the average of the last 3 iterations
+		// null goes back to the average over the project's velocity window
 		velocity: z.number().int().min(1).max(100).nullable(),
 	}),
 	z.object({

@@ -1,15 +1,21 @@
 import { describe, expect, it } from 'vitest'
 import { groupStoriesIntoIterations } from './iteration-planning'
 import {
+	calendarStart,
 	computeVelocity,
+	currentLength,
 	fixedCalendar,
+	isOwnAccept,
 	iterationEndDate,
 	iterationLengthDays,
 	iterationNumberAt,
 	iterationStartDate,
+	MAX_REPORTED_ITERATIONS,
 	replanCalendar,
+	reportedIterations,
 	startWeekday,
 	unclampedIterationAt,
+	type IterationCalendar,
 } from './iterations'
 import { projectCalendar, serializeSchedule } from './project-settings'
 import type { Story, StoryState } from './tracker-db.server'
@@ -29,6 +35,15 @@ describe('iteration calendar', () => {
 		expect(iterationNumberAt(weekly, day(6, 23))).toBe(1)
 		expect(iterationNumberAt(weekly, day(7, 0))).toBe(2)
 		expect(iterationNumberAt(weekly, day(-3))).toBe(1)
+	})
+})
+
+describe('reportedIterations', () => {
+	it('runs from the first to the current iteration, newest ones only past the cap', () => {
+		expect(reportedIterations(3, 5)).toEqual([3, 4, 5])
+		const capped = reportedIterations(1, 1_000_050)
+		expect(capped).toHaveLength(MAX_REPORTED_ITERATIONS)
+		expect(capped.at(-1)).toBe(1_000_050)
 	})
 })
 
@@ -90,6 +105,30 @@ describe('replanCalendar', () => {
 	it('keeps imported history before the project start in the first schedule', () => {
 		const twoWeeks = replanCalendar(weekly, today, 14, 2)
 		expect(unclampedIterationAt(twoWeeks, day(-10))).toBe(unclampedIterationAt(weekly, day(-10)))
+	})
+
+	it('keeps the weeks of imported history when the plan changes during iteration 1', () => {
+		const before = [day(-1), day(-3), day(-10), day(-40)]
+		const weeksOf = (calendar: IterationCalendar) =>
+			before.map(at => {
+				const n = unclampedIterationAt(calendar, at)
+				return [n, iso(iterationStartDate(calendar, n)), iso(iterationEndDate(calendar, n))]
+			})
+		const twoWeeks = replanCalendar(weekly, day(2), 14, 2)
+		const mondays = replanCalendar(weekly, day(2), 7, MONDAY)
+		const twice = replanCalendar(mondays, day(3), 21, MONDAY)
+		for (const changed of [twoWeeks, mondays, twice]) {
+			expect(weeksOf(changed)).toEqual(weeksOf(weekly))
+			expect(iterationStartDate(changed, 1)).toEqual(iterationStartDate(weekly, 1))
+			expect(calendarStart(changed)).toEqual(calendarStart(weekly))
+			expect(isOwnAccept(day(-1), changed)).toBe(false)
+			expect(isOwnAccept(day(0), changed)).toBe(true)
+			const saved = { createdAt: start, iterationLength: currentLength(changed), iterationSchedule: serializeSchedule(changed) }
+			expect(projectCalendar(saved)).toEqual(changed)
+		}
+		expect(iterationLengthDays(twoWeeks, 1)).toBe(14)
+		// Changed back the same day, as if nothing happened
+		expect(replanCalendar(twoWeeks, day(2), 7, 2)).toEqual(weekly)
 	})
 
 	it('round-trips through the saved schedule', () => {

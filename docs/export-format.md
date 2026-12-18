@@ -47,7 +47,9 @@ Validation lives in `app/utils/project-export/format.ts` (zod); this page and th
 - `project.createdAt` is the start of iteration 1, so `iteration` numbers line up after an import.
 - `iterationLength` is the length in days of future iterations.
 - `iterationSchedule` is null until the length or start day changes. After that it lists each stretch of the calendar: from
-  iteration `from`, which starts on `start`, iterations run `length` days. The first is always iteration 1.
+  iteration `from`, which starts on `start`, iterations run `length` days. The first is from iteration 1, or from 0 when the
+  plan changed during iteration 1, so work accepted before the project keeps its weeks. Each stretch must start exactly where
+  the one before leads, and no date here may be before 2000, or the import is refused.
 - `startWeekday` (0 Sunday to 6 Saturday, UTC) is the day future iterations start on. It is there to read; an import takes the
   calendar from `createdAt`, `iterationLength` and `iterationSchedule`.
 - `pointScale`: linear (0, 1, 2, 3), powers (0, 1, 2, 4, 8) or fibonacci (0, 1, 2, 3, 5, 8).

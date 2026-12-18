@@ -5,6 +5,7 @@ import {
 	iterationLengthDays,
 	iterationNumberAt,
 	iterationStartDate,
+	reportedIterations,
 	type IterationCalendar,
 } from './iterations'
 import { isWorkInProgress } from './story-position'
@@ -119,8 +120,7 @@ export function burnupSeries(
 	const first = Math.min(current, ...acceptIterations)
 
 	// Starts from the baseline at the end of the iteration before the first accept, so even one iteration draws a line
-	return Array.from({ length: current - first + 2 }, (_, i) => {
-		const iteration = first - 1 + i
+	return reportedIterations(first - 1, current).map(iteration => {
 		let accepted = 0
 		let scope = 0
 		for (const s of tracked) {

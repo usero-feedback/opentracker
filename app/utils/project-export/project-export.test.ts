@@ -6,16 +6,19 @@ import { loader as exportLoader } from '~/routes/tracker.$projectId_.export[.]js
 import { sessionCookie, testContext } from '~/test/context'
 import { createTestDb } from '~/test/d1'
 import { chunkExportStories, exportInsertCount, MAX_INSERTS_PER_REQUEST } from '../pivotal-import/chunks'
+import { fixedCalendar, replanCalendar } from '../iterations'
 import { ownerMembership } from '../members.server'
+import { serializeSchedule } from '../project-settings'
 import { ImportNotFoundError } from '../pivotal-import/import.server'
 import { EXPORT_PAGE, EXPORT_PROJECT_SELECT, projectExportPieces } from './export.server'
-import { type ExportStory, nextNumberAfter, type ProjectExport, readProjectExport } from './format'
+import { ExportFileError, type ExportStory, nextNumberAfter, type ProjectExport, readProjectExport } from './format'
 import { ExportImportRequestSchema, importExportStories, startExportImport, UNMATCHED_ACTOR_ID } from './import.server'
 
 const SECRET = 'test-secret'
 const NOW = new Date('2026-12-18T09:00:00Z')
 const SCHEDULE = [
 	{ from: 1, start: '2025-01-06T00:00:00.000Z', length: 14 },
+	{ from: 4, start: '2025-02-17T00:00:00.000Z', length: 16 },
 	{ from: 5, start: '2025-03-05T00:00:00.000Z', length: 7 },
 ]
 
@@ -104,7 +107,7 @@ async function seedProject(userId: string): Promise<string> {
 			velocity: 7,
 			velocityOverride: 9,
 			velocityWindow: 2,
-			// Four fortnights from a Monday, then weeks from a Wednesday
+			// Fortnights from a Monday, then weeks from a Wednesday
 			iterationLength: 7,
 			iterationSchedule: JSON.stringify(SCHEDULE),
 			pointScale: 'fibonacci',
@@ -471,8 +474,31 @@ describe('readProjectExport', () => {
 		expect(() => readProjectExport({ ...file, version: 2 })).toThrow('newer version')
 		expect(() => readProjectExport({ ...file, stories: [story, story] })).toThrow('Story number 1 appears twice')
 		expect(() => readProjectExport({ ...file, stories: [{ ...story, state: 'doing' }] })).toThrow('stories.0.state')
-		const backwards = { ...file.project, iterationSchedule: [...SCHEDULE].reverse() }
-		expect(() => readProjectExport({ ...file, project: backwards })).toThrow('must start at iteration 1')
+	})
+
+	it('refuses a calendar that would mean millions of iterations, and keeps every schedule the app writes', () => {
+		const withProject = (project: Record<string, unknown>) => ({ ...file, project: { ...file.project, ...project } })
+		const refused = [
+			{ iterationSchedule: [...SCHEDULE].reverse() },
+			{ iterationSchedule: SCHEDULE.slice(1) },
+			{
+				iterationSchedule: [
+					{ from: 1, start: '2026-01-01T00:00:00.000Z', length: 1 },
+					{ from: 1_000_000, start: '2026-01-02T00:00:00.000Z', length: 7 },
+				],
+			},
+			{ iterationSchedule: [{ from: 1, start: '0001-01-01T00:00:00.000Z', length: 1 }] },
+			{ createdAt: '0001-01-01T00:00:00.000Z', iterationLength: 1 },
+		]
+		for (const project of refused)
+			expect(() => readProjectExport(withProject(project)), JSON.stringify(project)).toThrow(ExportFileError)
+
+		// Changed in iteration 1, so iteration 0 keeps the first length for imported accepts
+		const weekly = fixedCalendar(new Date('2026-12-14T00:00:00Z'), 7)
+		const early = serializeSchedule(replanCalendar(weekly, NOW, 14, 3))
+		const iterationSchedule: unknown = JSON.parse(early ?? '')
+		expect(readProjectExport(withProject({ iterationSchedule })).project.iterationSchedule).toEqual(iterationSchedule)
+		expect(readProjectExport(withProject({ iterationSchedule: SCHEDULE })).project.iterationSchedule).toEqual(SCHEDULE)
 	})
 
 	it('reads a file made before owners and project settings were exported', () => {
