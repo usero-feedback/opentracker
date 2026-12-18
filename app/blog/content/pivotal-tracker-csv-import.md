@@ -13,7 +13,7 @@ by the iteration Tracker had each story in. Accepted stories land in Done with t
 
 Iterations keep the length and the weekday your Pivotal ones had. Velocity starts at the average points from your last 3 finished
 iterations, the same way Tracker worked it out, and once you finish iterations here it's worked out from those instead. Releases
-keep their deadlines. Labels get created, and p0 and p1 stories get the priority flag.
+keep their deadlines. Labels and epics get created, and p0 and p1 stories get the priority flag.
 
 ## What about points?
 
@@ -30,8 +30,7 @@ messages.
 
 ## What doesn't come across?
 
-Epics only bring their label, since there are no epics here. Attachments aren't in the CSV. Story history and reviews are gone as
-well.
+Attachments aren't in the CSV. Story history and reviews are gone as well.
 
 If the file is broken or isn't a Tracker export, you get an error with the row number before anything is saved. Big projects go up
 in batches, so a backlog of a few thousand stories is fine.

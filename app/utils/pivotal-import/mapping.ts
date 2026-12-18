@@ -1,4 +1,5 @@
 import { BLOCKED_REASON_MAX } from '../blocked'
+import { normaliseLabelName } from '../label-colors'
 import { matchesMember, MAX_OWNERS } from '../owners'
 import { isProofUrl } from '../proof-url'
 import { DEFAULT_POINT_SCALE, isOnScale, scaleValues, type PointScale } from '../project-settings'
@@ -42,8 +43,14 @@ export interface ImportSummary {
 	comments: number
 	/** Estimates rounded up onto the chosen scale (13 became 8) */
 	estimatesAdjusted: number
-	/** Epic rows; their label is kept */
 	epics: number
+}
+
+/** An epic row, named by its label here. */
+export interface ImportEpic {
+	label: string
+	description: string
+	createdAt: string | null
 }
 
 export interface ImportPlan {
@@ -56,12 +63,16 @@ export interface ImportPlan {
 	/** On when the export estimates any bug or chore */
 	estimateBugsAndChores: boolean
 	labels: string[]
+	/** In the file's order */
+	epics: ImportEpic[]
 	/** Oldest first: the order story numbers are handed out */
 	stories: ImportStory[]
 	summary: ImportSummary
 }
 
 const DAY_MS = 24 * 60 * 60 * 1000
+// The import's label length limit
+const LABEL_MAX = 100
 const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec']
 
 export function formatDay(date: Date): string {
@@ -220,6 +231,24 @@ export function pivotalVelocity(
 	return Math.min(100, Math.max(1, Math.round(total / (lastFinished - from + 1))))
 }
 
+/** One epic per label. Pivotal named an epic apart from its label; a name that differs by more than case opens the description. */
+export function importEpics(rows: PivotalStory[]): ImportEpic[] {
+	const epics = new Map<string, ImportEpic>()
+	for (const row of rows) {
+		if (row.type !== 'epic') continue
+		const label = row.labels[0] ?? normaliseLabelName(row.title).slice(0, LABEL_MAX).trim()
+		if (!label || epics.has(label)) continue
+		const title = label.toLowerCase() === row.title.trim().toLowerCase() ? '' : `**${row.title.trim()}**`
+		const comments = row.comments.length > 0 ? ['**Comments**', ...row.comments.map(buildComment)] : []
+		epics.set(label, {
+			label,
+			description: [title, buildDescription(row, null), ...comments].filter(Boolean).join('\n\n'),
+			createdAt: row.createdAt?.toISOString() ?? null,
+		})
+	}
+	return [...epics.values()]
+}
+
 /** memberEmails: who will be on the new project, so their names become owners and requesters instead of a note. */
 export function buildImportPlan(pivotal: PivotalStory[], now = new Date(), memberEmails: readonly string[] = []): ImportPlan {
 	const isMember = (name: string) => memberEmails.some(email => matchesMember(name, email))
@@ -227,12 +256,10 @@ export function buildImportPlan(pivotal: PivotalStory[], now = new Date(), membe
 	const labels = new Set<string>()
 	const rows = pivotal.map((story, fileIndex) => ({ story, fileIndex }))
 
+	const epics = importEpics(pivotal)
 	for (const { story } of rows) for (const label of story.labels) labels.add(label)
-	const storyRows = rows.filter(({ story }) => {
-		if (story.type !== 'epic') return true
-		summary.epics++
-		return false
-	})
+	for (const epic of epics) labels.add(epic.label)
+	const storyRows = rows.filter(({ story }) => story.type !== 'epic')
 
 	// Stories are numbered in this order; blocker ids are rewritten to those numbers once the import has them
 	const byCreated = (a: { story: PivotalStory; fileIndex: number }, b: { story: PivotalStory; fileIndex: number }) =>
@@ -306,6 +333,7 @@ export function buildImportPlan(pivotal: PivotalStory[], now = new Date(), membe
 
 	summary.stories = mapped.length
 	summary.labels = labels.size
+	summary.epics = epics.length
 	return {
 		projectStart: calendar.projectStart?.toISOString() ?? null,
 		iterationLength: calendar.iterationLength,
@@ -313,6 +341,7 @@ export function buildImportPlan(pivotal: PivotalStory[], now = new Date(), membe
 		estimateBugsAndChores,
 		velocity,
 		labels: [...labels],
+		epics,
 		stories: numbered.map(m => m.importStory),
 		summary,
 	}

@@ -36,8 +36,9 @@ describe('runPivotalImport', () => {
 	const plan = buildImportPlan(parsePivotalCsv(fixture))
 
 	it('links blockers after the last chunk', async () => {
-		const { sent, stored } = stubImportServer([])
+		const { sent, bodies, stored } = stubImportServer([])
 		expect(await runPivotalImport('Acme', plan, () => undefined)).toBe('p1')
+		expect(bodies[0]).toMatchObject({ epics: [{ label: 'billing v2' }] })
 		expect(sent.at(-1)).toBe('links')
 		expect(stored.get(importResultKey('p1'))).not.toContain('Blockers')
 	})
@@ -77,6 +78,7 @@ describe('runExportImport', () => {
 			createdAt: at,
 		},
 		labels: [{ id: 'l1', name: 'ux', color: '#60a5fa' }],
+		epics: [{ id: 'e1', label: 'ux', description: null, createdAt: at }],
 		stories: [
 			{
 				id: 's1',
@@ -112,8 +114,9 @@ describe('runExportImport', () => {
 		expect(sent).toEqual(['startExport', 'exportStories'])
 		expect(bodies[0]).toMatchObject({
 			project: { iterationSchedule: null, pointScale: 'fibonacci', estimateBugsAndChores: true, velocityWindow: 2 },
+			epics: [{ label: 'ux', description: null, createdAt: at }],
 		})
-		expect(stored.get(importResultKey('p1'))).toBe('Imported 1 story, 1 label, 1 comment.')
+		expect(stored.get(importResultKey('p1'))).toBe('Imported 1 story, 1 epic, 1 label, 1 comment.')
 	})
 
 	it('deletes the half-made project when a chunk fails', async () => {

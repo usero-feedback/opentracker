@@ -17,7 +17,7 @@ test.describe('Pivotal Tracker import', () => {
 		await expect(page.getByText('Start from a Pivotal Tracker export')).toBeVisible()
 		await expect(page.getByRole('button', { name: /Start from scratch/ })).toBeVisible()
 		await page.getByLabel('Start from a Pivotal Tracker export').setInputFiles(EXPORT)
-		await expect(page.getByText('16 stories, 11 labels, 10 comments')).toBeVisible()
+		await expect(page.getByText('16 stories, 1 epic, 11 labels, 10 comments')).toBeVisible()
 		await expect(page.getByLabel('Project name')).toHaveValue('acme web')
 
 		await page.getByRole('button', { name: 'Import 16 stories' }).click()
@@ -25,8 +25,9 @@ test.describe('Pivotal Tracker import', () => {
 		await waitForHydration(page)
 
 		await expect(page.getByRole('status').filter({ hasText: 'Imported' })).toHaveText(
-			'Imported 16 stories, 11 labels, 10 comments.',
+			'Imported 16 stories, 1 epic, 11 labels, 10 comments.',
 		)
+		await expect(page.getByRole('button', { name: /^Epics/ })).toHaveText(/Epics\s*1/)
 		await expect(page.getByRole('button', { name: /^Icebox/ })).toHaveText(/Icebox\s*3/)
 
 		// A started story sits in Current with its label and Pivotal's estimate: the board took the export's Fibonacci scale

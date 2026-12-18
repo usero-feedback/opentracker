@@ -3,6 +3,7 @@ import { z } from 'zod'
 import { projectChanged } from '~/live/notify.server'
 import { BLOCKED_REASON_MAX } from '../blocked'
 import { deadlineArg } from '../deadline'
+import { EPIC_DESCRIPTION_MAX } from '../epics'
 import { defaultLabelColor } from '../label-colors'
 import { boardAccess, canEdit, membershipOf } from '../board-access'
 import { listMembers, ownerMembership } from '../members.server'
@@ -25,6 +26,7 @@ import { createImportToken, isValidImportToken } from './import-token'
 import { rewriteBlockerRefs, storyRefs } from './mapping'
 import {
 	COMMENT_ROWS_PER_INSERT,
+	EPIC_ROWS_PER_INSERT,
 	insertCount,
 	LABEL_ROWS_PER_INSERT,
 	MAX_INSERTS_PER_REQUEST,
@@ -79,6 +81,10 @@ export const ImportRequestSchema = z.discriminatedUnion('type', [
 		pointScale: z.enum(POINT_SCALE_NAMES).default(DEFAULT_POINT_SCALE),
 		estimateBugsAndChores: z.boolean().default(false),
 		labels: z.array(labelName).max(2000),
+		epics: z
+			.array(z.object({ label: labelName, description: z.string().max(EPIC_DESCRIPTION_MAX), createdAt: isoDate.nullable() }))
+			.max(2000)
+			.default([]),
 	}),
 	z.object({
 		type: z.literal('stories'),
@@ -118,7 +124,7 @@ async function requireImportToken(userId: string, projectId: string, auth: Impor
 	}
 }
 
-/** Creates the project with Pivotal's calendar and velocity, plus every label the export uses. */
+/** Creates the project with Pivotal's calendar and velocity, plus every label and epic in the export. */
 export async function startImport(
 	prisma: PrismaClient,
 	userId: string,
@@ -130,7 +136,9 @@ export async function startImport(
 		data: { ...importedProjectFields(input, now), name: input.name, userId, members: ownerMembership(userId) },
 		select: { id: true },
 	})
-	await createLabels(prisma, project.id, [...new Set(input.labels)])
+	const epics = input.epics ?? []
+	await createLabels(prisma, project.id, [...new Set([...input.labels, ...epics.map(e => e.label)])])
+	await createImportedEpics(prisma, project.id, epics, now)
 	return { projectId: project.id, importToken: await createImportToken(secret, userId, project.id, now) }
 }
 
@@ -347,6 +355,31 @@ export async function abortImport(
 ): Promise<void> {
 	await requireImportToken(userId, projectId, auth, now)
 	await prisma.project.deleteMany({ where: { id: projectId, userId } })
+}
+
+/** Epics for labels already created, one per label, in the order given. */
+export async function createImportedEpics(
+	prisma: PrismaClient,
+	projectId: string,
+	epics: ReadonlyArray<{ label: string; description: string | null; createdAt: string | null }>,
+	now: Date,
+): Promise<void> {
+	if (epics.length === 0) return
+	const labels = await prisma.label.findMany({ where: { projectId }, select: { id: true, name: true } })
+	const labelIds = new Map(labels.map(l => [l.name, l.id]))
+	const rows = new Map<string, Prisma.EpicCreateManyInput>()
+	for (const epic of epics) {
+		const labelId = labelIds.get(epic.label)
+		if (labelId === undefined || rows.has(labelId)) continue
+		rows.set(labelId, {
+			projectId,
+			labelId,
+			position: rows.size,
+			description: epic.description ? epic.description : null,
+			createdAt: epic.createdAt === null ? now : new Date(epic.createdAt),
+		})
+	}
+	for (const chunk of splitEvery([...rows.values()], EPIC_ROWS_PER_INSERT)) await prisma.epic.createMany({ data: chunk })
 }
 
 export async function createLabels(

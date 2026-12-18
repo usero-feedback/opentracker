@@ -14,10 +14,17 @@ import {
 	splitEvery,
 } from '../pivotal-import/chunks'
 import { createImportToken } from '../pivotal-import/import-token'
-import { createLabels, type ImportAuth, requireImportProject } from '../pivotal-import/import.server'
+import { createImportedEpics, createLabels, type ImportAuth, requireImportProject } from '../pivotal-import/import.server'
 import { serializeSchedule } from '../project-settings'
 import { type Actor, insertEventRows, type StoryChange, type StoryEventRow, userActor } from '../story-events.server'
-import { type ExportHistory, ExportLabelSchema, ExportProjectSchema, type ExportStory, ExportStorySchema } from './format'
+import {
+	ExportEpicSchema,
+	type ExportHistory,
+	ExportLabelSchema,
+	ExportProjectSchema,
+	type ExportStory,
+	ExportStorySchema,
+} from './format'
 
 // Marks a history actor with no match here: a person or key the importer doesn't have keeps its name and kind
 export const UNMATCHED_ACTOR_ID = 'imported'
@@ -40,6 +47,10 @@ export const ExportImportRequestSchema = z.discriminatedUnion('type', [
 			createdAt: true,
 		}),
 		labels: z.array(ExportLabelSchema.pick({ name: true, color: true })).max(5000),
+		epics: z
+			.array(ExportEpicSchema.pick({ label: true, description: true, createdAt: true }))
+			.max(5000)
+			.default([]),
 	}),
 	z.object({
 		type: z.literal('exportStories'),
@@ -57,7 +68,7 @@ export const ExportImportRequestSchema = z.discriminatedUnion('type', [
 ])
 export type ExportImportRequest = z.infer<typeof ExportImportRequestSchema>
 
-/** Creates the project with the export's settings, counter and labels; private until the owner shares it. */
+/** Creates the project with the export's settings, counter, labels and epics; private until the owner shares it. */
 export async function startExportImport(
 	prisma: PrismaClient,
 	userId: string,
@@ -86,7 +97,8 @@ export async function startExportImport(
 	})
 	const colors = new Map<string, string>()
 	for (const label of input.labels) if (!colors.has(label.name)) colors.set(label.name, label.color)
-	await createLabels(prisma, project.id, [...colors.keys()], colors)
+	await createLabels(prisma, project.id, [...new Set([...colors.keys(), ...input.epics.map(e => e.label)])], colors)
+	await createImportedEpics(prisma, project.id, input.epics, now)
 	return { projectId: project.id, importToken: await createImportToken(secret, userId, project.id, now) }
 }
 

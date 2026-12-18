@@ -6,6 +6,7 @@ import {
 	buildDescription,
 	buildImportPlan,
 	fitPointScale,
+	importEpics,
 	type ImportStory,
 	importProofUrl,
 	isHighPriority,
@@ -171,6 +172,33 @@ describe('buildDescription', () => {
 	})
 })
 
+describe('importEpics', () => {
+	const epic = (overrides: Partial<PivotalStory>) => pivotal({ type: 'epic', ...overrides })
+
+	it('names an epic by its label, keeping a title that differs and the comments in the description', () => {
+		const comments = [{ text: 'Ship by May', author: 'Ana Lopez', date: new Date('2025-01-06T00:00:00Z') }]
+		expect(
+			importEpics([
+				pivotal({ labels: ['ux'] }),
+				epic({ title: 'Billing V2', labels: ['billing v2'], description: 'Body' }),
+				epic({ title: 'Faster boards', labels: ['perf'], description: 'Body', comments }),
+			]),
+		).toEqual([
+			{ label: 'billing v2', description: 'Body', createdAt: null },
+			{
+				label: 'perf',
+				description: '**Faster boards**\n\nBody\n\n**Comments**\n\n**Ana Lopez**, 6 Jan 2025\n\nShip by May',
+				createdAt: null,
+			},
+		])
+	})
+
+	it('makes a label from the title when the row has none, and one epic per label', () => {
+		const epics = importEpics([epic({ title: 'Search, again' }), epic({ title: 'One', labels: ['a'] }), epic({ labels: ['a'] })])
+		expect(epics.map(e => e.label)).toEqual(['Search again', 'a'])
+	})
+})
+
 describe('pivotalCalendar', () => {
 	it('derives a weekly calendar from the newest iteration', () => {
 		const { projectStart, iterationLength } = pivotalCalendar(parsePivotalCsv(fixture), NOW)
@@ -242,6 +270,9 @@ describe('buildImportPlan on a full export', () => {
 			epics: 1,
 		})
 		expect(plan.labels).toContain('billing v2')
+		expect(plan.epics).toHaveLength(1)
+		expect(plan.epics[0]).toMatchObject({ label: 'billing v2', createdAt: '2025-01-06T00:00:00.000Z' })
+		expect(plan.epics[0].description).toMatch(/^Everything for the new billing\./)
 	})
 
 	it("picks the scale the export's estimates fit, and estimates bugs when the export did", () => {

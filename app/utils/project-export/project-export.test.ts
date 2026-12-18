@@ -65,6 +65,7 @@ async function importFile(
 		name: options.name ?? file.project.name,
 		project: { ...file.project, nextStoryNumber: nextNumberAfter(file) },
 		labels: file.labels,
+		epics: file.epics,
 	})
 	if (start.type !== 'startExport') throw new Error('expected a start request')
 	const { projectId, importToken } = await startExportImport(client, user.id, start, SECRET, NOW)
@@ -125,6 +126,19 @@ async function seedProject(userId: string): Promise<string> {
 		prisma.label.create({ data: { projectId: project.id, name: 'ux', color: '#f87171' } }),
 		prisma.label.create({ data: { projectId: project.id, name: 'api', color: '#60a5fa' } }),
 	])
+	// Priority order is neither alphabetical nor oldest first
+	await prisma.epic.createMany({
+		data: [
+			{ projectId: project.id, labelId: api.id, position: 3.5, createdAt: new Date('2025-01-07T00:00:00Z') },
+			{
+				projectId: project.id,
+				labelId: ux.id,
+				position: -2,
+				description: 'Make it **nice**',
+				createdAt: new Date('2025-01-08T00:00:00Z'),
+			},
+		],
+	})
 	const base = { projectId: project.id, createdAt: new Date('2025-02-01T10:00:00Z'), updatedAt: new Date('2025-03-01T10:00:00Z') }
 	const stories = await Promise.all([
 		prisma.story.create({
@@ -219,6 +233,7 @@ function comparable(file: ProjectExport) {
 	return {
 		project: { ...file.project, id: undefined, isPublic: undefined },
 		labels: file.labels.map(l => ({ name: l.name, color: l.color })),
+		epics: file.epics.map(e => ({ ...e, id: undefined })),
 		stories: file.stories.map(s => ({
 			...s,
 			id: undefined,
@@ -257,6 +272,10 @@ describe('full project export', () => {
 			['agent', 'claude-laptop'],
 			['person', 'pip@example.com'],
 			['agent', 'old-agent'],
+		])
+		expect(first.file.epics.map(e => [e.label, e.description, e.createdAt])).toEqual([
+			['ux', 'Make it **nice**', '2025-01-08T00:00:00.000Z'],
+			['api', null, '2025-01-07T00:00:00.000Z'],
 		])
 		// One story per line, so the file greps and diffs
 		expect(first.text.trimEnd().split('\n')).toHaveLength(first.file.stories.length + 2)
@@ -345,7 +364,7 @@ describe('full project export', () => {
 
 	it('stops a chunk for a project the caller did not start', async () => {
 		const { file } = await exportProject(await seedProject(owner.id))
-		const start = { type: 'startExport' as const, name: 'Mine', project: { ...file.project }, labels: [] }
+		const start = { type: 'startExport' as const, name: 'Mine', project: { ...file.project }, labels: [], epics: [] }
 		const { projectId, importToken } = await startExportImport(prisma, owner.id, start, SECRET, NOW)
 		await expect(
 			importExportStories(prisma, stranger, projectId, file.stories, { secret: SECRET, token: importToken }, NOW),
@@ -505,6 +524,7 @@ describe('readProjectExport', () => {
 		const { owners: _owners, ...old } = story
 		const read = readProjectExport({ ...file, stories: [old] })
 		expect(read.stories[0].owners).toEqual([])
+		expect(read.epics).toEqual([])
 		expect(read.project).toMatchObject({
 			iterationSchedule: null,
 			pointScale: 'powers',

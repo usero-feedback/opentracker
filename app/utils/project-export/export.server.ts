@@ -1,5 +1,6 @@
 import type { PrismaClient } from '@prisma/client'
 import { z } from 'zod'
+import { EPIC_ORDER } from '../epics.server'
 import { startWeekday } from '../iterations'
 import { listMembers } from '../members.server'
 import { exportFileName } from '../pivotal-import/export.server'
@@ -9,6 +10,7 @@ import {
 	type ActorType,
 	EXPORT_FORMAT,
 	EXPORT_VERSION,
+	type ExportEpic,
 	type ExportHistory,
 	type ExportLabel,
 	type ExportProject,
@@ -215,26 +217,38 @@ export async function* projectExportPieces(
 	project: ExportProjectRow,
 	now = new Date(),
 ): AsyncGenerator<string> {
-	const [labelRows, members] = await Promise.all([
+	const [labelRows, members, epicRows] = await Promise.all([
 		prisma.label.findMany({
 			where: { projectId: project.id },
 			orderBy: [{ name: 'asc' }, { id: 'asc' }],
 			select: { id: true, name: true, color: true },
 		}),
 		listMembers(prisma, project.id),
+		prisma.epic.findMany({
+			where: { projectId: project.id },
+			orderBy: [...EPIC_ORDER],
+			select: { id: true, labelId: true, description: true, createdAt: true },
+		}),
 	])
 	const labels: ExportLabel[] = labelRows
+	const labelNames = new Map(labelRows.map(l => [l.id, l.name]))
+	const epics = epicRows.flatMap((epic): ExportEpic[] => {
+		const label = labelNames.get(epic.labelId)
+		return label === undefined
+			? []
+			: [{ id: epic.id, label, description: epic.description, createdAt: epic.createdAt.toISOString() }]
+	})
 	const header = {
 		format: EXPORT_FORMAT,
 		version: EXPORT_VERSION,
 		exportedAt: now.toISOString(),
 		project: exportProject(project, now),
 		labels,
+		epics,
 	}
 	const open = JSON.stringify(header)
 	yield `${open.slice(0, -1)},"stories":[`
 
-	const labelNames = new Map(labelRows.map(l => [l.id, l.name]))
 	const memberEmails = new Map(members.map(m => [m.userId, m.email]))
 	let after = 0
 	let first = true

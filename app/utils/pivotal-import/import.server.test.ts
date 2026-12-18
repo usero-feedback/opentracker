@@ -3,6 +3,7 @@ import fixture from '../../../e2e/fixtures/acme_web_20250320_0915.csv?raw'
 import { chunkStories, EVENT_ROWS_PER_INSERT } from './chunks'
 import { computeVelocity, fixedCalendar } from '../iterations'
 import { createTestDb } from '~/test/d1'
+import { listEpics } from '../epics.server'
 import { createTrackerDb } from '../tracker-db.server'
 import {
 	importedProjectFields,
@@ -137,6 +138,34 @@ describe('importStories point scale', () => {
 			await expect(
 				importStories(prisma, user.id, fib.projectId, [{ ...feature, type: 'bug', points: 2 }], auth, NOW),
 			).rejects.toThrow(/doesn't estimate bugs/)
+		} finally {
+			await prisma.$disconnect()
+			await dispose()
+		}
+	})
+})
+
+describe('startImport epics', () => {
+	it("creates each epic on the label its stories carry, in the file's order", async () => {
+		const { prisma, dispose } = await createTestDb()
+		try {
+			const secret = 'test-secret'
+			const user = await prisma.user.create({ data: { email: 'epics@example.com', password: 'x' } })
+			const [story] = buildImportPlan(parsePivotalCsv(fixture), NOW).stories
+			// Past one insert, and past the 98 values D1 binds in a query
+			const count = 120
+			const epics = Array.from({ length: count }, (_, i) => ({ label: `epic ${count - i}`, description: '', createdAt: null }))
+			const start = { type: 'start' as const, name: 'Epics', projectStart: null, iterationLength: null, velocity: null }
+			const input = { ...start, labels: [`epic ${count}`], epics: [...epics, epics[0]] }
+			const { projectId, importToken } = await startImport(prisma, user.id, input, secret, NOW)
+			const feature = { ...story, points: null, labels: [`epic ${count}`] }
+			await importStories(prisma, user.id, projectId, [feature], { secret, token: importToken }, NOW)
+
+			const saved = await listEpics(prisma, projectId, { estimateBugsAndChores: false })
+			expect(saved.map(e => e.name)).toEqual(epics.map(e => e.label))
+			expect(saved[0].description).toBeNull()
+			expect(Object.values(saved[0].progress.stories).reduce((sum, n) => sum + n, 0)).toBe(1)
+			expect(await prisma.label.count({ where: { projectId } })).toBe(count)
 		} finally {
 			await prisma.$disconnect()
 			await dispose()

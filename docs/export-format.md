@@ -3,7 +3,7 @@
 Export everything (JSON) in the board sidebar downloads one file, `<Project_name>_<yyyymmdd>_<hhmm>.json`. Only the project's
 owners and members can download it (`GET /tracker/<projectId>/export.json`); viewers and the public get a 404, because the file
 holds people's emails. Importing it on the new project page gives an identical project: same settings, story numbers, order,
-states, iterations, labels, comments and history.
+states, iterations, labels, epics, comments and history.
 
 Validation lives in `app/utils/project-export/format.ts` (zod); this page and that file must agree.
 
@@ -21,6 +21,7 @@ Validation lives in `app/utils/project-export/format.ts` (zod); this page and th
     "nextStoryNumber", "isPublic", "createdAt"
   },
   "labels": [{ "id", "name", "color" }],
+  "epics": [{ "id", "label", "description", "createdAt" }],
   "stories": [
     {
       "id", "number", "type", "title", "description", "state", "points", "priority", "iteration", "position",
@@ -39,6 +40,7 @@ Validation lives in `app/utils/project-export/format.ts` (zod); this page and th
   rejected. `deadline` (YYYY-MM-DD) is for releases only.
 - `points`: usually a value on the project's `pointScale`, or null. An estimate made before the scale changed keeps its value.
 - `labels` on a story are names from the top-level `labels` list, sorted.
+- `epics` are in priority order. `label` names the epic and is one of `labels`; every story with that label is in the epic.
 - `startedBy` is the API key name of the agent that started the story.
 - Stories are in number order, one per line. Comments and history are oldest first.
 
@@ -82,5 +84,5 @@ One row per change to one field. `from` and `to` are text, `null` meaning none.
 - Agents in history and `startedBy` match your API keys by name; anyone else's keep their name in history.
 - Stories go up in chunks that fit a Worker request, like the Pivotal CSV import. If a chunk fails the half-made project is
   deleted. One story can carry up to 2,000 comments and 6,000 history rows.
-- A file with a newer `version` than this server knows is refused. Unknown fields are ignored and the settings and `owners` have
-  defaults, so adding a field keeps version 1; renaming, removing or changing the meaning of one bumps it.
+- A file with a newer `version` than this server knows is refused. Unknown fields are ignored and the settings, `epics` and
+  `owners` have defaults, so adding a field keeps version 1; renaming, removing or changing the meaning of one bumps it.

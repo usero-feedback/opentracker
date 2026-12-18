@@ -162,9 +162,9 @@ of its changes and you can revert any of them. If you kept your Tracker CSV expo
 [start a project from it](/blog/pivotal-tracker-csv-import), and you can export a project back out whenever you want. Coding
 agents can pick up stories over MCP.
 
-It has limits. Self-hosting means Cloudflare Workers with a D1 database, so there's no Docker image and no Postgres. Epics and
-attachments aren't there yet, and neither is Tracker's team strength setting. And it's young. The public repo started in September
-2026 and I'm the main user. More on running it in [the self-hosting post](/blog/open-source-pivotal-tracker).
+It has limits. Self-hosting means Cloudflare Workers with a D1 database, so there's no Docker image and no Postgres. Attachments
+aren't there yet, and neither is Tracker's team strength setting. And it's young. The public repo started in September 2026 and
+I'm the main user. More on running it in [the self-hosting post](/blog/open-source-pivotal-tracker).
 
 ## Side by side
 

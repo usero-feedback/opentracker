@@ -20,6 +20,7 @@ const ExportFile = z.object({
 		createdAt: z.string(),
 	}),
 	labels: z.array(z.object({ name: z.string(), color: z.string() })),
+	epics: z.array(z.object({ label: z.string(), description: z.string().nullable(), createdAt: z.string() })),
 	stories: z.array(
 		z.object({
 			id: z.string(),
@@ -42,6 +43,7 @@ type ExportFile = z.infer<typeof ExportFile>
 const board = (file: ExportFile) => ({
 	project: { ...file.project, name: undefined },
 	labels: file.labels,
+	epics: file.epics,
 	stories: file.stories.map(s => ({
 		...s,
 		id: undefined,
@@ -79,7 +81,7 @@ test('exports a board as JSON and imports it into an identical project', async (
 		mimeType: 'application/json',
 		buffer: Buffer.from(text),
 	})
-	await expect(page.getByText('16 stories, 11 labels, 10 comments')).toBeVisible()
+	await expect(page.getByText('16 stories, 1 epic, 11 labels, 10 comments')).toBeVisible()
 	await expect(page.getByLabel('Project name')).toHaveValue('acme web')
 	await page.getByLabel('Project name').fill('acme copy')
 	await page.getByRole('button', { name: 'Import 16 stories' }).click()
@@ -87,7 +89,7 @@ test('exports a board as JSON and imports it into an identical project', async (
 	await waitForHydration(page)
 
 	await expect(page.getByRole('status').filter({ hasText: 'Imported' })).toHaveText(
-		'Imported 16 stories, 11 labels, 10 comments.',
+		'Imported 16 stories, 1 epic, 11 labels, 10 comments.',
 	)
 	await expect(page.getByRole('button', { name: /^Icebox/ })).toHaveText(/Icebox\s*3/)
 	const invoice = page.getByRole('button', { name: 'Story: Invoice PDF export' })

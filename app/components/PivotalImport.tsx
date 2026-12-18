@@ -26,11 +26,10 @@ export type ImportProgress = { done: number; total: number } | null
 const count = (n: number, one: string, many: string) => `${n.toLocaleString('en-US')} ${n === 1 ? one : many}`
 
 export function summaryLine(summary: ImportSummary): string {
-	return [
-		count(summary.stories, 'story', 'stories'),
-		count(summary.labels, 'label', 'labels'),
-		count(summary.comments, 'comment', 'comments'),
-	].join(', ')
+	const parts = [count(summary.stories, 'story', 'stories')]
+	if (summary.epics > 0) parts.push(count(summary.epics, 'epic', 'epics'))
+	parts.push(count(summary.labels, 'label', 'labels'), count(summary.comments, 'comment', 'comments'))
+	return parts.join(', ')
 }
 
 /** The one line shown on the board after an import. */
@@ -49,7 +48,7 @@ function exportSummary(data: ProjectExport): ImportSummary {
 		labels: data.labels.length,
 		comments,
 		estimatesAdjusted: 0,
-		epics: 0,
+		epics: data.epics.length,
 	}
 }
 
@@ -119,6 +118,7 @@ export async function runExportImport(name: string, data: ProjectExport, onProgr
 				createdAt: project.createdAt,
 			},
 			labels: data.labels.map(l => ({ name: l.name, color: l.color })),
+			epics: data.epics.map(e => ({ label: e.label, description: e.description, createdAt: e.createdAt })),
 		}),
 	)
 	try {
@@ -147,6 +147,7 @@ export async function runPivotalImport(name: string, plan: ImportPlan, onProgres
 			pointScale: plan.pointScale,
 			estimateBugsAndChores: plan.estimateBugsAndChores,
 			labels: plan.labels,
+			epics: plan.epics,
 		}),
 	)
 	const numbers: Array<z.infer<typeof PivotalNumber>> = []

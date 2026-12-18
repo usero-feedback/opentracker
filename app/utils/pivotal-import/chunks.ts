@@ -6,6 +6,7 @@ export const STORY_ROWS_PER_INSERT = Math.floor(BIND_LIMIT / 15)
 export const COMMENT_ROWS_PER_INSERT = Math.floor(BIND_LIMIT / 5)
 export const LABEL_ROWS_PER_INSERT = Math.floor(BIND_LIMIT / 2)
 export const NEW_LABEL_ROWS_PER_INSERT = Math.floor(BIND_LIMIT / 5)
+export const EPIC_ROWS_PER_INSERT = Math.floor(BIND_LIMIT / 6)
 // Story history rows (10 columns); the import writes one "created" row per story
 export const EVENT_ROWS_PER_INSERT = Math.floor(BIND_LIMIT / 10)
 export const OWNER_ROWS_PER_INSERT = Math.floor(BIND_LIMIT / 3)

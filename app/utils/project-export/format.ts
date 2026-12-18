@@ -1,6 +1,7 @@
 import { z } from 'zod'
 import { BLOCKED_REASON_MAX } from '../blocked'
 import { deadlineArg } from '../deadline'
+import { EPIC_DESCRIPTION_MAX } from '../epics'
 import { DEFAULT_VELOCITY_WINDOW } from '../iterations'
 import { MAX_OWNERS } from '../owners'
 import { DEFAULT_POINT_SCALE, POINT_SCALE_NAMES, VELOCITY_WINDOWS } from '../project-settings'
@@ -71,6 +72,14 @@ export const ExportLabelSchema = z.object({
 	color: z.string().regex(/^#[0-9a-fA-F]{3,8}$/),
 })
 
+export const ExportEpicSchema = z.object({
+	id,
+	// Names the epic; one from the labels list
+	label: labelName,
+	description: z.string().max(EPIC_DESCRIPTION_MAX).nullable(),
+	createdAt: iso,
+})
+
 // Older than any tracker; an ancient start would mean thousands of iterations to report on
 const EARLIEST_START = Date.UTC(2000, 0, 1)
 const startDate = iso.refine(value => Date.parse(value) >= EARLIEST_START, 'Dates before 2000 are not supported')
@@ -118,6 +127,7 @@ export const ProjectExportSchema = z
 		exportedAt: iso,
 		project: ExportProjectSchema,
 		labels: z.array(ExportLabelSchema).max(5000),
+		epics: z.array(ExportEpicSchema).max(5000).default([]),
 		stories: z.array(ExportStorySchema).max(100_000),
 	})
 	.superRefine((file, ctx) => {
@@ -131,6 +141,7 @@ export const ProjectExportSchema = z
 export type ProjectExport = z.infer<typeof ProjectExportSchema>
 export type ExportProject = z.infer<typeof ExportProjectSchema>
 export type ExportLabel = z.infer<typeof ExportLabelSchema>
+export type ExportEpic = z.infer<typeof ExportEpicSchema>
 export type ExportStory = z.infer<typeof ExportStorySchema>
 export type ExportComment = z.infer<typeof ExportCommentSchema>
 export type ExportHistory = z.infer<typeof ExportHistorySchema>

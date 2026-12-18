@@ -65,7 +65,7 @@ A fair bit, and I'd rather say it up front.
 
 There's no team strength setting, and velocity always averages three iterations. Tracker let you pick anywhere from one to four.
 
-A project has one owner, with no team members, story owners or requesters. There are no epics, file attachments or project history
+A project has one owner, with no team members, story owners or requesters. There are no file attachments or project history
 either.
 
 It's also young. The public repo started in September 2026 and I'm the main user, so the paths I use are solid and the rest less
