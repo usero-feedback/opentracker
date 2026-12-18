@@ -1,0 +1,128 @@
+import { z } from 'zod'
+import { BLOCKED_REASON_MAX } from '../blocked'
+import { proofUrlArg } from '../proof-url'
+import { STORY_FIELDS } from '../story-fields'
+
+// The full project export, documented in docs/export-format.md; bump the version on any breaking change
+export const EXPORT_FORMAT = 'opentracker-export'
+export const EXPORT_VERSION = 1
+
+const iso = z.iso.datetime()
+const id = z.string().min(1).max(100)
+const labelName = z.string().trim().min(1).max(100)
+const person = z.string().max(500)
+
+export const STORY_TYPES = ['feature', 'bug', 'chore', 'release'] as const
+export const STORY_STATES = ['unscheduled', 'unstarted', 'started', 'finished', 'delivered', 'accepted', 'rejected'] as const
+export const ACTOR_TYPES = ['person', 'agent', 'import'] as const
+
+export const ExportHistorySchema = z.object({
+	at: iso,
+	actor: person,
+	actorType: z.enum(ACTOR_TYPES),
+	field: z.enum(STORY_FIELDS),
+	from: z.string().max(200_000).nullable(),
+	to: z.string().max(200_000).nullable(),
+})
+
+export const ExportCommentSchema = z.object({
+	id,
+	author: person.nullable(),
+	body: z.string().max(200_000),
+	createdAt: iso,
+})
+
+export const ExportStorySchema = z.object({
+	id,
+	number: z.number().int().min(1).max(10_000_000),
+	type: z.enum(STORY_TYPES),
+	title: z.string().min(1).max(5000),
+	description: z.string().max(200_000),
+	state: z.enum(STORY_STATES),
+	points: z.number().int().min(0).max(100).nullable(),
+	priority: z.boolean(),
+	iteration: z.number().int().min(-1_000_000).max(1_000_000).nullable(),
+	position: z.number().finite(),
+	labels: z.array(labelName).max(100),
+	deadline: z
+		.string()
+		.regex(/^\d{4}-\d{2}-\d{2}$/)
+		.nullable(),
+	blockedReason: z.string().max(BLOCKED_REASON_MAX).nullable(),
+	proofUrl: proofUrlArg.nullable(),
+	requester: person.nullable(),
+	startedBy: person.nullable(),
+	createdAt: iso,
+	updatedAt: iso,
+	acceptedAt: iso.nullable(),
+	startedAt: iso.nullable(),
+	// Caps that let the busiest single story still import in one Worker request
+	comments: z.array(ExportCommentSchema).max(2000),
+	history: z.array(ExportHistorySchema).max(6000),
+})
+
+export const ExportLabelSchema = z.object({
+	id,
+	name: labelName,
+	color: z.string().regex(/^#[0-9a-fA-F]{3,8}$/),
+})
+
+export const ExportProjectSchema = z.object({
+	id,
+	name: z.string().trim().min(1).max(200),
+	velocity: z.number().int().min(0).max(1000),
+	velocityOverride: z.number().int().min(0).max(1000).nullable(),
+	iterationLength: z.number().int().min(1).max(30),
+	nextStoryNumber: z.number().int().min(1).max(10_000_001),
+	isPublic: z.boolean(),
+	createdAt: iso,
+})
+
+export const ProjectExportSchema = z
+	.object({
+		format: z.literal(EXPORT_FORMAT),
+		version: z.literal(EXPORT_VERSION),
+		exportedAt: iso,
+		project: ExportProjectSchema,
+		labels: z.array(ExportLabelSchema).max(5000),
+		stories: z.array(ExportStorySchema).max(100_000),
+	})
+	.superRefine((file, ctx) => {
+		const seen = new Set<number>()
+		for (const story of file.stories) {
+			if (seen.has(story.number)) ctx.addIssue({ code: 'custom', message: `Story number ${story.number} appears twice` })
+			seen.add(story.number)
+		}
+	})
+
+export type ProjectExport = z.infer<typeof ProjectExportSchema>
+export type ExportProject = z.infer<typeof ExportProjectSchema>
+export type ExportLabel = z.infer<typeof ExportLabelSchema>
+export type ExportStory = z.infer<typeof ExportStorySchema>
+export type ExportComment = z.infer<typeof ExportCommentSchema>
+export type ExportHistory = z.infer<typeof ExportHistorySchema>
+export type ActorType = (typeof ACTOR_TYPES)[number]
+
+const Header = z.object({ format: z.literal(EXPORT_FORMAT), version: z.number() })
+
+export class ExportFileError extends Error {}
+
+/** Validates a parsed export file, with a readable reason when it can't be imported. */
+export function readProjectExport(raw: unknown): ProjectExport {
+	const header = Header.safeParse(raw)
+	if (!header.success) throw new ExportFileError("This file isn't an opentracker export.")
+	if (header.data.version > EXPORT_VERSION)
+		throw new ExportFileError('This export is from a newer version of opentracker. Export it again from there.')
+	const parsed = ProjectExportSchema.safeParse(raw)
+	if (!parsed.success) {
+		const issue = parsed.error.issues[0]
+		const where = issue.path.length > 0 ? ` (${issue.path.map(String).join('.')})` : ''
+		throw new ExportFileError(`This export can't be imported: ${issue.message}${where}.`)
+	}
+	return parsed.data
+}
+
+/** The story number a new project starts handing out, so nothing filed during the import collides with an imported one. */
+export function nextNumberAfter(file: Pick<ProjectExport, 'project' | 'stories'>): number {
+	return file.stories.reduce((next, s) => Math.max(next, s.number + 1), file.project.nextStoryNumber)
+}

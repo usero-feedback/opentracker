@@ -752,7 +752,7 @@ export default function Tracker() {
 	const { isPublic } = usePublicBoard(project.isPublic)
 	const [showShareDialog, setShowShareDialog] = useState(false)
 	const boardPath = new URL(project.url).pathname
-	const exportHref = readOnly ? undefined : `${boardPath}/export.csv`
+	const exportPath = readOnly ? undefined : `${boardPath}/export`
 	const membersHref = access === 'public' ? undefined : `${boardPath}/members`
 	const openShare = access === 'owner' ? () => setShowShareDialog(true) : undefined
 	const settingsHref = access === 'owner' ? `${boardPath}/settings` : undefined
@@ -1394,7 +1394,7 @@ export default function Tracker() {
 								membersHref={membersHref}
 								memberCount={project.memberCount}
 								settingsHref={settingsHref}
-								exportHref={exportHref}
+								exportPath={exportPath}
 								onShortcutsClick={() => setShowShortcuts(true)}
 								myWorkCount={myWork ? myWorkCount(myWork) : undefined}
 							/>
@@ -1416,7 +1416,7 @@ export default function Tracker() {
 								membersHref={membersHref}
 								memberCount={project.memberCount}
 								settingsHref={settingsHref}
-								exportHref={exportHref}
+								exportPath={exportPath}
 								className='w-full'
 							/>
 						</MobileDrawer>

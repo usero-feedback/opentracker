@@ -74,13 +74,16 @@ interface SidebarProps {
 	memberCount?: number | null
 	/** Owners only */
 	settingsHref?: string
-	/** Owners and members: downloads the project as a Pivotal-format CSV */
-	exportHref?: string
+	/** Owners and members: the export path without its extension; .csv is Pivotal's format, .json the full export */
+	exportPath?: string
 	onShortcutsClick?: () => void
 	/** Stories you own that aren't accepted; undefined hides My work (viewers and the public own nothing) */
 	myWorkCount?: number
 	className?: string
 }
+
+const exportLinkClass =
+	'w-full flex items-center gap-3 px-3 py-2 text-left transition-colors rounded-sm text-slate-400 hover:bg-slate-800 hover:text-slate-200'
 
 // Where the owner's Add Story button sits, a visitor gets a way to their own board
 function VisitorAction({ signedIn }: { signedIn: boolean }) {
@@ -107,7 +110,7 @@ export function Sidebar({
 	membersHref,
 	memberCount,
 	settingsHref,
-	exportHref,
+	exportPath,
 	onShortcutsClick,
 	myWorkCount,
 	className,
@@ -235,15 +238,17 @@ export function Sidebar({
 						}}
 					/>
 				)}
-				{exportHref && (
-					<a
-						href={exportHref}
-						download
-						className='w-full flex items-center gap-3 px-3 py-2 text-left transition-colors rounded-sm text-slate-400 hover:bg-slate-800 hover:text-slate-200'
-					>
-						<Download className='h-4 w-4 shrink-0' />
-						<span className='text-sm flex-1'>Export CSV</span>
-					</a>
+				{exportPath && (
+					<>
+						<a href={`${exportPath}.csv`} download className={exportLinkClass}>
+							<Download className='h-4 w-4 shrink-0' />
+							<span className='text-sm flex-1'>Export CSV</span>
+						</a>
+						<a href={`${exportPath}.json`} download className={exportLinkClass}>
+							<Download className='h-4 w-4 shrink-0' />
+							<span className='text-sm flex-1'>Export everything (JSON)</span>
+						</a>
+					</>
 				)}
 				<SidebarItem icon={TrendingUp} label='Velocity' onClick={handleVelocityClick} />
 			</nav>
