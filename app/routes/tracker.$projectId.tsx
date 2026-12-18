@@ -1,5 +1,5 @@
 import { useState, useEffect, useRef, useMemo, useCallback } from 'react'
-import type { ActionFunctionArgs, LoaderFunctionArgs, MetaFunction } from 'react-router'
+import type { ActionFunctionArgs, LoaderFunctionArgs, MetaFunction, ShouldRevalidateFunction } from 'react-router'
 import { data, Link, redirect, useFetcher, useFetchers, useLoaderData, useSearchParams, useSubmit } from 'react-router'
 import { useToast } from '~/hooks/use-toast'
 import { ImportResultBanner } from '~/components/ImportResultBanner'
@@ -38,7 +38,7 @@ import { revertStoryEvent } from '~/utils/story-revert.server'
 import { getPrisma } from '~/utils/db.server'
 import { getLoginRedirectString, getUser } from '~/utils/session.server'
 import { storiesFor } from '~/utils/agent-presence'
-import { boardAccess, canEdit, canRunIntent, membershipOf, seesNames } from '~/utils/board-access'
+import { boardAccess, canEdit, canRunIntent, membershipOf, READ_INTENTS, seesNames } from '~/utils/board-access'
 import { deserialise, jsonToFormData, formDataToJson } from '~/utils/deserialise'
 import { parseStoryParam } from '~/utils/story-link'
 import { useLiveBoard } from '~/hooks/use-live-board'
@@ -310,6 +310,17 @@ const ActionSchema = z.discriminatedUnion('type', [
 ])
 
 export const ACTION_INTENTS = ActionSchema.options.map(option => option.shape.type.value)
+
+// Loading a story's comments changes nothing, so it must not reload the board (a late reload could undo a view switch)
+export const shouldRevalidate: ShouldRevalidateFunction = ({ formData, defaultShouldRevalidate }) => {
+	if (!formData?.has('json')) return defaultShouldRevalidate
+	try {
+		const intent = formDataToJson(formData).type
+		return typeof intent === 'string' && READ_INTENTS.has(intent) ? false : defaultShouldRevalidate
+	} catch {
+		return defaultShouldRevalidate
+	}
+}
 
 // Action
 export const action = async ({ params, request, context }: ActionFunctionArgs) => {
