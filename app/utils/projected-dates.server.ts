@@ -59,24 +59,24 @@ export async function loadProjectedDates(prisma: PrismaClient, projectId: string
 
 /** The projections of the project's epics, by label id. */
 export async function loadEpicProjections(prisma: PrismaClient, projectId: string): Promise<Map<string, EpicProjection>> {
-	const epicLabel = { projectId, epic: { isNot: null } }
-	const select = { storyId: true, labelId: true }
-	const [{ stories, options }, planned, iced] = await Promise.all([
+	const [{ stories, options }, links] = await Promise.all([
 		loadPlan(prisma, projectId),
-		prisma.storyLabel.findMany({ where: { label: epicLabel, story: { state: { in: [...CURRENT_COLUMN_STATES] } } }, select }),
-		prisma.storyLabel.findMany({ where: { label: epicLabel, story: { state: 'unscheduled' } }, select }),
+		prisma.storyLabel.findMany({
+			where: { label: { projectId, epic: { isNot: null } }, story: { state: { not: 'accepted' } } },
+			select: { storyId: true, labelId: true },
+		}),
 	])
 	const labelsByStory = new Map<string, { id: string }[]>()
-	for (const { storyId, labelId } of planned) {
+	for (const { storyId, labelId } of links) {
 		const labels = labelsByStory.get(storyId)
 		if (labels) labels.push({ id: labelId })
 		else labelsByStory.set(storyId, [{ id: labelId }])
 	}
-	const labelled = stories.map(story => ({ ...story, labels: labelsByStory.get(story.id) ?? [] }))
-	return epicProjections(
-		groupStoriesIntoIterations(labelled, options),
-		iced.map(({ labelId }) => ({ labels: [{ id: labelId }] })),
-	)
+	const planned = stories.map(story => ({ ...story, labels: labelsByStory.get(story.id) ?? [] }))
+	// What isn't planned or accepted is in the icebox
+	for (const { id } of stories) labelsByStory.delete(id)
+	const icebox = [...labelsByStory.values()].map(labels => ({ labels }))
+	return epicProjections(groupStoriesIntoIterations(planned, options), icebox)
 }
 
 /** YYYY-MM-DD, like a deadline. */
