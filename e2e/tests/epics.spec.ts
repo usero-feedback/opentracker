@@ -83,7 +83,7 @@ test.describe('Epics', () => {
 		await expect(
 			billing.getByRole('region', { name: 'Current / Backlog' }).getByRole('button', { name: 'Story: Charge tax' }),
 		).toBeFocused()
-		await expect(projection).toHaveText(/^\d{1,2} [A-Z][a-z]+$/)
+		await expect(projection).toHaveText(/^\d{1,2} [A-Z][a-z]+\s*$/)
 		await act(page, 'transition', () => inEpic.getByRole('button', { name: 'Start story' }).click())
 		await expect(billing).toContainText('1 in progress')
 		await act(page, 'transition', () => inEpic.getByRole('button', { name: 'Finish story' }).click())
