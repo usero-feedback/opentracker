@@ -26,14 +26,16 @@ export function DraftNote({
 			onTouchStart={e => e.stopPropagation()}
 			className='mt-1.5 rounded border border-slate-700 bg-slate-900/60 text-xs text-slate-300'
 		>
-			<div className='flex items-center gap-1 border-b border-slate-700 py-1.5 pl-3 pr-1.5'>
-				<span className='flex-1 text-slate-400'>Saved now</span>
-				<button type='button' onClick={onUseSaved} className={`${action} text-slate-200`}>
-					Use this
-				</button>
-				<button type='button' onClick={onSaveDraft} className={`${action} text-blue-300`}>
-					Save draft
-				</button>
+			<div className='flex flex-wrap items-center gap-x-1 gap-y-2 whitespace-nowrap border-b border-slate-700 py-1.5 pl-1.5 pr-1.5'>
+				<span className='mr-auto px-1.5 text-slate-400'>Saved now</span>
+				<span className='flex gap-1'>
+					<button type='button' onClick={onUseSaved} className={`${action} text-slate-200`}>
+						Use this
+					</button>
+					<button type='button' onClick={onSaveDraft} className={`${action} text-blue-300`}>
+						Save draft
+					</button>
+				</span>
 			</div>
 			<div className='max-h-40 overflow-y-auto px-3 py-2 select-text'>{children}</div>
 		</div>
