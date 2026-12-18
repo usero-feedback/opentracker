@@ -15,7 +15,7 @@ npm run test:e2e
 
 # One other browser, or all three
 npx playwright test --project=firefox
-npx playwright test --project=webkit
+npm run test:e2e:webkit
 npm run test:e2e:all
 
 # Run tests in headed mode (with browser UI)
@@ -61,4 +61,8 @@ Test user credentials are available in `utils/fixtures.ts`:
 - Make sure the dev server is running at http://localhost:5173 before running tests
 - The webServer config is commented out in playwright.config.ts - uncomment if you want Playwright to start the dev server
   automatically
+- Playwright's WebKit hangs on the 64th browser context of one launch, so `test:e2e:webkit` runs the suite in three shards. If
+  WebKit tests start timing out on a blank page, add a shard
+- WebKit's offline mode blocks requests but not WebSockets, and it drops `Secure` cookies on `http://localhost`
+- Read the clipboard with `clipboardText()`: only Chromium knows the clipboard permissions
 - Screenshots and test reports will be generated in `playwright-report/` and `test-results/` directories
