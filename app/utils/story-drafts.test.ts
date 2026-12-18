@@ -5,6 +5,7 @@ import {
 	clearSavedDraft,
 	isOvertaken,
 	isSettled,
+	isSpent,
 	markSent,
 	readDraft,
 	releaseDrafts,
@@ -58,6 +59,20 @@ describe('isSettled', () => {
 	it('counts a saved description with a task ticked since, but never drops a tick typed by hand', () => {
 		expect(isSettled('description', draft('- [ ] a\nb', '- [ ] a', ['- [ ] a\nb']), '- [x] a\nb')).toBe(true)
 		expect(isSettled('description', draft('- [x] a', '- [ ] a', ['- [x] a']), '- [ ] a')).toBe(false)
+	})
+})
+
+describe('isSpent', () => {
+	const left = { ...draft('New', 'Old', ['New']), leftAt: 'monday' }
+
+	it('drops a draft sent as the page closed once the story has moved on, so a revert is never undone', () => {
+		expect(isSpent('title', left, 'Old', 'tuesday')).toBe(true)
+	})
+
+	it('keeps it while the story is unchanged, when it was never sent that way, or over someone else’s text', () => {
+		expect(isSpent('title', left, 'Old', 'monday')).toBe(false)
+		expect(isSpent('title', draft('New', 'Old', ['New']), 'Old', 'tuesday')).toBe(false)
+		expect(isSpent('title', left, 'Theirs', 'tuesday')).toBe(false)
 	})
 })
 
@@ -123,6 +138,8 @@ describe('stored drafts', () => {
 		writeDraft('s1', 'title', 'me', draft('New', 'Old'))
 		releaseDrafts({ type: 'pagehide' })
 		expect(store.get('draft:s1:title')).toContain('"tab":null')
+		writeDraft('s1', 'title', 'me', { ...draft('New', 'Old', ['New']), leftAt: 'monday' })
+		expect(readDraft('s1', 'title', 'me')?.leftAt).toBe('monday')
 		releaseDrafts({ type: 'pageshow' })
 		writeDraft('s1', 'title', 'me', draft('Newer', 'Old'))
 		expect(store.get('draft:s1:title')).not.toContain('"tab":null')

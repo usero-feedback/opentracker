@@ -10,6 +10,8 @@ const DraftSchema = z.object({
 	base: z.string(),
 	// Earlier versions already sent; any of them may have been saved without us hearing back
 	sent: z.array(z.string()),
+	// The story's updatedAt when the page closed on this draft, sending it with nobody left to hear the answer
+	leftAt: z.string().optional(),
 })
 export type Draft = z.infer<typeof DraftSchema>
 
@@ -53,6 +55,13 @@ export function isSettled(field: DraftField, draft: Draft, saved: string): boole
 	if (trimmed(field, draft.text) === trimmed(field, draft.base)) return true
 	// Saved, then a task was ticked on top; against an unchanged base the ticks are the draft's own
 	return draft.sent.includes(draft.text) && saved !== draft.base && isVersion(field, draft.text, saved)
+}
+
+/** Sent as the page closed, and the story has changed since: it was saved then undone, so sending it again would redo it. */
+export function isSpent(field: DraftField, draft: Draft, saved: string, updatedAt: string): boolean {
+	if (draft.leftAt === undefined || draft.leftAt === updatedAt) return false
+	// Over someone else's text nothing is sent unasked, so both can still be shown
+	return !isOvertaken(field, draft, saved)
 }
 
 /** What is left in the comment box once `sent` has been posted: anything typed after it. */
@@ -144,7 +153,8 @@ if (typeof window !== 'undefined') {
 /** Someone else's draft on a shared browser reads as none. */
 export function readDraft(storyId: string, field: DraftField, userId: string | null): Draft | null {
 	const stored = readStored(draftKey(storyId, field))
-	return stored && stored.userId === userId ? { text: stored.text, base: stored.base, sent: stored.sent } : null
+	if (!stored || stored.userId !== userId) return null
+	return { text: stored.text, base: stored.base, sent: stored.sent, leftAt: stored.leftAt }
 }
 
 export function writeDraft(storyId: string, field: DraftField, userId: string | null, draft: Draft): void {

@@ -1,7 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { useFetcher, useParams, useSubmit } from 'react-router'
 import { formDataToJson, jsonToFormData } from '~/utils/deserialise'
-import { clearDraft, isOvertaken, isSettled, markSent, readDraft, writeDraft, type Draft } from '~/utils/story-drafts'
+import { clearDraft, isOvertaken, isSettled, isSpent, markSent, readDraft, writeDraft, type Draft } from '~/utils/story-drafts'
 import { useBoardPeople } from './BoardAccess'
 import { trackOpen, wasFocused } from './open-fields'
 import { fieldUpdate, savedValue, type EditableField } from './story-update'
@@ -49,6 +49,7 @@ export function useAutosaveField(story: Story, field: EditableField): AutosaveFi
 	const userId = useBoardPeople().me?.userId ?? null
 	const drafted = draftField(field)
 	const saved = savedValue(field, story)
+	const updatedAt = story.updatedAt.toISOString()
 	const [edit, setEditState] = useState<Draft | null>(null)
 	const [status, setStatus] = useState<SaveStatus>('idle')
 	const [error, setError] = useState<string | null>(null)
@@ -140,9 +141,11 @@ export function useAutosaveField(story: Story, field: EditableField): AutosaveFi
 	// Before paint, so a reopened card never flashes the saved text first
 	useLayoutEffect(() => {
 		if (drafted === null) return
-		const draft = readDraft(story.id, drafted, userId)
-		if (draft && isSettled(drafted, draft, saved)) clearDraft(story.id, drafted)
-		else if (draft) {
+		const stored = readDraft(story.id, drafted, userId)
+		const spent = stored && (isSettled(drafted, stored, saved) || isSpent(drafted, stored, saved, updatedAt))
+		if (spent) clearDraft(story.id, drafted)
+		else if (stored) {
+			const draft = { ...stored, leftAt: undefined }
 			editRef.current = draft
 			setEditState(draft)
 			// A save already on its way carries it; otherwise send it now, unless its card only moved mid-typing
@@ -160,26 +163,35 @@ export function useAutosaveField(story: Story, field: EditableField): AutosaveFi
 	// Leaving the page: the router's request would die with it, so this one is sent to outlive it
 	useEffect(() => {
 		if (drafted === null) return
+		// Unloading hides the page too, after pagehide has already sent the draft
+		let unloading = false
+		const onPageShow = () => {
+			unloading = false
+		}
 		const onPageHide = () => {
+			unloading = true
 			const draft = editRef.current
 			if (!draft || isOvertaken(drafted, draft, saved)) return
 			const update = fieldUpdate(field, draft)
 			if (!update) return
-			writeDraft(story.id, drafted, userId, markSent(draft))
+			// Offline it can't have been saved, so it stays an ordinary draft
+			writeDraft(story.id, drafted, userId, { ...markSent(draft), leftAt: navigator.onLine ? updatedAt : undefined })
 			const body = new URLSearchParams({ json: JSON.stringify({ type: 'update', storyId: story.id, ...update }) })
 			// The draft stays until a later visit sees it saved
 			fetch(`/tracker/${projectId}.data`, { method: 'POST', body, keepalive: true }).catch(() => {})
 		}
 		const onHidden = () => {
-			if (document.visibilityState === 'hidden') commitRef.current()
+			if (document.visibilityState === 'hidden' && !unloading) commitRef.current()
 		}
+		window.addEventListener('pageshow', onPageShow)
 		window.addEventListener('pagehide', onPageHide)
 		document.addEventListener('visibilitychange', onHidden)
 		return () => {
+			window.removeEventListener('pageshow', onPageShow)
 			window.removeEventListener('pagehide', onPageHide)
 			document.removeEventListener('visibilitychange', onHidden)
 		}
-	}, [drafted, field, projectId, saved, story.id, userId])
+	}, [drafted, field, projectId, saved, story.id, updatedAt, userId])
 
 	return {
 		value: edit?.text ?? shown,

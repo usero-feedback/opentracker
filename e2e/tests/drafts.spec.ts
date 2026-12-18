@@ -191,6 +191,23 @@ test.describe('Typing is never lost', () => {
 		await expect(note).toBeHidden()
 	})
 
+	test('text saved as the page closed, then reverted by someone else, is not saved again on reopening', async ({ page }) => {
+		const { projectId, change, saved } = await setup(page, { description: 'Agreed text' })
+		await openBoard(page, projectId)
+		await story(page, 'Checkout').click()
+		await typeDescription(page, ', and mine')
+		// A full page load, as closing the tab would be
+		await page.goto('/tracker?list')
+		await expect.poll(async () => (await saved()).description).toBe('Agreed text, and mine')
+		await change({ description: 'Agreed text' })
+
+		await openBoard(page, projectId)
+		await story(page, 'Checkout').click()
+		await expect(page.locator('.prose').getByText('Agreed text', { exact: true })).toBeVisible()
+		await page.waitForTimeout(1_000)
+		expect((await saved()).description).toBe('Agreed text')
+	})
+
 	test('a comment that fails to send stays in the box with the error', async ({ page }) => {
 		const { projectId, saved } = await setup(page)
 		await page.goto(`/tracker/${projectId}`)
