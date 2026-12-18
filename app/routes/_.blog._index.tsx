@@ -19,25 +19,25 @@ export default function Component() {
 		<>
 			<main className='px-6 pt-10 pb-24 md:pt-16'>
 				<div className='max-w-3xl mx-auto'>
-					<h1 className='text-4xl md:text-5xl font-semibold tracking-tight text-white/95'>Blog</h1>
-					<ol className='mt-12 border-t border-white/10'>
+					<h1 className='text-4xl md:text-5xl font-semibold tracking-tight text-slate-50'>Blog</h1>
+					<ol className='mt-12 border-t border-slate-800'>
 						{posts.map(post => (
-							<li key={post.slug} className='border-b border-white/10'>
+							<li key={post.slug} className='border-b border-slate-800'>
 								<Link to={`/blog/${post.slug}`} prefetch='intent' className='group block py-8'>
-									<p className='text-sm text-white/40'>
+									<p className='text-sm text-slate-400'>
 										<time dateTime={post.publishDate}>{formatPostDate(post.publishDate)}</time>
 										<span className='ml-4'>{post.readMinutes} min read</span>
 									</p>
-									<h2 className='mt-2 text-xl md:text-2xl font-semibold tracking-tight text-white/90 group-hover:text-amber-300 transition-colors'>
+									<h2 className='mt-2 text-xl md:text-2xl font-semibold tracking-tight text-slate-100 group-hover:text-blue-400 transition-colors'>
 										{post.title}
 									</h2>
-									<p className='mt-3 max-w-2xl text-white/55 leading-relaxed'>{post.description}</p>
+									<p className='mt-3 max-w-2xl text-slate-400 leading-relaxed'>{post.description}</p>
 								</Link>
 							</li>
 						))}
 					</ol>
-					<p className='mt-8 text-sm text-white/40'>
-						<a href='/blog/rss.xml' className='underline decoration-white/20 underline-offset-4 hover:text-white/70'>
+					<p className='mt-8 text-sm text-slate-400'>
+						<a href='/blog/rss.xml' className='underline decoration-slate-600 underline-offset-4 hover:text-slate-200'>
 							RSS feed
 						</a>
 					</p>

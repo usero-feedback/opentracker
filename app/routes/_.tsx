@@ -2,10 +2,9 @@ import { NavigationMenu, NavigationMenuItem } from '@radix-ui/react-navigation-m
 import { Menu, User } from 'lucide-react'
 import { useEffect } from 'react'
 import type { LoaderFunctionArgs } from 'react-router'
-import { data, Link, MetaFunction, NavLink, Outlet, useLoaderData, useRouteLoaderData } from 'react-router'
+import { data, Link, MetaFunction, NavLink, Outlet, useLoaderData, useMatches, useRouteLoaderData } from 'react-router'
 import { Wordmark } from '~/components/Wordmark'
 import { RootErrorBoundary } from '~/components/GeneralErrorBoundary'
-import { Button } from '~/components/ui/button'
 import { Sheet, SheetClose, SheetContent, SheetTrigger } from '~/components/ui/sheet'
 import { ToastAction, type ToastActionElement } from '~/components/ui/toast'
 import { useToast } from '~/hooks/use-toast'
@@ -69,6 +68,9 @@ export function useWrapperLoaderData() {
 	return data!
 }
 
+const quietLink = 'text-sm text-slate-400 hover:text-slate-100 transition-colors'
+const signUpLink = 'text-sm font-semibold text-blue-400 hover:text-blue-300 transition-colors'
+
 export default function Component() {
 	const data = useLoaderData<typeof loader>()
 	const { toast: showToast } = useToast()
@@ -95,9 +97,10 @@ export default function Component() {
 	}, [data.toast, showToast])
 
 	const isLoggedIn = !isNullOrUndefined(data.user)
+	const isProfile = useMatches().some(match => match.id === 'routes/_.profile')
 
 	return (
-		<div className='flex flex-col min-h-screen bg-[#0a0a0b] text-white overflow-x-hidden'>
+		<div className={cn('flex flex-col min-h-screen text-white overflow-x-hidden', isProfile ? 'bg-[#0a0a0b]' : 'bg-slate-950')}>
 			<header className='w-full  mx-auto px-4 py-4 md:px-6'>
 				{/* Desktop Navigation */}
 				<NavigationMenu className='hidden md:flex'>
@@ -140,15 +143,18 @@ export default function Component() {
 						) : (
 							<>
 								<NavigationMenuItem>
-									<NavLink to='/login' prefetch='intent' className='text-white/60 hover:text-white transition-colors text-sm'>
+									<NavLink to='/blog' prefetch='intent' className={quietLink}>
+										Blog
+									</NavLink>
+								</NavigationMenuItem>
+								<NavigationMenuItem>
+									<NavLink to='/login' prefetch='intent' className={quietLink}>
 										Log in
 									</NavLink>
 								</NavigationMenuItem>
 								<NavigationMenuItem>
-									<Link to='/signup'>
-										<Button size='sm' className='bg-amber-400 hover:bg-amber-300 text-black font-semibold rounded-lg'>
-											Get started
-										</Button>
+									<Link to='/signup' className={signUpLink}>
+										Sign up
 									</Link>
 								</NavigationMenuItem>
 							</>
@@ -213,13 +219,11 @@ export default function Component() {
 						</Sheet>
 					) : (
 						<div className='flex items-center gap-4'>
-							<Link to='/login' className='text-white/60 hover:text-white transition-colors text-sm'>
+							<Link to='/login' className={quietLink}>
 								Log in
 							</Link>
-							<Link to='/signup'>
-								<Button size='sm' className='bg-amber-500 hover:bg-amber-400 text-black font-semibold rounded-lg'>
-									Get started
-								</Button>
+							<Link to='/signup' className={signUpLink}>
+								Sign up
 							</Link>
 						</div>
 					)}
@@ -229,7 +233,12 @@ export default function Component() {
 				<Outlet />
 			</div>
 			{data.user && (
-				<nav className='fixed bottom-0 left-0 right-0 z-50 md:hidden bg-[#0a0a0b]/95 backdrop-blur-sm border-t border-white/10'>
+				<nav
+					className={cn(
+						'fixed bottom-0 left-0 right-0 z-50 md:hidden backdrop-blur-sm border-t border-white/10',
+						isProfile ? 'bg-[#0a0a0b]/95' : 'bg-slate-950/95',
+					)}
+				>
 					<div className='flex items-center justify-around h-18 pb-safe'>
 						<NavLink
 							to='/tracker'

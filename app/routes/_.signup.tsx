@@ -115,7 +115,7 @@ export default function Component() {
 	return (
 		<div className='container flex flex-col justify-center pb-32 pt-20 mx-auto  px-4'>
 			<div className='text-center'>
-				<h1 className='text-h1'>Sign up</h1>
+				<h1 className='text-3xl font-semibold tracking-tight text-slate-50'>Sign up</h1>
 				{invite && (
 					<p className='mt-3 text-sm text-slate-300'>
 						{invite.inviterName} invited you to {invite.projectName}.
@@ -139,7 +139,7 @@ export default function Component() {
 							<button
 								type='button'
 								onClick={() => setShowPassword(!showPassword)}
-								className='absolute right-3 top-1/2 -translate-y-1/2 p-2 text-gray-500 hover:text-gray-700'
+								className='absolute right-3 top-1/2 -translate-y-1/2 p-2 text-slate-400 hover:text-slate-200'
 								aria-label={showPassword ? 'Hide password' : 'Show password'}
 							>
 								{showPassword ? <EyeOff className='h-4 w-4' /> : <Eye className='h-4 w-4' />}
@@ -150,7 +150,7 @@ export default function Component() {
 					<div className='absolute -left-[9999px]' aria-hidden='true'>
 						<input {...register('website')} type='text' tabIndex={-1} autoComplete='off' />
 					</div>
-					<StatusButton className='w-full' status={fetcher.state} type='submit'>
+					<StatusButton className='w-full bg-blue-600 text-white hover:bg-blue-500' status={fetcher.state} type='submit'>
 						Create Account
 					</StatusButton>
 				</form>
@@ -161,7 +161,7 @@ export default function Component() {
 					</Link>
 				</p>
 				<div className='mt-8 text-center'>
-					<p className='text-sm text-gray-400 max-w-md mx-auto leading-relaxed'>
+					<p className='text-sm text-slate-400 max-w-md mx-auto leading-relaxed'>
 						A free, open source story board your coding agents work from, with an MCP server built in.
 					</p>
 				</div>
