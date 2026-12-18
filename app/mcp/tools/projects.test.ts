@@ -57,6 +57,14 @@ describe('create_project', () => {
 	})
 })
 
+describe('list_projects', () => {
+	it('lists more projects than one D1 statement can bind', async () => {
+		const many = await mcpContext(prisma, await prisma.user.create({ data: { email: 'many@example.com', password: 'x' } }))
+		for (let i = 0; i < 130; i++) okOf(await runTool(createProject, { name: `Project ${i}` }, many))
+		expect(okOf(await runTool(listProjects, {}, many)).totalCount).toBe(130)
+	}, 30_000)
+})
+
 describe('update_project', () => {
 	it('renames and toggles public, and list_projects reports it', async () => {
 		const created = okOf(await runTool(createProject, { name: 'Draft' }, me))

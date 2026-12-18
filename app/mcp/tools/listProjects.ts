@@ -15,10 +15,15 @@ export const listProjects = defineTool({
 			orderBy: { project: { createdAt: 'desc' } },
 		})
 		const ids = memberships.map(m => m.project.id)
-		const counts =
-			ids.length > 0
-				? await ctx.prisma.story.groupBy({ by: ['projectId', 'state'], where: { projectId: { in: ids } }, _count: { id: true } })
-				: []
+		// D1 caps a statement's bound values near 100, and Prisma doesn't split a groupBy
+		const chunks = Array.from({ length: Math.ceil(ids.length / 90) }, (_, i) => ids.slice(i * 90, (i + 1) * 90))
+		const counts = (
+			await Promise.all(
+				chunks.map(chunk =>
+					ctx.prisma.story.groupBy({ by: ['projectId', 'state'], where: { projectId: { in: chunk } }, _count: { id: true } }),
+				),
+			)
+		).flat()
 		const byProject = new Map<string, Record<string, number>>()
 		for (const row of counts) {
 			const entry = byProject.get(row.projectId) ?? {}
