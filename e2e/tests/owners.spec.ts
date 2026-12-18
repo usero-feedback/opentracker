@@ -1,8 +1,10 @@
-import { test, expect, type Browser, type Locator, type Page } from '@playwright/test'
+import { test, expect, type Browser, type Locator, type Page, type Request } from '@playwright/test'
 import {
 	boardActionSaved,
 	createProject,
 	generateTestEmail,
+	isCommentsLoad,
+	isPageLoad,
 	signupFreshUser,
 	TEST_USER_PASSWORD,
 	useFreshClientIp,
@@ -140,5 +142,76 @@ test.describe('Story owners and My work', () => {
 			await guest.close()
 			await member.close()
 		}
+	})
+
+	test('changes made while comments and the board are still loading keep every owner and the last requester', async ({
+		page,
+		browser,
+	}) => {
+		test.setTimeout(120_000)
+		const { email: ownerEmail } = await signupFreshUser(page)
+		const projectId = await createProject(page, 'Slow board')
+		await waitForHydration(page)
+		await addToCurrent(page, 'Slow handover')
+		const memberEmail = generateTestEmail()
+		const member = await joinAsNewUser(browser, await inviteMember(page, projectId, memberEmail), projectId)
+		await member.close()
+		const [me, them] = [nameOf(ownerEmail), nameOf(memberEmail)]
+		const owners = story(page, 'Slow handover').getByTestId('owners')
+
+		await page.goto(`/tracker/${projectId}`)
+		await waitForHydration(page)
+
+		const comments = Promise.withResolvers<void>()
+		const board = Promise.withResolvers<void>()
+		const isFirstComments = (r: Request) => isCommentsLoad(r) || (r.postData() ?? '').includes('getComments')
+		await page.route(/\.data/, async route => {
+			if (isFirstComments(route.request())) await comments.promise
+			else if (isPageLoad(route.request())) await board.promise
+			await route.continue().catch(() => {})
+		})
+		const opening = page.waitForRequest(isFirstComments)
+		await story(page, 'Slow handover').click()
+		await opening
+
+		const pick = async (field: string, name: string) => {
+			const picker = page.getByRole('combobox', { name: field })
+			await picker.fill(name)
+			await expect(page.getByRole('option')).toHaveCount(1)
+			await picker.press('Enter')
+		}
+		await page.getByRole('button', { name: 'Add owner' }).click()
+		await pick('Owners', me)
+		await expect(owners).toHaveAttribute('aria-label', `Owned by ${me}`)
+		const reloading = page.waitForRequest(isPageLoad)
+		await pick('Owners', them)
+		await page.getByRole('combobox', { name: 'Owners' }).press('Escape')
+		await reloading
+
+		// The comments land between the save and its reload
+		comments.resolve()
+		await page.waitForTimeout(600)
+		await expect(owners).toHaveAttribute('aria-label', `Owned by ${me}, ${them}`)
+
+		// Their requester is changed and changed back before the board has reloaded
+		const requester = page.getByRole('button', { name: /^Requester: / })
+		for (const name of [them, me]) {
+			const saved = page.waitForResponse(r => (r.request().postData() ?? '').includes('setRequester'))
+			await requester.click()
+			await pick('Requester', name)
+			await saved
+			await expect(requester).toHaveAccessibleName(`Requester: ${name}. Change requester`)
+		}
+
+		board.resolve()
+		await page.getByRole('button', { name: `Remove owner ${me}` }).click()
+		await expect(owners).toHaveAttribute('aria-label', `Owned by ${them}`)
+		await page.unrouteAll({ behavior: 'ignoreErrors' })
+		await page.waitForLoadState('networkidle')
+		await page.reload()
+		await waitForHydration(page)
+		await expect(owners).toHaveAttribute('aria-label', `Owned by ${them}`)
+		await story(page, 'Slow handover').click()
+		await expect(requester).toHaveAccessibleName(`Requester: ${me}. Change requester`)
 	})
 })
