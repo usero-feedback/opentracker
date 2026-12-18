@@ -1,7 +1,8 @@
 # opentracker API
 
 REST endpoints for integrating external applications with opentracker. Most agent workflows should use the MCP server instead (see
-the README); these endpoints exist for plain HTTP callers.
+the README); these endpoints exist for plain HTTP callers. To hear about changes instead of asking for them, add a webhook
+([docs/webhooks.md](docs/webhooks.md)).
 
 ## Authentication
 
