@@ -1,5 +1,6 @@
 import { z } from 'zod'
 import { findLabelByName } from './label-colors'
+import { isEstimable, pointsRefusal } from './project-settings'
 import { applyStoryState } from './story-state'
 import { canRevert, isStoryField } from './story-events.server'
 import type { createTrackerDb, StoryEdits } from './tracker-db.server'
@@ -9,7 +10,7 @@ type RevertResult = { ok: true } | { error: string; status: number }
 
 const StoryTypeValue = z.enum(['feature', 'bug', 'chore', 'release'])
 const StoryStateValue = z.enum(['unscheduled', 'unstarted', 'started', 'finished', 'delivered', 'accepted', 'rejected'])
-const PointsValue = z.coerce.number().int().positive()
+const PointsValue = z.coerce.number().int().min(0)
 
 /** Sets the field an event changed back to its old value through the usual write paths, so the revert is recorded too. */
 export async function revertStoryEvent(db: TrackerDb, eventId: string): Promise<RevertResult> {
@@ -57,9 +58,9 @@ export async function revertStoryEvent(db: TrackerDb, eventId: string): Promise<
 			const type = StoryTypeValue.safeParse(old)
 			if (!type.success) return { error: 'Cannot revert this change', status: 400 }
 			edits.type = type.data
-			// Same rule as an edit: releases carry no points, and only releases have a deadline
-			if (type.data === 'release') edits.points = null
-			else edits.deadline = null
+			// Same rules as an edit: a type the project doesn't estimate drops its points, and only releases have a deadline
+			if (!isEstimable(type.data, await db.estimateRules())) edits.points = null
+			if (type.data !== 'release') edits.deadline = null
 			break
 		}
 		case 'points': {
@@ -69,6 +70,9 @@ export async function revertStoryEvent(db: TrackerDb, eventId: string): Promise<
 			}
 			const points = PointsValue.safeParse(old)
 			if (!points.success) return { error: 'Cannot revert this change', status: 400 }
+			// The scale may have changed since
+			const refusal = pointsRefusal(points.data, story.type, await db.estimateRules())
+			if (refusal) return { error: refusal, status: 409 }
 			edits.points = points.data
 			break
 		}

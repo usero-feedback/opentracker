@@ -210,6 +210,35 @@ describe('revert', () => {
 		expect(await revertStoryEvent(db, pointsChange)).toMatchObject({ status: 409 })
 	})
 
+	it("keeps a reverted estimate on the project's scale as it is now", async () => {
+		const projectId = await project('Rescaled')
+		const db = createTrackerDb(prisma, projectId, { actor: me })
+		const story = await db.createStory(draft('Rescale me', { points: 8 }))
+		await db.updateStory(story.id, { points: 0 })
+		await db.updateStory(story.id, { points: 2 })
+		const [, toTwo] = (
+			await prisma.storyEvent.findMany({ where: { storyId: story.id, field: 'points' }, orderBy: { createdAt: 'asc' } })
+		).map(e => e.id)
+		// 0 is a real estimate
+		expect(await revertStoryEvent(db, toTwo)).toEqual({ ok: true })
+		expect((await db.getStoryById(story.id))?.points).toBe(0)
+
+		await prisma.project.update({ where: { id: projectId }, data: { pointScale: 'linear' } })
+		const toZero = await prisma.storyEvent.findFirstOrThrow({ where: { storyId: story.id, field: 'points', oldValue: '8' } })
+		expect(await revertStoryEvent(db, toZero.id)).toMatchObject({ status: 409, error: expect.stringContaining('0, 1, 2, 3') })
+		expect((await db.getStoryById(story.id))?.points).toBe(0)
+	})
+
+	it("drops points when a revert brings back a type the project doesn't estimate", async () => {
+		const db = createTrackerDb(prisma, await project('Back to a bug'), { actor: me })
+		const story = await db.createStory(draft('Was a bug', { type: 'bug' }))
+		await db.updateStory(story.id, { type: 'feature' })
+		const change = await lastEventId(story.id)
+		await db.updateStory(story.id, { points: 4 })
+		expect(await revertStoryEvent(db, change)).toEqual({ ok: true })
+		expect(await db.getStoryById(story.id)).toMatchObject({ type: 'bug', points: null })
+	})
+
 	it('reverts a state change through the transition path, and a label change', async () => {
 		const db = createTrackerDb(prisma, await project('Revert state'), { actor: me })
 		const story = await db.createStory(draft('Finish me'))

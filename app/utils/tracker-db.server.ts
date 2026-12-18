@@ -6,6 +6,7 @@ import { keyDisplayName } from './agent-presence'
 import { displayName } from './board-access'
 import { iterationNumberAt } from './iterations'
 import { CALENDAR_SELECT, projectCalendar } from './project-settings'
+import { loadEstimateRules } from './project-settings.server'
 import { defaultLabelColor, findLabelByName, normaliseLabelName } from './label-colors'
 import { CURRENT_COLUMN_STATES, endPosition, isCurrentColumnState, transitionPosition } from './story-position'
 import { createWithRetry, reserveStoryNumber } from './story-number'
@@ -471,6 +472,8 @@ export function createTrackerDb(
 			})
 			return event ?? undefined
 		},
+
+		estimateRules: () => loadEstimateRules(prisma, projectId),
 
 		// Stories - mutation methods
 		// Numbers come from a per-project counter, so deleting the newest story never frees its number
