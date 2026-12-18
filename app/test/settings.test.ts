@@ -253,7 +253,7 @@ describe('bugs and chores', () => {
 		expect(status(await boardWrite({ type: 'create', title: 'Bug', storyType: 'bug', points: '2' }))).toBe(200)
 	})
 
-	it("leaves a bug's saved points out of the board header and its card while the setting is off", async () => {
+	it("leaves a bug's saved points off its card while the setting is off", async () => {
 		const row = { projectId, state: 'unstarted', iteration: 4 }
 		await prisma.story.createMany({
 			data: [
@@ -262,15 +262,11 @@ describe('bugs and chores', () => {
 			],
 		})
 		const bugOn = (data: Awaited<ReturnType<typeof board>>) => data.currentStories.find(s => s.title === 'Bug')?.points
-		const off = await board()
-		expect(off.stats.currentPoints).toBe(4)
-		expect(bugOn(off)).toBeNull()
+		expect(bugOn(await board())).toBeNull()
 
 		// Turning it on brings the saved estimate back
 		await save('owner', { estimateBugsAndChores: true })
-		const on = await board()
-		expect(on.stats.currentPoints).toBe(12)
-		expect(bugOn(on)).toBe(8)
+		expect(bugOn(await board())).toBe(8)
 	})
 
 	it('drops the estimate when a feature becomes a bug that takes none', async () => {

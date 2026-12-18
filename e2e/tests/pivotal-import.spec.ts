@@ -79,6 +79,39 @@ test.describe('Pivotal Tracker import', () => {
 		await expect(page.locator('[data-column="icebox-column"] [aria-label^="Story: "]')).toHaveCount(206)
 	})
 
+	test('stories added from the add rows show past the cut in both columns', async ({ page }) => {
+		// Velocity 10 and 5 points each: two stories fill this iteration, so 203 wait in the backlog
+		const rows = (state: string, from: number) =>
+			Array.from({ length: 205 }, (_, i) => `${from + i},${state} ${i + 1},feature,5,${state}`)
+		await page.getByLabel('Start from a Pivotal Tracker export').setInputFiles({
+			name: 'long_board.csv',
+			mimeType: 'text/csv',
+			buffer: Buffer.from(
+				['Id,Title,Type,Estimate,Current State', ...rows('unstarted', 1), ...rows('unscheduled', 1001)].join('\n'),
+			),
+		})
+		await page.getByRole('button', { name: 'Import 410 stories' }).click()
+		await page.waitForURL(PROJECT_URL, { timeout: 30_000 })
+		await waitForHydration(page)
+
+		for (const [id, label] of [
+			['current-column', 'Add a story to Current'],
+			['icebox-column', 'Add a story to the Icebox'],
+		]) {
+			const column = page.locator(`[data-column="${id}"]`)
+			const more = column.getByRole('button', { name: /^Show \d+ more/ })
+			const hidden = await more.textContent()
+			const input = page.getByRole('textbox', { name: label })
+			for (const title of [`First in ${id}`, `Second in ${id}`]) {
+				await input.fill(title)
+				await input.press('Enter')
+				await expect(column.getByRole('button', { name: `Story: ${title}` })).toBeInViewport()
+			}
+			// The rest stay folded, so a long column never renders whole
+			await expect(more).toHaveText(hidden ?? '')
+		}
+	})
+
 	test('explains a file that is not a Pivotal export', async ({ page }) => {
 		await page.getByLabel('Start from a Pivotal Tracker export').setInputFiles({
 			name: 'notes.csv',

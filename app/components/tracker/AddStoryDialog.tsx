@@ -16,11 +16,13 @@ export type AddStoryDestination = 'current' | 'icebox'
 
 interface AddStoryDialogProps {
 	destination: AddStoryDestination | null
+	/** Typed in the column's add row before opening the full form */
+	initialTitle?: string
 	onClose: () => void
 	onAdded?: (destination: AddStoryDestination, storyId: string) => void
 }
 
-export function AddStoryDialog({ destination, onClose, onAdded }: AddStoryDialogProps) {
+export function AddStoryDialog({ destination, initialTitle = '', onClose, onAdded }: AddStoryDialogProps) {
 	const open = destination !== null
 	// Keep the last destination while the dialog animates closed
 	const [lastDestination, setLastDestination] = useState<AddStoryDestination>('icebox')
@@ -40,13 +42,13 @@ export function AddStoryDialog({ destination, onClose, onAdded }: AddStoryDialog
 	// Reset form state when dialog opens
 	useEffect(() => {
 		if (open) {
-			setTitle('')
+			setTitle(initialTitle)
 			setDescription('')
 			setStoryType('feature')
 			setPoints('unestimated')
 			setDeadline('')
 		}
-	}, [open])
+	}, [open, initialTitle])
 
 	const handleSubmit = (e: React.FormEvent) => {
 		e.preventDefault()

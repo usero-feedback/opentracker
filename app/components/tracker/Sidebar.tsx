@@ -1,5 +1,4 @@
 import {
-	Plus,
 	Archive,
 	CheckCircle2,
 	LayoutList,
@@ -19,7 +18,6 @@ import {
 import { Link, useFetcher } from 'react-router'
 import { Wordmark } from '~/components/Wordmark'
 import { cn } from '~/lib/utils'
-import { Button } from '~/components/ui/button'
 import { useBoardViewer } from './BoardAccess'
 import { EpicIcon } from './EpicMark'
 import { Kbd } from './ShortcutsDialog'
@@ -59,10 +57,8 @@ interface SidebarProps {
 	projectName: string
 	activeView: ViewType
 	onViewChange: (view: ViewType) => void
-	onAddStory: () => void
 	onVelocityClick?: () => void
 	stats: {
-		currentCount: number
 		iceboxCount: number
 		doneCount: number
 	}
@@ -88,12 +84,12 @@ interface SidebarProps {
 const exportLinkClass =
 	'w-full flex items-center gap-3 px-3 py-2 text-left transition-colors rounded-sm text-slate-400 hover:bg-slate-800 hover:text-slate-200'
 
-// Where the owner's Add Story button sits, a visitor gets a way to their own board
+// A visitor's way to their own board
 function VisitorAction({ signedIn }: { signedIn: boolean }) {
 	return (
 		<Link
 			to={signedIn ? '/tracker?list' : '/signup'}
-			className='flex h-9 w-full items-center justify-center rounded-md bg-slate-100 px-3 text-sm font-medium text-slate-900 transition-colors hover:bg-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-slate-400 focus-visible:ring-offset-2 focus-visible:ring-offset-slate-900'
+			className='flex h-9 w-full items-center justify-center whitespace-nowrap rounded bg-blue-600 px-2 text-xs font-semibold text-white transition-colors hover:bg-blue-500 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-300 focus-visible:ring-offset-2 focus-visible:ring-offset-slate-900'
 		>
 			{signedIn ? 'Your projects' : 'Start your own project'}
 		</Link>
@@ -104,7 +100,6 @@ export function Sidebar({
 	projectName,
 	activeView,
 	onViewChange,
-	onAddStory,
 	onVelocityClick,
 	stats,
 	onNavigate,
@@ -123,11 +118,6 @@ export function Sidebar({
 	const logoutFetcher = useFetcher()
 	const handleViewChange = (view: ViewType) => {
 		onViewChange(view)
-		onNavigate?.()
-	}
-
-	const handleAddStory = () => {
-		onAddStory()
 		onNavigate?.()
 	}
 
@@ -162,28 +152,18 @@ export function Sidebar({
 				)}
 			</div>
 
-			{/* Add Story Button */}
-			<div className='p-2 border-b border-slate-800'>
-				{readOnly ? (
+			{readOnly && (
+				<div className='p-2 border-b border-slate-800'>
 					<VisitorAction signedIn={signedIn} />
-				) : (
-					<Button
-						onClick={handleAddStory}
-						className='w-full justify-start gap-2 bg-slate-800 hover:bg-slate-700 text-slate-200 border-0'
-					>
-						<Plus className='h-4 w-4' />
-						Add Story
-					</Button>
-				)}
-			</div>
+				</div>
+			)}
 
 			{/* Navigation */}
 			<nav className='flex-1 p-2 space-y-0.5 overflow-y-auto'>
-				{/* Board view shows Current + Icebox side by side */}
+				{/* No count: the board holds the Icebox too, and each column shows its own */}
 				<SidebarItem
 					icon={LayoutList}
 					label='Board'
-					count={stats.currentCount + stats.iceboxCount}
 					active={activeView === 'current'}
 					onClick={() => handleViewChange('current')}
 				/>

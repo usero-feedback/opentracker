@@ -22,7 +22,7 @@ function formatDate(iso: string): string {
 }
 
 function stateText(from: string | null, to: string | null): string {
-	if (to === 'unstarted') return from === 'unscheduled' ? 'scheduled this' : 'moved this back to unstarted'
+	if (to === 'unstarted') return from === 'unscheduled' ? 'planned this' : 'moved this back to planned'
 	if (to === 'started' && from === 'rejected') return 'restarted this'
 	const verb: string | undefined = to === null ? undefined : STATE_VERBS[to]
 	return verb ?? `changed the state to ${to ?? 'none'}`

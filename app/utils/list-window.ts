@@ -17,19 +17,27 @@ interface IterationLike<S> {
 	stories: S[]
 }
 
-/** The current iteration whole, then up to `limit` more cards; the last iteration shown may be cut short. */
+/** The current iteration whole, then up to `limit` more cards; the last iteration shown may be cut short. `keep` as above. */
 export function windowIterations<S, T extends IterationLike<S>>(
-	iterations: T[],
+	// The intersection is what lets S be inferred
+	iterations: (T & IterationLike<S>)[],
 	limit: number,
 	isCollapsed: (iteration: T) => boolean,
-): { shown: T[]; hidden: number } {
+	keep: (story: S) => boolean,
+): { shown: T[]; kept: S[]; hidden: number } {
 	const shown: T[] = []
+	const kept: S[] = []
 	let cards = 0
 	let hidden = 0
+	const cut = (stories: S[]) => {
+		const keeping = stories.filter(keep)
+		kept.push(...keeping)
+		hidden += stories.length - keeping.length
+	}
 	for (const iteration of iterations) {
 		const room = iteration.isCurrent ? iteration.stories.length : limit - cards
 		if (!iteration.isCurrent && room <= 0) {
-			hidden += iteration.stories.length
+			cut(iteration.stories)
 			continue
 		}
 		if (isCollapsed(iteration)) {
@@ -39,7 +47,7 @@ export function windowIterations<S, T extends IterationLike<S>>(
 		const stories = iteration.stories.slice(0, room)
 		shown.push(stories.length === iteration.stories.length ? iteration : { ...iteration, stories })
 		if (!iteration.isCurrent) cards += stories.length
-		hidden += iteration.stories.length - stories.length
+		cut(iteration.stories.slice(stories.length))
 	}
-	return { shown, hidden }
+	return { shown, kept, hidden }
 }

@@ -1,5 +1,5 @@
 import { test, expect } from '@playwright/test'
-import { createProject, PROJECT_URL, signupFreshUser, waitForHydration } from '../utils/fixtures'
+import { boardActionSaved, createProject, PROJECT_URL, signupFreshUser, waitForHydration } from '../utils/fixtures'
 
 // Each test signs up a fresh user so the project count is known exactly
 test.describe('Project flow', () => {
@@ -33,19 +33,38 @@ test.describe('Project flow', () => {
 		await expect(page.getByText('Current / Backlog', { exact: true })).toBeVisible()
 		await waitForHydration(page)
 
-		// An empty project offers one input; the story lands in the Icebox, waiting for an estimate
-		const first = page.getByRole('textbox', { name: 'Add a story' })
-		await expect(first).toBeFocused()
+		// Each column's add row says where the story goes, and stays put for the next one
+		const toIcebox = page.getByRole('textbox', { name: 'Add a story to the Icebox' })
+		await expect(toIcebox).toBeFocused()
 		await expect(page.getByRole('link', { name: 'Connect a coding agent' })).toHaveAttribute('href', '/profile#api-keys')
-		await first.fill('Invite teammates by email')
-		await first.press('Enter')
+		const icebox = page.locator('[data-column="icebox-column"]')
+		for (const title of ['Invite teammates by email', 'Pay by card']) {
+			await page.keyboard.type(title)
+			await page.keyboard.press('Enter')
+			await expect(icebox.getByRole('button', { name: `Story: ${title}` })).toBeVisible()
+			await expect(toIcebox).toBeFocused()
+			await expect(toIcebox).toHaveValue('')
+		}
 		const card = page.getByRole('button', { name: 'Story: Invite teammates by email' })
-		await expect(card).toBeVisible()
 		await expect(card.getByRole('group', { name: 'Estimate' })).toBeVisible()
-		await expect(first).toHaveCount(0)
+
+		const toCurrent = page.getByRole('textbox', { name: 'Add a story to Current' })
+		await toCurrent.fill('Fix the footer')
+		const created = boardActionSaved(page, 'create')
+		await toCurrent.press('Enter')
+		await created
+		const current = page.locator('[data-column="current-column"]')
+		await expect(current.getByRole('button', { name: 'Story: Fix the footer' })).toBeVisible()
+
+		// The full form takes over what is typed
+		await toIcebox.fill('Half an idea')
+		await page.getByRole('button', { name: 'Add story to Icebox' }).click()
+		await expect(page.getByRole('dialog', { name: 'Add Story' }).locator('#title')).toHaveValue('Half an idea')
+		await page.keyboard.press('Escape')
 
 		await page.reload()
 		await expect(card).toBeVisible()
+		await expect(current.getByRole('button', { name: 'Story: Fix the footer' })).toBeVisible()
 
 		// With a project to go back to, Cancel appears
 		await page.goto('/tracker/new')
@@ -58,7 +77,7 @@ test.describe('Project flow', () => {
 		await page.setViewportSize({ width: 390, height: 844 })
 		await page.reload()
 		await waitForHydration(page)
-		await expect(page.getByRole('textbox', { name: 'Add a story' })).toBeVisible()
+		await expect(page.getByRole('textbox', { name: 'Add a story to the Icebox' })).toBeVisible()
 		expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390)
 	})
 
@@ -82,6 +101,12 @@ test.describe('Project flow', () => {
 			'You already have a key called claude code.',
 		)
 		await expect(page.getByLabel('Key name')).toHaveValue('claude code')
+
+		// Done hides the key, never the command
+		await page.getByRole('button', { name: 'Done' }).click()
+		await expect(command).toHaveText(
+			`claude mcp add --transport http tracker ${baseURL}/mcp --header "Authorization: Bearer YOUR_KEY"`,
+		)
 	})
 
 	test('an unknown project shows the 404 page, not an error dump', async ({ page }) => {

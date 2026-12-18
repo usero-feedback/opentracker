@@ -39,7 +39,7 @@ test.describe('Epics', () => {
 		await signupFreshUser(page)
 		await createProject(page, 'Epic board')
 		await waitForHydration(page)
-		await page.getByRole('textbox', { name: 'Add a story' }).fill('Charge tax')
+		await page.getByRole('textbox', { name: 'Add a story to the Icebox' }).fill('Charge tax')
 		await act(page, 'create', () => page.keyboard.press('Enter'))
 
 		// An empty panel is one input
@@ -76,6 +76,10 @@ test.describe('Epics', () => {
 
 		// Work the story from inside the epic; accepting it fills the bar
 		const inEpic = billing.getByRole('button', { name: 'Story: Charge tax' })
+		await act(page, 'reorder', () => inEpic.getByRole('button', { name: 'Plan story' }).click())
+		await expect(
+			billing.getByRole('region', { name: 'Current / Backlog' }).getByRole('button', { name: 'Story: Charge tax' }),
+		).toBeFocused()
 		await act(page, 'transition', () => inEpic.getByRole('button', { name: 'Start story' }).click())
 		await expect(billing).toContainText('1 in progress')
 		await act(page, 'transition', () => inEpic.getByRole('button', { name: 'Finish story' }).click())

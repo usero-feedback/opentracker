@@ -23,7 +23,7 @@ import {
 	useSensors,
 } from '@dnd-kit/core'
 import { sortableKeyboardCoordinates } from '@dnd-kit/sortable'
-import { Plus, Search, Menu } from 'lucide-react'
+import { Search, Menu } from 'lucide-react'
 import { z } from 'zod'
 import { Button } from '~/components/ui/button'
 import { createTrackerDb, type NewStory } from '~/utils/tracker-db.server'
@@ -83,7 +83,7 @@ import { Wordmark } from '~/components/Wordmark'
 import { DoneView, windowDone } from '~/components/tracker/DoneView'
 import { ShowMore } from '~/components/tracker/ShowMore'
 import { LIST_WINDOW, windowIterations, windowList } from '~/utils/list-window'
-import { FirstStoryInput } from '~/components/tracker/FirstStoryInput'
+import { AddStoryRow } from '~/components/tracker/AddStoryRow'
 import { screenReaderInstructions, storyAnnouncements } from '~/components/tracker/dnd-announcements'
 import type { AddStoryDestination, Story, StoryState, TrackerLoaderData } from '~/components/tracker'
 import { groupStoriesIntoIterations, calculateReleaseRisk, findReleaseIteration } from '~/utils/iteration-planning'
@@ -225,18 +225,16 @@ export const loader = async ({ params, request, context }: LoaderFunctionArgs) =
 			startDate: iterationStartDate(calendar, iteration),
 			endDate: iterationEndDate(calendar, iteration),
 		}))
-		const countedCurrent = counted(currentStories)
 
 		return data<TrackerLoaderData>({
-			currentStories: storiesFor(access, countedCurrent),
+			currentStories: storiesFor(access, counted(currentStories)),
 			iceboxStories: storiesFor(access, counted(iceboxStories)),
 			acceptedStories: storiesFor(access, counted(acceptedStories)),
 			doneStories: doneStories && storiesFor(access, counted(doneStories)),
 			labels,
 			epics,
 			epicAccepted: openEpicId === null ? null : { epicId: openEpicId, stories: storiesFor(access, counted(epicAccepted)) },
-			// Summed from the counted points, so the header agrees with the iterations below it
-			stats: { ...stats, currentPoints: countedCurrent.reduce((sum, s) => sum + (s.points ?? 0), 0) },
+			stats,
 			project: {
 				name: project.name,
 				velocity: project.velocityOverride ?? computedVelocity,
@@ -1069,7 +1067,7 @@ export default function Tracker() {
 	useKeyboardShortcut(
 		'a',
 		useCallback(() => {
-			if (!readOnly) setAddStoryTo('icebox')
+			if (!readOnly) setAddStoryTo({ column: 'icebox', title: '' })
 		}, [readOnly]),
 	)
 	const [showShortcuts, setShowShortcuts] = useState(false)
@@ -1099,9 +1097,17 @@ export default function Tracker() {
 	const [backlogLimit, setBacklogLimit] = useState(LIST_WINDOW)
 	const [iceboxLimit, setIceboxLimit] = useState(LIST_WINDOW)
 	const [doneLimit, setDoneLimit] = useState(LIST_WINDOW)
+	// Stories added here since the page loaded; they show even past a column's "Show more" cut
+	const [addedIds, setAddedIds] = useState<ReadonlySet<string>>(new Set())
 	const shownIterations = useMemo(
-		() => windowIterations(iterations, backlogLimit, iteration => collapsedIterations.has(iteration.index)),
-		[iterations, backlogLimit, collapsedIterations],
+		() =>
+			windowIterations(
+				iterations,
+				backlogLimit,
+				iteration => collapsedIterations.has(iteration.index),
+				story => addedIds.has(story.id),
+			),
+		[iterations, backlogLimit, collapsedIterations, addedIds],
 	)
 
 	// Flatten visible iterations into a list for SortableContext and drag calculations
@@ -1113,6 +1119,7 @@ export default function Tracker() {
 				visible.push(...iteration.stories)
 			}
 		}
+		visible.push(...shownIterations.kept)
 		return visible
 	}, [shownIterations, collapsedIterations])
 
@@ -1148,13 +1155,8 @@ export default function Tracker() {
 	}
 	const [selectedStories, setSelectedStories] = useState<Set<string>>(new Set())
 	const [copyButtonText, setCopyButtonText] = useState('Copy for LLM')
-	const [addStoryTo, setAddStoryTo] = useState<AddStoryDestination | null>(null)
-	// Stories added here since the page loaded; they show even past the Icebox's "Show more" cut
-	const [addedIds, setAddedIds] = useState<ReadonlySet<string>>(new Set())
-	const handleAdded = (destination: AddStoryDestination, storyId: string) => {
-		setMobileTab(destination)
-		setAddedIds(prev => new Set(prev).add(storyId))
-	}
+	// The full add form: which column it adds to, and the title typed before it opened
+	const [addStoryTo, setAddStoryTo] = useState<{ column: AddStoryDestination; title: string } | null>(null)
 	const [searchQuery, setSearchQuery] = useState('')
 	const [activeStory, setActiveStory] = useState<Story | null>(null)
 	const [draggingEpic, setDraggingEpic] = useState(false)
@@ -1343,6 +1345,20 @@ export default function Tracker() {
 		}
 	}, [currentStories, iceboxStories, doneStories])
 
+	// Shows where a just added or planned story went: its card lights up, or on a phone the tab it went to
+	const [revealStoryId, setRevealStoryId] = useState<string | null>(null)
+	const currentTabRef = useRef<HTMLButtonElement>(null)
+	useEffect(() => {
+		if (revealStoryId === null) return
+		const card = storyRefs.current.get(revealStoryId)
+		if (!card) return
+		setRevealStoryId(null)
+		const visible = card.offsetParent !== null
+		if (visible) card.scrollIntoView({ block: 'nearest' })
+		const target = visible ? card.firstElementChild : currentTabRef.current
+		target?.animate([{ backgroundColor: 'rgb(59 130 246 / 0.45)' }, {}], { duration: 1200, easing: 'ease-out' })
+	}, [revealStoryId, optimisticCurrentStories, optimisticIceboxStories])
+
 	// Filter stories by search
 	const filterStories = (stories: Story[]) => {
 		if (!searchQuery) return stories
@@ -1359,6 +1375,43 @@ export default function Tracker() {
 		} else {
 			setActiveStory(null)
 		}
+	}
+
+	const moveStory = (move: PendingReorder) => {
+		// Store in state-based map BEFORE submitting (survives formData clearing)
+		setPendingReordersMap(prev => new Map(prev).set(move.storyId, move))
+		// One move per story on the wire, so a quick second move can't land before the first
+		if (allFetchers.some(f => f.key === reorderFetcherKey(move.storyId) && f.state === 'submitting')) {
+			queuedReorders.current.set(move.storyId, move)
+		} else {
+			sendReorder(move)
+		}
+	}
+
+	const [planned, setPlanned] = useState('')
+	const handlePlan = (story: Story) => {
+		const top = optimisticCurrentStories.find(s => s.state === 'unstarted')
+		const order = currentDropPosition(optimisticCurrentStories, story.id, 'unstarted', top?.id ?? null, 'before')
+		if (order === null) return
+		moveStory({ storyId: story.id, order, column: 'current' })
+		setPlanned(`Planned ${story.title}`)
+		setRevealStoryId(story.id)
+		// The card leaves with its button, so focus goes on to the next icebox card on screen, in the column or an epic
+		const onScreen = optimisticIceboxStories.filter(s => storyRefs.current.has(s.id))
+		const index = onScreen.findIndex(s => s.id === story.id)
+		const next = onScreen[index + 1] ?? onScreen[index - 1]
+		requestAnimationFrame(() => {
+			const card = storyRefs.current.get(next ? next.id : story.id)
+			card?.querySelector<HTMLElement>(next ? '[data-plan]' : '[role="button"]')?.focus({ preventScroll: true })
+		})
+	}
+
+	const handleAdded = (column: AddStoryDestination, storyId: string) => {
+		// A search could hide the new story
+		if (column === 'icebox') setSearchQuery('')
+		setAddedIds(prev => new Set(prev).add(storyId))
+		setMobileTab(column)
+		setRevealStoryId(storyId)
 	}
 
 	const handleDragEnd = (event: DragEndEvent) => {
@@ -1406,20 +1459,7 @@ export default function Tracker() {
 
 		if (currentStory && currentStory.position === order && fromColumn === toColumn) return
 
-		// Store in state-based map BEFORE submitting (survives formData clearing)
-		setPendingReordersMap(prev => {
-			const next = new Map(prev)
-			next.set(storyId, { storyId, order, column: toColumn })
-			return next
-		})
-
-		// One move per story on the wire, so a quick second drag can't land before the first
-		const move = { storyId, order, column: toColumn }
-		if (allFetchers.some(f => f.key === reorderFetcherKey(storyId) && f.state === 'submitting')) {
-			queuedReorders.current.set(storyId, move)
-		} else {
-			sendReorder(move)
-		}
+		moveStory({ storyId, order, column: toColumn })
 
 		const isTargetIcebox = toColumn === 'icebox'
 		// Mobile: auto-switch tab to follow the dragged story
@@ -1445,10 +1485,12 @@ export default function Tracker() {
 	const visibleIceboxStories = filterStories(optimisticIceboxStories)
 	const iceboxWindow = windowList(visibleIceboxStories, iceboxLimit, s => addedIds.has(s.id))
 	const shownIceboxStories = [...iceboxWindow.shown, ...iceboxWindow.kept]
-	const iceboxCard = (story: Story) => (
+	// A card in either column; Plan only shows on icebox stories
+	const columnCard = (story: Story) => (
 		<div key={story.id} ref={getStoryRef(story.id)} data-story-number={story.number}>
 			<StoryCard
 				story={story}
+				onPlan={handlePlan}
 				isSelected={selectedStories.has(story.id)}
 				onSelect={handleSelectStory}
 				isExpanded={expandedStoryNumber === story.number}
@@ -1461,9 +1503,9 @@ export default function Tracker() {
 	)
 	// One flat keyed list, so an added card keeps its open edit when Show more reaches it
 	const iceboxCards = [
-		...iceboxWindow.shown.map(iceboxCard),
+		...iceboxWindow.shown.map(columnCard),
 		<ShowMore key='show-more' hidden={iceboxWindow.hidden} onShowMore={() => setIceboxLimit(n => n + LIST_WINDOW)} />,
-		...iceboxWindow.kept.map(iceboxCard),
+		...iceboxWindow.kept.map(columnCard),
 	]
 	const filteredDoneStories = filterStories(doneStories)
 	const shownDoneStories = useMemo(
@@ -1475,7 +1517,7 @@ export default function Tracker() {
 		if (expandedStoryNumber === null) return
 		const isOpen = (s: Story) => s.number === expandedStoryNumber
 		const backlog = iterations.filter(i => !i.isCurrent).flatMap(i => i.stories)
-		const backlogIndex = backlog.findIndex(isOpen)
+		const backlogIndex = backlog.findIndex(s => isOpen(s) && !addedIds.has(s.id))
 		if (backlogIndex >= 0) setBacklogLimit(n => Math.max(n, backlogIndex + 1))
 		const iceboxIndex = visibleIceboxStories.findIndex(s => isOpen(s) && !addedIds.has(s.id))
 		if (iceboxIndex >= 0) setIceboxLimit(n => Math.max(n, iceboxIndex + 1))
@@ -1504,7 +1546,6 @@ export default function Tracker() {
 								projectName={project.name}
 								activeView={activeView}
 								onViewChange={changeView}
-								onAddStory={() => setAddStoryTo('icebox')}
 								onVelocityClick={() => setShowVelocityView(true)}
 								stats={stats}
 								isPublic={isPublic}
@@ -1525,7 +1566,6 @@ export default function Tracker() {
 								projectName={project.name}
 								activeView={activeView}
 								onViewChange={changeView}
-								onAddStory={() => setAddStoryTo('icebox')}
 								onVelocityClick={() => setShowVelocityView(true)}
 								stats={stats}
 								onNavigate={() => setDrawerOpen(false)}
@@ -1587,7 +1627,7 @@ export default function Tracker() {
 										{!signedIn && (
 											<Link
 												to='/signup'
-												className='shrink-0 rounded-md bg-slate-100 px-2.5 py-1 text-xs font-medium text-slate-900 hover:bg-white'
+												className='shrink-0 rounded bg-blue-600 px-2.5 py-1 text-xs font-semibold text-white hover:bg-blue-500'
 											>
 												Sign up
 											</Link>
@@ -1602,6 +1642,7 @@ export default function Tracker() {
 							{activeView === 'current' && (
 								<div className='md:hidden flex border-b border-slate-700 bg-slate-900'>
 									<button
+										ref={currentTabRef}
 										onClick={() => setMobileTab('current')}
 										className={`flex-1 px-2 py-2 text-sm font-medium whitespace-nowrap transition-colors ${
 											mobileTab === 'current'
@@ -1628,23 +1669,23 @@ export default function Tracker() {
 									<>
 										{/* Current Column */}
 										<div
-											className={`flex-1 min-w-0 sm:flex-none sm:w-1/2 border-r-2 border-slate-700 flex flex-col bg-slate-900/50 ${
+											className={`flex-1 min-w-0 border-r-2 border-slate-700 flex flex-col bg-slate-900/50 ${
 												mobileTab === 'current' ? 'flex' : 'hidden sm:flex'
 											}`}
 										>
-											<div className='flex items-center gap-2 px-3 py-2 border-b border-slate-700 bg-slate-900'>
+											<div className='flex h-11 shrink-0 items-center gap-2 px-3 border-b border-slate-700 bg-slate-900'>
 												<span className='hidden sm:inline text-sm font-semibold text-slate-200'>Current / Backlog</span>
-												<VelocityControl velocity={velocity} onChange={setVelocity} window={project.velocityWindow} />
+												<span className='hidden sm:inline text-xs text-slate-500'>{optimisticCurrentStories.length}</span>
 												<div className='flex-1' />
-												<span className='text-xs text-slate-500'>Pts: {stats.currentPoints}</span>
-												{!readOnly && (
-													<Plus
-														className='h-4 w-4 text-slate-500 cursor-pointer hover:text-slate-300'
-														onClick={() => setAddStoryTo('current')}
-														aria-label='Add story to Current'
-													/>
-												)}
+												<VelocityControl velocity={velocity} onChange={setVelocity} window={project.velocityWindow} />
 											</div>
+											{!readOnly && (
+												<AddStoryRow
+													column='current'
+													onAdded={handleAdded}
+													onDetails={(column, title) => setAddStoryTo({ column, title })}
+												/>
+											)}
 
 											<div className='flex-1 overflow-y-auto'>
 												{/* Show accepted stories toggle */}
@@ -1686,54 +1727,46 @@ export default function Tracker() {
 												<DroppableColumn id='current-column' stories={visibleCurrentStories}>
 													{/* One flat keyed list, so a card that changes iteration keeps its open edit and focus */}
 													{iterations.length > 0
-														? shownIterations.shown.flatMap(iteration => [
-																<IterationHeader
-																	key={`iteration-${iteration.index}`}
-																	iteration={iteration}
-																	isCollapsed={collapsedIterations.has(iteration.index)}
-																	onToggleCollapse={() => toggleIterationCollapse(iteration.index)}
+														? [
+																...shownIterations.shown.flatMap(iteration => [
+																	<IterationHeader
+																		key={`iteration-${iteration.index}`}
+																		iteration={iteration}
+																		isCollapsed={collapsedIterations.has(iteration.index)}
+																		onToggleCollapse={() => toggleIterationCollapse(iteration.index)}
+																	/>,
+																	...(collapsedIterations.has(iteration.index)
+																		? []
+																		: iteration.stories.length > 0
+																			? iteration.stories.map(columnCard)
+																			: [
+																					<div
+																						key={`empty-${iteration.index}`}
+																						className='px-3 py-2 text-xs text-slate-500 italic'
+																					>
+																						No stories
+																					</div>,
+																				]),
+																]),
+																<ShowMore
+																	key='show-more'
+																	hidden={shownIterations.hidden}
+																	onShowMore={() => setBacklogLimit(n => n + LIST_WINDOW)}
 																/>,
-																...(collapsedIterations.has(iteration.index)
-																	? []
-																	: iteration.stories.length > 0
-																		? iteration.stories.map(story => (
-																				<div key={story.id} ref={getStoryRef(story.id)} data-story-number={story.number}>
-																					<StoryCard
-																						story={story}
-																						isSelected={selectedStories.has(story.id)}
-																						onSelect={handleSelectStory}
-																						isExpanded={expandedStoryNumber === story.number}
-																						onExpand={handleExpandStory}
-																						allLabels={labels}
-																						isOptimistic={
-																							pendingReorders.some(p => p.storyId === story.id) ||
-																							pendingTransitions.some(p => p.storyId === story.id)
-																						}
-																						releaseRisk={story.type === 'release' ? releaseRisks.get(story.id) : undefined}
-																					/>
-																				</div>
-																			))
-																		: [
-																				<div key={`empty-${iteration.index}`} className='px-3 py-2 text-xs text-slate-500 italic'>
-																					No stories
-																				</div>,
-																			]),
-															])
-														: !projectIsEmpty && (
-																<div className='p-4 text-center text-sm text-slate-500'>Nothing in progress</div>
-															)}
-													<ShowMore hidden={shownIterations.hidden} onShowMore={() => setBacklogLimit(n => n + LIST_WINDOW)} />
+																...shownIterations.kept.map(columnCard),
+															]
+														: !projectIsEmpty && <div className='p-4 text-center text-sm text-slate-500'>Nothing planned</div>}
 												</DroppableColumn>
 											</div>
 										</div>
 
 										{/* Icebox Column */}
 										<div
-											className={`flex-1 min-w-0 sm:flex-none sm:w-1/2 flex flex-col bg-slate-900/30 ${
+											className={`flex-1 min-w-0 flex flex-col bg-slate-900/30 ${
 												mobileTab === 'icebox' ? 'flex' : 'hidden sm:flex'
 											}`}
 										>
-											<div className='flex items-center gap-2 px-3 py-2 border-b border-slate-700 bg-slate-900'>
+											<div className='flex h-11 shrink-0 items-center gap-2 px-3 border-b border-slate-700 bg-slate-900'>
 												<span className='hidden sm:inline text-sm font-semibold text-slate-200'>Icebox</span>
 												<span className='hidden sm:inline text-xs text-slate-500'>{visibleIceboxStories.length}</span>
 												<div className='flex-1' />
@@ -1750,20 +1783,26 @@ export default function Tracker() {
 														className='w-full sm:w-36 pl-7 pr-2 py-1 text-xs bg-slate-800 border border-slate-700 rounded text-slate-200 placeholder-slate-500 focus:outline-none focus:border-slate-600'
 													/>
 												</div>
-												{!readOnly && (
-													<Plus
-														className='h-4 w-4 text-slate-500 cursor-pointer hover:text-slate-300'
-														onClick={() => setAddStoryTo('icebox')}
-														aria-label='Add story to Icebox'
-													/>
-												)}
 											</div>
+											{!readOnly && (
+												<AddStoryRow
+													column='icebox'
+													autoFocus={projectIsEmpty}
+													onAdded={handleAdded}
+													onDetails={(column, title) => setAddStoryTo({ column, title })}
+												/>
+											)}
 
 											<div className='flex-1 overflow-y-auto'>
 												<DroppableColumn id='icebox-column' stories={shownIceboxStories}>
 													{iceboxCards}
 													{projectIsEmpty ? (
-														<FirstStoryInput />
+														<Link
+															to='/profile#api-keys'
+															className='mx-3 my-4 inline-block text-xs text-slate-400 underline decoration-slate-700 underline-offset-4 transition-colors hover:text-slate-200 hover:decoration-slate-400'
+														>
+															Connect a coding agent
+														</Link>
 													) : (
 														visibleIceboxStories.length === 0 && (
 															<div className='p-4 text-center text-sm text-slate-500'>
@@ -1795,14 +1834,14 @@ export default function Tracker() {
 													className='w-full sm:w-48 pl-7 pr-2 py-1 text-xs bg-slate-800 border border-slate-700 rounded text-slate-200 placeholder-slate-500 focus:outline-none focus:border-slate-600'
 												/>
 											</div>
-											{!readOnly && (
-												<Plus
-													className='h-4 w-4 text-slate-500 cursor-pointer hover:text-slate-300'
-													onClick={() => setAddStoryTo('icebox')}
-													aria-label='Add story to Icebox'
-												/>
-											)}
 										</div>
+										{!readOnly && (
+											<AddStoryRow
+												column='icebox'
+												onAdded={handleAdded}
+												onDetails={(column, title) => setAddStoryTo({ column, title })}
+											/>
+										)}
 
 										<div className='flex-1 overflow-y-auto'>
 											<DroppableColumn id='icebox-column' stories={shownIceboxStories}>
@@ -1853,9 +1892,10 @@ export default function Tracker() {
 										acceptedLoaded={epicAccepted?.epicId === openEpicId}
 										onDragging={setDraggingEpic}
 										renderStory={story => (
-											<div key={story.id} data-story-number={story.number}>
+											<div key={story.id} ref={getStoryRef(story.id)} data-story-number={story.number}>
 												<StoryCard
 													story={story}
+													onPlan={handlePlan}
 													isSelected={selectedStories.has(story.id)}
 													onSelect={handleSelectStory}
 													isExpanded={expandedStoryNumber === story.number}
@@ -1926,8 +1966,17 @@ export default function Tracker() {
 							</div>
 						</div>
 
-						{/* Current's "+" adds to Current; everything else adds to the Icebox */}
-						{!readOnly && <AddStoryDialog destination={addStoryTo} onClose={() => setAddStoryTo(null)} onAdded={handleAdded} />}
+						{!readOnly && (
+							<AddStoryDialog
+								destination={addStoryTo?.column ?? null}
+								initialTitle={addStoryTo?.title}
+								onClose={() => setAddStoryTo(null)}
+								onAdded={handleAdded}
+							/>
+						)}
+						<div aria-live='polite' className='sr-only'>
+							{planned}
+						</div>
 					</div>
 
 					{/* Drag Overlay - shows dragged item */}

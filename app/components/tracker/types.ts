@@ -27,7 +27,6 @@ export interface TrackerLoaderData {
 	epicAccepted: { epicId: string; stories: Story[] } | null
 	stats: {
 		currentCount: number
-		currentPoints: number
 		iceboxCount: number
 		doneCount: number
 	}

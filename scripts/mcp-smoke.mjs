@@ -174,7 +174,7 @@ const publicPage = await fetch(boardUrl)
 const publicHtml = await publicPage.text()
 check(
 	'public board renders for a signed-out visitor, indexable and read-only',
-	publicPage.status === 200 && publicHtml.includes('index, follow') && !publicHtml.includes('Add Story'),
+	publicPage.status === 200 && publicHtml.includes('index, follow') && !publicHtml.includes('Add a story'),
 	publicPage.status,
 )
 const empty = await call('update_project', { projectId: scratch.id })

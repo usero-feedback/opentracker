@@ -107,13 +107,40 @@ test.describe('Board logic', () => {
 		await waitForHydration(page)
 	})
 
+	test('Plan moves icebox stories to the top of the backlog, by keyboard and on a phone', async ({ page }) => {
+		for (const title of ['A', 'B', 'C', 'D']) await addStory(page, title)
+		await transition(page, 'D', 'Start')
+		const plan = (title: string) => story(page, title).getByRole('button', { name: 'Plan story' })
+
+		// Focus goes on to the next card, so Enter plans one after another
+		await plan('A').focus()
+		let moved = saved(page, 'reorder')
+		await page.keyboard.press('Enter')
+		await moved
+		await expectColumn(page, 'current-column', ['D', 'A'])
+		await expect(plan('B')).toBeFocused()
+		await expect(plan('A')).toHaveCount(0)
+		await expect(story(page, 'A').getByRole('group', { name: 'Estimate' })).toBeVisible()
+
+		await page.setViewportSize({ width: 390, height: 844 })
+		moved = saved(page, 'reorder')
+		await plan('B').click()
+		await moved
+		await expect(page.getByRole('button', { name: 'Current / Backlog 3' })).toBeVisible()
+		await expectColumn(page, 'icebox-column', ['C'])
+
+		await reload(page)
+		await expectColumn(page, 'current-column', ['D', 'B', 'A'])
+	})
+
 	test('Start on an icebox story moves it to Current and the sidebar counts agree', async ({ page }) => {
 		for (const title of ['A', 'B', 'C']) await addStory(page, title)
 		await transition(page, 'B', 'Start')
 		await reload(page)
 		await expectColumn(page, 'current-column', ['B'])
 		await expectColumn(page, 'icebox-column', ['A', 'C'])
-		await expect(page.getByRole('button', { name: /^Board/ })).toHaveText(/Board\s*3/)
+		// Board holds both columns, so it shows no count of its own
+		await expect(page.getByRole('button', { name: /^Board/ })).toHaveText('Board')
 		await expect(page.getByRole('button', { name: /^Icebox/ })).toHaveText(/Icebox\s*2/)
 	})
 

@@ -379,11 +379,11 @@ test.describe('Tracker board', () => {
 	})
 
 	test.describe('adding from the Current column', () => {
-		test('lands in Current as unstarted', async ({ page }) => {
+		test('lands in Current as planned', async ({ page }) => {
 			const title = `Current add ${Date.now()}`
 			await addStory(page, title, { to: 'Current' })
 			const card = await expandStory(page, title)
-			await expect(card.getByRole('combobox').filter({ hasText: 'Unstarted' })).toBeVisible()
+			await expect(card.getByRole('combobox', { name: 'State' })).toHaveText('Planned')
 		})
 
 		test('is visible on a phone after adding', async ({ page }) => {

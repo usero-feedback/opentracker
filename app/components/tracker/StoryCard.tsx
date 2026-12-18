@@ -107,6 +107,8 @@ interface StoryCardProps {
 	releaseRisk?: ReleaseRisk
 	/** Off where the list has no order of its own, as in an epic */
 	draggable?: boolean
+	/** Moves an icebox story to the top of the backlog */
+	onPlan?: (story: Story) => void
 }
 
 export function StoryCard({
@@ -120,6 +122,7 @@ export function StoryCard({
 	isOptimistic,
 	releaseRisk,
 	draggable = true,
+	onPlan,
 }: StoryCardProps) {
 	const { readOnly, estimateBugsAndChores } = useBoardViewer()
 	const meId = useBoardPeople().me?.userId ?? null
@@ -356,6 +359,21 @@ export function StoryCard({
 								{stateButton.label}
 							</button>
 						) : null}
+						{/* Last button on every icebox card, so planning several is one spot on screen */}
+						{onPlan && story.state === 'unscheduled' && (
+							<button
+								type='button'
+								data-plan
+								onClick={() => onPlan(story)}
+								// Not until the server has the new story
+								disabled={busy || story.number === 0}
+								className='rounded border border-slate-500 px-3 py-[5px] text-xs font-medium text-slate-100 transition-colors hover:border-slate-300 hover:bg-slate-600 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-400'
+								title='Move to the top of the backlog'
+								aria-label='Plan story'
+							>
+								Plan
+							</button>
+						)}
 
 						{/* Checkbox for selection - Issue #15: Use onChange instead of onClick with readOnly */}
 						<input
