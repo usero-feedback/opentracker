@@ -1,4 +1,4 @@
-import { useState, useEffect, useRef, useMemo, useCallback } from 'react'
+import { useState, useEffect, useLayoutEffect, useRef, useMemo, useCallback } from 'react'
 import type { ActionFunctionArgs, LoaderFunctionArgs, MetaFunction, ShouldRevalidateFunction } from 'react-router'
 import { data, Link, redirect, useFetcher, useFetchers, useLoaderData, useSearchParams, useSubmit } from 'react-router'
 import { useToast } from '~/hooks/use-toast'
@@ -69,7 +69,9 @@ import {
 	usePublicBoard,
 } from '~/components/tracker'
 import { Wordmark } from '~/components/Wordmark'
-import { DoneView } from '~/components/tracker/DoneView'
+import { DoneView, windowDone } from '~/components/tracker/DoneView'
+import { ShowMore } from '~/components/tracker/ShowMore'
+import { LIST_WINDOW, windowIterations } from '~/utils/list-window'
 import { FirstStoryInput } from '~/components/tracker/FirstStoryInput'
 import { screenReaderInstructions, storyAnnouncements } from '~/components/tracker/dnd-announcements'
 import type { AddStoryDestination, Story, StoryState, TrackerLoaderData } from '~/components/tracker'
@@ -1044,17 +1046,25 @@ export default function Tracker() {
 		})
 	}, [optimisticCurrentStories, optimisticAcceptedStories, velocity, project.calendar])
 
+	const [backlogLimit, setBacklogLimit] = useState(LIST_WINDOW)
+	const [iceboxLimit, setIceboxLimit] = useState(LIST_WINDOW)
+	const [doneLimit, setDoneLimit] = useState(LIST_WINDOW)
+	const shownIterations = useMemo(
+		() => windowIterations(iterations, backlogLimit, iteration => collapsedIterations.has(iteration.index)),
+		[iterations, backlogLimit, collapsedIterations],
+	)
+
 	// Flatten visible iterations into a list for SortableContext and drag calculations
 	// This ensures dnd-kit's item order matches DOM order (skipping collapsed iterations)
 	const visibleCurrentStories = useMemo(() => {
 		const visible: Story[] = []
-		for (const iteration of iterations) {
+		for (const iteration of shownIterations.shown) {
 			if (!collapsedIterations.has(iteration.index)) {
 				visible.push(...iteration.stories)
 			}
 		}
 		return visible
-	}, [iterations, collapsedIterations])
+	}, [shownIterations, collapsedIterations])
 
 	// Calculate release risks for all release stories
 	const releaseRisks = useMemo(() => {
@@ -1375,6 +1385,30 @@ export default function Tracker() {
 
 	// Search sits in the Icebox header, so it only narrows the Icebox
 	const visibleIceboxStories = filterStories(optimisticIceboxStories)
+	const shownIceboxStories = visibleIceboxStories.slice(0, iceboxLimit)
+	const shownIcebox = (
+		<ShowMore
+			hidden={visibleIceboxStories.length - shownIceboxStories.length}
+			onShowMore={() => setIceboxLimit(n => n + LIST_WINDOW)}
+		/>
+	)
+	const filteredDoneStories = filterStories(doneStories)
+	const shownDoneStories = useMemo(
+		() => windowDone(filteredDoneStories, project.calendar, doneLimit),
+		[filteredDoneStories, project.calendar, doneLimit],
+	)
+	// A link to a story past the shown window (?story=) widens it before paint, so the card renders and the scroll finds it
+	useLayoutEffect(() => {
+		if (expandedStoryNumber === null) return
+		const isOpen = (s: Story) => s.number === expandedStoryNumber
+		const backlog = iterations.filter(i => !i.isCurrent).flatMap(i => i.stories)
+		const backlogIndex = backlog.findIndex(isOpen)
+		if (backlogIndex >= 0) setBacklogLimit(n => Math.max(n, backlogIndex + 1))
+		const iceboxIndex = visibleIceboxStories.findIndex(isOpen)
+		if (iceboxIndex >= 0) setIceboxLimit(n => Math.max(n, iceboxIndex + 1))
+		const doneIndex = filteredDoneStories.findIndex(isOpen)
+		if (doneIndex >= 0) setDoneLimit(n => Math.max(n, doneIndex + 1))
+	}, [expandedStoryNumber, iterations, visibleIceboxStories, filteredDoneStories])
 	const projectIsEmpty =
 		!readOnly && optimisticCurrentStories.length === 0 && optimisticIceboxStories.length === 0 && stats.doneCount === 0
 
@@ -1577,7 +1611,7 @@ export default function Tracker() {
 												<DroppableColumn id='current-column' stories={visibleCurrentStories}>
 													{/* One flat keyed list, so a card that changes iteration keeps its open edit and focus */}
 													{iterations.length > 0
-														? iterations.flatMap(iteration => [
+														? shownIterations.shown.flatMap(iteration => [
 																<IterationHeader
 																	key={`iteration-${iteration.index}`}
 																	iteration={iteration}
@@ -1613,6 +1647,7 @@ export default function Tracker() {
 														: !projectIsEmpty && (
 																<div className='p-4 text-center text-sm text-slate-500'>Nothing in progress</div>
 															)}
+													<ShowMore hidden={shownIterations.hidden} onShowMore={() => setBacklogLimit(n => n + LIST_WINDOW)} />
 												</DroppableColumn>
 											</div>
 										</div>
@@ -1650,8 +1685,8 @@ export default function Tracker() {
 											</div>
 
 											<div className='flex-1 overflow-y-auto'>
-												<DroppableColumn id='icebox-column' stories={optimisticIceboxStories}>
-													{visibleIceboxStories.map(story => (
+												<DroppableColumn id='icebox-column' stories={shownIceboxStories}>
+													{shownIceboxStories.map(story => (
 														<div key={story.id} ref={getStoryRef(story.id)} data-story-number={story.number}>
 															<StoryCard
 																story={story}
@@ -1668,6 +1703,7 @@ export default function Tracker() {
 															/>
 														</div>
 													))}
+													{shownIcebox}
 													{projectIsEmpty ? (
 														<FirstStoryInput />
 													) : (
@@ -1711,8 +1747,8 @@ export default function Tracker() {
 										</div>
 
 										<div className='flex-1 overflow-y-auto'>
-											<DroppableColumn id='icebox-column' stories={optimisticIceboxStories}>
-												{visibleIceboxStories.map(story => (
+											<DroppableColumn id='icebox-column' stories={shownIceboxStories}>
+												{shownIceboxStories.map(story => (
 													<div key={story.id} ref={getStoryRef(story.id)} data-story-number={story.number}>
 														<StoryCard
 															story={story}
@@ -1729,6 +1765,7 @@ export default function Tracker() {
 														/>
 													</div>
 												))}
+												{shownIcebox}
 												{visibleIceboxStories.length === 0 && (
 													<div className='p-4 text-center text-sm text-slate-500'>
 														{searchQuery ? `No stories match "${searchQuery}"` : 'Nothing in the Icebox'}
@@ -1789,9 +1826,9 @@ export default function Tracker() {
 											className={`flex-1 overflow-y-auto ${allDoneStories === null ? 'animate-pulse' : ''}`}
 											aria-busy={allDoneStories === null}
 										>
-											<DroppableColumn id='done-column' stories={doneStories}>
+											<DroppableColumn id='done-column' stories={shownDoneStories}>
 												<DoneView
-													stories={filterStories(doneStories)}
+													stories={shownDoneStories}
 													calendar={project.calendar}
 													renderStory={story => (
 														<div key={story.id} ref={getStoryRef(story.id)} data-story-number={story.number}>
@@ -1805,6 +1842,10 @@ export default function Tracker() {
 															/>
 														</div>
 													)}
+												/>
+												<ShowMore
+													hidden={filteredDoneStories.length - shownDoneStories.length}
+													onShowMore={() => setDoneLimit(n => n + LIST_WINDOW)}
 												/>
 												{allDoneStories !== null && allDoneStories.length === 0 && (
 													<div className='p-4 text-center text-sm text-slate-500'>No completed stories</div>

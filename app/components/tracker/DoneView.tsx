@@ -25,6 +25,17 @@ export function groupDoneByIteration(stories: Story[], calendar: IterationCalend
 		}))
 }
 
+/** The newest iterations holding at least `limit` stories, whole, so each shown iteration's points stay true. */
+export function windowDone(stories: Story[], calendar: IterationCalendar, limit: number): Story[] {
+	if (stories.length <= limit) return stories
+	const shown: Story[] = []
+	for (const group of groupDoneByIteration(stories, calendar)) {
+		if (shown.length >= limit) break
+		shown.push(...group.stories)
+	}
+	return shown
+}
+
 // "14 Dec to 20 Dec" this year, "17 Mar to 23 Mar 2025" for an earlier one
 export function iterationRangeLabel(start: Date, end: Date, now = new Date()): string {
 	const withYear = (date: Date) =>

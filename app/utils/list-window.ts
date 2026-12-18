@@ -1,0 +1,34 @@
+// Cards rendered per long list before a "Show more"; thousands of sortable cards hang the browser
+export const LIST_WINDOW = 200
+
+interface IterationLike<S> {
+	isCurrent: boolean
+	stories: S[]
+}
+
+/** The current iteration whole, then up to `limit` more cards; the last iteration shown may be cut short. */
+export function windowIterations<S, T extends IterationLike<S>>(
+	iterations: T[],
+	limit: number,
+	isCollapsed: (iteration: T) => boolean,
+): { shown: T[]; hidden: number } {
+	const shown: T[] = []
+	let cards = 0
+	let hidden = 0
+	for (const iteration of iterations) {
+		const room = iteration.isCurrent ? iteration.stories.length : limit - cards
+		if (room <= 0) {
+			hidden += iteration.stories.length
+			continue
+		}
+		if (isCollapsed(iteration)) {
+			shown.push(iteration)
+			continue
+		}
+		const stories = iteration.stories.slice(0, room)
+		shown.push(stories.length === iteration.stories.length ? iteration : { ...iteration, stories })
+		if (!iteration.isCurrent) cards += stories.length
+		hidden += iteration.stories.length - stories.length
+	}
+	return { shown, hidden }
+}
