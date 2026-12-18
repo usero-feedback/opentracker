@@ -15,6 +15,7 @@ import {
 	fieldChanges,
 	labelChanges,
 	recordStoryEvents,
+	withKeyNames,
 	type Actor,
 	type StoredEvent,
 	type StoryChange,
@@ -476,12 +477,13 @@ export function createTrackerDb(
 		async getStoryHistory(storyId: string, take: number): Promise<StoredEvent[]> {
 			const story = await prisma.story.findFirst({ where: { id: storyId, projectId }, select: { id: true } })
 			if (!story) return []
-			return prisma.storyEvent.findMany({
+			const events = await prisma.storyEvent.findMany({
 				where: { storyId },
 				orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
 				take,
 				select: EVENT_SELECT,
 			})
+			return withKeyNames(prisma, events)
 		},
 
 		/** One event, only while its story is in this project. */

@@ -3,7 +3,7 @@ import { useForm } from 'react-hook-form'
 import type { ActionFunctionArgs, LoaderFunctionArgs, MetaFunction } from 'react-router'
 import { redirect, useFetcher, useLoaderData, useSearchParams } from 'react-router'
 import { z } from 'zod'
-import { ApiKeysSection, duplicateKeyNameMessage } from '~/components/ApiKeysSection'
+import { ApiKeysSection, duplicateKeyNameMessage, KEY_NAME_MAX } from '~/components/ApiKeysSection'
 import { RHFError } from '~/components/ErrorText'
 import { GeneralErrorBoundary } from '~/components/GeneralErrorBoundary'
 import { StatusButton } from '~/components/StatusButton'
@@ -13,7 +13,7 @@ import { Input } from '~/components/ui/input'
 import { Label } from '~/components/ui/label'
 import { passwordService } from '~/backend/passwordService'
 import { EmailSchema, PasswordSchema } from '~/types'
-import { createApiKey } from '~/utils/api-key-create.server'
+import { createApiKey, renameApiKey } from '~/utils/api-key-create.server'
 import { getPrisma } from '~/utils/db.server'
 import { deserialise, jsonToFormData } from '~/utils/deserialise'
 import { normaliseEmail } from '~/utils/members.server'
@@ -35,6 +35,8 @@ const ProfileUpdateSchema = z.object({
 })
 type ProfileUpdateSchema = z.infer<typeof ProfileUpdateSchema>
 
+const KeyNameSchema = z.string().trim().min(1, 'Name is required').max(KEY_NAME_MAX)
+
 const ActionSchema = z.discriminatedUnion('type', [
 	z.object({
 		type: z.literal('updateProfile'),
@@ -44,7 +46,12 @@ const ActionSchema = z.discriminatedUnion('type', [
 	}),
 	z.object({
 		type: z.literal('createApiKey'),
-		name: z.string().trim().min(1, 'Name is required').max(60),
+		name: KeyNameSchema,
+	}),
+	z.object({
+		type: z.literal('renameApiKey'),
+		id: z.string().min(1),
+		name: KeyNameSchema,
 	}),
 	z.object({
 		type: z.literal('revokeApiKey'),
@@ -104,6 +111,10 @@ export const action = ({ request, context }: ActionFunctionArgs) =>
 				if ('duplicateName' in created) return { keyNameError: duplicateKeyNameMessage(parsed.name) }
 				// Plaintext goes back in the action response only; it is never stored.
 				return { success: true, newApiKey: created.apiKey, newApiKeyName: parsed.name }
+			} else if (parsed.type === 'renameApiKey') {
+				const result = await renameApiKey(prisma, user.id, parsed.id, parsed.name)
+				if ('duplicateName' in result) return { keyNameError: duplicateKeyNameMessage(parsed.name) }
+				return result.renamed ? { keyRenamed: true } : { keyNameError: 'That key was revoked.' }
 			} else if (parsed.type === 'revokeApiKey') {
 				// userId in the where so a user can only revoke their own keys.
 				await prisma.apiKey.deleteMany({ where: { id: parsed.id, userId: user.id } })

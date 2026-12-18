@@ -140,6 +140,15 @@ export interface StoredEvent {
 	createdAt: Date
 }
 
+/** A renamed key shows its name now on every change it made; a revoked one keeps the name recorded at the time. */
+export async function withKeyNames<T extends StoredEvent>(prisma: PrismaClient, events: T[]): Promise<T[]> {
+	const keyIds = [...new Set(events.flatMap(e => (e.actorKeyId === null ? [] : [e.actorKeyId])))]
+	if (keyIds.length === 0) return events
+	const keys = await prisma.apiKey.findMany({ where: { id: { in: keyIds } }, select: { id: true, name: true } })
+	const names = new Map(keys.map(k => [k.id, k.name]))
+	return events.map(e => ({ ...e, actorLabel: names.get(e.actorKeyId ?? '') ?? e.actorLabel }))
+}
+
 export type ActorKind = 'you' | 'person' | 'agent' | 'import'
 
 export interface HistoryEntry {

@@ -8,6 +8,7 @@ import { getStory } from '~/mcp/tools/getStory'
 import { nextStory } from '~/mcp/tools/nextStory'
 import { updateStory as updateStoryTool } from '~/mcp/tools/updateStory'
 import type { McpContext } from '~/mcp/types'
+import { renameApiKey } from './api-key-create.server'
 import { ownerMembership } from './members.server'
 import { moveStory } from './move-story.server'
 import { canRevert, historyEntries, userActor, type Actor, type CurrentValues } from './story-events.server'
@@ -137,6 +138,21 @@ describe('story history', () => {
 			['points', '2', 'claude-laptop'],
 			['state', 'finished', 'claude-laptop'],
 		])
+	})
+
+	it("shows a renamed key's new name on its past changes, and the recorded name once it is revoked", async () => {
+		const projectId = await project('Renamed')
+		const bot = await mcpContext(prisma, owner, 'Claude Code 2')
+		const created = okOf(await runTool(createStoryTool, { projectId, title: 'Named', state: 'started' }, bot))
+		const storyId = String(created.id)
+		const db = createTrackerDb(prisma, projectId)
+		const actors = async () => new Set((await db.getStoryHistory(storyId, 20)).map(e => e.actorLabel))
+
+		await renameApiKey(prisma, owner.id, bot.user.apiKey.id, 'Mac mini')
+		expect(await actors()).toEqual(new Set(['Mac mini']))
+		expect((await db.getStoryById(storyId))?.startedBy).toBe('Mac mini')
+		await prisma.apiKey.delete({ where: { id: bot.user.apiKey.id } })
+		expect(await actors()).toEqual(new Set(['Claude Code 2']))
 	})
 
 	it('records a move between projects once, with both project names', async () => {

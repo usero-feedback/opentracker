@@ -19,6 +19,21 @@ export async function createApiKey(prisma: PrismaClient, userId: string, name: s
 	return { apiKey }
 }
 
+export type RenameApiKeyResult = { renamed: boolean } | { duplicateName: true }
+
+/** Only this user's key; renamed is false when they have no such key. */
+export async function renameApiKey(prisma: PrismaClient, userId: string, id: string, name: string): Promise<RenameApiKeyResult> {
+	const others = await prisma.apiKey.findMany({ where: { userId, id: { not: id } }, select: { name: true } })
+	if (others.some(k => sameKeyName(k.name, name))) return { duplicateName: true }
+	try {
+		const { count } = await prisma.apiKey.updateMany({ where: { id, userId }, data: { name } })
+		return { renamed: count > 0 }
+	} catch (error) {
+		if (isKeyNameViolation(error)) return { duplicateName: true }
+		throw error
+	}
+}
+
 export function isKeyNameViolation(error: unknown): boolean {
 	if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2002') {
 		const target = error.meta?.target

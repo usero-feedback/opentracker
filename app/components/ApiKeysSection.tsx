@@ -1,10 +1,11 @@
 import { formatDistanceToNow } from 'date-fns'
-import { Check, Copy } from 'lucide-react'
+import { Check, Copy, Pencil } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
 import { useFetcher } from 'react-router'
 import { StatusButton } from '~/components/StatusButton'
 import { Button } from '~/components/ui/button'
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '~/components/ui/card'
+import { Input } from '~/components/ui/input'
 import { jsonToFormData } from '~/utils/deserialise'
 
 export type ApiKeySummary = {
@@ -25,6 +26,8 @@ function readCreatedKey(data: unknown): CreatedKey | null {
 	return { key: newApiKey, name: typeof newApiKeyName === 'string' ? newApiKeyName : 'API key' }
 }
 
+export const KEY_NAME_MAX = 60
+
 // Presence and the key list show names, so two keys must never share one
 export function sameKeyName(a: string, b: string): boolean {
 	return a.trim().toLowerCase() === b.trim().toLowerCase()
@@ -37,6 +40,10 @@ export function duplicateKeyNameMessage(name: string): string {
 function readKeyNameError(data: unknown): string | null {
 	if (typeof data !== 'object' || data === null || !('keyNameError' in data)) return null
 	return typeof data.keyNameError === 'string' ? data.keyNameError : null
+}
+
+function wasRenamed(data: unknown): boolean {
+	return typeof data === 'object' && data !== null && 'keyRenamed' in data && data.keyRenamed === true
 }
 
 function ago(iso: string) {
@@ -90,6 +97,8 @@ export function ApiKeysSection({ apiKeys, mcpUrl }: { apiKeys: ApiKeySummary[]; 
 	const creating = createFetcher.state !== 'idle'
 	const revoking = revokeFetcher.state !== 'idle'
 	const nameError = creating ? null : readKeyNameError(createFetcher.data)
+	// Follows a rename made while the command is still on screen
+	const createdName = apiKeys.find(k => created?.key.startsWith(k.prefix))?.name ?? created?.name ?? ''
 
 	const handleCreate = (e: React.FormEvent<HTMLFormElement>) => {
 		e.preventDefault()
@@ -128,27 +137,7 @@ export function ApiKeysSection({ apiKeys, mcpUrl }: { apiKeys: ApiKeySummary[]; 
 								{confirmingId === key.id ? (
 									<RevokeConfirm name={key.name} onConfirm={() => handleRevoke(key.id)} onCancel={() => setConfirmingId(null)} />
 								) : (
-									<div className='flex items-center justify-between gap-4'>
-										<div className='min-w-0'>
-											<div className='flex items-baseline gap-2'>
-												<span className='truncate font-medium'>{key.name}</span>
-												<span className='shrink-0 font-mono text-xs text-muted-foreground'>{key.prefix}&hellip;</span>
-											</div>
-											<div className='mt-0.5 text-xs text-muted-foreground'>
-												Created {ago(key.createdAt)}. {key.lastUsedAt ? `Last used ${ago(key.lastUsedAt)}.` : 'Never used.'}
-											</div>
-										</div>
-										<Button
-											type='button'
-											variant='ghost'
-											size='sm'
-											disabled={revoking}
-											onClick={() => setConfirmingId(key.id)}
-											className='shrink-0 text-muted-foreground hover:text-destructive'
-										>
-											Revoke
-										</Button>
-									</div>
+									<KeyRow apiKey={key} revoking={revoking} onRevoke={() => setConfirmingId(key.id)} />
 								)}
 							</li>
 						))}
@@ -158,7 +147,7 @@ export function ApiKeysSection({ apiKeys, mcpUrl }: { apiKeys: ApiKeySummary[]; 
 				<div role='status'>
 					{created ? (
 						<ConnectCommand
-							created={created}
+							created={{ key: created.key, name: createdName }}
 							mcpUrl={mcpUrl}
 							copied={copied}
 							onCopied={() => setCopied(true)}
@@ -179,6 +168,116 @@ export function ApiKeysSection({ apiKeys, mcpUrl }: { apiKeys: ApiKeySummary[]; 
 				</div>
 			</CardContent>
 		</Card>
+	)
+}
+
+interface KeyRowProps {
+	apiKey: ApiKeySummary
+	revoking: boolean
+	onRevoke: () => void
+}
+
+function KeyRow({ apiKey, revoking, onRevoke }: KeyRowProps) {
+	const [editing, setEditing] = useState(false)
+	// Puts focus back on the pencil once a rename ends
+	const [edited, setEdited] = useState(false)
+	const stopEditing = () => {
+		setEditing(false)
+		setEdited(true)
+	}
+	if (editing) return <RenameKey apiKey={apiKey} onDone={stopEditing} />
+
+	return (
+		<div className='flex items-center justify-between gap-4'>
+			<div className='min-w-0'>
+				{/* The prefix drops below on a phone, so the name has the room */}
+				<div className='flex flex-col sm:flex-row sm:items-center sm:gap-1'>
+					<div className='flex min-w-0 items-center gap-1'>
+						<span className='truncate font-medium'>{apiKey.name}</span>
+						<Button
+							type='button'
+							variant='ghost'
+							size='icon'
+							autoFocus={edited}
+							aria-label={`Rename ${apiKey.name}`}
+							title='Rename'
+							onClick={() => setEditing(true)}
+							className='-my-2 h-8 w-8 shrink-0 text-muted-foreground [&_svg]:size-3.5'
+						>
+							<Pencil aria-hidden />
+						</Button>
+					</div>
+					<span className='shrink-0 font-mono text-xs text-muted-foreground'>{apiKey.prefix}&hellip;</span>
+				</div>
+				<div className='mt-0.5 text-xs text-muted-foreground'>
+					Created {ago(apiKey.createdAt)}. {apiKey.lastUsedAt ? `Last used ${ago(apiKey.lastUsedAt)}.` : 'Never used.'}
+				</div>
+			</div>
+			<Button
+				type='button'
+				variant='ghost'
+				size='sm'
+				disabled={revoking}
+				onClick={onRevoke}
+				className='shrink-0 text-muted-foreground hover:text-destructive'
+			>
+				Revoke
+			</Button>
+		</div>
+	)
+}
+
+function RenameKey({ apiKey, onDone }: { apiKey: ApiKeySummary; onDone: () => void }) {
+	const fetcher = useFetcher()
+	const [name, setName] = useState(apiKey.name)
+	const saving = fetcher.state !== 'idle'
+	const error = saving ? null : readKeyNameError(fetcher.data)
+	const errorId = `rename-error-${apiKey.id}`
+
+	// Idle again means the list has reloaded, so the old name never flashes back
+	useEffect(() => {
+		if (fetcher.state === 'idle' && wasRenamed(fetcher.data)) onDone()
+	}, [fetcher.state, fetcher.data, onDone])
+
+	const handleSubmit = (e: React.FormEvent<HTMLFormElement>) => {
+		e.preventDefault()
+		const next = name.trim()
+		if (saving || next === '') return
+		if (next === apiKey.name) return onDone()
+		fetcher.submit(jsonToFormData({ type: 'renameApiKey', id: apiKey.id, name: next }), { method: 'post' })
+	}
+
+	return (
+		<form onSubmit={handleSubmit} className='flex flex-wrap items-start justify-end gap-2'>
+			<div className='min-w-0 flex-1 basis-40'>
+				<Input
+					aria-label={`New name for ${apiKey.name}`}
+					aria-invalid={error !== null}
+					aria-describedby={error ? errorId : undefined}
+					autoFocus
+					autoComplete='off'
+					maxLength={KEY_NAME_MAX}
+					value={name}
+					onFocus={e => e.currentTarget.select()}
+					onChange={e => setName(e.target.value)}
+					onKeyDown={e => e.key === 'Escape' && onDone()}
+					className='h-8'
+				/>
+				{error && (
+					<p id={errorId} role='alert' className='mt-1.5 text-sm text-destructive'>
+						{error}
+					</p>
+				)}
+			</div>
+			<div className='flex shrink-0 gap-2'>
+				<Button type='button' variant='ghost' size='sm' onClick={onDone}>
+					Cancel
+				</Button>
+				<Button type='submit' size='sm' disabled={saving || name.trim() === ''}>
+					Save
+				</Button>
+			</div>
+		</form>
 	)
 }
 
