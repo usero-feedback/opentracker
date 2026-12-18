@@ -23,6 +23,7 @@ import {
 	type StoryChange,
 } from './story-events.server'
 import { savedVersion } from './story-drafts'
+import type { StoryParam } from './story-link'
 import { keepTheirTicks, parseTasks, setTaskDone } from './tasks'
 import { storyOwner, type StoryOwner } from './owners'
 import { addOwner, OWNERS_INCLUDE, ownIfUnowned, removeOwner, replaceOwners, type OwnerAdd } from './owners.server'
@@ -412,6 +413,15 @@ export function createTrackerDb(
 			}
 
 			return mapStory(story)
+		},
+
+		/** The story a link names, as a list shows it. */
+		async getLinkedStory(link: StoryParam): Promise<Story | undefined> {
+			// Past the column's range there is nothing to find, and asking would throw
+			if ('number' in link && link.number > 2 ** 31 - 1) return undefined
+			const where = 'number' in link ? { projectId, number: link.number } : { projectId, id: link.id }
+			const story = await prisma.story.findFirst({ where, include: LIST_INCLUDE })
+			return story ? (await toListStories(prisma, [story]))[0] : undefined
 		},
 
 		// Lightweight lookup for transition validation

@@ -49,7 +49,12 @@ export interface TrackerLoaderData {
 		memberCount: number | null
 	}
 	velocityData: VelocityDataPoint[]
-	initialExpandedStory: number | null
+	/** The story named in ?story=, by number even when the link has its id */
+	linkedNumber: number | null
+	/** That story itself when none of the lists above has it: one accepted in an earlier iteration */
+	linkedStory: Story | null
+	/** ?story= names a story this project doesn't have; existed once, or never did */
+	missingStory: { number: number | null; existed: boolean } | null
 	/** Everyone on the project for the owner and requester pickers; empty for viewers and the public */
 	people: BoardPerson[]
 	/** The signed-in member; null for the public */

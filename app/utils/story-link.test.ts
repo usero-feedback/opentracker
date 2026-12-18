@@ -19,7 +19,7 @@ describe('parseStoryParam', () => {
 })
 
 describe('storyLink', () => {
-	it('replaces any existing story param with the number', () => {
-		expect(storyLink('https://x.test/tracker/p1?story=abc&view=1', 7)).toBe('https://x.test/tracker/p1?story=7&view=1')
+	it('names the story and nothing else, whatever view it was copied from', () => {
+		expect(storyLink('https://x.test/tracker/p1?story=abc&view=icebox', 7)).toBe('https://x.test/tracker/p1?story=7')
 	})
 })

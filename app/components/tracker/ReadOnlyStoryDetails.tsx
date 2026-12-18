@@ -3,6 +3,7 @@ import { Check, Link2, X } from 'lucide-react'
 import { cn } from '~/lib/utils'
 import { Markdown } from '~/components/ui/markdown'
 import { proofUrlLabel } from '~/utils/proof-url'
+import { storyLink } from '~/utils/story-link'
 import { storyStateConfig, storyTypeConfig } from './constants'
 import { inDialog, useBoardPeople } from './BoardAccess'
 import { Monogram } from './OwnerStack'
@@ -31,10 +32,7 @@ export function ReadOnlyStoryDetails({ story, onClose }: { story: Story; onClose
 	}, [onClose])
 
 	const copyLink = async () => {
-		const url = new URL(window.location.href)
-		url.search = ''
-		url.searchParams.set('story', String(story.number))
-		await navigator.clipboard.writeText(url.toString())
+		await navigator.clipboard.writeText(storyLink(window.location.href, story.number))
 		setCopied(true)
 		setTimeout(() => setCopied(false), 1600)
 	}

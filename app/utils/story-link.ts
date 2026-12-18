@@ -9,8 +9,15 @@ export function parseStoryParam(value: string | null): StoryParam | null {
 	return { id: trimmed }
 }
 
+export const namesStory =
+	(param: StoryParam) =>
+	(story: { id: string; number: number }): boolean =>
+		'number' in param ? story.number === param.number : story.id === param.id
+
+/** Names only the story: it may have left the view it was copied from by the time someone opens the link. */
 export function storyLink(href: string, storyNumber: number): string {
 	const url = new URL(href)
+	url.search = ''
 	url.searchParams.set('story', String(storyNumber))
 	return url.toString()
 }

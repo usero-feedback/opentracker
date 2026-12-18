@@ -1,0 +1,66 @@
+import { describe, expect, it } from 'vitest'
+import { needsBoardLoad, readBoardUrl, viewForStory, withEpic, withStory, withView } from './board-url'
+
+describe('readBoardUrl', () => {
+	it('reads the view, epic and story, and falls back to the board', () => {
+		expect(readBoardUrl('')).toEqual({ view: 'current', epicId: null, story: null })
+		expect(readBoardUrl('?view=done&story=7')).toEqual({ view: 'done', epicId: null, story: { number: 7 } })
+		expect(readBoardUrl('?epic=e1')).toMatchObject({ view: 'epics', epicId: 'e1' })
+		expect(readBoardUrl('?view=nonsense').view).toBe('current')
+	})
+})
+
+describe('moving around', () => {
+	it('opens and closes a story without touching the rest', () => {
+		expect(withStory('?view=done', 7)).toBe('?view=done&story=7')
+		expect(withStory('?view=done&story=7', null)).toBe('?view=done')
+		expect(withStory('?story=7', null)).toBe('')
+	})
+
+	it('leaves the open story and epic behind on another view', () => {
+		expect(withView('?epic=e1&story=7', 'icebox')).toBe('?view=icebox')
+		expect(withView('?view=done&story=7', 'current')).toBe('')
+		expect(withEpic('?view=epics&story=7', 'e1')).toBe('?epic=e1')
+		expect(withEpic('?epic=e1', null)).toBe('?view=epics')
+	})
+})
+
+describe('viewForStory', () => {
+	const on = (search: string, state: 'accepted' | 'started' | 'unscheduled', inEpic = false) =>
+		viewForStory(readBoardUrl(search), { state }, inEpic)
+
+	it('sends a link to where its story is now', () => {
+		expect(on('', 'started')).toBe('current')
+		expect(on('', 'unscheduled')).toBe('current')
+		expect(on('', 'accepted')).toBe('done')
+		expect(on('?view=done', 'started')).toBe('current')
+		expect(on('?view=icebox', 'started')).toBe('current')
+		expect(on('?view=mine', 'started')).toBe('current')
+	})
+
+	it('keeps the link’s own view when the story is in it', () => {
+		expect(on('?view=icebox', 'unscheduled')).toBe('icebox')
+		expect(on('?epic=e1', 'accepted', true)).toBe('epics')
+		expect(on('?epic=e1', 'started', false)).toBe('current')
+	})
+})
+
+describe('needsBoardLoad', () => {
+	const needs = (from: string, to: string, loaded = [7]) =>
+		needsBoardLoad(new URL(`https://x.test/tracker/p1${from}`), new URL(`https://x.test/tracker/p1${to}`), param =>
+			'number' in param ? loaded.includes(param.number) : false,
+		)
+
+	it('opens, closes and switches without a load', () => {
+		expect(needs('', '?story=7')).toBe(false)
+		expect(needs('?story=7', '')).toBe(false)
+		expect(needs('?view=done', '?view=icebox')).toBe(false)
+		expect(needs('?view=done', '?view=done&story=7')).toBe(false)
+	})
+
+	it('loads for Done, an epic, or a story the board doesn’t have', () => {
+		expect(needs('', '?view=done')).toBe(true)
+		expect(needs('?epic=e1', '?epic=e2')).toBe(true)
+		expect(needs('', '?story=8')).toBe(true)
+	})
+})

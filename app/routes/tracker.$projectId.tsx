@@ -5,8 +5,9 @@ import type {
 	ClientLoaderFunctionArgs,
 	LoaderFunctionArgs,
 	MetaFunction,
+	ShouldRevalidateFunctionArgs,
 } from 'react-router'
-import { data, Link, redirect, useFetcher, useFetchers, useLoaderData, useSearchParams, useSubmit } from 'react-router'
+import { data, Link, redirect, useFetcher, useFetchers, useLoaderData, useSubmit } from 'react-router'
 import { useToast } from '~/hooks/use-toast'
 import { ImportResultBanner } from '~/components/ImportResultBanner'
 import { useKeyboardShortcut } from '~/hooks/use-keyboard-shortcut'
@@ -56,7 +57,9 @@ import { deserialise, jsonToFormData, formDataToJson } from '~/utils/deserialise
 import { epicDescriptionArg, epicNameArg, epicRankArg } from '~/utils/epics'
 import { createEpic, deleteEpic, listEpics, updateEpic } from '~/utils/epics.server'
 import { savedVersion } from '~/utils/story-drafts'
-import { parseStoryParam } from '~/utils/story-link'
+import { namesStory, parseStoryParam } from '~/utils/story-link'
+import { needsBoardLoad } from '~/utils/board-url'
+import { useBoardUrl } from '~/hooks/use-board-url'
 import { useLiveBoard } from '~/hooks/use-live-board'
 import { boardCache } from '~/live/board-cache'
 import { projectChanged, revokeViewersLater } from '~/live/notify.server'
@@ -83,6 +86,7 @@ import {
 } from '~/components/tracker'
 import { Wordmark } from '~/components/Wordmark'
 import { DoneView, windowDone } from '~/components/tracker/DoneView'
+import { MissingStory } from '~/components/tracker/MissingStory'
 import { ShowMore } from '~/components/tracker/ShowMore'
 import { LIST_WINDOW, windowIterations, windowList } from '~/utils/list-window'
 import { AddStoryRow } from '~/components/tracker/AddStoryRow'
@@ -162,6 +166,7 @@ export const loader = async ({ params, request, context }: LoaderFunctionArgs) =
 			pointScale: true,
 			estimateBugsAndChores: true,
 			isPublic: true,
+			nextStoryNumber: true,
 			...CALENDAR_SELECT,
 		},
 	})
@@ -172,14 +177,6 @@ export const loader = async ({ params, request, context }: LoaderFunctionArgs) =
 		if (!user) throw redirect(getLoginRedirectString(request))
 		throw new Response('Project not found', { status: 404 })
 	}
-
-	// Old links carry the story id; resolve it to the number the board expands by
-	const initialExpandedStory =
-		storyParam === null
-			? null
-			: 'number' in storyParam
-				? storyParam.number
-				: ((await prisma.story.findFirst({ where: { id: storyParam.id, projectId }, select: { number: true } }))?.number ?? null)
 
 	try {
 		const trackerDb = createTrackerDb(prisma, projectId)
@@ -207,6 +204,12 @@ export const loader = async ({ params, request, context }: LoaderFunctionArgs) =
 				openEpicId === null ? null : prisma.epic.findFirst({ where: { id: openEpicId, projectId }, select: { labelId: true } }),
 			])
 		const epicAccepted = openEpic ? await trackerDb.getAcceptedWithLabel(openEpic.labelId) : []
+
+		const loaded = [...currentStories, ...iceboxStories, ...(doneStories ?? acceptedStories), ...epicAccepted]
+		const listed = storyParam && loaded.find(namesStory(storyParam))
+		const unlisted = storyParam && !listed ? await trackerDb.getLinkedStory(storyParam) : undefined
+		const linked = listed ?? unlisted
+		const missingNumber = storyParam && 'number' in storyParam ? storyParam.number : null
 
 		const accepted = counted(acceptedRows)
 		const computedVelocity = computeVelocity(accepted, {
@@ -252,7 +255,12 @@ export const loader = async ({ params, request, context }: LoaderFunctionArgs) =
 				memberCount: access === 'public' ? null : project._count.members,
 			},
 			velocityData,
-			initialExpandedStory,
+			linkedNumber: linked?.number ?? null,
+			linkedStory: unlisted ? (storiesFor(access, counted([unlisted]))[0] ?? null) : null,
+			missingStory:
+				storyParam && !linked
+					? { number: missingNumber, existed: missingNumber === null || missingNumber < project.nextStoryNumber }
+					: null,
 			people: members.map(boardPerson),
 			me: user && access !== 'public' ? storyOwner(user) : null,
 			access,
@@ -267,6 +275,22 @@ export const loader = async ({ params, request, context }: LoaderFunctionArgs) =
 // A reload that fails keeps the board on screen, and useLiveBoard tries again; only the first load can show the error page
 export const clientLoader = ({ params, request, serverLoader }: ClientLoaderFunctionArgs) =>
 	boardCache.load(params.projectId, request.signal, () => serverLoader<typeof loader>())
+
+// Opening and closing stories and most views need nothing new from the server
+export const shouldRevalidate = ({
+	currentUrl,
+	nextUrl,
+	nextParams,
+	formMethod,
+	defaultShouldRevalidate,
+}: ShouldRevalidateFunctionArgs) => {
+	const moving = formMethod === undefined && currentUrl.pathname === nextUrl.pathname && currentUrl.search !== nextUrl.search
+	const board = boardCache.current(nextParams.projectId)
+	if (!moving || !board) return defaultShouldRevalidate
+	const stories = [...board.currentStories, ...board.iceboxStories, ...board.acceptedStories]
+	const accepted = [...(board.doneStories ?? []), ...(board.epicAccepted?.stories ?? [])]
+	return needsBoardLoad(currentUrl, nextUrl, param => [...stories, ...accepted].some(namesStory(param)))
+}
 
 // Saves only. A read sent as an action cancels an earlier save's reload when it lands, so reads get a loader route
 const ActionSchema = z.discriminatedUnion('type', [
@@ -781,7 +805,9 @@ interface PendingReorder {
 }
 
 type BoardColumn = 'current' | 'icebox'
-type BoardView = BoardColumn | 'done' | 'mine' | 'epics'
+
+// A card scrolled to stops below the sticky iteration header, not under it
+const UNDER_HEADER = 'scroll-mt-9'
 
 const reorderFetcherKey = (storyId: string) => `reorder-${storyId}`
 
@@ -799,7 +825,9 @@ export default function Tracker() {
 		stats,
 		project,
 		velocityData,
-		initialExpandedStory,
+		linkedNumber,
+		linkedStory,
+		missingStory,
 		people,
 		me,
 		access,
@@ -808,8 +836,11 @@ export default function Tracker() {
 	} = board
 	const boardPeople = useMemo(() => ({ people, me }), [people, me])
 	const epicCount = readOnly && epics.length === 0 ? undefined : epics.length
-	// This iteration's accepts, or every accepted story once the Done view has loaded them
-	const doneStories = allDoneStories ?? acceptedStories
+	// This iteration's accepts and a linked older one, or every accepted story once the Done view has loaded them
+	const doneStories = useMemo(
+		() => allDoneStories ?? (linkedStory ? [...acceptedStories, linkedStory] : acceptedStories),
+		[allDoneStories, acceptedStories, linkedStory],
+	)
 	const viewer = useMemo(
 		() => ({
 			readOnly,
@@ -830,28 +861,15 @@ export default function Tracker() {
 	const settingsHref = access === 'owner' ? `${boardPath}/settings` : undefined
 
 	const submit = useSubmit()
-	// Local state for instant expand/collapse (no loader revalidation)
-	// Initialize from loader data (parsed from ?story param server-side for SSR)
-	const [expandedStoryNumber, setExpandedStoryNumber] = useState<number | null>(initialExpandedStory)
-
-	// Auto-scroll to expanded story on initial load from URL param
-	const initialStoryNumber = useRef(initialExpandedStory)
-	useEffect(() => {
-		if (initialStoryNumber.current === null) return
-		const storyNumber = initialStoryNumber.current
-
-		// Find the story element and scroll to it
-		const allStories = [...currentStories, ...iceboxStories, ...doneStories]
-		const story = allStories.find(s => s.number === storyNumber)
-		if (story) {
-			// Small delay to ensure DOM is rendered
-			requestAnimationFrame(() => {
-				const el = document.querySelector(`[data-story-number="${storyNumber}"]`)
-				el?.scrollIntoView({ behavior: 'smooth', block: 'start' })
-			})
-		}
-		initialStoryNumber.current = null // Only run once
-	}, [currentStories, iceboxStories, doneStories])
+	const boardUrl = useBoardUrl({
+		stories: useMemo(
+			() => [...currentStories, ...iceboxStories, ...doneStories, ...(epicAccepted?.stories ?? [])],
+			[currentStories, iceboxStories, doneStories, epicAccepted],
+		),
+		linkedNumber,
+		isInEpic: (story, epicId) => story.labels.some(l => l.id === epics.find(e => e.id === epicId)?.labelId),
+	})
+	const { storyNumber: expandedStoryNumber, epicId: openEpicId, changeView, openEpic } = boardUrl
 
 	// State-based pending reorders tracking (survives formData clearing during React Router's loading phase)
 	const [pendingReordersMap, setPendingReordersMap] = useState<Map<string, PendingReorder>>(new Map())
@@ -1017,40 +1035,8 @@ export default function Tracker() {
 		[meId, readOnly, optimisticCurrentStories],
 	)
 
-	const [searchParams, setSearchParams] = useSearchParams()
-	const [openEpicId, setOpenEpicId] = useState<string | null>(searchParams.get('epic'))
-	const [activeView, setActiveView] = useState<BoardView>(
-		searchParams.get('view') === 'done' ? 'done' : openEpicId !== null ? 'epics' : 'current',
-	)
-	// ?view=done makes the loader send every accepted story; the board view only needs this iteration's
-	const changeView = (view: BoardView) => {
-		setActiveView(view)
-		setOpenEpicId(null)
-		if ((view === 'done') === (searchParams.get('view') === 'done') && !searchParams.has('epic')) return
-		setSearchParams(
-			prev => {
-				const next = new URLSearchParams(prev)
-				if (view === 'done') next.set('view', 'done')
-				else next.delete('view')
-				next.delete('epic')
-				return next
-			},
-			{ replace: true, preventScrollReset: true },
-		)
-	}
-	// ?epic= makes the loader send that epic's accepted stories, and links to it
-	const openEpic = (epicId: string | null) => {
-		setOpenEpicId(epicId)
-		setSearchParams(
-			prev => {
-				const next = new URLSearchParams(prev)
-				if (epicId === null) next.delete('epic')
-				else next.set('epic', epicId)
-				return next
-			},
-			{ replace: true, preventScrollReset: true },
-		)
-	}
+	// ?view=mine means nothing to someone with no work of their own here
+	const activeView = boardUrl.view === 'mine' && !myWork ? 'current' : boardUrl.view
 	// This iteration's accepts plus the open epic's older ones, minus any just moved back onto the board
 	const epicDone = useMemo(() => {
 		const shown = new Set([...optimisticAcceptedStories, ...optimisticCurrentStories, ...optimisticIceboxStories].map(s => s.id))
@@ -1058,9 +1044,16 @@ export default function Tracker() {
 	}, [epicAccepted, optimisticAcceptedStories, optimisticCurrentStories, optimisticIceboxStories])
 	// Mobile tab for switching between Current and Icebox
 	// A new project opens on the Icebox, where its first story goes
+	const openInIcebox = optimisticIceboxStories.some(s => s.number === expandedStoryNumber)
+	const openInCurrent = optimisticCurrentStories.some(s => s.number === expandedStoryNumber)
 	const [mobileTab, setMobileTab] = useState<'current' | 'icebox'>(
-		currentStories.length === 0 && iceboxStories.length === 0 && !readOnly ? 'icebox' : 'current',
+		openInIcebox || (currentStories.length === 0 && iceboxStories.length === 0 && !readOnly) ? 'icebox' : 'current',
 	)
+	// The tab follows the open story, whether a link opened it or a live update moved it
+	useLayoutEffect(() => {
+		if (openInIcebox) setMobileTab('icebox')
+		else if (openInCurrent) setMobileTab('current')
+	}, [expandedStoryNumber, openInIcebox, openInCurrent])
 	// Saved on the project; show the submitted value while it saves. null clears the override.
 	const velocityFetcher = useFetcher({ key: 'set-velocity' })
 	const pendingVelocity = velocityFetcher.formData ? formDataToJson(velocityFetcher.formData).velocity : undefined
@@ -1187,30 +1180,30 @@ export default function Tracker() {
 	)
 	const noSensors = useSensors()
 
-	// Handle expanding a story (instant via local state)
 	const handleExpandStory = (storyNumber: number | null) => {
-		setExpandedStoryNumber(storyNumber)
+		if (storyNumber === null) boardUrl.closeStory()
+		else boardUrl.openStory(storyNumber)
 	}
 
-	// My work opens a story where it lives on the board, its iteration unfolded
-	const [scrollToStory, setScrollToStory] = useState<number | null>(null)
+	// A link scrolls to its story at once; My work opens a story where it lives on the board, its iteration unfolded
+	const [scrollToStory, setScrollToStory] = useState(linkedNumber === null ? null : { number: linkedNumber, smooth: false })
 	const openOnBoard = (storyNumber: number | null) => {
 		if (storyNumber === null) return
 		const iteration = iterations.find(it => it.stories.some(s => s.number === storyNumber))
 		if (iteration && collapsedIterations.has(iteration.index)) toggleIterationCollapse(iteration.index)
-		changeView('current')
 		setMobileTab('current')
-		setExpandedStoryNumber(storyNumber)
-		setScrollToStory(storyNumber)
+		setScrollToStory({ number: storyNumber, smooth: true })
+		boardUrl.openStory(storyNumber, 'current')
 	}
 	useEffect(() => {
-		if (scrollToStory === null || activeView !== 'current') return
-		const behavior = window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth'
-		requestAnimationFrame(() =>
-			document.querySelector(`[data-story-number="${scrollToStory}"]`)?.scrollIntoView({ behavior, block: 'start' }),
-		)
-		setScrollToStory(null)
-	}, [scrollToStory, activeView])
+		if (scrollToStory === null || scrollToStory.number !== expandedStoryNumber) return
+		const card = document.querySelector(`[data-story-number="${scrollToStory.number}"]`)
+		if (!card) return
+		const still = !scrollToStory.smooth || window.matchMedia('(prefers-reduced-motion: reduce)').matches
+		requestAnimationFrame(() => card.scrollIntoView({ behavior: still ? 'auto' : 'smooth', block: 'start' }))
+		// The rest of Done lands above it, so scroll again once that has loaded
+		if (activeView !== 'done' || allDoneStories !== null) setScrollToStory(null)
+	}, [scrollToStory, expandedStoryNumber, activeView, allDoneStories])
 
 	const handleSelectStory = (id: string, multi: boolean) => {
 		setSelectedStories(prev => {
@@ -1472,7 +1465,7 @@ export default function Tracker() {
 	const shownIceboxStories = [...iceboxWindow.shown, ...iceboxWindow.kept]
 	// A card in either column; Plan only shows on icebox stories
 	const columnCard = (story: Story) => (
-		<div key={story.id} ref={getStoryRef(story.id)} data-story-number={story.number}>
+		<div key={story.id} ref={getStoryRef(story.id)} data-story-number={story.number} className={UNDER_HEADER}>
 			<StoryCard
 				story={story}
 				onPlan={handlePlan}
@@ -1594,6 +1587,9 @@ export default function Tracker() {
 								</div>
 							)}
 							<ImportResultBanner />
+							{missingStory && boardUrl.isLinkTo(missingStory.number) && (
+								<MissingStory story={missingStory} onDismiss={boardUrl.closeStory} />
+							)}
 							{/* Mobile Header with hamburger */}
 							<div className='md:hidden flex items-center gap-3 px-3 py-2 border-b border-slate-700 bg-slate-900'>
 								<button
@@ -1863,7 +1859,7 @@ export default function Tracker() {
 										acceptedLoaded={epicAccepted?.epicId === openEpicId}
 										onDragging={setDraggingEpic}
 										renderStory={story => (
-											<div key={story.id} ref={getStoryRef(story.id)} data-story-number={story.number}>
+											<div key={story.id} ref={getStoryRef(story.id)} data-story-number={story.number} className={UNDER_HEADER}>
 												<StoryCard
 													story={story}
 													onPlan={handlePlan}
@@ -1911,7 +1907,12 @@ export default function Tracker() {
 													stories={shownDoneStories}
 													calendar={project.calendar}
 													renderStory={story => (
-														<div key={story.id} ref={getStoryRef(story.id)} data-story-number={story.number}>
+														<div
+															key={story.id}
+															ref={getStoryRef(story.id)}
+															data-story-number={story.number}
+															className={UNDER_HEADER}
+														>
 															<StoryCard
 																story={story}
 																isSelected={selectedStories.has(story.id)}
