@@ -37,6 +37,8 @@ import {
 	revokeInvite,
 } from '~/utils/members.server'
 import { createImportToken } from '~/utils/pivotal-import/import-token'
+import { userActor } from '~/utils/story-events.server'
+import { createTrackerDb } from '~/utils/tracker-db.server'
 import { ImportNotFoundError, linkImportedBlockers } from '~/utils/pivotal-import/import.server'
 import { applyMigrations, createEmptyDb, createTestDb, MIGRATION_FILES } from './d1'
 import { sessionCookie, testContext } from './context'
@@ -199,7 +201,11 @@ describe('board action by role', () => {
 		})
 		const label = await prisma.label.create({ data: { projectId, name: `l${number}` } })
 		const storyId = story.id
+		// A recorded change to revert
+		await createTrackerDb(prisma, projectId, { actor: userActor(users.owner) }).updateStory(storyId, { title: 'Matrix 2' })
+		const event = await prisma.storyEvent.findFirstOrThrow({ where: { storyId, field: 'title' }, select: { id: true } })
 		const bodies: Record<string, Record<string, unknown>> = {
+			revert: { type: 'revert', eventId: event.id },
 			transition: { type: 'transition', storyId, action: 'start' },
 			togglePriority: { type: 'togglePriority', storyId },
 			create: { type: 'create', title: 'New', storyType: 'feature' },
@@ -372,6 +378,8 @@ describe('MCP and REST by role', () => {
 	it('records the key’s user as requester and comment author', async () => {
 		const story = okOf(await runTool(createStory, { projectId, title: 'Who filed it' }, ctx.member))
 		expect(story.requestedBy).toBe('member')
+		const created = await prisma.storyEvent.findFirstOrThrow({ where: { storyId: String(story.id), field: 'created' } })
+		expect(created).toMatchObject({ actorUserId: users.member.id, actorKeyId: ctx.member.user.apiKey.id })
 		await runTool(addComment, { projectId, storyId: String(story.id), content: 'note' }, ctx.member)
 		const full = okOf(await runTool(getStory, { projectId, storyId: String(story.id) }, ctx.viewer))
 		expect(full.comments).toEqual([expect.objectContaining({ content: 'note', author: 'member' })])

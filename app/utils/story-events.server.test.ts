@@ -8,6 +8,7 @@ import { getStory } from '~/mcp/tools/getStory'
 import { nextStory } from '~/mcp/tools/nextStory'
 import { updateStory as updateStoryTool } from '~/mcp/tools/updateStory'
 import type { McpContext } from '~/mcp/types'
+import { ownerMembership } from './members.server'
 import { moveStory } from './move-story.server'
 import { canRevert, historyEntries, userActor, type Actor, type CurrentValues } from './story-events.server'
 import { revertStoryEvent } from './story-revert.server'
@@ -35,7 +36,7 @@ afterAll(async () => {
 })
 
 async function project(name: string): Promise<string> {
-	return (await prisma.project.create({ data: { name, userId: owner.id } })).id
+	return (await prisma.project.create({ data: { name, userId: owner.id, members: ownerMembership(owner.id) } })).id
 }
 
 const draft = (title: string, overrides: Partial<NewStory> = {}): NewStory => ({
