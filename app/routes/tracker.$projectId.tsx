@@ -75,7 +75,7 @@ import {
 import { Wordmark } from '~/components/Wordmark'
 import { DoneView, windowDone } from '~/components/tracker/DoneView'
 import { ShowMore } from '~/components/tracker/ShowMore'
-import { LIST_WINDOW, windowIterations } from '~/utils/list-window'
+import { LIST_WINDOW, windowIterations, windowList } from '~/utils/list-window'
 import { FirstStoryInput } from '~/components/tracker/FirstStoryInput'
 import { screenReaderInstructions, storyAnnouncements } from '~/components/tracker/dnd-announcements'
 import type { AddStoryDestination, Story, StoryState, TrackerLoaderData } from '~/components/tracker'
@@ -1160,6 +1160,12 @@ export default function Tracker() {
 	const [selectedStories, setSelectedStories] = useState<Set<string>>(new Set())
 	const [copyButtonText, setCopyButtonText] = useState('Copy for LLM')
 	const [addStoryTo, setAddStoryTo] = useState<AddStoryDestination | null>(null)
+	// Stories added here since the page loaded; they show even past the Icebox's "Show more" cut
+	const [addedIds, setAddedIds] = useState<ReadonlySet<string>>(new Set())
+	const handleAdded = (destination: AddStoryDestination, storyId: string) => {
+		setMobileTab(destination)
+		setAddedIds(prev => new Set(prev).add(storyId))
+	}
 	const [searchQuery, setSearchQuery] = useState('')
 	const [activeStory, setActiveStory] = useState<Story | null>(null)
 	const [draggingEpic, setDraggingEpic] = useState(false)
@@ -1448,13 +1454,28 @@ export default function Tracker() {
 
 	// Search sits in the Icebox header, so it only narrows the Icebox
 	const visibleIceboxStories = filterStories(optimisticIceboxStories)
-	const shownIceboxStories = visibleIceboxStories.slice(0, iceboxLimit)
-	const shownIcebox = (
-		<ShowMore
-			hidden={visibleIceboxStories.length - shownIceboxStories.length}
-			onShowMore={() => setIceboxLimit(n => n + LIST_WINDOW)}
-		/>
+	const iceboxWindow = windowList(visibleIceboxStories, iceboxLimit, s => addedIds.has(s.id))
+	const shownIceboxStories = [...iceboxWindow.shown, ...iceboxWindow.kept]
+	const iceboxCard = (story: Story) => (
+		<div key={story.id} ref={getStoryRef(story.id)} data-story-number={story.number}>
+			<StoryCard
+				story={story}
+				isSelected={selectedStories.has(story.id)}
+				onSelect={handleSelectStory}
+				isExpanded={expandedStoryNumber === story.number}
+				onExpand={handleExpandStory}
+				allLabels={labels}
+				isOptimistic={pendingReorders.some(p => p.storyId === story.id) || pendingTransitions.some(p => p.storyId === story.id)}
+				releaseRisk={story.type === 'release' ? releaseRisks.get(story.id) : undefined}
+			/>
+		</div>
 	)
+	// One flat keyed list, so an added card keeps its open edit when Show more reaches it
+	const iceboxCards = [
+		...iceboxWindow.shown.map(iceboxCard),
+		<ShowMore key='show-more' hidden={iceboxWindow.hidden} onShowMore={() => setIceboxLimit(n => n + LIST_WINDOW)} />,
+		...iceboxWindow.kept.map(iceboxCard),
+	]
 	const filteredDoneStories = filterStories(doneStories)
 	const shownDoneStories = useMemo(
 		() => windowDone(filteredDoneStories, project.calendar, doneLimit),
@@ -1467,11 +1488,11 @@ export default function Tracker() {
 		const backlog = iterations.filter(i => !i.isCurrent).flatMap(i => i.stories)
 		const backlogIndex = backlog.findIndex(isOpen)
 		if (backlogIndex >= 0) setBacklogLimit(n => Math.max(n, backlogIndex + 1))
-		const iceboxIndex = visibleIceboxStories.findIndex(isOpen)
+		const iceboxIndex = visibleIceboxStories.findIndex(s => isOpen(s) && !addedIds.has(s.id))
 		if (iceboxIndex >= 0) setIceboxLimit(n => Math.max(n, iceboxIndex + 1))
 		const doneIndex = filteredDoneStories.findIndex(isOpen)
 		if (doneIndex >= 0) setDoneLimit(n => Math.max(n, doneIndex + 1))
-	}, [expandedStoryNumber, iterations, visibleIceboxStories, filteredDoneStories])
+	}, [expandedStoryNumber, iterations, visibleIceboxStories, filteredDoneStories, addedIds])
 	const projectIsEmpty =
 		!readOnly && optimisticCurrentStories.length === 0 && optimisticIceboxStories.length === 0 && stats.doneCount === 0
 
@@ -1751,24 +1772,7 @@ export default function Tracker() {
 
 											<div className='flex-1 overflow-y-auto'>
 												<DroppableColumn id='icebox-column' stories={shownIceboxStories}>
-													{shownIceboxStories.map(story => (
-														<div key={story.id} ref={getStoryRef(story.id)} data-story-number={story.number}>
-															<StoryCard
-																story={story}
-																isSelected={selectedStories.has(story.id)}
-																onSelect={handleSelectStory}
-																isExpanded={expandedStoryNumber === story.number}
-																onExpand={handleExpandStory}
-																allLabels={labels}
-																isOptimistic={
-																	pendingReorders.some(p => p.storyId === story.id) ||
-																	pendingTransitions.some(p => p.storyId === story.id)
-																}
-																releaseRisk={story.type === 'release' ? releaseRisks.get(story.id) : undefined}
-															/>
-														</div>
-													))}
-													{shownIcebox}
+													{iceboxCards}
 													{projectIsEmpty ? (
 														<FirstStoryInput />
 													) : (
@@ -1813,24 +1817,7 @@ export default function Tracker() {
 
 										<div className='flex-1 overflow-y-auto'>
 											<DroppableColumn id='icebox-column' stories={shownIceboxStories}>
-												{shownIceboxStories.map(story => (
-													<div key={story.id} ref={getStoryRef(story.id)} data-story-number={story.number}>
-														<StoryCard
-															story={story}
-															isSelected={selectedStories.has(story.id)}
-															onSelect={handleSelectStory}
-															isExpanded={expandedStoryNumber === story.number}
-															onExpand={handleExpandStory}
-															allLabels={labels}
-															isOptimistic={
-																pendingReorders.some(p => p.storyId === story.id) ||
-																pendingTransitions.some(p => p.storyId === story.id)
-															}
-															releaseRisk={story.type === 'release' ? releaseRisks.get(story.id) : undefined}
-														/>
-													</div>
-												))}
-												{shownIcebox}
+												{iceboxCards}
 												{visibleIceboxStories.length === 0 && (
 													<div className='p-4 text-center text-sm text-slate-500'>
 														{searchQuery ? `No stories match "${searchQuery}"` : 'Nothing in the Icebox'}
@@ -1951,7 +1938,7 @@ export default function Tracker() {
 						</div>
 
 						{/* Current's "+" adds to Current; everything else adds to the Icebox */}
-						{!readOnly && <AddStoryDialog destination={addStoryTo} onClose={() => setAddStoryTo(null)} onAdded={setMobileTab} />}
+						{!readOnly && <AddStoryDialog destination={addStoryTo} onClose={() => setAddStoryTo(null)} onAdded={handleAdded} />}
 					</div>
 
 					{/* Drag Overlay - shows dragged item */}

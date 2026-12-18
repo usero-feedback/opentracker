@@ -1,5 +1,17 @@
 import { describe, expect, it } from 'vitest'
-import { windowIterations } from './list-window'
+import { windowIterations, windowList } from './list-window'
+
+describe('windowList', () => {
+	const items = ['a', 'b', 'c', 'd', 'e']
+
+	it('cuts at the limit but keeps a just-added item past it, uncounted in what is hidden', () => {
+		expect(windowList(items, 2, item => item === 'e')).toEqual({ shown: ['a', 'b'], kept: ['e'], hidden: 2 })
+	})
+
+	it('lists an added item once, in place, when it is inside the limit', () => {
+		expect(windowList(items, 5, item => item === 'e')).toEqual({ shown: items, kept: [], hidden: 0 })
+	})
+})
 
 const iteration = (index: number, count: number, isCurrent = false) => ({
 	index,

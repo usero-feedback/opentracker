@@ -17,7 +17,7 @@ export type AddStoryDestination = 'current' | 'icebox'
 interface AddStoryDialogProps {
 	destination: AddStoryDestination | null
 	onClose: () => void
-	onAdded?: (destination: AddStoryDestination) => void
+	onAdded?: (destination: AddStoryDestination, storyId: string) => void
 }
 
 export function AddStoryDialog({ destination, onClose, onAdded }: AddStoryDialogProps) {
@@ -70,7 +70,7 @@ export function AddStoryDialog({ destination, onClose, onAdded }: AddStoryDialog
 		setStoryType('feature')
 		setPoints('unestimated')
 		setDeadline('')
-		onAdded?.(target)
+		onAdded?.(target, id)
 		onClose()
 	}
 

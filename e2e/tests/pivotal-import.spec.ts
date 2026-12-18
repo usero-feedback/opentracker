@@ -1,6 +1,6 @@
 import path from 'node:path'
 import { expect, test, type Locator, type Page } from '@playwright/test'
-import { PROJECT_URL, signupFreshUser, waitForHydration } from '../utils/fixtures'
+import { boardActionSaved, PROJECT_URL, signupFreshUser, waitForHydration } from '../utils/fixtures'
 
 const EXPORT = path.resolve('e2e/fixtures/acme_web_20250320_0915.csv')
 
@@ -47,6 +47,34 @@ test.describe('Pivotal Tracker import', () => {
 		await expect(done).toHaveText(/Done\s*5/)
 		await done.click()
 		await expect(story(page, 'Sign up with Google')).toBeVisible()
+	})
+
+	test('a story added to an Icebox longer than the list shows past the Show more cut', async ({ page }) => {
+		const rows = Array.from({ length: 205 }, (_, i) => `${i + 1},Imported ${i + 1},feature,unscheduled`)
+		await page.getByLabel('Start from a Pivotal Tracker export').setInputFiles({
+			name: 'long_icebox.csv',
+			mimeType: 'text/csv',
+			buffer: Buffer.from(['Id,Title,Type,Current State', ...rows].join('\n')),
+		})
+		await page.getByRole('button', { name: 'Import 205 stories' }).click()
+		await page.waitForURL(PROJECT_URL, { timeout: 30_000 })
+		await waitForHydration(page)
+		await expect(page.getByRole('button', { name: 'Show 5 more' })).toBeVisible()
+
+		await page.locator('[aria-label="Add story to Icebox"]:visible').first().click()
+		const dialog = page.getByRole('dialog', { name: 'Add Story' })
+		await dialog.locator('#title').fill('Just added')
+		const saved = boardActionSaved(page, 'create')
+		await dialog.getByRole('button', { name: 'Add to Icebox' }).click()
+		await saved
+		await expect(page.getByRole('button', { name: 'Show 5 more' })).toBeVisible()
+		// Opening it shows its details without unfolding the rest
+		await story(page, 'Just added').click()
+		await expect(story(page, 'Just added').getByLabel('Story title')).toHaveValue('Just added')
+		await expect(page.getByRole('button', { name: 'Show 5 more' })).toBeVisible()
+
+		await page.getByRole('button', { name: 'Show 5 more' }).click()
+		await expect(page.locator('[data-column="icebox-column"] [aria-label^="Story: "]')).toHaveCount(206)
 	})
 
 	test('explains a file that is not a Pivotal export', async ({ page }) => {

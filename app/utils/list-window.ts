@@ -1,6 +1,17 @@
 // Cards rendered per long list before a "Show more"; thousands of sortable cards hang the browser
 export const LIST_WINDOW = 200
 
+/** The first `limit` cards, then any past the cut to show anyway, so a new card never lands hidden. */
+export function windowList<S>(
+	items: readonly S[],
+	limit: number,
+	keep: (item: S) => boolean,
+): { shown: S[]; kept: S[]; hidden: number } {
+	const past = items.slice(limit)
+	const kept = past.filter(keep)
+	return { shown: items.slice(0, limit), kept, hidden: past.length - kept.length }
+}
+
 interface IterationLike<S> {
 	isCurrent: boolean
 	stories: S[]
