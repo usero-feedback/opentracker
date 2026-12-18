@@ -1,4 +1,5 @@
 import { BLOCKED_REASON_MAX } from '../blocked'
+import { matchesMember, MAX_OWNERS } from '../owners'
 import { isProofUrl } from '../proof-url'
 import type { StoryState, StoryType } from '../tracker-db.server'
 import type { PivotalStory } from './pivotal'
@@ -30,6 +31,10 @@ export interface ImportStory {
 	proofUrl: string | null
 	labels: string[]
 	comments: ImportComment[]
+	/** Pivotal's Requested By when it names someone on the project; otherwise it stays in the description */
+	requestedBy: string | null
+	/** Pivotal's Owned By names that match someone on the project */
+	ownedBy: string[]
 }
 
 export interface ImportSummary {
@@ -202,7 +207,9 @@ export function pivotalVelocity(
 	return Math.min(100, Math.max(1, Math.round(total / (lastFinished - from + 1))))
 }
 
-export function buildImportPlan(pivotal: PivotalStory[], now = new Date()): ImportPlan {
+/** memberEmails: who will be on the new project, so their names become owners and requesters instead of a note. */
+export function buildImportPlan(pivotal: PivotalStory[], now = new Date(), memberEmails: readonly string[] = []): ImportPlan {
+	const isMember = (name: string) => memberEmails.some(email => matchesMember(name, email))
 	const summary: ImportSummary = { stories: 0, labels: 0, comments: 0, estimatesAdjusted: 0, estimatesCleared: 0, epics: 0 }
 	const labels = new Set<string>()
 	const rows = pivotal.map((story, fileIndex) => ({ story, fileIndex }))
@@ -232,10 +239,20 @@ export function buildImportPlan(pivotal: PivotalStory[], now = new Date()): Impo
 			}),
 		)
 		summary.comments += comments.length
+		const requestedBy = story.requestedBy && isMember(story.requestedBy) ? story.requestedBy : null
+		const ownedBy = story.ownedBy.filter(isMember).slice(0, MAX_OWNERS)
+		// Only the people who aren't on the project stay as a note
+		const unmatched = {
+			...story,
+			requestedBy: requestedBy ? '' : story.requestedBy,
+			ownedBy: story.ownedBy.filter(n => !isMember(n)),
+		}
 		const importStory: ImportStory = {
 			title: story.title,
 			pivotalId: /^\d+$/.test(story.id) ? story.id : null,
-			description: buildDescription(story, change === 'none' ? null : story.estimate),
+			description: buildDescription(unmatched, change === 'none' ? null : story.estimate),
+			requestedBy,
+			ownedBy,
 			type,
 			state: story.state,
 			points,

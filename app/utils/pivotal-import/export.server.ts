@@ -1,5 +1,6 @@
 import type { PrismaClient } from '@prisma/client'
 import { iterationEndDate, iterationStartDate } from '../iterations'
+import { OWNERS_INCLUDE } from '../owners.server'
 import { storyLink } from '../story-link'
 import { escapeFormula } from './csv'
 
@@ -20,6 +21,9 @@ export interface ExportStory {
 	createdAt: Date
 	labels: string[]
 	comments: Array<{ content: string; createdAt: Date }>
+	/** Emails, so an import back here matches them to members */
+	requestedBy: string | null
+	owners: string[]
 }
 
 export interface ExportProject {
@@ -56,6 +60,8 @@ function boardOrder(stories: ExportStory[]): ExportStory[] {
 /** Pivotal Tracker's CSV columns, so the file opens anywhere a Pivotal export does and imports back here unchanged. */
 export function exportPivotalCsv(project: ExportProject, stories: ExportStory[]): string {
 	const commentColumns = Math.max(0, ...stories.map(s => s.comments.length))
+	// Pivotal always had at least one Owned By column
+	const ownerColumns = Math.max(1, ...stories.map(s => s.owners.length))
 	const header = [
 		'Id',
 		'Title',
@@ -70,8 +76,10 @@ export function exportPivotalCsv(project: ExportProject, stories: ExportStory[])
 		'Created at',
 		'Accepted at',
 		'Deadline',
+		'Requested By',
 		'Description',
 		'URL',
+		...Array.from({ length: ownerColumns }, () => 'Owned By'),
 		'Blocker',
 		'Blocker Status',
 		'Pull Request',
@@ -95,8 +103,11 @@ export function exportPivotalCsv(project: ExportProject, stories: ExportStory[])
 			story.createdAt.toISOString(),
 			story.acceptedAt?.toISOString() ?? '',
 			story.deadline ?? '',
+			story.requestedBy ?? '',
 			story.description,
 			storyLink(project.url, story.number),
+			...story.owners,
+			...Array.from({ length: ownerColumns - story.owners.length }, () => ''),
 			story.blockedReason ?? '',
 			story.blockedReason === null ? '' : 'unresolved',
 			story.proofUrl ?? '',
@@ -120,7 +131,14 @@ export async function loadExportStories(prisma: PrismaClient, projectId: string)
 		include: {
 			labels: { include: { label: { select: { name: true } } } },
 			comments: { select: { content: true, createdAt: true }, orderBy: { createdAt: 'asc' } },
+			requestedBy: { select: { email: true } },
+			owners: OWNERS_INCLUDE,
 		},
 	})
-	return stories.map(s => ({ ...s, labels: s.labels.map(l => l.label.name) }))
+	return stories.map(s => ({
+		...s,
+		labels: s.labels.map(l => l.label.name),
+		requestedBy: s.requestedBy?.email ?? null,
+		owners: s.owners.map(o => o.user.email),
+	}))
 }

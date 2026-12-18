@@ -4,7 +4,8 @@ import { projectChanged } from '~/live/notify.server'
 import { BLOCKED_REASON_MAX } from '../blocked'
 import { defaultLabelColor } from '../label-colors'
 import { boardAccess, canEdit, membershipOf } from '../board-access'
-import { ownerMembership } from '../members.server'
+import { listMembers, ownerMembership } from '../members.server'
+import { canOwnStories, matchesMember, MAX_OWNERS } from '../owners'
 import { iterationNumberAt, iterationStartDate } from '../iterations'
 import { proofUrlArg } from '../proof-url'
 import { eventRows, IMPORT_ACTOR, insertEventRows, type StoryChange, type StoryEventRow } from '../story-events.server'
@@ -17,6 +18,7 @@ import {
 	LABEL_ROWS_PER_INSERT,
 	MAX_INSERTS_PER_REQUEST,
 	NEW_LABEL_ROWS_PER_INSERT,
+	OWNER_ROWS_PER_INSERT,
 	splitEvery,
 	STORY_ROWS_PER_INSERT,
 } from './chunks'
@@ -48,6 +50,9 @@ const ImportStorySchema = z
 		proofUrl: proofUrlArg.nullable().default(null),
 		labels: z.array(labelName).max(100),
 		comments: z.array(z.object({ content: z.string().min(1).max(200_000), createdAt: isoDate.nullable() })).max(2000),
+		// Names or emails that match someone on the project; anyone else is a note in the description
+		requestedBy: z.string().trim().min(1).max(320).nullable().default(null),
+		ownedBy: z.array(z.string().trim().min(1).max(320)).max(MAX_OWNERS).default([]),
 	})
 	.refine(story => story.type !== 'release' || story.points === null, 'Releases cannot carry points')
 
@@ -156,16 +161,19 @@ export async function importStories(
 		projectId,
 		[...new Set(stories.flatMap(s => s.labels))].filter(name => !known.has(name)),
 	)
-	const [labels, first] = await Promise.all([
+	const [labels, first, members] = await Promise.all([
 		prisma.label.findMany({ where: { projectId }, select: { id: true, name: true } }),
 		reserveStoryNumbers(prisma, projectId, stories.length),
+		listMembers(prisma, projectId),
 	])
 	const labelIds = new Map(labels.map(l => [l.name, l.id]))
+	const memberNamed = (name: string) => members.find(m => matchesMember(name, m.email))
 	const calendar = { projectStart: project.createdAt, iterationLength: project.iterationLength }
 
 	const storyRows: Prisma.StoryCreateManyInput[] = []
 	const commentRows: Prisma.CommentCreateManyInput[] = []
 	const labelRows: Prisma.StoryLabelCreateManyInput[] = []
+	const ownerRows: Prisma.StoryOwnerCreateManyInput[] = []
 	const createdEvents: StoryEventRow[] = []
 	const pivotalIdByStoryId = new Map<string, string>()
 	stories.forEach((story, i) => {
@@ -189,8 +197,8 @@ export async function importStories(
 			acceptedAt,
 			blockedReason: story.blockedReason,
 			proofUrl: story.proofUrl,
-			// The importer files them here; each comment names its Pivotal author in its text
-			requestedById: userId,
+			// Pivotal's requester when they're on the project, else the importer; each comment names its Pivotal author in its text
+			requestedById: (story.requestedBy === null ? undefined : memberNamed(story.requestedBy)?.userId) ?? userId,
 			createdAt,
 			updatedAt: now,
 		})
@@ -206,6 +214,15 @@ export async function importStories(
 			const labelId = labelIds.get(name)
 			if (labelId) labelRows.push({ storyId: id, labelId })
 		}
+		const ownerIds = new Set(
+			story.ownedBy.flatMap(name => {
+				const member = memberNamed(name)
+				return member && canOwnStories(member.role) ? [member.userId] : []
+			}),
+		)
+		// A millisecond apart keeps Pivotal's order
+		for (const [n, ownerId] of [...ownerIds].entries())
+			ownerRows.push({ storyId: id, userId: ownerId, createdAt: new Date(now.getTime() + n) })
 	})
 
 	const numbers: PivotalNumber[] = []
@@ -218,6 +235,7 @@ export async function importStories(
 	}
 	for (const rows of splitEvery(commentRows, COMMENT_ROWS_PER_INSERT)) await prisma.comment.createMany({ data: rows })
 	for (const rows of splitEvery(labelRows, LABEL_ROWS_PER_INSERT)) await prisma.storyLabel.createMany({ data: rows })
+	for (const rows of splitEvery(ownerRows, OWNER_ROWS_PER_INSERT)) await prisma.storyOwner.createMany({ data: rows })
 	await insertEventRows(prisma, createdEvents)
 	projectChanged(prisma, projectId)
 	return { imported: stories.length, numbers }

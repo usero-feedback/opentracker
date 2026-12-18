@@ -59,7 +59,8 @@ export const loader = async ({ request, context }: LoaderFunctionArgs) => {
 	// A first project has nowhere to cancel back to
 	const hasProjects =
 		(await getPrisma({ context }).projectMember.findFirst({ where: { userId: user.id }, select: { projectId: true } })) !== null
-	return { hasProjects }
+	// The importer is the new project's one member, so Pivotal names that are theirs become owners
+	return { hasProjects, email: user.email }
 }
 
 export const action = ({ request, context }: ActionFunctionArgs) =>
@@ -90,7 +91,7 @@ const tileClass =
 	'group flex min-h-36 flex-col justify-between gap-6 rounded-lg border border-slate-700 p-5 text-left transition-colors hover:border-slate-400 hover:bg-slate-800/40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 focus-visible:ring-offset-2 focus-visible:ring-offset-slate-950'
 
 export default function NewProject() {
-	const { hasProjects } = useLoaderData<typeof loader>()
+	const { hasProjects, email } = useLoaderData<typeof loader>()
 	const fetcher = useFetcher()
 	const navigate = useNavigate()
 	const [fromScratch, setFromScratch] = useState(false)
@@ -117,7 +118,7 @@ export default function NewProject() {
 
 	const onFile = async (file: File) => {
 		setImportError(null)
-		const read = await readPivotalFile(file)
+		const read = await readPivotalFile(file, [email])
 		setPivotalFile(read)
 		const name = getValues('name').trim()
 		if (read.status === 'ready' && (name === '' || name === prefilledName.current)) {

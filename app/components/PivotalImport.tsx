@@ -33,10 +33,14 @@ export function resultLine(summary: ImportSummary, blockersLinked = true): strin
 	return `Imported ${summaryLine(summary)}.${estimates}${blockers}`
 }
 
-export async function readPivotalFile(file: File): Promise<PivotalFile> {
+export async function readPivotalFile(file: File, memberEmails: readonly string[] = []): Promise<PivotalFile> {
 	if (file.size > MAX_FILE_BYTES) return { status: 'invalid', name: file.name, error: 'This file is over 50 MB.' }
 	try {
-		return { status: 'ready', name: file.name, plan: buildImportPlan(parsePivotalCsv(await file.text())) }
+		return {
+			status: 'ready',
+			name: file.name,
+			plan: buildImportPlan(parsePivotalCsv(await file.text()), new Date(), memberEmails),
+		}
 	} catch (error) {
 		if (error instanceof PivotalImportError) return { status: 'invalid', name: file.name, error: error.message }
 		return { status: 'invalid', name: file.name, error: "This file couldn't be read as a Pivotal Tracker CSV export." }

@@ -183,6 +183,47 @@ describe('CSV export', () => {
 		expect(imported).toEqual({ name, iterationLength: 7 })
 	})
 
+	it('exports owners and the requester by email, and an import back gives them to the members it can match', async () => {
+		const teammate = await prisma.user.create({ data: { email: 'sam.chen@example.com', password: 'x' } })
+		const original = await seedProject('People', [{ title: 'Paired', state: 'started', position: 0 }])
+		const story = await prisma.story.findFirstOrThrow({ where: { projectId: original } })
+		await prisma.story.update({ where: { id: story.id }, data: { requestedById: teammate.id } })
+		await prisma.storyOwner.createMany({
+			data: [
+				{ storyId: story.id, userId },
+				{ storyId: story.id, userId: teammate.id },
+			],
+		})
+
+		const csv = exportPivotalCsv(
+			{ name: 'People', url: `http://localhost/tracker/${original}`, createdAt: daysAgo(60), iterationLength: 7 },
+			await loadExportStories(prisma, original),
+		)
+		const [header, row] = parseCsv(csv)
+		expect(header.filter(h => h === 'Owned By')).toHaveLength(2)
+		expect(row[header.indexOf('Requested By')]).toBe('sam.chen@example.com')
+
+		// The importer is the new project's only member
+		const [planned] = buildImportPlan(parsePivotalCsv(csv), now, ['me@example.com']).stories
+		expect(planned.ownedBy).toEqual(['me@example.com'])
+		expect(planned.description).toContain('Requested by sam.chen@example.com, owned by sam.chen@example.com.')
+
+		const secret = 'export-test-secret'
+		const { projectId: copy, importToken } = await startImport(
+			prisma,
+			userId,
+			{ type: 'start', name: 'People copy', projectStart: null, iterationLength: null, velocity: null, labels: [] },
+			secret,
+			now,
+		)
+		await importStories(prisma, userId, copy, [planned], { secret, token: importToken }, now)
+		const imported = await prisma.story.findFirstOrThrow({
+			where: { projectId: copy },
+			select: { requestedById: true, owners: { select: { userId: true } } },
+		})
+		expect(imported).toEqual({ requestedById: userId, owners: [{ userId }] })
+	})
+
 	it('names the file the way the importer reads a project name back', () => {
 		expect(exportFileName('Acme web', new Date('2026-12-17T09:05:00Z'))).toBe('Acme_web_20261217_0905.csv')
 		expect(projectNameFromFileName('Acme_web_20261217_0905.csv')).toBe('Acme web')

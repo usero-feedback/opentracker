@@ -323,8 +323,36 @@ describe('buildImportPlan on a full export', () => {
 	})
 })
 
+describe('owners and requesters from Pivotal names', () => {
+	const story = pivotal({ requestedBy: 'Ana Lopez', ownedBy: ['Priya Nair', 'Sam Chen'], createdAt: NOW })
+
+	it('maps names that match a member and keeps the rest as the description note', () => {
+		const [mapped] = buildImportPlan([story], NOW, ['priya.nair@acme.test']).stories
+		expect(mapped.ownedBy).toEqual(['Priya Nair'])
+		expect(mapped.requestedBy).toBeNull()
+		expect(mapped.description).toContain('Requested by Ana Lopez, owned by Sam Chen.')
+		expect(mapped.description).not.toContain('Priya')
+	})
+
+	it('drops the note when everyone matches, by email as well as by name', () => {
+		const [mapped] = buildImportPlan([pivotal({ requestedBy: 'ana@acme.test', ownedBy: ['Priya Nair'], createdAt: NOW })], NOW, [
+			'ana@acme.test',
+			'priya_nair@acme.test',
+		]).stories
+		expect(mapped).toMatchObject({ requestedBy: 'ana@acme.test', ownedBy: ['Priya Nair'], description: '' })
+	})
+
+	it('maps nobody without members, as before', () => {
+		const [mapped] = buildImportPlan([story], NOW).stories
+		expect(mapped).toMatchObject({ requestedBy: null, ownedBy: [] })
+		expect(mapped.description).toContain('Requested by Ana Lopez, owned by Priya Nair and Sam Chen.')
+	})
+})
+
 describe('chunkStories', () => {
-	const story = (comments: number, labels: number): ImportStory => ({
+	const story = (comments: number, labels: number, owners = 0): ImportStory => ({
+		requestedBy: null,
+		ownedBy: Array.from({ length: owners }, (_, i) => `o${i}@example.com`),
 		pivotalId: null,
 		title: 'x',
 		description: '',
@@ -347,7 +375,7 @@ describe('chunkStories', () => {
 	})
 
 	it('splits thousands of stories into requests inside the insert budget, in order', () => {
-		const stories = Array.from({ length: 4000 }, (_, i) => ({ ...story(i % 7, i % 3), title: `s${i}` }))
+		const stories = Array.from({ length: 4000 }, (_, i) => ({ ...story(i % 7, i % 3, i % 3), title: `s${i}` }))
 		const chunks = chunkStories(stories)
 		expect(chunks.length).toBeGreaterThan(1)
 		for (const chunk of chunks) expect(insertCount(chunk)).toBeLessThanOrEqual(MAX_INSERTS_PER_REQUEST)
