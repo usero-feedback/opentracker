@@ -361,7 +361,9 @@ test.describe('Live board', () => {
 
 		// Typing a comment: new ones go in above it
 		const box = page.getByRole('textbox', { name: 'New comment' })
+		await box.click()
 		await box.fill('My own thought')
+		await box.scrollIntoViewIfNeeded()
 		const boxTop = await top(box)
 		const long = 'A long answer.\n\n'.repeat(12)
 		await mcp(page, key, 'add_comment', { projectId, storyId, content: 'On it now' })

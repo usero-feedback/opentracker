@@ -110,7 +110,7 @@ describe('stored drafts', () => {
 		writeDraft('s1', 'title', 'me', draft('New', 'Old'))
 		const key = 'draft:s1:title'
 		const typedElsewhere = (at: number) =>
-			store.set(key, JSON.stringify({ ...draft('Theirs', 'Old'), userId: 'me', page: 'other tab', at }))
+			store.set(key, JSON.stringify({ ...draft('Theirs', 'Old'), userId: 'me', tab: 'other tab', at }))
 		typedElsewhere(Date.now())
 		expect(readDraft('s1', 'title', 'me')).toBeNull()
 		clearDraft('s1', 'title')
@@ -122,10 +122,10 @@ describe('stored drafts', () => {
 	it('lets go of its drafts when the page goes', () => {
 		writeDraft('s1', 'title', 'me', draft('New', 'Old'))
 		releaseDrafts({ type: 'pagehide' })
-		expect(store.get('draft:s1:title')).toContain('"page":null')
+		expect(store.get('draft:s1:title')).toContain('"tab":null')
 		releaseDrafts({ type: 'pageshow' })
 		writeDraft('s1', 'title', 'me', draft('Newer', 'Old'))
-		expect(store.get('draft:s1:title')).not.toContain('"page":null')
+		expect(store.get('draft:s1:title')).not.toContain('"tab":null')
 	})
 
 	it('still holds the text when the browser refuses to store it', () => {

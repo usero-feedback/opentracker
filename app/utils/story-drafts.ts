@@ -15,8 +15,8 @@ export type Draft = z.infer<typeof DraftSchema>
 
 const StoredDraft = DraftSchema.extend({
 	userId: z.string().nullable(),
-	// The page it is being typed in, until that page goes
-	page: z.string().nullable(),
+	// The tab it is being typed in, until that page goes
+	tab: z.string().nullable(),
 	at: z.number(),
 })
 type StoredDraft = z.infer<typeof StoredDraft>
@@ -95,7 +95,19 @@ function writeRaw(key: string, stored: StoredDraft): void {
 	}
 }
 
-const PAGE = Math.random().toString(36).slice(2)
+// The same across a reload: Firefox can drop what a page stores while it unloads, so letting go then is not enough
+function tabId(): string {
+	const fresh = Math.random().toString(36).slice(2)
+	if (typeof window === 'undefined') return fresh
+	try {
+		const id = sessionStorage.getItem('tab') ?? fresh
+		sessionStorage.setItem('tab', id)
+		return id
+	} catch {
+		return fresh
+	}
+}
+const TAB = tabId()
 // A page that crashed never let go of its drafts, so typing this old is free to pick up
 const ABANDONED_MS = 60_000
 const written = new Set<string>()
@@ -107,7 +119,7 @@ function readStored(key: string): StoredDraft | null {
 	if (raw === null) return null
 	try {
 		const stored = StoredDraft.parse(JSON.parse(raw))
-		const elsewhere = stored.page !== null && stored.page !== PAGE && Date.now() - stored.at < ABANDONED_MS
+		const elsewhere = stored.tab !== null && stored.tab !== TAB && Date.now() - stored.at < ABANDONED_MS
 		return elsewhere ? null : stored
 	} catch {
 		return null
@@ -120,7 +132,7 @@ export function releaseDrafts(event: Pick<Event, 'type'>): void {
 	if (!leaving) return
 	for (const key of written) {
 		const stored = readStored(key)
-		if (stored) writeRaw(key, { ...stored, page: null })
+		if (stored) writeRaw(key, { ...stored, tab: null })
 	}
 }
 if (typeof window !== 'undefined') {
@@ -138,7 +150,7 @@ export function readDraft(storyId: string, field: DraftField, userId: string | n
 export function writeDraft(storyId: string, field: DraftField, userId: string | null, draft: Draft): void {
 	const key = draftKey(storyId, field)
 	written.add(key)
-	writeRaw(key, { ...draft, userId, page: leaving ? null : PAGE, at: Date.now() })
+	writeRaw(key, { ...draft, userId, tab: leaving ? null : TAB, at: Date.now() })
 }
 
 export function clearDraft(storyId: string, field: DraftField): void {
