@@ -1,0 +1,427 @@
+import { createHash, createHmac } from 'node:crypto'
+import type { PrismaClient } from '@prisma/client'
+import type { AppLoadContext } from 'react-router'
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
+import { z } from 'zod'
+import { addComment } from '~/mcp/tools/addComment'
+import { createEpic } from '~/mcp/tools/createEpic'
+import { moveStory } from '~/mcp/tools/moveStory'
+import { nextStory } from '~/mcp/tools/nextStory'
+import { updateStory } from '~/mcp/tools/updateStory'
+import type { McpContext } from '~/mcp/types'
+import { action as createStoryApi } from '~/routes/api.projects.$projectId.stories'
+import { action as boardAction } from '~/routes/tracker.$projectId'
+import { action as settingsAction, loader as settingsLoader } from '~/routes/tracker.$projectId_.settings'
+import { jsonToFormData } from '~/utils/deserialise'
+import { importStories, startImport } from '~/utils/pivotal-import/import.server'
+import { flushWebhooks, MAX_FAILURES, sendQueued, signature, type Transport } from '~/webhooks/deliver.server'
+import { queueWebhooksThrough, type QueuedEvent } from '~/webhooks/queue.server'
+import { MAX_WEBHOOKS } from '~/webhooks/webhooks.server'
+import { sessionCookie, testContext } from './context'
+import { createTestDb } from './d1'
+import { mcpContext, okOf, runTool } from './mcp'
+
+// The AWS SDK doesn't load under vitest; email is unconfigured here anyway
+vi.mock('@aws-sdk/client-ses', () => ({ SESClient: class {}, SendEmailCommand: class {} }))
+
+const ROLES = ['owner', 'member', 'viewer'] as const
+type Who = (typeof ROLES)[number] | 'stranger'
+const HOOK_URL = 'https://receiver.example/hook'
+const SECRET = 'whsec_test'
+
+let prisma: PrismaClient
+let dispose: () => Promise<void>
+let context: AppLoadContext
+const users = {} as Record<Who, { id: string; email: string; cookie: string }>
+let projectId = ''
+let hookId = ''
+
+beforeAll(async () => {
+	const test = await createTestDb()
+	prisma = test.prisma
+	dispose = test.dispose
+	context = testContext(test.db)
+	for (const who of [...ROLES, 'stranger'] as const) {
+		const user = await prisma.user.create({ data: { email: `${who}@example.com`, password: 'x' } })
+		users[who] = { id: user.id, email: user.email, cookie: await sessionCookie(context, user) }
+	}
+})
+
+afterAll(async () => {
+	await prisma.$disconnect()
+	await dispose()
+})
+
+async function newProject(name: string): Promise<string> {
+	const project = await prisma.project.create({ data: { name, userId: users.owner.id } })
+	await prisma.projectMember.createMany({ data: ROLES.map(role => ({ projectId: project.id, userId: users[role].id, role })) })
+	return project.id
+}
+
+beforeEach(async () => {
+	projectId = await newProject('Acme')
+	hookId = (await prisma.webhook.create({ data: { projectId, url: HOOK_URL, secret: SECRET } })).id
+	context.webhookEvents.length = 0
+})
+
+const Payload = z.looseObject({
+	event: z.string(),
+	actor: z.object({ type: z.string(), name: z.string() }),
+	story: z.looseObject({ title: z.string(), state: z.string() }).optional(),
+	changes: z.array(z.object({ field: z.string(), from: z.unknown(), to: z.unknown() })).optional(),
+})
+
+interface Sent {
+	url: string
+	headers: Headers
+	body: string
+	payload: z.infer<typeof Payload>
+}
+
+/** A receiver answering with each reply in turn, then the last one again, on a clock that only sleeping or a timeout moves. */
+function receiver(...replies: Array<number | 'down' | 'hangs'>) {
+	const sent: Sent[] = []
+	const slept: number[] = []
+	let clock = Date.parse('2026-12-18T09:00:00.000Z')
+	const transport: Transport = {
+		fetch: async (url, init) => {
+			const body = String(init.body)
+			sent.push({ url, headers: new Headers(init.headers), body, payload: Payload.parse(JSON.parse(body)) })
+			const reply = replies[Math.min(sent.length, replies.length) - 1] ?? 200
+			if (reply === 'down') throw new TypeError('fetch failed')
+			if (reply === 'hangs') {
+				clock += 10_000
+				throw new DOMException('The operation timed out', 'TimeoutError')
+			}
+			return new Response(null, { status: reply })
+		},
+		sleep: async ms => {
+			slept.push(ms)
+			clock += ms
+		},
+		now: () => clock,
+	}
+	return { sent, slept, transport }
+}
+
+const prodRules = { dev: false, ownHosts: ['tracker.example'] }
+
+async function deliver(transport: Transport, events: QueuedEvent[] = context.webhookEvents.splice(0)) {
+	await sendQueued(prisma, events, { origin: 'https://tracker.example', rules: prodRules, transport })
+}
+
+/** What this project's webhook gets for the changes queued so far. */
+async function received(): Promise<Array<z.infer<typeof Payload>>> {
+	const { sent, transport } = receiver()
+	await deliver(transport)
+	return sent.map(s => s.payload)
+}
+
+const hook = () => prisma.webhook.findUniqueOrThrow({ where: { id: hookId } })
+
+async function settle<T>(run: () => Promise<T>): Promise<T | Response> {
+	try {
+		return await run()
+	} catch (thrown) {
+		if (thrown instanceof Response) return thrown
+		throw thrown
+	}
+}
+const status = (result: unknown) =>
+	result instanceof Response ? result.status : ((result as { init?: { status?: number } | null }).init?.status ?? 200)
+
+function request(path: string, who: Who, body?: Record<string, unknown>): Request {
+	const headers = new Headers({ Cookie: users[who].cookie })
+	const url = `http://localhost/tracker/${projectId}${path}`
+	return body ? new Request(url, { method: 'POST', headers, body: jsonToFormData(body) }) : new Request(url, { headers })
+}
+const board = (body: Record<string, unknown>) =>
+	boardAction({ request: request('', 'member', body), params: { projectId }, context })
+const settings = (who: Who, body: Record<string, unknown>) =>
+	settle(() => settingsAction({ request: request('/settings', who, body), params: { projectId }, context }))
+
+let number = 0
+const addStory = (data: { title?: string; state?: string } = {}) =>
+	prisma.story.create({
+		data: { projectId, number: ++number, title: 'Charge tax', type: 'feature', state: 'unstarted', iteration: 1, ...data },
+	})
+
+/** An MCP context whose writes queue on the shared context, as a real request's do. */
+async function agent(): Promise<McpContext> {
+	const ctx = await mcpContext(prisma, users.member, `agent ${crypto.randomUUID()}`)
+	queueWebhooksThrough(ctx.prisma, context.webhookEvents)
+	return ctx
+}
+
+describe('every write path queues its events once', () => {
+	it('covers the board: create, edit, start, reject with a reason, comment and delete', async () => {
+		await board({ type: 'create', id: 'new-story', title: 'Invoices', storyType: 'feature', points: '2' })
+		expect(await received()).toMatchObject([
+			{ event: 'story.created', actor: { type: 'person', name: 'member' }, story: { title: 'Invoices', points: 2 } },
+		])
+
+		await board({ type: 'update', storyId: 'new-story', title: 'Invoices, paid', points: '4', state: 'started' })
+		const [edit, ...more] = await received()
+		expect(more).toEqual([])
+		expect(edit).toMatchObject({ event: 'story.state_changed', story: { state: 'started', owners: ['member@example.com'] } })
+		expect(edit?.changes?.map(c => c.field).sort()).toEqual(['owner', 'points', 'state', 'title'])
+
+		await prisma.story.update({ where: { id: 'new-story' }, data: { state: 'delivered' } })
+		await board({ type: 'transition', storyId: 'new-story', action: 'reject', reason: 'No totals' })
+		expect((await received()).map(p => p.event)).toEqual(['story.state_changed', 'comment.added'])
+
+		await board({ type: 'addComment', storyId: 'new-story', content: 'Again please' })
+		expect(await received()).toMatchObject([{ event: 'comment.added', comment: { content: 'Again please' } }])
+
+		await board({ type: 'delete', storyId: 'new-story' })
+		expect(await received()).toMatchObject([{ event: 'story.deleted', story: { title: 'Invoices, paid', state: 'rejected' } }])
+	})
+
+	it('covers epics on the board, and sends nothing when an edit changes nothing', async () => {
+		await board({ type: 'createEpic', name: 'billing' })
+		await board({ type: 'createEpic', name: 'search' })
+		expect((await received()).map(p => p.event)).toEqual(['epic.changed', 'epic.changed'])
+		const search = await prisma.epic.findFirstOrThrow({ where: { projectId, label: { name: 'search' } } })
+		await board({ type: 'updateEpic', epicId: search.id, rank: 1 })
+		await board({ type: 'updateEpic', epicId: search.id, name: 'search' })
+		await board({ type: 'deleteEpic', epicId: search.id })
+		expect((await received()).map(p => p.changes)).toEqual([
+			[{ field: 'position', from: 2, to: 1 }],
+			[{ field: 'deleted', from: 'search', to: null }],
+		])
+	})
+
+	it('covers MCP, naming the key', async () => {
+		const ctx = await agent()
+		const story = await addStory()
+		okOf(await runTool(nextStory, { projectId }, ctx))
+		expect(await received()).toMatchObject([
+			{ event: 'story.state_changed', actor: { type: 'agent', name: ctx.user.apiKey.name }, story: { state: 'started' } },
+		])
+		okOf(await runTool(updateStory, { projectId, storyId: story.id, title: 'Charge VAT', state: 'finished' }, ctx))
+		okOf(await runTool(addComment, { projectId, storyId: story.id, content: 'Done' }, ctx))
+		okOf(await runTool(createEpic, { projectId, name: 'tax' }, ctx))
+		expect((await received()).map(p => p.event)).toEqual(['story.state_changed', 'comment.added', 'epic.changed'])
+	})
+
+	it('covers REST', async () => {
+		const key = `lt_${crypto.randomUUID()}`
+		const name = `rest ${crypto.randomUUID()}`
+		const keyHash = createHash('sha256').update(key).digest('hex')
+		await prisma.apiKey.create({ data: { userId: users.member.id, name, keyHash, prefix: 'lt_' } })
+		const response = await createStoryApi({
+			request: new Request(`http://localhost/api/projects/${projectId}/stories`, {
+				method: 'POST',
+				headers: { Authorization: `Bearer ${key}` },
+				body: JSON.stringify({ title: 'From the API' }),
+			}),
+			params: { projectId },
+			context,
+		})
+		expect(status(response)).toBe(201)
+		expect(await received()).toMatchObject([
+			{ event: 'story.created', actor: { type: 'agent', name }, story: { title: 'From the API' } },
+		])
+	})
+
+	it('tells the old project a moved story is gone, without saying where, and the new one it arrived', async () => {
+		const other = await newProject('Secret plans')
+		await prisma.webhook.create({ data: { projectId: other, url: 'https://other.example/hook', secret: 's' } })
+		const story = await addStory()
+		okOf(await runTool(moveStory, { projectId, storyId: story.id, toProjectId: other }, await agent()))
+		const { sent, transport } = receiver()
+		await deliver(transport)
+		const here = sent.filter(s => s.url === HOOK_URL)
+		expect(here.map(s => s.payload.event)).toEqual(['story.deleted'])
+		expect(here[0]?.body).not.toContain('Secret plans')
+		const there = sent.filter(s => s.url !== HOOK_URL)
+		expect(there.map(s => s.payload.changes?.[0])).toEqual([{ field: 'project', from: 'Acme', to: 'Secret plans' }])
+	})
+
+	it('sends an import as one event, not one per story', async () => {
+		queueWebhooksThrough(prisma, context.webhookEvents)
+		const { projectId: imported, importToken } = await startImport(
+			prisma,
+			users.owner.id,
+			{ type: 'start', name: 'Old', projectStart: null, iterationLength: null, velocity: null, labels: [] },
+			'secret',
+		)
+		await prisma.webhook.create({ data: { projectId: imported, url: HOOK_URL, secret: SECRET } })
+		const row = {
+			pivotalId: null,
+			description: '',
+			type: 'feature',
+			state: 'unscheduled',
+			points: null,
+			priority: false,
+			position: 1,
+			deadline: null,
+			createdAt: null,
+			acceptedAt: null,
+			blockedReason: null,
+			proofUrl: null,
+			labels: [],
+			comments: [],
+			requestedBy: null,
+			ownedBy: [],
+		} as const
+		const stories = ['A', 'B', 'C'].map(title => ({ ...row, title, labels: [], comments: [], ownedBy: [] }))
+		await importStories(prisma, users.owner.id, imported, stories, { secret: 'secret', token: importToken })
+		expect(await received()).toMatchObject([
+			{ event: 'import', actor: { type: 'import', name: 'Pivotal import' }, import: { stories: 3 } },
+		])
+	})
+})
+
+describe('delivery', () => {
+	const comment = async () => {
+		const story = await addStory()
+		await board({ type: 'addComment', storyId: story.id, content: 'Hi' })
+	}
+
+	it('signs the exact body with the webhook secret', async () => {
+		await comment()
+		const { sent, transport } = receiver(204)
+		await deliver(transport)
+		const [only] = sent
+		expect(sent).toHaveLength(1)
+		expect(only?.url).toBe(HOOK_URL)
+		expect(only?.headers.get('content-type')).toBe('application/json')
+		const expected = createHmac('sha256', SECRET)
+			.update(only?.body ?? '')
+			.digest('hex')
+		expect(only?.headers.get('x-opentracker-signature')).toBe(`sha256=${expected}`)
+		expect(await signature('other', only?.body ?? '')).not.toBe(`sha256=${expected}`)
+		expect(await hook()).toMatchObject({ lastStatus: 204, lastError: null, failures: 0, disabledAt: null })
+	})
+
+	it('retries after 1 s and 5 s, then stops at the first success', async () => {
+		await comment()
+		const { sent, slept, transport } = receiver(500, 'down', 200)
+		await deliver(transport)
+		expect(slept).toEqual([1000, 5000])
+		expect(new Set(sent.map(s => s.body)).size).toBe(1)
+		expect(sent).toHaveLength(3)
+		expect(await hook()).toMatchObject({ lastStatus: 200, failures: 0 })
+	})
+
+	it('gives up after three attempts and records the last one as one failure', async () => {
+		await comment()
+		const { sent, transport } = receiver(500, 500, 503)
+		await deliver(transport)
+		expect(sent).toHaveLength(3)
+		expect(await hook()).toMatchObject({ lastStatus: 503, lastError: null, failures: 1 })
+	})
+
+	it('stops early when a receiver hangs, so the result is saved before the request runs out', async () => {
+		await comment()
+		const { sent, transport } = receiver('hangs')
+		await deliver(transport)
+		expect(sent).toHaveLength(2)
+		expect(await hook()).toMatchObject({ lastStatus: null, lastError: 'Timed out', failures: 1 })
+	})
+
+	it('does not follow redirects', async () => {
+		await comment()
+		const { transport } = receiver(302)
+		await deliver(transport)
+		expect(await hook()).toMatchObject({ lastStatus: 302, lastError: 'Redirected', failures: 1 })
+	})
+
+	it('never calls a stored URL that fails the check', async () => {
+		await prisma.webhook.update({ where: { id: hookId }, data: { url: 'https://169.254.169.254/' } })
+		await comment()
+		const { sent, transport } = receiver()
+		await deliver(transport)
+		expect(sent).toEqual([])
+		expect(await hook()).toMatchObject({ lastStatus: null, failures: 1 })
+	})
+
+	it('turns a webhook off after 20 failures in a row, and sends it nothing until an owner enables it', async () => {
+		await prisma.webhook.update({ where: { id: hookId }, data: { failures: MAX_FAILURES - 2 } })
+		await comment()
+		await deliver(receiver(500).transport)
+		expect((await hook()).disabledAt).toBeNull()
+		await comment()
+		await deliver(receiver(500).transport)
+		expect((await hook()).disabledAt).not.toBeNull()
+
+		await comment()
+		expect(await received()).toEqual([])
+
+		expect(status(await settings('owner', { type: 'enableWebhook', id: hookId }))).toBe(200)
+		expect(await hook()).toMatchObject({ disabledAt: null, failures: 0 })
+		await comment()
+		expect(await received()).toHaveLength(1)
+	})
+
+	it('starts the count again after a success', async () => {
+		await prisma.webhook.update({ where: { id: hookId }, data: { failures: MAX_FAILURES - 1 } })
+		await comment()
+		await deliver(receiver(200).transport)
+		expect((await hook()).failures).toBe(0)
+	})
+
+	it('only logs when sending breaks, and empties the queue', async () => {
+		await comment()
+		const waited: Promise<unknown>[] = []
+		const logged = vi.spyOn(console, 'error').mockImplementation(() => {})
+		const broken = testContext(null)
+		broken.webhookEvents = context.webhookEvents.splice(0)
+		broken.cloudflare.ctx.waitUntil = promise => void waited.push(promise)
+		flushWebhooks(new Request('https://tracker.example/'), broken)
+		expect(broken.webhookEvents).toEqual([])
+		await expect(Promise.all(waited)).resolves.toBeDefined()
+		expect(logged).toHaveBeenCalled()
+		logged.mockRestore()
+	})
+})
+
+describe('managing webhooks', () => {
+	const load = (who: Who) => settle(() => settingsLoader({ request: request('/settings', who), params: { projectId }, context }))
+
+	it('is owners only: nobody else can list, add, delete or enable', async () => {
+		await prisma.webhook.update({ where: { id: hookId }, data: { disabledAt: new Date() } })
+		for (const who of ['member', 'viewer', 'stranger'] as const) {
+			expect(status(await load(who)), who).toBe(404)
+			for (const body of [
+				{ type: 'addWebhook', url: 'https://mine.example/hook' },
+				{ type: 'deleteWebhook', id: hookId },
+				{ type: 'enableWebhook', id: hookId },
+			]) {
+				expect(status(await settings(who, body)), `${who} ${body.type}`).toBe(404)
+			}
+		}
+		expect(await prisma.webhook.count({ where: { projectId } })).toBe(1)
+		expect((await hook()).disabledAt).not.toBeNull()
+	})
+
+	it('shows the secret once, when the webhook is added', async () => {
+		const result = await settings('owner', { type: 'addWebhook', url: 'https://mine.example/hook' })
+		const added = z.object({ data: z.object({ type: z.literal('webhookAdded'), secret: z.string() }) }).parse(result).data
+		expect(added.secret).toMatch(/^whsec_[0-9a-f]{64}$/)
+		const page = await load('owner')
+		if (page instanceof Response) throw new Error(`settings got ${page.status}`)
+		expect(page.webhooks.map(w => w.url)).toEqual([HOOK_URL, 'https://mine.example/hook'])
+		expect(JSON.stringify(page)).not.toContain(added.secret)
+		expect(JSON.stringify(page)).not.toContain(SECRET)
+	})
+
+	it('refuses a bad URL, a repeat and an eleventh webhook', async () => {
+		expect(status(await settings('owner', { type: 'addWebhook', url: 'https://10.0.0.1/hook' }))).toBe(400)
+		expect(status(await settings('owner', { type: 'addWebhook', url: HOOK_URL }))).toBe(400)
+		await prisma.webhook.createMany({
+			data: Array.from({ length: MAX_WEBHOOKS - 1 }, (_, i) => ({ projectId, url: `https://r${i}.example/`, secret: 's' })),
+		})
+		expect(status(await settings('owner', { type: 'addWebhook', url: 'https://eleven.example/' }))).toBe(400)
+		expect(await prisma.webhook.count({ where: { projectId } })).toBe(MAX_WEBHOOKS)
+	})
+
+	it("deletes one of this project's webhooks, never another project's", async () => {
+		const other = await prisma.webhook.create({ data: { projectId: await newProject('Other'), url: HOOK_URL, secret: 's' } })
+		await settings('owner', { type: 'deleteWebhook', id: other.id })
+		await settings('owner', { type: 'deleteWebhook', id: hookId })
+		expect(await prisma.webhook.count({ where: { id: other.id } })).toBe(1)
+		expect(await prisma.webhook.count({ where: { projectId } })).toBe(0)
+	})
+})

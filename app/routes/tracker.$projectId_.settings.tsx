@@ -4,6 +4,7 @@ import type { ActionFunctionArgs, LoaderFunctionArgs, MetaFunction } from 'react
 import { data, Link, redirect, useFetcher, useLoaderData } from 'react-router'
 import { z } from 'zod'
 import { GeneralErrorBoundary } from '~/components/GeneralErrorBoundary'
+import { WebhooksSection } from '~/components/WebhooksSection'
 import { cn } from '~/lib/utils'
 import { projectChanged } from '~/live/notify.server'
 import { boardAccess, canManage, membershipOf } from '~/utils/board-access'
@@ -34,6 +35,8 @@ import {
 } from '~/utils/project-settings'
 import { saveProjectSettings } from '~/utils/project-settings.server'
 import { requireUser } from '~/utils/session.server'
+import { urlRules } from '~/webhooks/deliver.server'
+import { addWebhook, deleteWebhook, enableWebhook, listWebhooks } from '~/webhooks/webhooks.server'
 
 export const meta: MetaFunction<typeof loader> = ({ data }) => [
 	{ title: `Settings · ${data?.project.name ?? 'Project'} · opentracker` },
@@ -67,10 +70,14 @@ export const loader = async ({ params, request, context }: LoaderFunctionArgs) =
 	const { prisma, project } = await requireOwner(request, context, params.projectId ?? '')
 	const now = new Date()
 	const calendar = projectCalendar(project)
-	const storyCount = await prisma.story.count({ where: { projectId: project.id } })
+	const [storyCount, webhooks] = await Promise.all([
+		prisma.story.count({ where: { projectId: project.id } }),
+		listWebhooks(prisma, project.id),
+	])
 	return {
 		now,
 		storyCount,
+		webhooks,
 		version: project.updatedAt.toISOString(),
 		calendar,
 		project: { id: project.id, name: project.name },
@@ -90,9 +97,15 @@ const SettingsAction = z.discriminatedUnion('type', [
 	// Just the settings the owner changed
 	ProjectSettingsSchema.partial().extend({ type: z.literal('save') }),
 	z.object({ type: z.literal('delete'), confirmName: z.string() }),
+	z.object({ type: z.literal('addWebhook'), url: z.string().trim() }),
+	z.object({ type: z.literal('deleteWebhook'), id: z.string() }),
+	z.object({ type: z.literal('enableWebhook'), id: z.string() }),
 ])
 
-export type SettingsActionData = { type: 'saved' } | { type: 'error'; error: string }
+export type SettingsActionData =
+	| { type: 'saved' }
+	| { type: 'webhookAdded'; url: string; secret: string }
+	| { type: 'error'; error: string }
 
 export const action = async ({ params, request, context }: ActionFunctionArgs) => {
 	const { prisma, project } = await requireOwner(request, context, params.projectId ?? '')
@@ -111,6 +124,15 @@ export const action = async ({ params, request, context }: ActionFunctionArgs) =
 		await prisma.project.delete({ where: { id: project.id } })
 		projectChanged(prisma, project.id)
 		return redirect('/tracker?list')
+	}
+	if (input.type === 'addWebhook') {
+		const added = await addWebhook(prisma, project.id, input.url, urlRules(request, context))
+		if (!added.ok) return data<SettingsActionData>({ type: 'error', error: added.error }, { status: 400 })
+		return data<SettingsActionData>({ type: 'webhookAdded', url: added.url, secret: added.secret })
+	}
+	if (input.type === 'deleteWebhook' || input.type === 'enableWebhook') {
+		await (input.type === 'deleteWebhook' ? deleteWebhook : enableWebhook)(prisma, project.id, input.id)
+		return data<SettingsActionData>({ type: 'saved' })
 	}
 
 	const { type: _type, ...settings } = input
@@ -511,7 +533,7 @@ function DeleteProject({ name, storyCount }: { name: string; storyCount: number 
 }
 
 export default function Settings() {
-	const { project, settings, calendar, now, storyCount, version } = useLoaderData<typeof loader>()
+	const { project, settings, calendar, now, storyCount, version, webhooks } = useLoaderData<typeof loader>()
 	// Held here so "Saved" outlives the form's remount
 	const saveFetcher = useFetcher<SettingsActionData>()
 
@@ -529,6 +551,8 @@ export default function Settings() {
 
 				{/* A save reloads the loader; remounting starts the form from what was saved */}
 				<SettingsForm key={version} fetcher={saveFetcher} initial={settings} calendar={calendar} now={now} />
+
+				<WebhooksSection webhooks={webhooks} now={now} />
 
 				<DeleteProject name={project.name} storyCount={storyCount} />
 			</main>
