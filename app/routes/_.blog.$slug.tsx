@@ -127,7 +127,7 @@ export default function Component() {
 										<Link
 											to={`/blog/${other.slug}`}
 											prefetch='intent'
-											className='block py-4 text-slate-200 hover:text-blue-400transition-colors'
+											className='block py-4 text-slate-200 hover:text-blue-400 transition-colors'
 										>
 											{other.title}
 										</Link>
