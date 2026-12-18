@@ -1,6 +1,7 @@
 import type { PrismaClient } from '@prisma/client'
 import { keyDisplayName } from './agent-presence'
 import type { BoardAccess } from './board-access'
+import { EVENT_ROWS_PER_INSERT } from './pivotal-import/chunks'
 
 /** Who is making a change: a person on the board, an API key (MCP or REST), or the Pivotal import. */
 export interface Actor {
@@ -94,9 +95,6 @@ export function labelChanges(before: string[], after: string[]): StoryChange[] {
 		...[...had].filter(name => !has.has(name)).map(name => ({ field: 'label' as const, oldValue: name, newValue: null })),
 	]
 }
-
-// D1 caps a statement at 98 bound values; an event row binds 10
-export const EVENT_ROWS_PER_INSERT = Math.floor(98 / 10)
 
 export interface StoryEventRow {
 	storyId: string

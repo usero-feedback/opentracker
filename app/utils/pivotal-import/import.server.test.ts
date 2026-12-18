@@ -1,6 +1,6 @@
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import fixture from '../../../e2e/fixtures/acme_web_20250320_0915.csv?raw'
-import { chunkStories } from './chunks'
+import { chunkStories, EVENT_ROWS_PER_INSERT } from './chunks'
 import { computeVelocity } from '../iterations'
 import { createTestDb } from '~/test/d1'
 import { createTrackerDb } from '../tracker-db.server'
@@ -115,6 +115,37 @@ describe('ImportRequestSchema', () => {
 })
 
 describe('linkImportedBlockers', () => {
+	it('writes the history of a large links step in a few chunked inserts, not one per story', async () => {
+		const { prisma, dispose } = await createTestDb()
+		try {
+			const secret = 'test-secret'
+			const user = await prisma.user.create({ data: { email: 'links@example.com', password: 'x' } })
+			const start = { type: 'start' as const, name: 'Links', projectStart: null, iterationLength: null, velocity: null }
+			const { projectId, importToken } = await startImport(prisma, user.id, { ...start, labels: [] }, secret, NOW)
+			const count = 200
+			await prisma.story.createMany({
+				data: Array.from({ length: count }, (_, i) => ({
+					projectId,
+					number: i + 1,
+					title: `Story ${i + 1}`,
+					type: 'feature',
+					blockedReason: `Waiting on #${9000 + i}`,
+				})),
+			})
+			const numbers = Array.from({ length: count }, (_, i) => ({ pivotalId: String(9000 + i), number: i + 1 }))
+			const inserts = vi.spyOn(prisma.storyEvent, 'createMany')
+
+			expect(await linkImportedBlockers(prisma, user.id, projectId, numbers, { secret, token: importToken }, NOW)).toEqual({
+				linked: count,
+			})
+			expect(inserts.mock.calls.length).toBe(Math.ceil(count / EVENT_ROWS_PER_INSERT))
+			expect(await prisma.storyEvent.count({ where: { projectId, field: 'blockedReason', actorLabel: 'import' } })).toBe(count)
+		} finally {
+			await prisma.$disconnect()
+			await dispose()
+		}
+	}, 30_000)
+
 	it('links blockers to the numbers stories got, even when a story created mid-import leaves a gap (audit B3)', async () => {
 		const plan = buildImportPlan(parsePivotalCsv(fixture), NOW)
 		const { prisma, dispose } = await createTestDb()

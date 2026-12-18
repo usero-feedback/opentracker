@@ -6,13 +6,12 @@ import { defaultLabelColor } from '../label-colors'
 import { boardAccess } from '../board-access'
 import { iterationNumberAt, iterationStartDate } from '../iterations'
 import { proofUrlArg } from '../proof-url'
-import { eventRows, IMPORT_ACTOR, recordStoryEvents, type StoryChange, type StoryEventRow } from '../story-events.server'
+import { eventRows, IMPORT_ACTOR, insertEventRows, type StoryChange, type StoryEventRow } from '../story-events.server'
 import { reserveStoryNumbers } from '../story-number'
 import { createImportToken, isValidImportToken } from './import-token'
 import { rewriteBlockerRefs, storyRefs } from './mapping'
 import {
 	COMMENT_ROWS_PER_INSERT,
-	EVENT_ROWS_PER_INSERT,
 	insertCount,
 	LABEL_ROWS_PER_INSERT,
 	MAX_INSERTS_PER_REQUEST,
@@ -216,7 +215,7 @@ export async function importStories(
 	}
 	for (const rows of splitEvery(commentRows, COMMENT_ROWS_PER_INSERT)) await prisma.comment.createMany({ data: rows })
 	for (const rows of splitEvery(labelRows, LABEL_ROWS_PER_INSERT)) await prisma.storyLabel.createMany({ data: rows })
-	for (const rows of splitEvery(createdEvents, EVENT_ROWS_PER_INSERT)) await prisma.storyEvent.createMany({ data: rows })
+	await insertEventRows(prisma, createdEvents)
 	projectChanged(prisma, projectId)
 	return { imported: stories.length, numbers }
 }
@@ -249,6 +248,8 @@ export async function linkImportedBlockers(
 			: [{ id: story.id, description: next.description, blockedReason }]
 	})
 	const before = new Map(candidates.map(story => [story.id, story]))
+	// History rows go in after the loop, chunked, so a large links step stays inside the Worker's query cap
+	const events: StoryEventRow[] = []
 	for (const story of changed) {
 		await prisma.story.updateMany({
 			where: { id: story.id, projectId },
@@ -260,8 +261,9 @@ export async function linkImportedBlockers(
 			changes.push({ field: 'description', oldValue: old.description, newValue: story.description })
 		if (old && old.blockedReason !== story.blockedReason)
 			changes.push({ field: 'blockedReason', oldValue: old.blockedReason, newValue: story.blockedReason })
-		await recordStoryEvents(prisma, IMPORT_ACTOR, projectId, story.id, changes)
+		events.push(...eventRows(IMPORT_ACTOR, projectId, story.id, changes))
 	}
+	await insertEventRows(prisma, events)
 	if (changed.length > 0) projectChanged(prisma, projectId)
 	return { linked: changed.length }
 }
