@@ -358,10 +358,9 @@ export function createTrackerDb(
 
 		// All accepted stories, or only those accepted since a date (a null acceptedAt falls back to updatedAt)
 		async getDoneStories(since?: Date): Promise<Story[]> {
-			const where: Prisma.StoryWhereInput = { projectId, state: 'accepted' }
-			if (since) where.OR = [{ acceptedAt: { gte: since } }, { acceptedAt: null, updatedAt: { gte: since } }]
-			const stories = await prisma.story.findMany({
-				where,
+			const read = (where: Prisma.StoryWhereInput) =>
+				prisma.story.findMany({
+					where: { projectId, state: 'accepted', ...where },
 				include: {
 					labels: {
 						include: {
@@ -376,8 +375,13 @@ export function createTrackerDb(
 				},
 				orderBy: [{ acceptedAt: 'desc' }, { updatedAt: 'desc' }],
 			})
-
-			return stories.map(mapStoryWithoutComments)
+			if (!since) return (await read({})).map(mapStoryWithoutComments)
+			// Two queries, not an OR, so each is an index range instead of a scan of every accepted story
+			const [dated, undated] = await Promise.all([
+				read({ acceptedAt: { gte: since } }),
+				read({ acceptedAt: null, updatedAt: { gte: since } }),
+			])
+			return [...dated, ...undated].map(mapStoryWithoutComments)
 		},
 
 		// Just what velocity needs from every accepted story

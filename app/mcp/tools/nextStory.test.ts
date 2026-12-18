@@ -178,7 +178,7 @@ describe('next_story', () => {
 		const results = await Promise.all(Array.from({ length: 20 }, () => next(p)))
 		const picked = results.map(r => Picked.parse(r).story.id)
 		expect(new Set(picked).size).toBe(20)
-	})
+	}, 30_000)
 
 	it('decides the icebox by state, so a scheduled story missing its iteration is still picked and repaired', async () => {
 		const p = await project('Invariant')

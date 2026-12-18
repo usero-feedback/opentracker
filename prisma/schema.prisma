@@ -159,7 +159,10 @@ model Story {
 
   @@unique([projectId, number])
   @@index([projectId])
-  @@index([projectId, state])
+  // Board order within a state (next_story, list_stories, column reads); replaces [projectId, state]
+  @@index([projectId, state, position])
+  // This iteration's accepts on every board load, and the Done view
+  @@index([projectId, state, acceptedAt])
   @@index([projectId, iteration])
   @@index([startedByKeyId])
 }
