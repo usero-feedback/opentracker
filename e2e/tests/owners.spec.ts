@@ -182,9 +182,7 @@ test.describe('Story owners and My work', () => {
 		// Each add is saved and its reload is on its way, held above
 		await page.getByRole('button', { name: 'Add owner' }).click()
 		for (const name of [me, them]) {
-			const reloading = page
-				.waitForResponse(r => (r.request().postData() ?? '').includes('addOwner'))
-				.then(() => page.waitForRequest(isBoardLoad))
+			const reloading = page.waitForRequest(isBoardLoad)
 			await pick('Owners', name)
 			await reloading
 		}
