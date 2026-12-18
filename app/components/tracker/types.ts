@@ -1,4 +1,5 @@
 import type { Story, StoryType, StoryState, Label, Comment } from '~/utils/tracker-db.server'
+import type { BoardAccess } from '~/utils/board-access'
 
 export type { Story, StoryType, StoryState, Label, Comment }
 
@@ -34,10 +35,12 @@ export interface TrackerLoaderData {
 		isPublic: boolean
 		/** The board's absolute URL, shared when the board is public */
 		url: string
+		memberCount: number
 	}
 	velocityData: VelocityDataPoint[]
 	initialExpandedStory: number | null
-	/** Anyone but the owner, on a public board */
+	access: BoardAccess
+	/** Viewers and the public */
 	readOnly: boolean
 	signedIn: boolean
 }

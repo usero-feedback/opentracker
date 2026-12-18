@@ -49,7 +49,7 @@ export function ShareDialog({ open, onOpenChange, isPublic: saved, url }: ShareD
 							Public project
 						</label>
 						<p id='public-board-hint' className='mt-1 text-xs text-slate-400 leading-relaxed'>
-							Anyone with the link can view it. Only you can make changes.
+							Anyone with the link can view it. Only members can make changes.
 						</p>
 					</div>
 					<button

@@ -1,15 +1,27 @@
 import { DurableObject } from 'cloudflare:workers'
-import { type BoardAccess } from '~/utils/board-access'
+import { isMemberRole, type BoardAccess } from '~/utils/board-access'
 import { CLOSE_REVOKED, LIVE_PING, LIVE_PONG, type LiveMessage } from './messages'
 
-// Per access level, per project
+// Per pool (members in any role, the public), per project
 export const MAX_SOCKETS = 50
 const CLOSE_POLICY = 1008
 
-function accessOf(ws: WebSocket): BoardAccess | null {
+interface SocketTag {
+	access: BoardAccess
+	userId: string | null
+}
+
+function parseAccess(value: unknown): BoardAccess | null {
+	return value === 'public' || isMemberRole(value) ? value : null
+}
+
+function tagOf(ws: WebSocket): SocketTag | null {
 	const attachment: unknown = ws.deserializeAttachment()
 	if (typeof attachment !== 'object' || attachment === null || !('access' in attachment)) return null
-	return attachment.access === 'owner' || attachment.access === 'viewer' ? attachment.access : null
+	const access = parseAccess(attachment.access)
+	if (!access) return null
+	const userId = 'userId' in attachment && typeof attachment.userId === 'string' ? attachment.userId : null
+	return { access, userId }
 }
 
 /** One per project (idFromName(projectId)), holding that board's open sockets. Hibernates while nothing happens. */
@@ -21,15 +33,17 @@ export class BoardLive extends DurableObject<Env> {
 
 	// Only handleLiveSocket reaches this, after the board access check.
 	async fetch(request: Request): Promise<Response> {
-		const access = new URL(request.url).searchParams.get('access')
-		if (access !== 'owner' && access !== 'viewer') return new Response('Missing access', { status: 400 })
+		const params = new URL(request.url).searchParams
+		const access = parseAccess(params.get('access'))
+		if (!access) return new Response('Missing access', { status: 400 })
 		if (request.headers.get('Upgrade') !== 'websocket') return new Response('Expected WebSocket', { status: 426 })
-		// Owners and viewers are counted apart, so a crowd on a public board never locks the owner out
-		const open = this.ctx.getWebSockets().filter(ws => (accessOf(ws) ?? 'viewer') === access).length
+		// Members and the public are counted apart, so a crowd on a public board never locks the team out
+		const onTeam = (a: BoardAccess) => a !== 'public'
+		const open = this.ctx.getWebSockets().filter(ws => onTeam(tagOf(ws)?.access ?? 'public') === onTeam(access)).length
 		if (open >= MAX_SOCKETS) return new Response('Too many open boards', { status: 503 })
 		const [client, server] = Object.values(new WebSocketPair())
 		this.ctx.acceptWebSocket(server)
-		server.serializeAttachment({ access })
+		server.serializeAttachment({ access, userId: params.get('userId') } satisfies SocketTag)
 		return new Response(null, { status: 101, webSocket: client })
 	}
 
@@ -48,19 +62,28 @@ export class BoardLive extends DurableObject<Env> {
 		return sent
 	}
 
-	/** The board went private: viewers lose the feed. */
-	async revokeViewers(): Promise<number> {
+	private closeWhere(match: (tag: SocketTag | null) => boolean, reason: string): number {
 		let closed = 0
 		for (const ws of this.ctx.getWebSockets()) {
-			if (accessOf(ws) === 'owner') continue
+			if (!match(tagOf(ws))) continue
 			try {
-				ws.close(CLOSE_REVOKED, 'Board is private')
+				ws.close(CLOSE_REVOKED, reason)
 				closed++
 			} catch (error) {
 				console.error('BoardLive close failed:', error)
 			}
 		}
 		return closed
+	}
+
+	/** The board went private: everyone who isn't a member loses the feed. */
+	async revokeViewers(): Promise<number> {
+		return this.closeWhere(tag => tag === null || tag.access === 'public', 'Board is private')
+	}
+
+	/** Someone was removed from the project: their open boards lose the feed. */
+	async revokeUser(userId: string): Promise<number> {
+		return this.closeWhere(tag => tag?.userId === userId, 'Removed from project')
 	}
 
 	// Clients only ping, which the auto response answers; anything else is never broadcast and closes the socket

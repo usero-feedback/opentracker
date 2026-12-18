@@ -3,7 +3,7 @@ import type { AppLoadContext } from 'react-router'
 /** The slice of the BOARD_LIVE binding the notifier uses, so tests can pass a fake. */
 export interface BoardLiveNamespace<Id> {
 	idFromName(name: string): Id
-	get(id: Id): { changed(): Promise<unknown>; revokeViewers(): Promise<unknown> }
+	get(id: Id): { changed(): Promise<unknown>; revokeViewers(): Promise<unknown>; revokeUser(userId: string): Promise<unknown> }
 }
 
 export type LiveEnv<Id = unknown> = { BOARD_LIVE: BoardLiveNamespace<Id> }
@@ -23,6 +23,15 @@ export async function revokeViewers<Id>(env: LiveEnv<Id>, projectId: string): Pr
 		await env.BOARD_LIVE.get(env.BOARD_LIVE.idFromName(projectId)).revokeViewers()
 	} catch (error) {
 		console.error(`revokeViewers failed (projectId=${projectId}):`, error)
+	}
+}
+
+/** Closes a removed member's open boards. */
+export async function revokeUser<Id>(env: LiveEnv<Id>, projectId: string, userId: string): Promise<void> {
+	try {
+		await env.BOARD_LIVE.get(env.BOARD_LIVE.idFromName(projectId)).revokeUser(userId)
+	} catch (error) {
+		console.error(`revokeUser failed (projectId=${projectId}):`, error)
 	}
 }
 
@@ -51,4 +60,8 @@ export function flushProjectChanges<Id>(env: LiveEnv<Id>, ctx: Waiter, changes: 
 
 export function revokeViewersLater(context: AppLoadContext, projectId: string): void {
 	context.cloudflare.ctx.waitUntil(revokeViewers(context.cloudflare.env, projectId))
+}
+
+export function revokeUserLater(context: AppLoadContext, projectId: string, userId: string): void {
+	context.cloudflare.ctx.waitUntil(revokeUser(context.cloudflare.env, projectId, userId))
 }

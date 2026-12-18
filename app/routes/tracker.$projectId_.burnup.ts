@@ -1,6 +1,6 @@
 import type { LoaderFunctionArgs } from 'react-router'
 import { burnupSeries, nextReleaseScope } from '~/utils/burn'
-import { boardAccess } from '~/utils/board-access'
+import { boardAccess, membershipOf } from '~/utils/board-access'
 import { getPrisma } from '~/utils/db.server'
 import { getUser } from '~/utils/session.server'
 
@@ -10,14 +10,12 @@ export const loader = async ({ params, request, context }: LoaderFunctionArgs) =
 	if (!projectId) return new Response('Project ID is required', { status: 400 })
 
 	const prisma = getPrisma({ context })
-	const [user, project] = await Promise.all([
-		getUser(request, context),
-		prisma.project.findUnique({
-			where: { id: projectId },
-			select: { userId: true, isPublic: true, createdAt: true, iterationLength: true },
-		}),
-	])
-	if (!project || !boardAccess(project, user?.id ?? null)) return new Response('Project not found', { status: 404 })
+	const user = await getUser(request, context)
+	const project = await prisma.project.findUnique({
+		where: { id: projectId },
+		select: { isPublic: true, members: membershipOf(user?.id ?? null), createdAt: true, iterationLength: true },
+	})
+	if (!project || !boardAccess(project)) return new Response('Project not found', { status: 404 })
 
 	// Estimated stories outside the icebox, plus releases for the release line
 	const rows = await prisma.story.findMany({

@@ -5,6 +5,7 @@ import { action, ACTION_INTENTS, loader } from '~/routes/tracker.$projectId'
 import { loader as exportLoader } from '~/routes/tracker.$projectId_.export[.]csv'
 import { loader as historyLoader } from '~/routes/tracker.$projectId_.history'
 import { jsonToFormData } from '~/utils/deserialise'
+import { ownerMembership } from '~/utils/members.server'
 import { createTestDb } from './d1'
 import { sessionCookie, testContext } from './context'
 
@@ -25,8 +26,8 @@ beforeAll(async () => {
 		prisma.user.create({ data: { email: 'stranger@example.com', password: 'x' } }),
 	])
 	const [publicProject, privateProject] = await Promise.all([
-		prisma.project.create({ data: { name: 'Open board', userId: owner.id, isPublic: true } }),
-		prisma.project.create({ data: { name: 'Secret board', userId: owner.id } }),
+		prisma.project.create({ data: { name: 'Open board', userId: owner.id, isPublic: true, members: ownerMembership(owner.id) } }),
+		prisma.project.create({ data: { name: 'Secret board', userId: owner.id, members: ownerMembership(owner.id) } }),
 	])
 	const label = await prisma.label.create({ data: { projectId: publicProject.id, name: 'ux' } })
 	const story = await prisma.story.create({

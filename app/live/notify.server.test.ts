@@ -4,6 +4,7 @@ import {
 	notifyProject,
 	notifyWritesThrough,
 	projectChanged,
+	revokeUser,
 	revokeViewers,
 	type LiveEnv,
 } from './notify.server'
@@ -12,6 +13,7 @@ function fakeEnv(fail = false) {
 	const stub = {
 		changed: vi.fn(() => (fail ? Promise.reject(new Error('object down')) : Promise.resolve(1))),
 		revokeViewers: vi.fn(() => Promise.resolve(0)),
+		revokeUser: vi.fn((_userId: string) => Promise.resolve(0)),
 	}
 	const env: LiveEnv<string> = {
 		BOARD_LIVE: { idFromName: name => `id:${name}`, get: vi.fn(() => stub) },
@@ -40,6 +42,13 @@ describe('notifyProject', () => {
 		await revokeViewers(env, 'p2')
 		expect(env.BOARD_LIVE.get).toHaveBeenCalledWith('id:p2')
 		expect(stub.revokeViewers).toHaveBeenCalledTimes(1)
+	})
+
+	it('revokes one removed member on the same object', async () => {
+		const { env, stub } = fakeEnv()
+		await revokeUser(env, 'p3', 'u1')
+		expect(env.BOARD_LIVE.get).toHaveBeenCalledWith('id:p3')
+		expect(stub.revokeUser).toHaveBeenCalledWith('u1')
 	})
 })
 

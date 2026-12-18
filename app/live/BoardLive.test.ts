@@ -98,16 +98,32 @@ describe('BoardLive', () => {
 		expect(await boardLive([]).live.changed()).toBe(0)
 	})
 
-	it('closes only viewer sockets when the board goes private', async () => {
-		const owner = new FakeSocket({ access: 'owner' })
-		const viewer = new FakeSocket({ access: 'viewer' })
+	it('closes only the public’s sockets when the board goes private', async () => {
+		const owner = new FakeSocket({ access: 'owner', userId: 'u1' })
+		const invitedViewer = new FakeSocket({ access: 'viewer', userId: 'u2' })
+		const visitor = new FakeSocket({ access: 'public', userId: null })
 		const unknown = new FakeSocket(null)
-		const { live } = boardLive([owner, viewer, unknown])
+		const { live } = boardLive([owner, invitedViewer, visitor, unknown])
 
 		expect(await live.revokeViewers()).toBe(2)
 		expect(owner.closed).toBeNull()
-		expect(viewer.closed?.code).toBe(CLOSE_REVOKED)
+		expect(invitedViewer.closed).toBeNull()
+		expect(visitor.closed?.code).toBe(CLOSE_REVOKED)
 		expect(unknown.closed?.code).toBe(CLOSE_REVOKED)
+	})
+
+	it('closes every socket of a removed member and nobody else’s', async () => {
+		const removedTab = new FakeSocket({ access: 'member', userId: 'u2' })
+		const removedOtherTab = new FakeSocket({ access: 'member', userId: 'u2' })
+		const teammate = new FakeSocket({ access: 'member', userId: 'u3' })
+		const visitor = new FakeSocket({ access: 'public', userId: null })
+		const { live } = boardLive([removedTab, removedOtherTab, teammate, visitor])
+
+		expect(await live.revokeUser('u2')).toBe(2)
+		expect(removedTab.closed?.code).toBe(CLOSE_REVOKED)
+		expect(removedOtherTab.closed?.code).toBe(CLOSE_REVOKED)
+		expect(teammate.closed).toBeNull()
+		expect(visitor.closed).toBeNull()
 	})
 
 	it('refuses a socket without an access level or an upgrade', async () => {
@@ -119,11 +135,11 @@ describe('BoardLive', () => {
 		expect(state.acceptWebSocket).not.toHaveBeenCalled()
 	})
 
-	it('refuses a viewer past the cap but still lets the owner in', async () => {
-		const viewers = Array.from({ length: MAX_SOCKETS }, () => new FakeSocket({ access: 'viewer' }))
-		const { live, state } = boardLive(viewers)
+	it('refuses the public past the cap but still lets the team in', async () => {
+		const visitors = Array.from({ length: MAX_SOCKETS }, () => new FakeSocket({ access: 'public' }))
+		const { live, state } = boardLive(visitors)
 		const upgrade = { Upgrade: 'websocket' }
-		expect((await live.fetch(new Request('https://board-live/socket?access=viewer', { headers: upgrade }))).status).toBe(503)
+		expect((await live.fetch(new Request('https://board-live/socket?access=public', { headers: upgrade }))).status).toBe(503)
 		expect(state.acceptWebSocket).not.toHaveBeenCalled()
 		vi.stubGlobal(
 			'WebSocketPair',
@@ -134,7 +150,8 @@ describe('BoardLive', () => {
 		)
 		// Node's Response refuses a 101, which only workerd sends; the socket is accepted before that
 		await live.fetch(new Request('https://board-live/socket?access=owner', { headers: upgrade })).catch(() => null)
-		expect(state.acceptWebSocket).toHaveBeenCalledTimes(1)
+		await live.fetch(new Request('https://board-live/socket?access=viewer&userId=u2', { headers: upgrade })).catch(() => null)
+		expect(state.acceptWebSocket).toHaveBeenCalledTimes(2)
 	})
 
 	it('closes a socket that sends anything but a ping, and broadcasts nothing', async () => {

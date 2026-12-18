@@ -49,23 +49,25 @@ export const loader = async ({ request, context }: LoaderFunctionArgs) => {
 	const user = await requireUser(request, context)
 	const prisma = getPrisma({ context })
 
-	const projects = await prisma.project.findMany({
+	const memberships = await prisma.projectMember.findMany({
 		where: { userId: user.id },
-		orderBy: { updatedAt: 'desc' },
+		orderBy: { project: { updatedAt: 'desc' } },
 		select: {
-			id: true,
-			name: true,
-			velocity: true,
-			iterationLength: true,
-			createdAt: true,
-			updatedAt: true,
-			_count: {
+			role: true,
+			project: {
 				select: {
-					stories: true,
+					id: true,
+					name: true,
+					velocity: true,
+					iterationLength: true,
+					createdAt: true,
+					updatedAt: true,
+					_count: { select: { stories: true } },
 				},
 			},
 		},
 	})
+	const projects = memberships.map(m => ({ ...m.project, role: m.role }))
 
 	// Skip the list when there is nothing to choose from, unless it was asked for (?list)
 	const wantsList = new URL(request.url).searchParams.has('list')
@@ -136,7 +138,14 @@ export default function TrackerIndex() {
 							<Link key={project.id} to={`/tracker/${project.id}`} className='block'>
 								<Card className='hover:border-slate-600 transition-colors cursor-pointer h-full'>
 									<CardHeader>
-										<CardTitle className='text-lg'>{project.name}</CardTitle>
+										<div className='flex items-start justify-between gap-3'>
+											<CardTitle className='text-lg'>{project.name}</CardTitle>
+											{project.role !== 'owner' && (
+												<span className='shrink-0 rounded-full border border-slate-700 px-2 py-0.5 text-xs capitalize text-slate-400'>
+													{project.role}
+												</span>
+											)}
+										</div>
 										<CardDescription>
 											{project._count.stories} {project._count.stories === 1 ? 'story' : 'stories'}
 										</CardDescription>

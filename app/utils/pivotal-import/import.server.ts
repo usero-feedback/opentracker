@@ -3,7 +3,8 @@ import { z } from 'zod'
 import { projectChanged } from '~/live/notify.server'
 import { BLOCKED_REASON_MAX } from '../blocked'
 import { defaultLabelColor } from '../label-colors'
-import { boardAccess } from '../board-access'
+import { boardAccess, canEdit, membershipOf } from '../board-access'
+import { ownerMembership } from '../members.server'
 import { iterationNumberAt, iterationStartDate } from '../iterations'
 import { proofUrlArg } from '../proof-url'
 import { eventRows, IMPORT_ACTOR, insertEventRows, type StoryChange, type StoryEventRow } from '../story-events.server'
@@ -102,7 +103,7 @@ export async function startImport(
 	now = new Date(),
 ): Promise<{ projectId: string; importToken: string }> {
 	const project = await prisma.project.create({
-		data: { ...importedProjectFields(input, now), name: input.name, userId },
+		data: { ...importedProjectFields(input, now), name: input.name, userId, members: ownerMembership(userId) },
 		select: { id: true },
 	})
 	await createLabels(prisma, project.id, [...new Set(input.labels)])
@@ -188,6 +189,8 @@ export async function importStories(
 			acceptedAt,
 			blockedReason: story.blockedReason,
 			proofUrl: story.proofUrl,
+			// The importer files them here; each comment names its Pivotal author in its text
+			requestedById: userId,
 			createdAt,
 			updatedAt: now,
 		})
@@ -272,9 +275,9 @@ async function requireImportProject(prisma: PrismaClient, userId: string, projec
 	await requireImportToken(userId, projectId, auth, now)
 	const project = await prisma.project.findUnique({
 		where: { id: projectId },
-		select: { userId: true, isPublic: true, createdAt: true, iterationLength: true },
+		select: { isPublic: true, members: membershipOf(userId), createdAt: true, iterationLength: true },
 	})
-	if (!project || boardAccess(project, userId) !== 'owner') throw new ImportNotFoundError('Project not found')
+	if (!project || !canEdit(boardAccess(project))) throw new ImportNotFoundError('Project not found')
 	return project
 }
 

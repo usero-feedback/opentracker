@@ -22,6 +22,7 @@ import { Input } from '~/components/ui/input'
 import { Label } from '~/components/ui/label'
 import { getPrisma } from '~/utils/db.server'
 import { deserialise, jsonToFormData } from '~/utils/deserialise'
+import { ownerMembership } from '~/utils/members.server'
 import { projectNameFromFileName } from '~/utils/pivotal-import/mapping'
 import { requireUser } from '~/utils/session.server'
 import { showToastOnError } from '~/utils/showToastOnError'
@@ -57,7 +58,7 @@ export const loader = async ({ request, context }: LoaderFunctionArgs) => {
 	const user = await requireUser(request, context)
 	// A first project has nowhere to cancel back to
 	const hasProjects =
-		(await getPrisma({ context }).project.findFirst({ where: { userId: user.id }, select: { id: true } })) !== null
+		(await getPrisma({ context }).projectMember.findFirst({ where: { userId: user.id }, select: { projectId: true } })) !== null
 	return { hasProjects }
 }
 
@@ -73,6 +74,7 @@ export const action = ({ request, context }: ActionFunctionArgs) =>
 				data: {
 					name: parsed.name,
 					userId: user.id,
+					members: ownerMembership(user.id),
 					velocity: parsed.velocity,
 					iterationLength: parsed.iterationLength,
 				},

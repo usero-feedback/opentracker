@@ -72,7 +72,9 @@ export function useLiveBoard({ paused }: { paused: boolean }): void {
 			}
 			ws.onclose = event => {
 				if (socket === ws) socket = null
-				if (stopped || event.code === CLOSE_REVOKED) return
+				if (stopped) return
+				// Access was taken away: one reload shows it, and there is nothing to reconnect to
+				if (event.code === CLOSE_REVOKED) return markChanged()
 				retry = setTimeout(connect, reconnectDelay(attempt++))
 			}
 		}

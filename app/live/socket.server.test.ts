@@ -2,6 +2,7 @@ import type { PrismaClient } from '@prisma/client'
 import type { AppLoadContext } from 'react-router'
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 import { createTestDb } from '~/test/d1'
+import { ownerMembership } from '~/utils/members.server'
 import { sessionCookie, testContext } from '~/test/context'
 import { liveSocketPath } from './messages'
 import { handleLiveSocket, liveSocketProjectId } from './socket.server'
@@ -11,7 +12,7 @@ let dispose: () => Promise<void>
 let context: AppLoadContext
 let ownerCookie: string
 let strangerCookie: string
-const ids = { publicProject: '', privateProject: '' }
+const ids = { publicProject: '', privateProject: '', owner: '' }
 const forwarded: Request[] = []
 
 beforeAll(async () => {
@@ -34,10 +35,10 @@ beforeAll(async () => {
 		prisma.user.create({ data: { email: 'stranger@example.com', password: 'x' } }),
 	])
 	const [publicProject, privateProject] = await Promise.all([
-		prisma.project.create({ data: { name: 'Open', userId: owner.id, isPublic: true } }),
-		prisma.project.create({ data: { name: 'Secret', userId: owner.id } }),
+		prisma.project.create({ data: { name: 'Open', userId: owner.id, isPublic: true, members: ownerMembership(owner.id) } }),
+		prisma.project.create({ data: { name: 'Secret', userId: owner.id, members: ownerMembership(owner.id) } }),
 	])
-	Object.assign(ids, { publicProject: publicProject.id, privateProject: privateProject.id })
+	Object.assign(ids, { publicProject: publicProject.id, privateProject: privateProject.id, owner: owner.id })
 	;[ownerCookie, strangerCookie] = await Promise.all([sessionCookie(context, owner), sessionCookie(context, stranger)])
 })
 
@@ -66,10 +67,13 @@ describe('handleLiveSocket', () => {
 	it('lets the owner in on any board and anyone in on a public one, telling the object which', async () => {
 		expect(await (await open(ids.privateProject, ownerCookie)).text()).toBe('upgraded')
 		expect(new URL(forwarded[0]?.url ?? '').searchParams.get('access')).toBe('owner')
+		expect(new URL(forwarded[0]?.url ?? '').searchParams.get('userId')).toBe(ids.owner)
 
 		for (const cookie of [strangerCookie, null]) {
 			expect((await open(ids.publicProject, cookie)).status).toBe(200)
-			expect(new URL(forwarded[0]?.url ?? '').searchParams.get('access')).toBe('viewer')
+			expect(new URL(forwarded[0]?.url ?? '').searchParams.get('access')).toBe('public')
+			// The public's sockets carry no user, so nobody's removal can target them
+			expect(new URL(forwarded[0]?.url ?? '').searchParams.get('userId')).toBeNull()
 			expect(forwarded[0]?.headers.get('Upgrade')).toBe('websocket')
 		}
 	})
@@ -95,6 +99,6 @@ describe('handleLiveSocket', () => {
 		})
 		forwarded.length = 0
 		await handleLiveSocket(request, context, ids.publicProject)
-		expect(new URL(forwarded[0]?.url ?? '').searchParams.get('access')).toBe('viewer')
+		expect(new URL(forwarded[0]?.url ?? '').searchParams.get('access')).toBe('public')
 	})
 })

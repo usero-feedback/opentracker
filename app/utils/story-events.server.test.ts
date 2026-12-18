@@ -295,8 +295,13 @@ describe('historyEntries', () => {
 		{ ...base, id: '4', field: 'created', newValue: 'T', actorUserId: null, actorKeyId: null, actorLabel: 'import' },
 	]
 
+	const roles = new Map([
+		['u1', 'owner'],
+		['u2', 'member'],
+	] as const)
+
 	it('shows owners key names and people, and offers revert only where it changes something', () => {
-		const entries = historyEntries(events, { access: 'owner', userId: 'u1', ownerId: 'u1', canEdit: true }, now)
+		const entries = historyEntries(events, { access: 'owner', userId: 'u1', roles, canEdit: true }, now)
 		expect(entries.map(e => [e.actor, e.actorKind, e.revertible])).toEqual([
 			['will', 'agent', true],
 			['You', 'you', false],
@@ -306,12 +311,21 @@ describe('historyEntries', () => {
 		expect(entries[2].oldValue).toBe('Secret')
 	})
 
-	it('never shows a public viewer an email, a key name or another project', () => {
-		const entries = historyEntries(events, { access: 'viewer', userId: null, ownerId: 'u1', canEdit: false }, now)
+	it('never shows the public an email, a key name or another project; it sees each person’s role', () => {
+		const entries = historyEntries(events, { access: 'public', userId: null, roles, canEdit: false }, now)
 		expect(entries.map(e => e.actor)).toEqual(['Agent', 'Owner', 'Member', 'Pivotal import'])
 		expect(entries.every(e => !e.revertible)).toBe(true)
 		expect(entries[2]).toMatchObject({ oldValue: null, newValue: null })
 		expect(JSON.stringify(entries)).not.toContain('@')
+		const gone = historyEntries(events, { access: 'public', userId: null, roles: new Map(), canEdit: false }, now)
+		expect(gone[1].actor).toBe('Someone')
+	})
+
+	it('shows an invited viewer names, keys and values, but no revert', () => {
+		const entries = historyEntries(events, { access: 'viewer', userId: 'u3', roles, canEdit: false }, now)
+		expect(entries.map(e => e.actor)).toEqual(['will', 'will', 'pip', 'Pivotal import'])
+		expect(entries[2]).toMatchObject({ oldValue: 'Secret', newValue: 'Public', valuesHidden: false })
+		expect(entries.every(e => !e.revertible)).toBe(true)
 	})
 
 	it('a label revert depends on whether the story still has it', () => {

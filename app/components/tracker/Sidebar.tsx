@@ -12,6 +12,7 @@ import {
 	Download,
 	LogOut,
 	Terminal,
+	Users,
 } from 'lucide-react'
 import { Link, useFetcher } from 'react-router'
 import { Wordmark } from '~/components/Wordmark'
@@ -64,8 +65,12 @@ interface SidebarProps {
 	}
 	onNavigate?: () => void // Called when navigating (to close mobile drawer)
 	isPublic?: boolean
+	/** Owners only */
 	onShareClick?: () => void
-	/** Owner only: downloads the project as a Pivotal-format CSV */
+	/** Anyone on the project, not the public */
+	membersHref?: string
+	memberCount?: number
+	/** Owners and members: downloads the project as a Pivotal-format CSV */
 	exportHref?: string
 	onShortcutsClick?: () => void
 	className?: string
@@ -93,11 +98,13 @@ export function Sidebar({
 	onNavigate,
 	isPublic,
 	onShareClick,
+	membersHref,
+	memberCount,
 	exportHref,
 	onShortcutsClick,
 	className,
 }: SidebarProps) {
-	const { readOnly, signedIn } = useBoardViewer()
+	const { readOnly, signedIn, onTeam } = useBoardViewer()
 	const logoutFetcher = useFetcher()
 	const handleViewChange = (view: ViewType) => {
 		onViewChange(view)
@@ -117,7 +124,7 @@ export function Sidebar({
 		<div className={cn('w-52 h-full shrink-0 bg-slate-900 border-r border-slate-800 flex flex-col', className)}>
 			{/* Project Header */}
 			<div className='p-3 border-b border-slate-800'>
-				<Link to={readOnly ? '/' : '/tracker'} className='block mb-3'>
+				<Link to={onTeam ? '/tracker' : '/'} className='block mb-3'>
 					<Wordmark className='text-base' />
 				</Link>
 				{readOnly ? (
@@ -181,28 +188,36 @@ export function Sidebar({
 				/>
 
 				<div className='pt-4' />
-				{!readOnly && onShareClick && (
-					<>
-						<SidebarItem
-							icon={isPublic ? Globe : Lock}
-							label='Sharing'
-							detail={isPublic ? 'Public' : 'Private'}
-							onClick={() => {
-								onShareClick()
-								onNavigate?.()
-							}}
-						/>
-						{exportHref && (
-							<a
-								href={exportHref}
-								download
-								className='w-full flex items-center gap-3 px-3 py-2 text-left transition-colors rounded-sm text-slate-400 hover:bg-slate-800 hover:text-slate-200'
-							>
-								<Download className='h-4 w-4 shrink-0' />
-								<span className='text-sm flex-1'>Export CSV</span>
-							</a>
-						)}
-					</>
+				{membersHref && (
+					<Link
+						to={membersHref}
+						className='w-full flex items-center gap-3 px-3 py-2 text-left transition-colors rounded-sm text-slate-400 hover:bg-slate-800/60 hover:text-slate-200'
+					>
+						<Users className='h-4 w-4 shrink-0' />
+						<span className='text-sm flex-1'>Members</span>
+						{memberCount !== undefined && <span className='text-xs text-slate-500'>{memberCount}</span>}
+					</Link>
+				)}
+				{onShareClick && (
+					<SidebarItem
+						icon={isPublic ? Globe : Lock}
+						label='Sharing'
+						detail={isPublic ? 'Public' : 'Private'}
+						onClick={() => {
+							onShareClick()
+							onNavigate?.()
+						}}
+					/>
+				)}
+				{exportHref && (
+					<a
+						href={exportHref}
+						download
+						className='w-full flex items-center gap-3 px-3 py-2 text-left transition-colors rounded-sm text-slate-400 hover:bg-slate-800 hover:text-slate-200'
+					>
+						<Download className='h-4 w-4 shrink-0' />
+						<span className='text-sm flex-1'>Export CSV</span>
+					</a>
 				)}
 				<SidebarItem icon={TrendingUp} label='Velocity' onClick={handleVelocityClick} />
 			</nav>
@@ -218,7 +233,7 @@ export function Sidebar({
 					<Kbd>?</Kbd>
 				</button>
 			)}
-			{!readOnly && (
+			{onTeam && (
 				<div className='p-2 border-t border-slate-800 space-y-0.5'>
 					<Link
 						to='/profile#api-keys'

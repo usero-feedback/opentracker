@@ -38,7 +38,7 @@ import { revertStoryEvent } from '~/utils/story-revert.server'
 import { getPrisma } from '~/utils/db.server'
 import { getLoginRedirectString, getUser } from '~/utils/session.server'
 import { storiesFor } from '~/utils/agent-presence'
-import { boardAccess, canRunIntent } from '~/utils/board-access'
+import { boardAccess, canEdit, canRunIntent, membershipOf, seesNames } from '~/utils/board-access'
 import { deserialise, jsonToFormData, formDataToJson } from '~/utils/deserialise'
 import { parseStoryParam } from '~/utils/story-link'
 import { useLiveBoard } from '~/hooks/use-live-board'
@@ -119,7 +119,8 @@ export const loader = async ({ params, request, context }: LoaderFunctionArgs) =
 	const project = await prisma.project.findUnique({
 		where: { id: projectId },
 		select: {
-			userId: true,
+			members: membershipOf(user?.id ?? null),
+			_count: { select: { members: true } },
 			name: true,
 			velocity: true,
 			velocityOverride: true,
@@ -130,7 +131,7 @@ export const loader = async ({ params, request, context }: LoaderFunctionArgs) =
 	})
 
 	// Missing and private-to-someone-else look the same, so ids cannot be probed
-	const access = boardAccess(project, user?.id ?? null)
+	const access = boardAccess(project)
 	if (!project || !access) {
 		if (!user) throw redirect(getLoginRedirectString(request))
 		throw new Response('Project not found', { status: 404 })
@@ -196,10 +197,12 @@ export const loader = async ({ params, request, context }: LoaderFunctionArgs) =
 				startDate: project.createdAt,
 				isPublic: project.isPublic,
 				url: `${url.origin}/tracker/${projectId}`,
+				memberCount: project._count.members,
 			},
 			velocityData,
 			initialExpandedStory,
-			readOnly: access === 'viewer',
+			access,
+			readOnly: !canEdit(access),
 			signedIn: user !== null,
 		})
 	} catch (error) {
@@ -319,7 +322,7 @@ export const action = async ({ params, request, context }: ActionFunctionArgs) =
 	}
 
 	const prisma = getPrisma({ context })
-	// Writes are owner-only below, so a signed-out request never reaches one
+	// Writes need owner or member below, so a signed-out request never reaches one
 	const trackerDb = user ? createTrackerDb(prisma, projectId, { actor: userActor(user) }) : createTrackerDb(prisma, projectId)
 
 	// Parse action data first so we know which queries to run
@@ -336,33 +339,29 @@ export const action = async ({ params, request, context }: ActionFunctionArgs) =
 		actionsNeedingStoryState.includes(actionData.type as (typeof actionsNeedingStoryState)[number]) && 'storyId' in actionData
 
 	// Run verifyProject and getStoryState in parallel when both are needed
-	let project: { userId: string; isPublic: boolean } | null
+	const projectSelect = { isPublic: true, members: membershipOf(user?.id ?? null) }
+	let project: { isPublic: boolean; members: Array<{ role: string }> } | null
 	let storyState: Awaited<ReturnType<typeof trackerDb.getStoryState>> = undefined
 
 	if (needsStoryState && 'storyId' in actionData) {
 		const [projectResult, storyStateResult] = await Promise.all([
-			prisma.project.findUnique({
-				where: { id: projectId },
-				select: { userId: true, isPublic: true },
-			}),
+			prisma.project.findUnique({ where: { id: projectId }, select: projectSelect }),
 			trackerDb.getStoryState(actionData.storyId),
 		])
 		project = projectResult
 		storyState = storyStateResult
 	} else {
-		project = await prisma.project.findUnique({
-			where: { id: projectId },
-			select: { userId: true, isPublic: true },
-		})
+		project = await prisma.project.findUnique({ where: { id: projectId }, select: projectSelect })
 	}
 
-	// Viewers of a public board may only read; every write is owner-only
-	const access = boardAccess(project, user?.id ?? null)
+	// Viewers and the public may only read; owners and members write; sharing is owner-only
+	const access = boardAccess(project)
 	if (!access) {
 		return data({ error: 'Project not found' }, { status: 404 })
 	}
 	if (!canRunIntent(access, actionData.type)) {
-		return data({ error: 'Only the owner can change this project' }, { status: 403 })
+		const error = canEdit(access) ? 'Only a project owner can change this' : 'You can view this project but not change it'
+		return data({ error }, { status: 403 })
 	}
 
 	try {
@@ -499,7 +498,7 @@ export const action = async ({ params, request, context }: ActionFunctionArgs) =
 			case 'getComments': {
 				// Fetch comments for a story (lazy-loaded when story is expanded)
 				const comments = await trackerDb.getStoryComments(actionData.storyId)
-				return data({ success: true, comments })
+				return data({ success: true, comments: seesNames(access) ? comments : comments.map(c => ({ ...c, author: null })) })
 			}
 		}
 
@@ -572,6 +571,7 @@ function usePendingCreates() {
 				startedAt: null,
 				startedBy: null,
 				proofUrl: null,
+				requestedBy: null,
 				createdAt: new Date(),
 				updatedAt: new Date(),
 			} as Story
@@ -645,15 +645,19 @@ export default function Tracker() {
 		project,
 		velocityData,
 		initialExpandedStory,
+		access,
 		readOnly,
 		signedIn,
 	} = useLoaderData<typeof loader>()
 	// This iteration's accepts, or every accepted story once the Done view has loaded them
 	const doneStories = allDoneStories ?? acceptedStories
-	const viewer = useMemo(() => ({ readOnly, signedIn }), [readOnly, signedIn])
+	const viewer = useMemo(() => ({ readOnly, signedIn, onTeam: access !== 'public' }), [readOnly, signedIn, access])
 	const { isPublic } = usePublicBoard(project.isPublic)
 	const [showShareDialog, setShowShareDialog] = useState(false)
-	const exportHref = readOnly ? undefined : `${new URL(project.url).pathname}/export.csv`
+	const boardPath = new URL(project.url).pathname
+	const exportHref = readOnly ? undefined : `${boardPath}/export.csv`
+	const membersHref = access === 'public' ? undefined : `${boardPath}/members`
+	const openShare = access === 'owner' ? () => setShowShareDialog(true) : undefined
 
 	const submit = useSubmit()
 	// Local state for instant expand/collapse (no loader revalidation)
@@ -1259,7 +1263,9 @@ export default function Tracker() {
 							onVelocityClick={() => setShowVelocityView(true)}
 							stats={stats}
 							isPublic={isPublic}
-							onShareClick={() => setShowShareDialog(true)}
+							onShareClick={openShare}
+							membersHref={membersHref}
+							memberCount={project.memberCount}
 							exportHref={exportHref}
 							onShortcutsClick={() => setShowShortcuts(true)}
 						/>
@@ -1276,7 +1282,9 @@ export default function Tracker() {
 							stats={stats}
 							onNavigate={() => setDrawerOpen(false)}
 							isPublic={isPublic}
-							onShareClick={() => setShowShareDialog(true)}
+							onShareClick={openShare}
+							membersHref={membersHref}
+							memberCount={project.memberCount}
 							exportHref={exportHref}
 							className='w-full'
 						/>
@@ -1657,7 +1665,7 @@ export default function Tracker() {
 
 				<ShortcutsDialog open={showShortcuts} onOpenChange={setShowShortcuts} />
 
-				{!readOnly && (
+				{access === 'owner' && (
 					<ShareDialog open={showShareDialog} onOpenChange={setShowShareDialog} isPublic={project.isPublic} url={project.url} />
 				)}
 			</DndContext>

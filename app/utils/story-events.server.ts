@@ -1,6 +1,6 @@
 import type { PrismaClient } from '@prisma/client'
 import { keyDisplayName } from './agent-presence'
-import type { BoardAccess } from './board-access'
+import { seesNames, type BoardAccess, type MemberRole } from './board-access'
 import { EVENT_ROWS_PER_INSERT } from './pivotal-import/chunks'
 
 /** Who is making a change: a person on the board, an API key (MCP or REST), or the Pivotal import. */
@@ -223,12 +223,15 @@ export function canRevert(event: { field: StoryField; oldValue: string | null; n
 	}
 }
 
-interface HistoryReader {
+export interface HistoryReader {
 	access: BoardAccess
 	userId: string | null
-	ownerId: string
+	/** Each member's role now, for the labels the public sees instead of names */
+	roles: ReadonlyMap<string, MemberRole>
 	canEdit: boolean
 }
+
+const ROLE_LABEL: Record<MemberRole, string> = { owner: 'Owner', member: 'Member', viewer: 'Viewer' }
 
 function actorKindOf(event: StoredEvent, reader: HistoryReader): ActorKind {
 	if (event.actorKeyId !== null) return 'agent'
@@ -238,29 +241,31 @@ function actorKindOf(event: StoredEvent, reader: HistoryReader): ActorKind {
 
 // Starts the line as written; key and people names keep their own case
 function actorNameOf(event: StoredEvent, kind: ActorKind, reader: HistoryReader): string {
-	const viewer = reader.access === 'viewer'
+	const named = seesNames(reader.access)
 	switch (kind) {
 		case 'agent':
-			return viewer ? 'Agent' : keyDisplayName(event.actorLabel)
+			return named ? keyDisplayName(event.actorLabel) : 'Agent'
 		case 'import':
 			return event.actorLabel === IMPORT_ACTOR.label ? 'Pivotal import' : 'Someone'
 		case 'you':
 			return 'You'
-		case 'person':
-			if (!viewer) return keyDisplayName(event.actorLabel)
-			return event.actorUserId === reader.ownerId ? 'Owner' : 'Member'
+		case 'person': {
+			if (named) return keyDisplayName(event.actorLabel)
+			const role = event.actorUserId === null ? undefined : reader.roles.get(event.actorUserId)
+			return role ? ROLE_LABEL[role] : 'Someone'
+		}
 	}
 }
 
-// Text written before a board went public, and other projects' names, stay with the owner
+// Text written before a board went public, and other projects' names, stay with the team
 const HIDDEN_FROM_VIEWERS: ReadonlySet<StoryField> = new Set(['title', 'description', 'project'])
 
-/** Display names for the reader: owners see key names, people and every value; public viewers see roles, never an email or old text. */
+/** Display names for the reader: the team sees key names, people and every value; the public sees roles, never an email or old text. */
 export function historyEntries(events: StoredEvent[], reader: HistoryReader, current: CurrentValues): HistoryEntry[] {
 	return events.flatMap(event => {
 		if (!isStoryField(event.field)) return []
 		const kind = actorKindOf(event, reader)
-		const valuesHidden = reader.access === 'viewer' && HIDDEN_FROM_VIEWERS.has(event.field)
+		const valuesHidden = !seesNames(reader.access) && HIDDEN_FROM_VIEWERS.has(event.field)
 		const entry = { field: event.field, oldValue: event.oldValue, newValue: event.newValue }
 		return [
 			{
