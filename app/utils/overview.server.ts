@@ -3,13 +3,12 @@ import type { MemberRole } from './board-access'
 import { readChunks } from './id-chunks'
 import { groupStoriesIntoIterations } from './iteration-planning'
 import { calendarStart, computeVelocity, iterationNumberAt, iterationStartDate, type IterationCalendar } from './iterations'
-import { groupMyWorkByProject, type MyWorkGroup } from './my-work'
+import { groupByWorkState, myWorkCount, sumPoints, windowMyWork } from './my-work'
 import { canOwnStories } from './owners'
 import { CALENDAR_SELECT, countedPoints, projectCalendar } from './project-settings'
 import { CURRENT_COLUMN_STATES } from './story-position'
-import { getOwnedOpenStories, type Story, type StoryState } from './tracker-db.server'
-
-type OwnedStory = Story & { projectId: string }
+import { taskProgress } from './tasks'
+import { getListStories, type StoryState } from './tracker-db.server'
 
 /** Select for everything projectStats needs from a project. */
 export const STATS_PROJECT_SELECT = {
@@ -141,19 +140,65 @@ export async function projectStats(
 	)
 }
 
-/** My work on every project I can do work in, projects in the order given; viewers have none, as on the board. */
-export async function myWorkAcross<P extends { id: string; role: MemberRole; estimateBugsAndChores: boolean }>(
-	prisma: PrismaClient,
-	userId: string,
-	projects: readonly P[],
-): Promise<Array<{ project: P; groups: MyWorkGroup<OwnedStory>[] }>> {
-	const mine = new Map(projects.filter(p => canOwnStories(p.role)).map(p => [p.id, p]))
-	const stories = await getOwnedOpenStories(prisma, userId, [...mine.keys()])
-	const counted = stories.flatMap(story => {
-		const project = mine.get(story.projectId)
-		return project ? [{ ...story, points: countedPoints(story, project) }] : []
+export interface WorkProject {
+	id: string
+	name: string
+	role: MemberRole
+	estimateBugsAndChores: boolean
+}
+
+/**
+ * Which stories are my work on every project I can do work in, projects in the order given; viewers have none, as on the board.
+ * Only what puts them in order, so a page or the first few can then be loaded whole by id.
+ */
+export async function myWorkOrder<P extends WorkProject>(prisma: PrismaClient, userId: string, projects: readonly P[]) {
+	const mine = projects.filter(p => canOwnStories(p.role))
+	const rows = await readChunks(
+		mine.map(p => p.id),
+		chunk =>
+			prisma.story.findMany({
+				where: { projectId: { in: chunk }, state: { in: [...CURRENT_COLUMN_STATES] }, owners: { some: { userId } } },
+				select: { id: true, number: true, projectId: true, state: true, position: true, type: true, points: true },
+			}),
+	)
+	const rowsBy = byProject(rows)
+	return mine.flatMap(project => {
+		const groups = groupByWorkState(
+			(rowsBy.get(project.id) ?? []).map(s => ({ ...s, state: s.state as StoryState, points: countedPoints(s, project) })),
+		)
+		return groups.length > 0 ? [{ project, groups }] : []
 	})
-	return groupMyWorkByProject([...mine.values()], counted, userId)
+}
+
+/** Cards shown per project on the projects page; its board has the rest. */
+export const WORK_PER_PROJECT = 25
+
+/** My work for the projects page: each group's count and points, and cards for the first few stories in each project. */
+export async function myWorkCards(prisma: PrismaClient, userId: string, projects: readonly WorkProject[]) {
+	const work = (await myWorkOrder(prisma, userId, projects)).map(({ project, groups }) => ({
+		project,
+		count: myWorkCount(groups),
+		...windowMyWork(groups, WORK_PER_PROJECT),
+	}))
+	const stories = await getListStories(
+		prisma,
+		work.flatMap(w => w.groups.flatMap(g => g.shown.map(s => s.id))),
+	)
+	return work.map(({ project, count, hidden, groups }) => ({
+		project: { id: project.id, name: project.name },
+		count,
+		hidden,
+		groups: groups.map(group => ({
+			state: group.state,
+			count: group.stories.length,
+			points: sumPoints(group.stories),
+			shown: group.shown.flatMap(({ id, points }) => {
+				const story = stories.get(id)
+				// The card shows a description only as its tasks
+				return story ? [{ ...story, points, description: '', tasks: taskProgress(story.description) }] : []
+			}),
+		})),
+	}))
 }
 
 function byProject<T extends { projectId: string }>(rows: readonly T[]): Map<string, T[]> {

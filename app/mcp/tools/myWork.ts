@@ -1,5 +1,6 @@
 import { isMemberRole } from '~/utils/board-access'
-import { myWorkAcross } from '~/utils/overview.server'
+import { myWorkOrder } from '~/utils/overview.server'
+import { getListStories } from '~/utils/tracker-db.server'
 import { serializeStory } from '../access'
 import { defineTool } from '../types'
 import { LIST_STORIES_DEFAULT_LIMIT, LIST_STORIES_MAX_LIMIT, PAGE_ARGS, rejectionComments } from './listStories'
@@ -16,21 +17,29 @@ export const myWork = defineTool({
 			orderBy: { project: { createdAt: 'desc' } },
 		})
 		const projects = memberships.flatMap(m => (isMemberRole(m.role) ? [{ ...m.project, role: m.role }] : []))
-		const work = await myWorkAcross(ctx.prisma, ctx.user.id, projects)
-		const all = work.flatMap(({ project, groups }) => groups.flatMap(g => g.stories.map(story => ({ project, story }))))
-		const page = all.slice(offset, offset + limit)
-		const comments = await rejectionComments(
-			ctx.prisma,
-			page.map(({ story }) => story),
+		const work = await myWorkOrder(ctx.prisma, ctx.user.id, projects)
+		const all = work.flatMap(({ project, groups }) =>
+			groups.flatMap(g => g.stories.map(({ id, state }) => ({ project, id, state }))),
 		)
+		// Only this page's stories are loaded whole
+		const page = all.slice(offset, offset + limit)
+		const [stories, comments] = await Promise.all([
+			getListStories(
+				ctx.prisma,
+				page.map(p => p.id),
+			),
+			rejectionComments(ctx.prisma, page),
+		])
 		const nextOffset = offset + page.length
 		const hasMore = nextOffset < all.length
 		return {
 			ok: {
-				stories: page.map(({ project, story }) => ({
-					project: { id: project.id, name: project.name },
-					...serializeStory(ctx, project, { ...story, comments: comments.get(story.id) ?? [] }, false),
-				})),
+				stories: page.flatMap(({ project, id }) => {
+					const story = stories.get(id)
+					if (!story) return []
+					const json = serializeStory(ctx, project, { ...story, comments: comments.get(id) ?? [] }, false)
+					return [{ project: { id: project.id, name: project.name }, ...json }]
+				}),
 				totalCount: all.length,
 				returned: page.length,
 				offset,

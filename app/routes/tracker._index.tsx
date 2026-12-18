@@ -3,7 +3,7 @@ import { useState, useMemo } from 'react'
 import type { LoaderFunctionArgs, MetaFunction } from 'react-router'
 import { data, Link, redirect, useLoaderData } from 'react-router'
 import { BoardPeopleProvider } from '~/components/tracker/BoardAccess'
-import { MyWorkView } from '~/components/tracker/MyWorkView'
+import { MyWorkSection } from '~/components/tracker/MyWorkView'
 import { StoryCard } from '~/components/tracker/StoryCard'
 import { TrackerHeader } from '~/components/tracker/TrackerHeader'
 import { Button } from '~/components/ui/button'
@@ -11,8 +11,7 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '~/com
 import { Input } from '~/components/ui/input'
 import { isMemberRole } from '~/utils/board-access'
 import { getPrisma } from '~/utils/db.server'
-import { myWorkCount } from '~/utils/my-work'
-import { myWorkAcross, projectStats, STATS_PROJECT_SELECT } from '~/utils/overview.server'
+import { myWorkCards, projectStats, STATS_PROJECT_SELECT } from '~/utils/overview.server'
 import { storyOwner } from '~/utils/owners'
 import { requireUser } from '~/utils/session.server'
 
@@ -81,13 +80,13 @@ export const loader = async ({ request, context }: LoaderFunctionArgs) => {
 		return redirect(`/tracker/${projects[0].id}`)
 	}
 
-	const [stats, myWork] = await Promise.all([projectStats(prisma, projects), myWorkAcross(prisma, user.id, projects)])
+	const [stats, myWork] = await Promise.all([projectStats(prisma, projects), myWorkCards(prisma, user.id, projects)])
 	return data({
 		projects: projects.flatMap(({ id, name, role, updatedAt, iterationLength }) => {
 			const projectStats = stats.get(id)
 			return projectStats ? [{ id, name, role, updatedAt, iterationLength, stats: projectStats }] : []
 		}),
-		myWork: myWork.map(({ project, groups }) => ({ project: { id: project.id, name: project.name }, groups })),
+		myWork,
 		me: storyOwner(user),
 	})
 }
@@ -250,7 +249,7 @@ export default function TrackerIndex() {
 										My work
 									</h2>
 									<div className='grid grid-cols-1 lg:grid-cols-2 items-start gap-4'>
-										{shownWork.map(({ project, groups }) => (
+										{shownWork.map(({ project, count, hidden, groups }) => (
 											<section
 												key={project.id}
 												aria-label={project.name}
@@ -258,14 +257,28 @@ export default function TrackerIndex() {
 											>
 												<div className='flex items-center gap-2 bg-slate-900 px-3 py-2'>
 													<h3 className='truncate text-sm font-semibold text-slate-200'>{project.name}</h3>
-													<span className='text-xs tabular-nums text-slate-500'>{myWorkCount(groups)}</span>
+													<span className='text-xs tabular-nums text-slate-500'>{count}</span>
 												</div>
-												<MyWorkView
-													groups={groups}
-													renderStory={story => (
-														<StoryCard key={story.id} story={story} to={`/tracker/${project.id}?story=${story.number}`} />
-													)}
-												/>
+												{groups.map(({ state, count, points, shown }) => (
+													<MyWorkSection key={state} state={state} count={count} points={points}>
+														{shown.map(story => (
+															<StoryCard
+																key={story.id}
+																story={story}
+																tasks={story.tasks}
+																to={`/tracker/${project.id}?story=${story.number}`}
+															/>
+														))}
+													</MyWorkSection>
+												))}
+												{hidden > 0 && (
+													<Link
+														to={`/tracker/${project.id}`}
+														className='block px-3 py-2 text-xs text-slate-400 hover:bg-slate-800/60 hover:text-slate-200 transition-colors'
+													>
+														{hidden} more on the board
+													</Link>
+												)}
 											</section>
 										))}
 									</div>

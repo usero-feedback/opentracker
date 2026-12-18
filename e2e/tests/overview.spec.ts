@@ -69,6 +69,13 @@ test('the projects page shows what matters in each project and my work across th
 	await page.getByPlaceholder('Search projects...').fill('shop')
 	await expect(work.getByRole('link')).toHaveCount(1)
 
+	// The initials sit above the row's link so their names show on hover, and a click there still opens the story
+	const initials = shopWork.getByTestId('owners')
+	await initials.hover()
+	await initials.click()
+	await expect(page).toHaveURL(`/tracker/${shopId}?story=2`)
+	await page.goBack()
+
 	// The whole row opens the story on its own board
 	await shopWork.getByRole('link', { name: 'Refund an order' }).click()
 	await expect(page).toHaveURL(`/tracker/${shopId}?story=2`)

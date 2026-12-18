@@ -4,6 +4,7 @@
 import { Prisma, type PrismaClient } from '@prisma/client'
 import { keyDisplayName } from './agent-presence'
 import { displayName } from './board-access'
+import { commentCounts } from './comment-counts.server'
 import { readChunks } from './id-chunks'
 import { iterationNumberAt } from './iterations'
 import { CALENDAR_SELECT, projectCalendar } from './project-settings'
@@ -141,6 +142,9 @@ const PRESENCE_INCLUDE = {
 	owners: OWNERS_INCLUDE,
 } as const
 
+// Comments load when a story is opened; toListStories counts them
+export const LIST_INCLUDE = { labels: { include: { label: true } }, ...PRESENCE_INCLUDE } as const
+
 interface PresenceRecord {
 	startedAt: Date | null
 	proofUrl: string | null
@@ -208,9 +212,6 @@ function mapStory(record: {
 		createdAt: Date
 		author: { email: string } | null
 	}>
-	_count?: {
-		comments: number
-	}
 }): Story {
 	return {
 		id: record.id,
@@ -228,7 +229,7 @@ function mapStory(record: {
 		blockedReason: record.blockedReason,
 		labels: record.labels.map(sl => sl.label),
 		comments: record.comments.map(mapComment),
-		commentCount: record._count?.comments ?? record.comments.length,
+		commentCount: record.comments.length,
 		...presenceFields(record),
 		createdAt: record.createdAt,
 		updatedAt: record.updatedAt,
@@ -237,7 +238,7 @@ function mapStory(record: {
 
 // Convert Prisma story record to Story interface WITHOUT loading comments (for list views)
 // This is used for lazy-loading optimization - comments are fetched separately when a story is expanded
-function mapStoryWithoutComments(record: {
+interface ListRecord {
 	id: string
 	number: number
 	title: string
@@ -266,10 +267,9 @@ function mapStoryWithoutComments(record: {
 			color: string
 		}
 	}>
-	_count: {
-		comments: number
-	}
-}): Story {
+}
+
+function mapStoryWithoutComments(record: ListRecord, commentCount: number): Story {
 	return {
 		id: record.id,
 		number: record.number,
@@ -286,30 +286,26 @@ function mapStoryWithoutComments(record: {
 		blockedReason: record.blockedReason,
 		labels: record.labels.map(sl => sl.label),
 		// comments is intentionally omitted - will be lazy-loaded when story is expanded
-		commentCount: record._count.comments,
+		commentCount,
 		...presenceFields(record),
 		createdAt: record.createdAt,
 		updatedAt: record.updatedAt,
 	}
 }
 
-/** What this person owns in these projects and still has to do; the caller has checked access to each. */
-export async function getOwnedOpenStories(
-	prisma: PrismaClient,
-	userId: string,
-	projectIds: readonly string[],
-): Promise<Array<Story & { projectId: string }>> {
-	const rows = await readChunks(projectIds, chunk =>
-		prisma.story.findMany({
-			where: { projectId: { in: chunk }, state: { in: [...CURRENT_COLUMN_STATES] }, owners: { some: { userId } } },
-			include: {
-				labels: { include: { label: true } },
-				...PRESENCE_INCLUDE,
-				_count: { select: { comments: true } },
-			},
-		}),
+/** Stories for a list, in the order given, each with how many comments it has but not the comments. */
+export async function toListStories(prisma: PrismaClient, records: readonly ListRecord[]): Promise<Story[]> {
+	const counts = await commentCounts(
+		prisma,
+		records.map(r => r.id),
 	)
-	return rows.map(row => ({ ...mapStoryWithoutComments(row), projectId: row.projectId }))
+	return records.map(record => mapStoryWithoutComments(record, counts.get(record.id) ?? 0))
+}
+
+/** These stories by id, for a list; the caller has checked access to each. */
+export async function getListStories(prisma: PrismaClient, ids: readonly string[]): Promise<Map<string, Story>> {
+	const records = await readChunks(ids, chunk => prisma.story.findMany({ where: { id: { in: chunk } }, include: LIST_INCLUDE }))
+	return new Map((await toListStories(prisma, records)).map(story => [story.id, story]))
 }
 
 // ============================================================================
@@ -339,22 +335,11 @@ export function createTrackerDb(
 					projectId,
 					state: { in: [...CURRENT_COLUMN_STATES] },
 				},
-				include: {
-					labels: {
-						include: {
-							label: true,
-						},
-					},
-					...PRESENCE_INCLUDE,
-					// comments intentionally NOT included - lazy-loaded when story is expanded
-					_count: {
-						select: { comments: true },
-					},
-				},
+				include: LIST_INCLUDE,
 				orderBy: [{ position: 'asc' }, { number: 'asc' }],
 			})
 
-			return stories.map(mapStoryWithoutComments)
+			return toListStories(prisma, stories)
 		},
 
 		async getIceboxStories(): Promise<Story[]> {
@@ -363,22 +348,11 @@ export function createTrackerDb(
 					projectId,
 					state: 'unscheduled',
 				},
-				include: {
-					labels: {
-						include: {
-							label: true,
-						},
-					},
-					...PRESENCE_INCLUDE,
-					// comments intentionally NOT included - lazy-loaded when story is expanded
-					_count: {
-						select: { comments: true },
-					},
-				},
+				include: LIST_INCLUDE,
 				orderBy: [{ position: 'asc' }, { number: 'asc' }],
 			})
 
-			return stories.map(mapStoryWithoutComments)
+			return toListStories(prisma, stories)
 		},
 
 		// All accepted stories, or only those accepted since a date (a null acceptedAt falls back to updatedAt)
@@ -386,41 +360,26 @@ export function createTrackerDb(
 			const read = (where: Prisma.StoryWhereInput) =>
 				prisma.story.findMany({
 					where: { projectId, state: 'accepted', ...where },
-					include: {
-						labels: {
-							include: {
-								label: true,
-							},
-						},
-						...PRESENCE_INCLUDE,
-						// comments intentionally NOT included - lazy-loaded when story is expanded
-						_count: {
-							select: { comments: true },
-						},
-					},
+					include: LIST_INCLUDE,
 					orderBy: [{ acceptedAt: 'desc' }, { updatedAt: 'desc' }],
 				})
-			if (!since) return (await read({})).map(mapStoryWithoutComments)
+			if (!since) return toListStories(prisma, await read({}))
 			// Two queries, not an OR, so each is an index range instead of a scan of every accepted story
 			const [dated, undated] = await Promise.all([
 				read({ acceptedAt: { gte: since } }),
 				read({ acceptedAt: null, updatedAt: { gte: since } }),
 			])
-			return [...dated, ...undated].map(mapStoryWithoutComments)
+			return toListStories(prisma, [...dated, ...undated])
 		},
 
 		/** An epic's accepted stories, newest first. */
 		async getAcceptedWithLabel(labelId: string): Promise<Story[]> {
 			const stories = await prisma.story.findMany({
 				where: { projectId, state: 'accepted', labels: { some: { labelId } } },
-				include: {
-					labels: { include: { label: true } },
-					...PRESENCE_INCLUDE,
-					_count: { select: { comments: true } },
-				},
+				include: LIST_INCLUDE,
 				orderBy: [{ acceptedAt: 'desc' }, { updatedAt: 'desc' }],
 			})
-			return stories.map(mapStoryWithoutComments)
+			return toListStories(prisma, stories)
 		},
 
 		// Just what velocity needs from every accepted story
@@ -444,9 +403,6 @@ export function createTrackerDb(
 					},
 					comments: COMMENTS_INCLUDE,
 					...PRESENCE_INCLUDE,
-					_count: {
-						select: { comments: true },
-					},
 				},
 			})
 
@@ -581,7 +537,6 @@ export function createTrackerDb(
 						labels: { include: { label: true } },
 						comments: COMMENTS_INCLUDE,
 						...PRESENCE_INCLUDE,
-						_count: { select: { comments: true } },
 					},
 				})
 				return mapStory(story)

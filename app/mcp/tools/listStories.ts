@@ -1,13 +1,9 @@
 import type { Prisma, PrismaClient } from '@prisma/client'
 import { z } from 'zod'
-import { keyDisplayName } from '~/utils/agent-presence'
-import { displayName } from '~/utils/board-access'
-import { storyOwner } from '~/utils/owners'
-import { OWNERS_INCLUDE } from '~/utils/owners.server'
 import { loadProjectedDates, projectedDay } from '~/utils/projected-dates.server'
 import { REJECTION_PREFIX } from '~/utils/rejection'
 import { WORK_IN_PROGRESS_STATES } from '~/utils/story-position'
-import type { Comment, StoryState, StoryType } from '~/utils/tracker-db.server'
+import { LIST_INCLUDE, toListStories, type Comment } from '~/utils/tracker-db.server'
 import {
 	projectIdArg,
 	requireProjectAccess,
@@ -93,13 +89,7 @@ export async function storyPage(ctx: McpContext, project: StoryProject, args: St
 			? Promise.resolve([])
 			: ctx.prisma.story.findMany({
 					where: segment,
-					include: {
-						labels: { include: { label: true } },
-						startedByKey: { select: { name: true } },
-						requestedBy: { select: { email: true } },
-						owners: OWNERS_INCLUDE,
-						_count: { select: { comments: true } },
-					},
+					include: LIST_INCLUDE,
 					orderBy: [{ position: 'asc' }, { number: 'asc' }],
 					skip,
 					take,
@@ -107,7 +97,7 @@ export async function storyPage(ctx: McpContext, project: StoryProject, args: St
 	})
 	const rows = (await Promise.all(pages)).flat()
 
-	const commentsByStory = await rejectionComments(ctx.prisma, rows)
+	const [stories, commentsByStory] = await Promise.all([toListStories(ctx.prisma, rows), rejectionComments(ctx.prisma, rows)])
 
 	// The plan needs the whole backlog, so only read it for a page with a planned release
 	const hasRelease = rows.some(r => r.type === 'release' && r.state !== 'unscheduled' && r.state !== 'accepted')
@@ -117,24 +107,9 @@ export async function storyPage(ctx: McpContext, project: StoryProject, args: St
 	const hasMore = nextOffset < totalCount
 	return {
 		ok: {
-			stories: rows.map(r => ({
-				...serializeStory(
-					ctx,
-					project,
-					{
-						...r,
-						type: r.type as StoryType,
-						state: r.state as StoryState,
-						labels: r.labels.map(sl => sl.label),
-						commentCount: r._count.comments,
-						startedBy: r.startedByKey ? keyDisplayName(r.startedByKey.name) : null,
-						requestedBy: r.requestedBy ? displayName(r.requestedBy.email) : null,
-						owners: r.owners.map(o => storyOwner(o.user)),
-						comments: commentsByStory.get(r.id) ?? [],
-					},
-					false,
-				),
-				projectedDate: r.type === 'release' ? projectedDay(dates.get(r.id)) : null,
+			stories: stories.map(s => ({
+				...serializeStory(ctx, project, { ...s, comments: commentsByStory.get(s.id) ?? [] }, false),
+				projectedDate: s.type === 'release' ? projectedDay(dates.get(s.id)) : null,
 			})),
 			totalCount,
 			returned: rows.length,

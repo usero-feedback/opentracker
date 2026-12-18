@@ -6,6 +6,7 @@ import { myWork as myWorkTool } from '~/mcp/tools/myWork'
 import { loader as boardLoader } from '~/routes/tracker.$projectId'
 import { loader as projectsLoader } from '~/routes/tracker._index'
 import { groupStoriesIntoIterations } from '~/utils/iteration-planning'
+import { WORK_PER_PROJECT } from '~/utils/overview.server'
 import { createTestDb } from './d1'
 import { sessionCookie, testContext } from './context'
 import { mcpContext, okOf, runTool } from './mcp'
@@ -29,7 +30,6 @@ let prisma: PrismaClient
 let db: Awaited<ReturnType<typeof createTestDb>>['db']
 let dispose: () => Promise<void>
 let context: AppLoadContext
-let me: User
 let teammate: User
 
 beforeAll(async () => {
@@ -38,7 +38,7 @@ beforeAll(async () => {
 	db = testDb.db
 	dispose = testDb.dispose
 	context = testContext(db)
-	;[me, teammate] = await Promise.all([newUser('me'), newUser('teammate')])
+	teammate = await newUser('teammate')
 })
 
 afterAll(async () => {
@@ -252,7 +252,7 @@ describe('My work across projects', () => {
 		expect(page.projects.map(p => p.name).sort()).toEqual(['Nothing of mine', 'Shop', 'Watching'])
 		expect(page.projects.find(p => p.name === 'Watching')?.stats.plannedPoints).toBe(1)
 		expect(JSON.stringify(page)).not.toContain(hidden)
-		expect(page.myWork.map(w => [w.project.name, w.groups.map(g => [g.state, g.stories.map(s => s.title)])])).toEqual([
+		expect(page.myWork.map(w => [w.project.name, w.groups.map(g => [g.state, g.shown.map(s => s.title)])])).toEqual([
 			[
 				'Shop',
 				[
@@ -277,5 +277,33 @@ describe('My work across projects', () => {
 		const rest = Listed.parse(okOf(await runTool(myWorkTool, { limit: 3, offset: 3 }, ctx)))
 		expect(rest.stories.map(s => s.title)).toEqual(['Planned'])
 		expect(rest.nextOffset).toBeNull()
+	})
+
+	it('sends the first few cards of a long list, with task and comment counts in place of the text', async () => {
+		const user = await newUser('busy')
+		const projectId = await seedProject({
+			name: 'Busy',
+			members: [[user, 'owner']],
+			stories: Array.from({ length: 30 }, (_, i) => ({
+				title: `Story ${i + 1}`,
+				state: i < 5 ? 'started' : 'unstarted',
+				points: 2,
+				owners: [user],
+			})),
+		})
+		const first = { projectId_number: { projectId, number: 1 } }
+		await prisma.story.update({ where: first, data: { description: 'Secret plan\n- [x] one\n- [ ] two' } })
+		await prisma.story.update({ where: first, data: { comments: { create: [{ content: 'a' }, { content: 'b' }] } } })
+
+		const page = await projectsPage(user)
+		const [work] = page.myWork
+		expect(work).toMatchObject({ count: 30, hidden: 30 - WORK_PER_PROJECT })
+		expect(work.groups.map(g => [g.state, g.count, g.points, g.shown.length])).toEqual([
+			['started', 5, 10, 5],
+			['unstarted', 25, 50, WORK_PER_PROJECT - 5],
+		])
+		expect(work.groups[0].shown[0]).toMatchObject({ title: 'Story 1', tasks: { done: 1, total: 2 }, commentCount: 2 })
+		expect(work.groups[0].shown[1]).toMatchObject({ tasks: null, commentCount: 0 })
+		expect(JSON.stringify(page)).not.toContain('Secret plan')
 	})
 })

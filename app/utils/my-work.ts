@@ -20,25 +20,14 @@ export interface MyWorkGroup<T> {
 
 /** Stories this person owns that aren't accepted or in the icebox, grouped by state in board order; empty groups are left out. */
 export function groupMyWork<T extends OwnedStory>(stories: readonly T[], userId: string): MyWorkGroup<T>[] {
-	const mine = stories.filter(s => s.owners.some(o => o.userId === userId))
+	return groupByWorkState(stories.filter(s => s.owners.some(o => o.userId === userId)))
+}
+
+/** The same for stories already known to be one person's. */
+export function groupByWorkState<T extends Ordered & { state: StoryState }>(mine: readonly T[]): MyWorkGroup<T>[] {
 	return MY_WORK_STATES.flatMap(state => {
 		const inState = mine.filter(s => s.state === state).sort(comparePosition)
 		return inState.length > 0 ? [{ state, stories: inState }] : []
-	})
-}
-
-/** My work in each project, in the order the projects are given; projects with none are left out. */
-export function groupMyWorkByProject<P extends { id: string }, T extends OwnedStory & { projectId: string }>(
-	projects: readonly P[],
-	stories: readonly T[],
-	userId: string,
-): Array<{ project: P; groups: MyWorkGroup<T>[] }> {
-	return projects.flatMap(project => {
-		const groups = groupMyWork(
-			stories.filter(s => s.projectId === project.id),
-			userId,
-		)
-		return groups.length > 0 ? [{ project, groups }] : []
 	})
 }
 
@@ -55,6 +44,10 @@ export function windowMyWork<T>(
 		return [{ ...group, shown }]
 	})
 	return { groups: windowed, hidden: Math.max(0, myWorkCount(groups) - limit) }
+}
+
+export function sumPoints(stories: ReadonlyArray<{ points: number | null }>): number {
+	return stories.reduce((sum, s) => sum + (s.points ?? 0), 0)
 }
 
 export function myWorkCount(groups: ReadonlyArray<MyWorkGroup<unknown>>): number {

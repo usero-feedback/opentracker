@@ -1,7 +1,7 @@
 import { useState, type ReactNode } from 'react'
 import { cn } from '~/lib/utils'
 import { LIST_WINDOW } from '~/utils/list-window'
-import { windowMyWork, type MyWorkGroup, type MyWorkState } from '~/utils/my-work'
+import { sumPoints, windowMyWork, type MyWorkGroup, type MyWorkState } from '~/utils/my-work'
 import { storyStateConfig } from './constants'
 import { ShowMore } from './ShowMore'
 import type { Story } from './types'
@@ -25,30 +25,45 @@ export function MyWorkView({ groups, renderStory }: { groups: MyWorkGroup<Story>
 		)
 	}
 	const windowed = windowMyWork(groups, limit)
-	const sections = windowed.groups.map(group => {
-		const config = storyStateConfig[group.state]
-		const points = group.stories.reduce((sum, s) => sum + (s.points ?? 0), 0)
-		return (
-			<section key={group.state} aria-label={config.label} data-testid={`my-work-${group.state}`}>
-				<div className='sticky top-0 z-10 flex items-center gap-2 border-y border-slate-600/50 bg-slate-800/95 px-3 py-2 text-xs'>
-					<span aria-hidden className={cn('h-1.5 w-1.5 rounded-full', DOT[group.state])} />
-					<span className={cn('font-semibold', config.textClass)}>{config.label}</span>
-					<span className='tabular-nums text-slate-500'>{group.stories.length}</span>
-					<div className='flex-1' />
-					{points > 0 && (
-						<span className='tabular-nums text-slate-500'>
-							{points} {points === 1 ? 'point' : 'points'}
-						</span>
-					)}
-				</div>
-				{group.shown.map(renderStory)}
-			</section>
-		)
-	})
 	return (
 		<>
-			{sections}
+			{windowed.groups.map(({ state, stories, shown }) => (
+				<MyWorkSection key={state} state={state} count={stories.length} points={sumPoints(stories)}>
+					{shown.map(renderStory)}
+				</MyWorkSection>
+			))}
 			<ShowMore hidden={windowed.hidden} onShowMore={() => setLimit(n => n + LIST_WINDOW)} />
 		</>
+	)
+}
+
+/** One state's stories under its heading; count and points are the whole group's, even when not every story shows. */
+export function MyWorkSection({
+	state,
+	count,
+	points,
+	children,
+}: {
+	state: MyWorkState
+	count: number
+	points: number
+	children: ReactNode
+}) {
+	const config = storyStateConfig[state]
+	return (
+		<section aria-label={config.label} data-testid={`my-work-${state}`}>
+			<div className='sticky top-0 z-10 flex items-center gap-2 border-y border-slate-600/50 bg-slate-800/95 px-3 py-2 text-xs'>
+				<span aria-hidden className={cn('h-1.5 w-1.5 rounded-full', DOT[state])} />
+				<span className={cn('font-semibold', config.textClass)}>{config.label}</span>
+				<span className='tabular-nums text-slate-500'>{count}</span>
+				<div className='flex-1' />
+				{points > 0 && (
+					<span className='tabular-nums text-slate-500'>
+						{points} {points === 1 ? 'point' : 'points'}
+					</span>
+				)}
+			</div>
+			{children}
+		</section>
 	)
 }
