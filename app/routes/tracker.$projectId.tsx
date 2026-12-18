@@ -197,7 +197,8 @@ export const loader = async ({ params, request, context }: LoaderFunctionArgs) =
 				startDate: project.createdAt,
 				isPublic: project.isPublic,
 				url: `${url.origin}/tracker/${projectId}`,
-				memberCount: project._count.members,
+				// The team's size is the team's business
+				memberCount: access === 'public' ? null : project._count.members,
 			},
 			velocityData,
 			initialExpandedStory,

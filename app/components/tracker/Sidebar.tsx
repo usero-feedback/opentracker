@@ -69,7 +69,7 @@ interface SidebarProps {
 	onShareClick?: () => void
 	/** Anyone on the project, not the public */
 	membersHref?: string
-	memberCount?: number
+	memberCount?: number | null
 	/** Owners and members: downloads the project as a Pivotal-format CSV */
 	exportHref?: string
 	onShortcutsClick?: () => void
@@ -195,7 +195,7 @@ export function Sidebar({
 					>
 						<Users className='h-4 w-4 shrink-0' />
 						<span className='text-sm flex-1'>Members</span>
-						{memberCount !== undefined && <span className='text-xs text-slate-500'>{memberCount}</span>}
+						{typeof memberCount === 'number' && <span className='text-xs text-slate-500'>{memberCount}</span>}
 					</Link>
 				)}
 				{onShareClick && (

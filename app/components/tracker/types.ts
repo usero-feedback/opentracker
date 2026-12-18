@@ -35,7 +35,8 @@ export interface TrackerLoaderData {
 		isPublic: boolean
 		/** The board's absolute URL, shared when the board is public */
 		url: string
-		memberCount: number
+		/** null for the public */
+		memberCount: number | null
 	}
 	velocityData: VelocityDataPoint[]
 	initialExpandedStory: number | null
