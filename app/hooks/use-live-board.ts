@@ -83,15 +83,19 @@ export function useLiveBoard({ paused }: { paused: boolean }): void {
 			if (socket?.readyState === WebSocket.OPEN) socket.send(LIVE_PING)
 		}, PING_MS)
 
+		// Reconnecting reloads on open, covering changes the dropped socket missed
+		const reconnectNow = () => {
+			if (retry === null) return
+			clearTimeout(retry)
+			connect()
+		}
 		const onVisible = () => {
 			if (document.visibilityState !== 'visible') return
 			if (pending.current) flushSoon()
-			// Reconnecting reloads on open, covering changes the dropped socket missed
-			if (retry !== null) {
-				clearTimeout(retry)
-				connect()
-			}
+			reconnectNow()
 		}
+		// Back online: skip the rest of the backoff, which can run 30 s after a long drop
+		window.addEventListener('online', reconnectNow)
 		document.addEventListener('visibilitychange', onVisible)
 		connect()
 
@@ -99,6 +103,7 @@ export function useLiveBoard({ paused }: { paused: boolean }): void {
 			stopped = true
 			clearInterval(ping)
 			if (retry !== null) clearTimeout(retry)
+			window.removeEventListener('online', reconnectNow)
 			document.removeEventListener('visibilitychange', onVisible)
 			socket?.close()
 		}
