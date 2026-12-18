@@ -1,17 +1,17 @@
 import { useSortable } from '@dnd-kit/sortable'
 import { CSS } from '@dnd-kit/utilities'
-import { AlertTriangle, ListChecks, MessageSquare } from 'lucide-react'
+import { ListChecks, MessageSquare } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
 import { useFetcher } from 'react-router'
 import { cn } from '~/lib/utils'
 import { jsonToFormData } from '~/utils/deserialise'
-import type { ReleaseRisk } from '~/utils/iteration-planning'
+import { daysLate, formatIterationDate, formatProjectedDate } from '~/utils/iteration-planning'
 import { taskProgress } from '~/utils/tasks'
 import { useBoardPeople, useBoardViewer } from './BoardAccess'
 import { OwnerStack, useShownOwners } from './OwnerStack'
 import { BlockedMark, confirmAcceptBlocked, useBlockedReason } from './Blocked'
 import { EpicMark } from './EpicMark'
-import { getStateButton, releaseRiskStyles, storyStateConfig, storyTypeConfig } from './constants'
+import { getStateButton, storyStateConfig, storyTypeConfig } from './constants'
 import { EstimateButtons, needsEstimate } from './EstimateButtons'
 import { ExpandedStoryDetails } from './ExpandedStoryCard'
 import { ProofLink } from './ProofLink'
@@ -95,6 +95,23 @@ function TitleField({ story, className }: { story: Story; className: string }) {
 	)
 }
 
+/** "24 Jan", red with ", 5 days late" past the deadline, then "due 19 Jan". */
+function ReleaseDates({ projected, deadline }: { projected: Date | undefined; deadline: string | null }) {
+	if (!projected && !deadline) return null
+	const late = projected && deadline ? daysLate(projected, deadline) : 0
+	return (
+		<div data-testid='release-dates' className='mt-1 flex flex-wrap gap-x-2 px-1 text-xs text-blue-100'>
+			{projected && (
+				<span title='Projected finish' className={cn(late > 0 && 'font-semibold text-red-300')}>
+					{formatProjectedDate(projected)}
+					{late > 0 && `, ${late} ${late === 1 ? 'day' : 'days'} late`}
+				</span>
+			)}
+			{deadline && <span className='text-blue-200'>due {formatIterationDate(new Date(deadline))}</span>}
+		</div>
+	)
+}
+
 interface StoryCardProps {
 	story: Story
 	isSelected?: boolean
@@ -104,7 +121,8 @@ interface StoryCardProps {
 	allLabels?: Label[]
 	isDragOverlay?: boolean
 	isOptimistic?: boolean
-	releaseRisk?: ReleaseRisk
+	/** When a release should land at the current velocity */
+	projectedDate?: Date
 	/** Off where the list has no order of its own, as in an epic */
 	draggable?: boolean
 	/** Moves an icebox story to the top of the backlog */
@@ -120,7 +138,7 @@ export function StoryCard({
 	allLabels,
 	isDragOverlay,
 	isOptimistic,
-	releaseRisk,
+	projectedDate,
 	draggable = true,
 	onPlan,
 }: StoryCardProps) {
@@ -182,9 +200,7 @@ export function StoryCard({
 		}
 	}
 
-	// Release story styling
 	const isRelease = story.type === 'release'
-	const riskStyle = isRelease && releaseRisk ? releaseRiskStyles[releaseRisk] : null
 
 	return (
 		<div
@@ -194,9 +210,7 @@ export function StoryCard({
 				'@container group relative border-b select-none transition-colors duration-150 touch-manipulation',
 				// Default styling for non-release stories
 				!isRelease && 'border-slate-700/50 bg-slate-800/80 hover:bg-slate-700/80',
-				// Release story styling based on risk
-				isRelease && riskStyle && [riskStyle.bg, riskStyle.border, 'border-l-4'],
-				isRelease && !riskStyle && 'bg-blue-900/90 border-blue-700 border-l-4 text-blue-100',
+				isRelease && 'bg-blue-900/90 border-blue-700 border-l-4 text-blue-100',
 				// Selection state
 				isSelected && !isRelease && 'bg-blue-900/30 border-l-2 border-l-blue-400',
 				isSelected && isRelease && 'ring-2 ring-white/50',
@@ -225,7 +239,7 @@ export function StoryCard({
 				)}
 			>
 				{/* Story type icon */}
-				<div className={cn('mt-0.5 shrink-0', isRelease && riskStyle ? riskStyle.text : config.color)}>
+				<div className={cn('mt-0.5 shrink-0', isRelease ? 'text-blue-100' : config.color)}>
 					<Icon className='h-3.5 w-3.5' />
 				</div>
 
@@ -242,35 +256,18 @@ export function StoryCard({
 				{/* Story content */}
 				<div className='flex-1 min-w-36'>
 					{isExpanded && !isDragOverlay && !readOnly ? (
-						<TitleField story={story} className={isRelease && riskStyle ? riskStyle.text : 'text-slate-200'} />
+						<TitleField story={story} className={isRelease ? 'text-blue-100' : 'text-slate-200'} />
 					) : (
 						<div
 							className={cn(
 								'text-xs leading-normal px-1 pt-0.5 pb-1 border border-transparent',
-								isRelease && riskStyle ? riskStyle.text : 'text-slate-200',
-								isRelease && 'font-semibold',
+								isRelease ? 'font-semibold text-blue-100' : 'text-slate-200',
 							)}
 						>
 							{story.title}
 						</div>
 					)}
-					{/* Deadline for release stories */}
-					{isRelease && story.deadline && (
-						<div
-							className={cn(
-								'flex items-center gap-1 mt-1 px-1 text-xs',
-								releaseRisk === 'overdue' ? 'text-red-300' : riskStyle?.text,
-								(releaseRisk === 'overdue' || releaseRisk === 'at-risk') && 'font-semibold',
-							)}
-						>
-							{releaseRisk === 'overdue' && <AlertTriangle className='h-3 w-3' />}
-							<span>
-								{new Date(story.deadline + 'T00:00:00').toLocaleDateString('en-GB', { day: 'numeric', month: 'short' })}
-							</span>
-							{releaseRisk === 'at-risk' && <span>at risk</span>}
-							{releaseRisk === 'overdue' && <span>overdue</span>}
-						</div>
-					)}
+					{isRelease && <ReleaseDates projected={projectedDate} deadline={story.deadline} />}
 					{(story.labels.length > 0 || story.commentCount > 0 || tasks || blockedReason !== null) && (
 						<div className='flex flex-wrap items-center gap-1 mt-1'>
 							{blockedReason !== null && <BlockedMark reason={blockedReason} />}

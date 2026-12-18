@@ -1,6 +1,5 @@
 import { Star, Bug, Settings, Flag } from 'lucide-react'
 import type { StoryType, StoryState, Story } from './types'
-import type { ReleaseRisk } from '~/utils/iteration-planning'
 
 // Story type configuration with icons and colors
 export const storyTypeConfig: Record<StoryType, { icon: typeof Star; color: string; bgColor: string }> = {
@@ -32,26 +31,6 @@ export const storyStateConfig: Record<
 		borderClass: 'border-emerald-500/30',
 	},
 	rejected: { label: 'Rejected', bgClass: 'bg-red-600/20', textClass: 'text-red-300', borderClass: 'border-red-500/30' },
-}
-
-// Release risk styling
-export const releaseRiskStyles: Record<ReleaseRisk, { bg: string; text: string; border: string }> = {
-	'on-track': {
-		bg: 'bg-blue-900/90',
-		text: 'text-blue-100',
-		border: 'border-blue-700',
-	},
-	'at-risk': {
-		bg: 'bg-amber-700',
-		text: 'text-white',
-		border: 'border-amber-600',
-	},
-	// The row stays neutral; only its date turns red
-	overdue: {
-		bg: 'bg-blue-900/90',
-		text: 'text-blue-100',
-		border: 'border-blue-700',
-	},
 }
 
 // State transition machine - defines valid actions from each state

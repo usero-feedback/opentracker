@@ -1,20 +1,26 @@
-import type { Story } from './tracker-db.server'
+import type { Story, StoryState } from './tracker-db.server'
 import { iterationEndDate, iterationNumberAt, iterationStartDate, type IterationCalendar } from './iterations'
-import { compareCurrentOrder } from './story-position'
+import { compareCurrentOrder, type Ordered } from './story-position'
 
-export type ReleaseRisk = 'on-track' | 'at-risk' | 'overdue'
+const DAY_MS = 24 * 60 * 60 * 1000
 
-export interface IterationGroup {
+/** What planning needs of a story. */
+export interface PlannedStory extends Ordered {
+	state: StoryState
+	points: number | null
+}
+
+export interface IterationGroup<T extends PlannedStory = Story> {
 	index: number
 	startDate: Date
 	endDate: Date
 	isCurrent: boolean
-	stories: Story[]
+	stories: T[]
 	totalPoints: number
 	acceptedPoints: number
 }
 
-interface IterationPlanningOptions {
+export interface IterationPlanningOptions {
 	velocity: number
 	calendar: IterationCalendar
 	/** Points already accepted in the current iteration; they use up its capacity. */
@@ -23,7 +29,10 @@ interface IterationPlanningOptions {
 }
 
 // Work in progress always belongs to the current iteration, as in Pivotal; unstarted stories fill what velocity leaves, in order.
-export function groupStoriesIntoIterations(stories: Story[], options: IterationPlanningOptions): IterationGroup[] {
+export function groupStoriesIntoIterations<T extends PlannedStory>(
+	stories: readonly T[],
+	options: IterationPlanningOptions,
+): IterationGroup<T>[] {
 	const { velocity, calendar } = options
 	const acceptedPoints = options.acceptedPoints ?? 0
 	const currentNumber = iterationNumberAt(calendar, options.now ?? new Date())
@@ -32,10 +41,10 @@ export function groupStoriesIntoIterations(stories: Story[], options: IterationP
 	const inProgress = sortedStories.filter(s => s.state !== 'unstarted')
 	const unstarted = sortedStories.filter(s => s.state === 'unstarted')
 
-	const iterations: IterationGroup[] = []
+	const iterations: IterationGroup<T>[] = []
 	let number = currentNumber
 	let points = acceptedPoints + inProgress.reduce((sum, s) => sum + (s.points ?? 0), 0)
-	let group: Story[] = [...inProgress]
+	let group: T[] = [...inProgress]
 
 	const close = () => {
 		const isCurrent = number === currentNumber
@@ -65,53 +74,44 @@ export function groupStoriesIntoIterations(stories: Story[], options: IterationP
 	return iterations
 }
 
-/**
- * Calculate the risk level for a release story based on velocity planning.
- *
- * @param release - The release story with a deadline
- * @param releaseIterationEndDate - The end date of the iteration containing this release
- * @param iterationLengthDays - Length of one iteration in days
- * @returns Risk level: 'on-track', 'at-risk', or 'overdue'
- */
-export function calculateReleaseRisk(release: Story, releaseIterationEndDate: Date, iterationLengthDays: number): ReleaseRisk {
-	if (!release.deadline) return 'on-track' // No deadline = always fine
-
-	// UTC calendar days, like the iteration dates
-	const deadline = new Date(release.deadline + 'T23:59:59.999Z')
-	const today = new Date()
-	today.setUTCHours(0, 0, 0, 0)
-
-	// Already past deadline
-	if (deadline < today) return 'overdue'
-
-	const iterationEnd = new Date(releaseIterationEndDate)
-	iterationEnd.setUTCHours(23, 59, 59, 999)
-
-	// Won't finish in time based on velocity - at risk, not overdue yet
-	if (iterationEnd > deadline) return 'at-risk'
-
-	// Check if it's close (within 1 iteration of deadline)
-	const bufferDate = addDays(deadline, -iterationLengthDays)
-	if (iterationEnd > bufferDate) return 'at-risk'
-
-	return 'on-track'
+/** When each planned story should be done, by id: the last day of the iteration it lands in. */
+export function projectedDates<T extends PlannedStory>(iterations: ReadonlyArray<IterationGroup<T>>): Map<string, Date> {
+	return new Map(iterations.flatMap(({ stories, endDate }) => stories.map((s): [string, Date] => [s.id, endDate])))
 }
 
-/**
- * Find which iteration a release story falls into based on the iteration groups.
- */
-export function findReleaseIteration(releaseStory: Story, iterations: IterationGroup[]): IterationGroup | undefined {
-	for (const iteration of iterations) {
-		if (iteration.stories.some(s => s.id === releaseStory.id)) {
-			return iteration
+export interface EpicProjection {
+	/** When its last planned story should be done; null with none planned */
+	date: Date | null
+	/** Stories in the icebox, which have no date */
+	icebox: number
+}
+
+interface Labelled {
+	labels: ReadonlyArray<{ id: string }>
+}
+
+/** Projections by label id; a label with no stories left to accept has none. */
+export function epicProjections<T extends PlannedStory & Labelled>(
+	iterations: ReadonlyArray<IterationGroup<T>>,
+	icebox: ReadonlyArray<Labelled>,
+): Map<string, EpicProjection> {
+	const projections = new Map<string, EpicProjection>()
+	for (const { stories, endDate } of iterations) {
+		// Iterations run in date order, so the last one wins
+		for (const { labels } of stories) for (const { id } of labels) projections.set(id, { date: endDate, icebox: 0 })
+	}
+	for (const { labels } of icebox) {
+		for (const { id } of labels) {
+			const { date, icebox: count } = projections.get(id) ?? { date: null, icebox: 0 }
+			projections.set(id, { date, icebox: count + 1 })
 		}
 	}
-	return undefined
+	return projections
 }
 
-// Helper function to add days to a date
-function addDays(date: Date, days: number): Date {
-	return new Date(date.getTime() + days * 24 * 60 * 60 * 1000)
+/** Whole days a projected date falls after a deadline (YYYY-MM-DD); 0 when on time. */
+export function daysLate(projected: Date, deadline: string): number {
+	return Math.max(0, Math.round((projected.getTime() - new Date(deadline).getTime()) / DAY_MS))
 }
 
 /**
@@ -120,4 +120,10 @@ function addDays(date: Date, days: number): Date {
  */
 export function formatIterationDate(date: Date): string {
 	return date.toLocaleDateString('en-GB', { day: 'numeric', month: 'short', timeZone: 'UTC' })
+}
+
+/** "24 Jan", with the year once the same day and month could mean an earlier one. */
+export function formatProjectedDate(date: Date, now = new Date()): string {
+	const year = date.getTime() - now.getTime() > 330 * DAY_MS ? 'numeric' : undefined
+	return date.toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year, timeZone: 'UTC' })
 }

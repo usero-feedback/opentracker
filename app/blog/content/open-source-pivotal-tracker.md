@@ -44,9 +44,10 @@ happens and the state lives on the story, so a story in the current iteration ca
 accepted or rejected, each with its own button. A rejected story goes back to the top of the current iteration with its comments.
 
 Stories are features, bugs, chores or releases. Points are 0, 1, 2, 4 or 8, or you can switch to Tracker's linear or Fibonacci
-scale. Releases can have a deadline, and the marker says At Risk or Overdue when the iterations ahead of it say you'll miss it.
-Tracker's [release markers](https://web.archive.org/web/2025/https://www.pivotaltracker.com/help/articles/organizing_releases)
-turned red for the same reason.
+scale. A release marker shows the date it should land at your current velocity, and the date turns red when that's past its
+deadline. Tracker's
+[release markers](https://web.archive.org/web/2025/https://www.pivotaltracker.com/help/articles/organizing_releases) turned red
+for the same reason.
 
 The part I missed most is there. Velocity is the points you accepted, averaged over your last three iterations, and the backlog
 splits itself into iterations that fit it. Drag a story up and the ones below it can slip into the next iteration. There's a

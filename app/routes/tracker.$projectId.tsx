@@ -80,8 +80,7 @@ import { LIST_WINDOW, windowIterations, windowList } from '~/utils/list-window'
 import { AddStoryRow } from '~/components/tracker/AddStoryRow'
 import { screenReaderInstructions, storyAnnouncements } from '~/components/tracker/dnd-announcements'
 import type { AddStoryDestination, Story, StoryState, TrackerLoaderData } from '~/components/tracker'
-import { groupStoriesIntoIterations, calculateReleaseRisk, findReleaseIteration } from '~/utils/iteration-planning'
-import type { ReleaseRisk } from '~/utils/iteration-planning'
+import { epicProjections, groupStoriesIntoIterations, projectedDates } from '~/utils/iteration-planning'
 import {
 	acceptedPointsByIteration,
 	computeVelocity,
@@ -1114,23 +1113,8 @@ export default function Tracker() {
 		return visible
 	}, [shownIterations, collapsedIterations])
 
-	// Calculate release risks for all release stories
-	const releaseRisks = useMemo(() => {
-		const risks = new Map<string, ReleaseRisk>()
-		for (const story of [...optimisticCurrentStories, ...optimisticIceboxStories]) {
-			if (story.type === 'release') {
-				const releaseIteration = findReleaseIteration(story, iterations)
-				if (releaseIteration) {
-					const risk = calculateReleaseRisk(story, releaseIteration.endDate, project.iterationLength)
-					risks.set(story.id, risk)
-				} else {
-					// Story in icebox - no iteration, default to on-track
-					risks.set(story.id, 'on-track')
-				}
-			}
-		}
-		return risks
-	}, [optimisticCurrentStories, optimisticIceboxStories, iterations, project.iterationLength])
+	const projected = useMemo(() => projectedDates(iterations), [iterations])
+	const epicDates = useMemo(() => epicProjections(iterations, optimisticIceboxStories), [iterations, optimisticIceboxStories])
 
 	// Toggle iteration collapse
 	const toggleIterationCollapse = (index: number) => {
@@ -1474,7 +1458,7 @@ export default function Tracker() {
 				onExpand={handleExpandStory}
 				allLabels={labels}
 				isOptimistic={pendingReorders.some(p => p.storyId === story.id) || pendingTransitions.some(p => p.storyId === story.id)}
-				releaseRisk={story.type === 'release' ? releaseRisks.get(story.id) : undefined}
+				projectedDate={projected.get(story.id)}
 			/>
 		</div>
 	)
@@ -1833,6 +1817,7 @@ export default function Tracker() {
 														onSelect={handleSelectStory}
 														onExpand={openOnBoard}
 														allLabels={labels}
+														projectedDate={projected.get(story.id)}
 														isOptimistic={pendingTransitions.some(p => p.storyId === story.id)}
 													/>
 												)}
@@ -1862,7 +1847,7 @@ export default function Tracker() {
 													onExpand={handleExpandStory}
 													allLabels={labels}
 													isOptimistic={pendingTransitions.some(p => p.storyId === story.id)}
-													releaseRisk={story.type === 'release' ? releaseRisks.get(story.id) : undefined}
+													projectedDate={projected.get(story.id)}
 													draggable={false}
 												/>
 											</div>
@@ -1944,7 +1929,9 @@ export default function Tracker() {
 
 					{/* Drag Overlay - shows dragged item */}
 					<DragOverlay dropAnimation={null}>
-						{activeStory && <StoryCard story={activeStory} allLabels={labels} isDragOverlay />}
+						{activeStory && (
+							<StoryCard story={activeStory} allLabels={labels} projectedDate={projected.get(activeStory.id)} isDragOverlay />
+						)}
 					</DragOverlay>
 
 					{/* Velocity View Modal */}
