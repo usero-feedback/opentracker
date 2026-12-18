@@ -96,18 +96,6 @@ function RevertButton({ entry }: { entry: HistoryEntry }) {
 	)
 }
 
-// Why a revert was refused (a label deleted since), under the line it belongs to
-function RevertError({ eventId }: { eventId: string }) {
-	const fetcher = useFetcher<{ error?: string }>({ key: `revert-${eventId}` })
-	const error = fetcher.state === 'idle' ? fetcher.data?.error : undefined
-	if (typeof error !== 'string') return null
-	return (
-		<p role='alert' className='pb-1 text-xs text-red-300'>
-			{error}
-		</p>
-	)
-}
-
 function HistoryRow({ entry, now }: { entry: HistoryEntry; now: Date }) {
 	const [open, setOpen] = useState(false)
 	const { text, detail } = describeChange(entry)
@@ -157,7 +145,6 @@ function HistoryRow({ entry, now }: { entry: HistoryEntry; now: Date }) {
 				)}
 				{entry.revertible && <RevertButton entry={entry} />}
 			</div>
-			<RevertError eventId={entry.id} />
 			{detail && open && (
 				<div className='pb-2 pr-1'>
 					<Detail kind={detail} entry={entry} />

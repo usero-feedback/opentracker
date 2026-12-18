@@ -45,12 +45,7 @@ function saved(data: unknown): boolean {
 	return typeof data === 'object' && data !== null && 'success' in data
 }
 
-function refusal(data: unknown): string | null {
-	if (typeof data !== 'object' || data === null || !('error' in data)) return null
-	return typeof data.error === 'string' ? data.error : null
-}
-
-/** A name or description that saves on its own fetcher; a refused save puts the saved value back, with the reason. */
+/** A name or description that saves on its own fetcher; a refused save puts the saved value back. */
 function useEpicField(epicId: string, field: 'name' | 'description', current: string) {
 	const fetcher = useFetcher({ key: `epic-${field}-${epicId}` })
 	const [draft, setDraft] = useState<string | null>(null)
@@ -72,7 +67,6 @@ function useEpicField(epicId: string, field: 'name' | 'description', current: st
 			if (next === undefined || next === current || (field === 'name' && next === '')) return
 			fetcher.submit(jsonToFormData({ type: 'updateEpic', epicId, [field]: next }), { method: 'POST' })
 		},
-		error: fetcher.state === 'idle' && draft === null ? refusal(fetcher.data) : null,
 		status: fetcher.state !== 'idle' ? ('saving' as const) : saved(fetcher.data) ? ('saved' as const) : ('idle' as const),
 	}
 }
@@ -98,11 +92,6 @@ function NameField({ epic }: { epic: EpicSummary }) {
 				className='-mx-[5px] -my-px block w-full rounded border border-transparent bg-transparent px-1 text-sm font-medium text-slate-100 hover:border-slate-600 focus:border-blue-400 focus:outline-none'
 			/>
 			<SaveMark status={name.status} error={null} field='Name' className='pointer-events-none absolute right-1 top-0.5' />
-			{name.error && (
-				<p role='alert' className='mt-1 text-xs text-red-300'>
-					{name.error}
-				</p>
-			)}
 		</div>
 	)
 }
@@ -351,29 +340,23 @@ function EpicRow({ epic, isOpen, onOpen, groups, renderStory }: EpicRowProps) {
 function NewEpic({ autoFocus }: { autoFocus: boolean }) {
 	const fetcher = useFetcher({ key: 'create-epic' })
 	const [name, setName] = useState('')
-	const [edited, setEdited] = useState(false)
 	const { state, data } = fetcher
-	// A refused name stays in the box to fix, its reason below until it changes
+	// A refused name stays in the box to fix
 	useEffect(() => {
 		if (state === 'idle' && saved(data)) setName('')
 	}, [state, data])
-	const error = state === 'idle' && !edited ? refusal(data) : null
 	return (
 		<form
 			onSubmit={e => {
 				e.preventDefault()
 				if (!name.trim() || state !== 'idle') return
-				setEdited(false)
 				fetcher.submit(jsonToFormData({ type: 'createEpic', name }), { method: 'POST' })
 			}}
 			className='flex max-w-lg flex-wrap gap-2 px-3 py-4'
 		>
 			<input
 				value={name}
-				onChange={e => {
-					setName(e.target.value)
-					setEdited(true)
-				}}
+				onChange={e => setName(e.target.value)}
 				placeholder='New epic'
 				aria-label='New epic'
 				autoFocus={autoFocus}
@@ -387,11 +370,6 @@ function NewEpic({ autoFocus }: { autoFocus: boolean }) {
 			>
 				Add
 			</button>
-			{error && (
-				<p role='alert' className='w-full text-xs text-red-300'>
-					{error}
-				</p>
-			)}
 		</form>
 	)
 }

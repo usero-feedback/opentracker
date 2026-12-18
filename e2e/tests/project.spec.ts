@@ -60,7 +60,14 @@ test.describe('Project flow', () => {
 		await toIcebox.fill('Half an idea')
 		await page.getByRole('button', { name: 'Add story to Icebox' }).click()
 		await expect(page.getByRole('dialog', { name: 'Add Story' }).locator('#title')).toHaveValue('Half an idea')
+		// Cancelling it leaves the title in the row; adding from it empties the row
 		await page.keyboard.press('Escape')
+		await expect(page.getByRole('dialog', { name: 'Add Story' })).toBeHidden()
+		await expect(toIcebox).toHaveValue('Half an idea')
+		await page.getByRole('button', { name: 'Add story to Icebox' }).click()
+		await page.getByRole('dialog', { name: 'Add Story' }).getByRole('button', { name: 'Add to Icebox' }).click()
+		await expect(icebox.getByRole('button', { name: 'Story: Half an idea' })).toBeVisible()
+		await expect(toIcebox).toHaveValue('')
 
 		await page.reload()
 		await expect(card).toBeVisible()

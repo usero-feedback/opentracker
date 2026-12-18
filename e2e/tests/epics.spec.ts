@@ -52,7 +52,7 @@ test.describe('Epics', () => {
 		// The same name is refused and stays in the box
 		await page.getByRole('textbox', { name: 'New epic' }).fill('billing')
 		await page.keyboard.press('Enter')
-		await expect(page.getByRole('alert')).toHaveText('There is already an epic called "Billing".')
+		await expect(errorToast(page, 'There is already an epic called "Billing".')).toHaveCount(1)
 		await expect(page.getByRole('textbox', { name: 'New epic' })).toHaveValue('billing')
 
 		// Its label goes on a story, with the epic mark

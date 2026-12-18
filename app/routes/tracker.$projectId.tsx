@@ -1156,7 +1156,8 @@ export default function Tracker() {
 	const [selectedStories, setSelectedStories] = useState<Set<string>>(new Set())
 	const [copyButtonText, setCopyButtonText] = useState('Copy for LLM')
 	// The full add form: which column it adds to, and the title typed before it opened
-	const [addStoryTo, setAddStoryTo] = useState<{ column: AddStoryDestination; title: string } | null>(null)
+	const [addStoryTo, setAddStoryTo] = useState<{ column: AddStoryDestination; title: string; clear?: () => void } | null>(null)
+	const openDetails = (column: AddStoryDestination, title: string, clear: () => void) => setAddStoryTo({ column, title, clear })
 	const [searchQuery, setSearchQuery] = useState('')
 	const [activeStory, setActiveStory] = useState<Story | null>(null)
 	const [draggingEpic, setDraggingEpic] = useState(false)
@@ -1351,8 +1352,10 @@ export default function Tracker() {
 	useEffect(() => {
 		if (revealStoryId === null) return
 		const card = storyRefs.current.get(revealStoryId)
+		const onBoard = [...optimisticCurrentStories, ...optimisticIceboxStories].some(s => s.id === revealStoryId)
+		// On the board but not drawn, as in a folded iteration: give up now rather than scroll to it when that unfolds
+		if (card || onBoard) setRevealStoryId(null)
 		if (!card) return
-		setRevealStoryId(null)
 		const visible = card.offsetParent !== null
 		if (visible) card.scrollIntoView({ block: 'nearest' })
 		const target = visible ? card.firstElementChild : currentTabRef.current
@@ -1679,13 +1682,7 @@ export default function Tracker() {
 												<div className='flex-1' />
 												<VelocityControl velocity={velocity} onChange={setVelocity} window={project.velocityWindow} />
 											</div>
-											{!readOnly && (
-												<AddStoryRow
-													column='current'
-													onAdded={handleAdded}
-													onDetails={(column, title) => setAddStoryTo({ column, title })}
-												/>
-											)}
+											{!readOnly && <AddStoryRow column='current' onAdded={handleAdded} onDetails={openDetails} />}
 
 											<div className='flex-1 overflow-y-auto'>
 												{/* Show accepted stories toggle */}
@@ -1785,12 +1782,7 @@ export default function Tracker() {
 												</div>
 											</div>
 											{!readOnly && (
-												<AddStoryRow
-													column='icebox'
-													autoFocus={projectIsEmpty}
-													onAdded={handleAdded}
-													onDetails={(column, title) => setAddStoryTo({ column, title })}
-												/>
+												<AddStoryRow column='icebox' autoFocus={projectIsEmpty} onAdded={handleAdded} onDetails={openDetails} />
 											)}
 
 											<div className='flex-1 overflow-y-auto'>
@@ -1835,13 +1827,7 @@ export default function Tracker() {
 												/>
 											</div>
 										</div>
-										{!readOnly && (
-											<AddStoryRow
-												column='icebox'
-												onAdded={handleAdded}
-												onDetails={(column, title) => setAddStoryTo({ column, title })}
-											/>
-										)}
+										{!readOnly && <AddStoryRow column='icebox' onAdded={handleAdded} onDetails={openDetails} />}
 
 										<div className='flex-1 overflow-y-auto'>
 											<DroppableColumn id='icebox-column' stories={shownIceboxStories}>
@@ -1971,7 +1957,10 @@ export default function Tracker() {
 								destination={addStoryTo?.column ?? null}
 								initialTitle={addStoryTo?.title}
 								onClose={() => setAddStoryTo(null)}
-								onAdded={handleAdded}
+								onAdded={(column, storyId) => {
+									addStoryTo?.clear?.()
+									handleAdded(column, storyId)
+								}}
 							/>
 						)}
 						<div aria-live='polite' className='sr-only'>

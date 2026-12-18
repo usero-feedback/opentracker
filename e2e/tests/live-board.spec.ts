@@ -316,6 +316,60 @@ test.describe('Live board', () => {
 		await expectNotReloaded(page)
 	})
 
+	test('titles whose add fails go back in the row, one at a time', async ({ page }) => {
+		await signupFreshUser(page)
+		await createProject(page, `Unsaved titles ${Date.now()}`)
+		await waitForHydration(page)
+		const held = Promise.withResolvers<void>()
+		await interceptAction(page, 'create', async route => {
+			await held.promise
+			await route.abort()
+		})
+		const row = page.getByRole('textbox', { name: 'Add a story to Current' })
+		for (const title of ['First idea', 'Second idea']) {
+			await row.fill(title)
+			await row.press('Enter')
+		}
+		await row.fill('Still typing')
+		held.resolve()
+		await expect(errorToast(page, 'Not saved')).toHaveCount(1)
+		await expect(story(page, 'First idea')).toHaveCount(0)
+		await expect(row).toHaveValue('Still typing')
+
+		await page.unrouteAll()
+		for (const title of ['Still typing', 'First idea', 'Second idea']) {
+			await expect(row).toHaveValue(title)
+			await row.press('Enter')
+			await expect(story(page, title)).toBeVisible()
+		}
+		await expect(row).toHaveValue('')
+	})
+
+	test('a story added to a folded iteration does not scroll into view when it unfolds', async ({ page }) => {
+		await signupFreshUser(page)
+		const projectId = await createProject(page, `Folded ${Date.now()}`)
+		await waitForHydration(page)
+		const key = await createApiKey(page)
+		for (let i = 1; i <= 25; i++) {
+			await mcp(page, key, 'create_story', { projectId, title: `Chore ${i}`, type: 'chore', state: 'unstarted' })
+		}
+		await openBoard(page, projectId)
+		const header = page.locator('[data-column="current-column"]').getByRole('button', { name: /- Current/ })
+		await header.click()
+		const row = page.getByRole('textbox', { name: 'Add a story to Current' })
+		const created = boardActionSaved(page, 'create')
+		await row.fill('Added while folded')
+		await row.press('Enter')
+		await created
+		await header.click()
+		await expect(story(page, 'Added while folded')).toBeAttached()
+		// The next change to the board is when a leftover scroll would fire
+		await mcp(page, key, 'create_story', { projectId, title: 'Later change' })
+		await expect(story(page, 'Later change')).toBeVisible()
+		await page.waitForTimeout(300)
+		await expect(story(page, 'Added while folded')).not.toBeInViewport()
+	})
+
 	test('the live socket is refused for a private board you do not own', async ({ page, browser }) => {
 		await signupFreshUser(page)
 		const projectId = await createProject(page, `Private live ${Date.now()}`)
