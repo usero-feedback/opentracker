@@ -17,8 +17,22 @@ function statements(sql: string): string[] {
 		.filter(s => s.length > 0)
 }
 
-/** An in-memory D1 with every migration applied, for tests that need real queries. Call dispose() in afterAll. */
-export async function createTestDb() {
+export const MIGRATION_FILES = readdirSync(MIGRATIONS_DIR)
+	.filter(f => f.endsWith('.sql'))
+	.sort()
+
+type D1 = Awaited<ReturnType<Miniflare['getD1Database']>>
+
+/** Runs these migration files, in order, against a test D1. */
+export async function applyMigrations(db: D1, files: readonly string[]): Promise<void> {
+	for (const file of files) {
+		const sql = readFileSync(join(MIGRATIONS_DIR, file), 'utf8')
+		for (const statement of statements(sql)) await db.prepare(statement).run()
+	}
+}
+
+/** An in-memory D1 with no migrations, for testing a migration against rows written before it. */
+export async function createEmptyDb() {
 	const mf = new Miniflare({
 		modules: true,
 		script: 'export default { fetch() { return new Response(null) } }',
@@ -26,12 +40,13 @@ export async function createTestDb() {
 	})
 	const db = await mf.getD1Database('DB')
 	await db.exec('PRAGMA foreign_keys = ON')
-	for (const file of readdirSync(MIGRATIONS_DIR)
-		.filter(f => f.endsWith('.sql'))
-		.sort()) {
-		const sql = readFileSync(join(MIGRATIONS_DIR, file), 'utf8')
-		for (const statement of statements(sql)) await db.prepare(statement).run()
-	}
+	return { db, dispose: () => mf.dispose() }
+}
+
+/** An in-memory D1 with every migration applied, for tests that need real queries. Call dispose() in afterAll. */
+export async function createTestDb() {
+	const { db, dispose } = await createEmptyDb()
+	await applyMigrations(db, MIGRATION_FILES)
 	const prisma = new PrismaClient({ adapter: new PrismaD1(db) })
-	return { prisma, db, dispose: () => mf.dispose() }
+	return { prisma, db, dispose }
 }

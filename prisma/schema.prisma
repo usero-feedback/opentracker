@@ -21,8 +21,44 @@ model User {
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
 
-  projects Project[]
-  apiKeys  ApiKey[]
+  projects         Project[]
+  apiKeys          ApiKey[]
+  memberships      ProjectMember[]
+  sentInvites      ProjectInvite[]
+  requestedStories Story[]
+  comments         Comment[]
+}
+
+// Who can open a project and what they may do; the source of truth for access
+model ProjectMember {
+  projectId String
+  project   Project  @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  userId    String
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  // owner, member or viewer
+  role      String
+  createdAt DateTime @default(now())
+
+  @@id([projectId, userId])
+  @@index([userId])
+}
+
+// One open invite per address per project; accepting stamps acceptedAt, re-inviting replaces the row
+model ProjectInvite {
+  id              String    @id @default(cuid())
+  projectId       String
+  project         Project   @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  // Lowercased
+  email           String
+  role            String
+  tokenHash       String    @unique
+  invitedByUserId String
+  invitedBy       User      @relation(fields: [invitedByUserId], references: [id], onDelete: Cascade)
+  expiresAt       DateTime
+  acceptedAt      DateTime?
+  createdAt       DateTime  @default(now())
+
+  @@unique([projectId, email])
 }
 
 model ApiKey {
@@ -42,53 +78,59 @@ model ApiKey {
 }
 
 model Project {
-  id               String   @id @default(cuid())
+  id               String          @id @default(cuid())
   name             String
+  // The creator; ProjectMember decides access
   userId           String
-  user             User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  user             User            @relation(fields: [userId], references: [id], onDelete: Cascade)
   stories          Story[]
   labels           Label[]
-  velocity         Int      @default(10)
+  members          ProjectMember[]
+  invites          ProjectInvite[]
+  velocity         Int             @default(10)
   // Manual velocity set on the board; null means the 3-iteration average
   velocityOverride Int?
-  iterationLength  Int      @default(7)
+  iterationLength  Int             @default(7)
   // Story numbers are never reused, even after the newest story is deleted
-  nextStoryNumber  Int      @default(1)
+  nextStoryNumber  Int             @default(1)
   // Anyone can view the board read-only; only the owner can change it
-  isPublic         Boolean  @default(false)
-  createdAt        DateTime @default(now())
-  updatedAt        DateTime @updatedAt
+  isPublic         Boolean         @default(false)
+  createdAt        DateTime        @default(now())
+  updatedAt        DateTime        @updatedAt
 
   @@index([userId])
 }
 
 model Story {
-  id          String       @id @default(cuid())
-  number      Int
-  projectId   String
-  project     Project      @relation(fields: [projectId], references: [id], onDelete: Cascade)
-  title       String
-  description String       @default("")
-  type        String // feature, bug, chore, release
-  state       String       @default("unscheduled")
-  points      Int?
-  priority    Boolean      @default(false)
-  iteration   Int?
-  position    Float        @default(0)
-  deadline    String?
-  acceptedAt  DateTime?
-  blockedReason String? // null = not blocked
-  labels      StoryLabel[]
+  id             String       @id @default(cuid())
+  number         Int
+  projectId      String
+  project        Project      @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  title          String
+  description    String       @default("")
+  type           String // feature, bug, chore, release
+  state          String       @default("unscheduled")
+  points         Int?
+  priority       Boolean      @default(false)
+  iteration      Int?
+  position       Float        @default(0)
+  deadline       String?
+  acceptedAt     DateTime?
+  blockedReason  String? // null = not blocked
+  labels         StoryLabel[]
   // Set on entering started, cleared back in the backlog or icebox; the key is the agent that started it
   startedAt      DateTime?
   startedByKeyId String?
-  startedByKey   ApiKey?   @relation(fields: [startedByKeyId], references: [id], onDelete: SetNull)
+  startedByKey   ApiKey?      @relation(fields: [startedByKeyId], references: [id], onDelete: SetNull)
   // A PR or preview link, http or https only
   proofUrl       String?
-  comments    Comment[]
-  events      StoryEvent[]
-  createdAt   DateTime     @default(now())
-  updatedAt   DateTime     @updatedAt
+  // Whoever filed it, by the board or through their API key
+  requestedById  String?
+  requestedBy    User?        @relation(fields: [requestedById], references: [id], onDelete: SetNull)
+  comments       Comment[]
+  events         StoryEvent[]
+  createdAt      DateTime     @default(now())
+  updatedAt      DateTime     @updatedAt
 
   @@unique([projectId, number])
   @@index([projectId])
@@ -102,6 +144,8 @@ model Comment {
   storyId   String
   story     Story    @relation(fields: [storyId], references: [id], onDelete: Cascade)
   content   String
+  authorId  String?
+  author    User?    @relation(fields: [authorId], references: [id], onDelete: SetNull)
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
 
