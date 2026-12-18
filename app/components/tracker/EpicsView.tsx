@@ -429,7 +429,6 @@ export function EpicsView({
 	useEffect(() => {
 		if (orderFetcher.state === 'idle') setMove(null)
 	}, [orderFetcher.state])
-	const moveError = orderFetcher.state === 'idle' ? refusal(orderFetcher.data) : null
 	const shown = useMemo(() => (move ? moveToRank(epics, move.id, move.rank) : epics), [epics, move])
 
 	const sensors = useSensors(
@@ -473,11 +472,6 @@ export function EpicsView({
 			<div className='flex items-center gap-2 border-b border-slate-700 bg-slate-900 px-3 py-2'>
 				<h2 className='text-sm font-semibold text-slate-200'>Epics</h2>
 				<span className='text-xs text-slate-500'>{epics.length}</span>
-				{moveError && (
-					<p role='alert' className='ml-auto text-xs text-red-300'>
-						Not moved. {moveError}
-					</p>
-				)}
 			</div>
 			<div className='flex-1 overflow-y-auto'>
 				<DndContext

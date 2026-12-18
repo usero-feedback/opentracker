@@ -1,6 +1,6 @@
 import { test, expect, type Browser, type Locator, type Page, type Request, type Route } from '@playwright/test'
 import { z } from 'zod'
-import { boardActionSaved, createProject, signupFreshUser, waitForHydration } from '../utils/fixtures'
+import { boardActionSaved, createProject, errorToast, signupFreshUser, waitForHydration } from '../utils/fixtures'
 
 const story = (page: Page, title: string): Locator => page.getByRole('button', { name: `Story: ${title}` })
 
@@ -78,9 +78,6 @@ async function interceptAction(page: Page, type: string, handler: (route: Route)
 async function muteLiveSocket(page: Page): Promise<void> {
 	await page.routeWebSocket(/\/live$/, () => {})
 }
-
-const errorToast = (page: Page, message: string): Locator =>
-	page.locator('li[data-state="open"]').filter({ hasText: 'Error' }).filter({ hasText: message })
 
 async function signedOutPage(browser: Browser) {
 	const context = await browser.newContext({ baseURL: test.info().project.use.baseURL })

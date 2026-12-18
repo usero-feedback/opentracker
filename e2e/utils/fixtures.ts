@@ -1,4 +1,4 @@
-import { expect, type Page } from '@playwright/test'
+import { expect, type Locator, type Page } from '@playwright/test'
 
 // Shared account, created by global-setup. It accumulates projects across runs, so use
 // signupFreshUser() for anything that needs a clean slate.
@@ -22,6 +22,11 @@ export function boardActionSaved(page: Page, type: string): Promise<void> {
 		await page.waitForResponse(r => isAction(r.request().method(), r.request().postData()))
 		await page.waitForResponse(r => r.request().method() === 'GET' && r.url().includes('.data'))
 	})()
+}
+
+// The toast a failed board action shows
+export function errorToast(page: Page, message: string): Locator {
+	return page.locator('li[data-state="open"]').filter({ hasText: 'Error' }).filter({ hasText: message })
 }
 
 // Login and signup are rate limited per cf-connecting-ip (10/min). Locally every test shares one IP, so

@@ -1,5 +1,5 @@
 import { test, expect, type Locator, type Page } from '@playwright/test'
-import { boardActionSaved, createProject, signupFreshUser, waitForHydration } from '../utils/fixtures'
+import { boardActionSaved, createProject, errorToast, signupFreshUser, waitForHydration } from '../utils/fixtures'
 
 const story = (page: Page, title: string): Locator => page.getByRole('button', { name: `Story: ${title}` })
 const epic = (page: Page, name: string): Locator => page.getByRole('listitem', { name, exact: true })
@@ -157,8 +157,8 @@ test.describe('Epics', () => {
 		await page.keyboard.press('ArrowUp')
 		await page.waitForTimeout(300)
 		await page.keyboard.press('Space')
-		await expect(page.getByText('Not moved. Epic not found')).toBeVisible()
-		expect(await epicOrder(page)).toEqual(['First', 'Second'])
+		await expect(errorToast(page, 'Epic not found')).toHaveCount(1)
+		await expect.poll(() => epicOrder(page)).toEqual(['First', 'Second'])
 	})
 
 	test('a visitor reads epics at phone width and can change nothing', async ({ page, browser }) => {
