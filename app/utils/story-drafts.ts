@@ -13,7 +13,13 @@ const DraftSchema = z.object({
 })
 export type Draft = z.infer<typeof DraftSchema>
 
-const StoredDraft = DraftSchema.extend({ userId: z.string().nullable() })
+const StoredDraft = DraftSchema.extend({
+	userId: z.string().nullable(),
+	// The page it is being typed in, until that page goes
+	page: z.string().nullable(),
+	at: z.number(),
+})
+type StoredDraft = z.infer<typeof StoredDraft>
 
 const SENT_MAX = 5
 
@@ -79,21 +85,8 @@ function removeRaw(key: string): void {
 	}
 }
 
-/** Someone else's draft on a shared browser reads as none. */
-export function readDraft(storyId: string, field: DraftField, userId: string | null): Draft | null {
-	const raw = readRaw(draftKey(storyId, field))
-	if (raw === null) return null
-	try {
-		const stored = StoredDraft.parse(JSON.parse(raw))
-		return stored.userId === userId ? { text: stored.text, base: stored.base, sent: stored.sent } : null
-	} catch {
-		return null
-	}
-}
-
-export function writeDraft(storyId: string, field: DraftField, userId: string | null, draft: Draft): void {
-	const key = draftKey(storyId, field)
-	const raw = JSON.stringify({ ...draft, userId })
+function writeRaw(key: string, stored: StoredDraft): void {
+	const raw = JSON.stringify(stored)
 	removeRaw(key)
 	try {
 		localStorage.setItem(key, raw)
@@ -102,8 +95,56 @@ export function writeDraft(storyId: string, field: DraftField, userId: string | 
 	}
 }
 
+const PAGE = Math.random().toString(36).slice(2)
+// A page that crashed never let go of its drafts, so typing this old is free to pick up
+const ABANDONED_MS = 60_000
+const written = new Set<string>()
+let leaving = false
+
+/** The stored draft, unless another open tab is still typing it. */
+function readStored(key: string): StoredDraft | null {
+	const raw = readRaw(key)
+	if (raw === null) return null
+	try {
+		const stored = StoredDraft.parse(JSON.parse(raw))
+		const elsewhere = stored.page !== null && stored.page !== PAGE && Date.now() - stored.at < ABANDONED_MS
+		return elsewhere ? null : stored
+	} catch {
+		return null
+	}
+}
+
+/** Lets go of this page's drafts as it unloads, so the next one can pick them up. */
+export function releaseDrafts(event: Pick<Event, 'type'>): void {
+	leaving = event.type === 'pagehide'
+	if (!leaving) return
+	for (const key of written) {
+		const stored = readStored(key)
+		if (stored) writeRaw(key, { ...stored, page: null })
+	}
+}
+if (typeof window !== 'undefined') {
+	// Capture, so it runs before a field writes its last draft on the same event
+	window.addEventListener('pagehide', releaseDrafts, { capture: true })
+	window.addEventListener('pageshow', releaseDrafts, { capture: true })
+}
+
+/** Someone else's draft on a shared browser reads as none. */
+export function readDraft(storyId: string, field: DraftField, userId: string | null): Draft | null {
+	const stored = readStored(draftKey(storyId, field))
+	return stored && stored.userId === userId ? { text: stored.text, base: stored.base, sent: stored.sent } : null
+}
+
+export function writeDraft(storyId: string, field: DraftField, userId: string | null, draft: Draft): void {
+	const key = draftKey(storyId, field)
+	written.add(key)
+	writeRaw(key, { ...draft, userId, page: leaving ? null : PAGE, at: Date.now() })
+}
+
 export function clearDraft(storyId: string, field: DraftField): void {
-	removeRaw(draftKey(storyId, field))
+	const key = draftKey(storyId, field)
+	written.delete(key)
+	if (readStored(key)) removeRaw(key)
 }
 
 const DraftSave = z.union([
@@ -122,12 +163,6 @@ export function clearSavedDraft(payload: unknown): void {
 			: 'title' in save.data
 				? ['title', save.data.title]
 				: ['description', save.data.description]
-	const raw = readRaw(draftKey(save.data.storyId, field))
-	if (raw === null) return
-	try {
-		const stored = StoredDraft.parse(JSON.parse(raw))
-		if (trimmed(field, stored.text) === trimmed(field, text)) clearDraft(save.data.storyId, field)
-	} catch {
-		clearDraft(save.data.storyId, field)
-	}
+	const stored = readStored(draftKey(save.data.storyId, field))
+	if (stored && trimmed(field, stored.text) === trimmed(field, text)) clearDraft(save.data.storyId, field)
 }

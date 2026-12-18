@@ -7,6 +7,7 @@ import {
 	isSettled,
 	markSent,
 	readDraft,
+	releaseDrafts,
 	savedVersion,
 	writeDraft,
 	type Draft,
@@ -103,6 +104,28 @@ describe('stored drafts', () => {
 		expect(readDraft('s2', 'title', 'me')).toBeNull()
 		clearDraft('s1', 'title')
 		expect(readDraft('s1', 'title', 'me')).toBeNull()
+	})
+
+	it('leaves a draft alone while another tab is typing it, and picks it up once that tab has gone', () => {
+		writeDraft('s1', 'title', 'me', draft('New', 'Old'))
+		const key = 'draft:s1:title'
+		const typedElsewhere = (at: number) =>
+			store.set(key, JSON.stringify({ ...draft('Theirs', 'Old'), userId: 'me', page: 'other tab', at }))
+		typedElsewhere(Date.now())
+		expect(readDraft('s1', 'title', 'me')).toBeNull()
+		clearDraft('s1', 'title')
+		expect(store.has(key)).toBe(true)
+		typedElsewhere(Date.now() - 61_000)
+		expect(readDraft('s1', 'title', 'me')?.text).toBe('Theirs')
+	})
+
+	it('lets go of its drafts when the page goes', () => {
+		writeDraft('s1', 'title', 'me', draft('New', 'Old'))
+		releaseDrafts({ type: 'pagehide' })
+		expect(store.get('draft:s1:title')).toContain('"page":null')
+		releaseDrafts({ type: 'pageshow' })
+		writeDraft('s1', 'title', 'me', draft('Newer', 'Old'))
+		expect(store.get('draft:s1:title')).not.toContain('"page":null')
 	})
 
 	it('still holds the text when the browser refuses to store it', () => {
