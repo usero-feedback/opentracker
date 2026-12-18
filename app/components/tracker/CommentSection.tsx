@@ -1,9 +1,10 @@
 import { useState, useEffect } from 'react'
-import { useFetcher } from 'react-router'
+import { useFetcher, useFetchers, useNavigation } from 'react-router'
 import { Loader2, MessageSquare } from 'lucide-react'
 import { Textarea } from '~/components/ui/textarea'
 import { Button } from '~/components/ui/button'
 import { Markdown } from '~/components/ui/markdown'
+import { isWriteInFlight } from '~/live/board-reload'
 import { jsonToFormData } from '~/utils/deserialise'
 import { useBoardViewer } from './BoardAccess'
 import { UserAvatar, useCurrentUserName } from './UserAvatar'
@@ -45,18 +46,21 @@ export function CommentSection({ storyId, comments: initialComments, commentCoun
 	const postedComments = fetcher.data && 'comments' in fetcher.data ? fetcher.data.comments : undefined
 	const fetchedComments = commentsFetcher.data && 'comments' in commentsFetcher.data ? commentsFetcher.data.comments : undefined
 	const loadedComments = postedComments ?? initialComments ?? fetchedComments
-	const isLoadingComments = !loadedComments && commentsFetcher.state !== 'idle'
 	const needsToLoadComments = !loadedComments && commentsFetcher.state === 'idle' && !commentsFetcher.data
+	const isLoadingComments = needsToLoadComments || (!loadedComments && commentsFetcher.state !== 'idle')
+	// Comments landing during a save's reload would cancel it, so they wait their turn
+	const navigating = useNavigation().state !== 'idle'
+	const saving = useFetchers().some(isWriteInFlight) || navigating
 
 	const pendingContent = fetcher.state === 'submitting' ? fetcher.formData?.get('content') : null
 	const comments = loadedComments ?? []
 
 	// Lazy-load comments when section is expanded and comments haven't been loaded yet
 	useEffect(() => {
-		if (!isCollapsed && needsToLoadComments) {
+		if (!isCollapsed && needsToLoadComments && !saving) {
 			commentsFetcher.submit(jsonToFormData({ type: 'getComments', storyId }), { method: 'POST' })
 		}
-	}, [isCollapsed, needsToLoadComments, storyId, commentsFetcher])
+	}, [isCollapsed, needsToLoadComments, saving, storyId, commentsFetcher])
 
 	const handleSubmit = (e?: React.FormEvent) => {
 		e?.preventDefault()

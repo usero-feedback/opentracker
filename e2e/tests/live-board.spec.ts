@@ -1,4 +1,4 @@
-import { test, expect, type Browser, type Locator, type Page } from '@playwright/test'
+import { test, expect, type Browser, type Locator, type Page, type Request, type Route } from '@playwright/test'
 import { z } from 'zod'
 import { boardActionSaved, createProject, signupFreshUser, waitForHydration } from '../utils/fixtures'
 
@@ -66,6 +66,21 @@ async function setPublic(page: Page): Promise<void> {
 	await saved
 	await page.keyboard.press('Escape')
 }
+
+const isActionRequest = (request: Request, type: string): boolean =>
+	request.method() === 'POST' && (request.postData() ?? '').includes(`%22type%22%3A%22${type}%22`)
+
+async function interceptAction(page: Page, type: string, handler: (route: Route) => Promise<void>): Promise<void> {
+	await page.route(/\.data/, route => (isActionRequest(route.request(), type) ? handler(route) : route.fallback()))
+}
+
+// The board connects to a socket that never says anything, so it only learns of changes from its own loads
+async function muteLiveSocket(page: Page): Promise<void> {
+	await page.routeWebSocket(/\/live$/, () => {})
+}
+
+const errorToast = (page: Page, message: string): Locator =>
+	page.locator('li[data-state="open"]').filter({ hasText: 'Error' }).filter({ hasText: message })
 
 async function signedOutPage(browser: Browser) {
 	const context = await browser.newContext({ baseURL: test.info().project.use.baseURL })
@@ -211,6 +226,96 @@ test.describe('Live board', () => {
 		await expect(story(page, 'Also filed while hidden')).toBeVisible()
 		await page.waitForTimeout(1_000)
 		expect(reloads).toBe(1)
+		await expectNotReloaded(page)
+	})
+
+	test('an agent’s change that lands while a card is opening still shows', async ({ page }) => {
+		await signupFreshUser(page)
+		const projectId = await createProject(page, `Opening a card ${Date.now()}`)
+		await waitForHydration(page)
+		const key = await createApiKey(page)
+		await mcp(page, key, 'create_story', { projectId, title: 'Opened card' })
+		await openBoard(page, projectId)
+
+		// Hold the comments until the change has been announced
+		const held = Promise.withResolvers<void>()
+		await interceptAction(page, 'getComments', async route => {
+			await held.promise
+			await route.continue()
+		})
+		const opening = page.waitForRequest(r => isActionRequest(r, 'getComments'))
+		await story(page, 'Opened card').click()
+		await opening
+		await mcp(page, key, 'create_story', { projectId, title: 'Filed while opening' })
+		await page.waitForTimeout(150)
+		held.resolve()
+		await expect(story(page, 'Filed while opening')).toBeVisible({ timeout: 2_000 })
+		await expect(page.getByText('No comments yet')).toBeVisible()
+	})
+
+	test('opening a card while a save reloads the board does not lose the reload', async ({ page }) => {
+		await signupFreshUser(page)
+		const projectId = await createProject(page, `Reloading ${Date.now()}`)
+		await waitForHydration(page)
+		const key = await createApiKey(page)
+		await mcp(page, key, 'create_story', { projectId, title: 'Saved card', type: 'chore', state: 'unstarted' })
+		await mcp(page, key, 'create_story', { projectId, title: 'Opened card', type: 'chore', state: 'unstarted' })
+		await muteLiveSocket(page)
+		await page.goto(`/tracker/${projectId}`)
+		await waitForHydration(page)
+
+		await page.route(/\.data/, async route => {
+			const isBoardLoad = route.request().method() === 'GET' && !route.request().url().includes('_routes=root')
+			if (isBoardLoad) await new Promise(resolve => setTimeout(resolve, 1_000))
+			await route.continue()
+		})
+		const reloading = page.waitForRequest(r => r.method() === 'GET' && r.url().includes('.data'))
+		await story(page, 'Saved card').getByRole('button', { name: 'Start story' }).click()
+		await reloading
+		await story(page, 'Opened card').click()
+		await expect(page.getByText('No comments yet')).toBeVisible()
+		// With the socket muted, only the save's own reload can bring the new state
+		await expect(story(page, 'Saved card').getByRole('button', { name: 'Finish story' })).toBeVisible()
+		await page.waitForTimeout(500)
+		await expect(story(page, 'Saved card').getByRole('button', { name: 'Finish story' })).toBeVisible()
+	})
+
+	test('a refused save (409) says why once, and the board shows what the server has', async ({ page }) => {
+		await signupFreshUser(page)
+		const projectId = await createProject(page, `Refused ${Date.now()}`)
+		await waitForHydration(page)
+		const key = await createApiKey(page)
+		const storyId = await mcp(page, key, 'create_story', { projectId, title: 'Tasks', description: '- [ ] alpha\n- [ ] beta' })
+		await muteLiveSocket(page)
+		await page.goto(`/tracker/${projectId}`)
+		await waitForHydration(page)
+		await story(page, 'Tasks').click()
+		await expect(page.getByText('No comments yet')).toBeVisible()
+
+		// The muted board never hears of this, so its tick is for a line that is gone
+		await mcp(page, key, 'update_story', { projectId, storyId, description: '- [ ] alpha, reworded\n- [ ] beta' })
+		const refused = page.waitForResponse(r => isActionRequest(r.request(), 'toggleTask'))
+		const box = page.locator('.prose input[type=checkbox]').first()
+		await box.click()
+		expect((await refused).status()).toBe(409)
+		await expect(errorToast(page, 'That task has changed. Showing the latest version.')).toHaveCount(1)
+		await expect(page.locator('.prose').getByText('alpha, reworded')).toBeVisible()
+		await expect(box).not.toBeChecked()
+	})
+
+	test('a save that never reaches the server says so and rolls back, keeping the board', async ({ page }) => {
+		await signupFreshUser(page)
+		const projectId = await createProject(page, `Unreachable ${Date.now()}`)
+		await waitForHydration(page)
+		const key = await createApiKey(page)
+		await mcp(page, key, 'create_story', { projectId, title: 'Offline start', type: 'chore', state: 'unstarted' })
+		await openBoard(page, projectId)
+
+		await interceptAction(page, 'transition', route => route.abort())
+		const card = story(page, 'Offline start')
+		await card.getByRole('button', { name: 'Start story' }).click()
+		await expect(errorToast(page, 'Not saved')).toHaveCount(1)
+		await expect(card.getByRole('button', { name: 'Start story' })).toBeEnabled()
 		await expectNotReloaded(page)
 	})
 

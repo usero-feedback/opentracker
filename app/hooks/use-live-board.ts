@@ -1,6 +1,8 @@
-import { useCallback, useEffect, useRef } from 'react'
-import { useFetchers, useNavigation, useParams, useRevalidator } from 'react-router'
-import { CLOSE_REVOKED, LIVE_PING, liveSocketPath, parseLiveMessage, reconnectDelay } from '~/live/messages'
+import { useCallback, useEffect, useRef, useState } from 'react'
+import { useFetchers, useLoaderData, useNavigation, useParams, useRevalidator } from 'react-router'
+import { boardActivity, PendingReload } from '~/live/board-reload'
+import { connectLive } from '~/live/live-socket'
+import { liveSocketPath } from '~/live/messages'
 
 const DEBOUNCE_MS = 300
 const PING_MS = 30_000
@@ -11,11 +13,13 @@ export function useLiveBoard({ paused }: { paused: boolean }): void {
 	const revalidator = useRevalidator()
 	const navigation = useNavigation()
 	const fetchers = useFetchers()
+	const loaderData: unknown = useLoaderData()
 
-	const loading = navigation.state === 'loading' || revalidator.state === 'loading' || fetchers.some(f => f.state === 'loading')
-	const busy = paused || loading || navigation.state !== 'idle' || fetchers.some(f => f.state !== 'idle')
+	const activity = boardActivity({ navigation: navigation.state, revalidation: revalidator.state, fetchers })
+	const loading = activity.loading
+	const busy = paused || activity.busy
 
-	const pending = useRef(false)
+	const [reload] = useState(() => new PendingReload())
 	const timer = useRef<ReturnType<typeof setTimeout> | null>(null)
 	const busyRef = useRef(busy)
 	const revalidate = useRef(revalidator.revalidate)
@@ -28,86 +32,51 @@ export function useLiveBoard({ paused }: { paused: boolean }): void {
 		if (timer.current !== null) clearTimeout(timer.current)
 		timer.current = setTimeout(() => {
 			timer.current = null
-			// A hidden tab keeps the change pending and reloads once when it's shown again
-			if (!pending.current || busyRef.current || document.hidden) return
-			pending.current = false
+			// A hidden or offline tab keeps the change pending and reloads once when it's back
+			if (!reload.pending || busyRef.current || document.hidden || !navigator.onLine) return
+			reload.reloading()
 			void revalidate.current()
 		}, DEBOUNCE_MS)
-	}, [])
+	}, [reload])
 
 	const markChanged = useCallback(() => {
-		pending.current = true
+		reload.changed()
 		flushSoon()
-	}, [flushSoon])
+	}, [reload, flushSoon])
 
-	// A load that starts after the change already fetches it, so the sender's own echo costs nothing
+	const wasLoading = useRef(false)
 	useEffect(() => {
-		if (loading) pending.current = false
-	}, [loading])
+		if (loading === wasLoading.current) return
+		wasLoading.current = loading
+		if (loading) reload.loadStarted(loaderData)
+		else reload.loadEnded(loaderData)
+	}, [loading, loaderData, reload])
 
 	useEffect(() => {
-		if (!busy && pending.current) flushSoon()
-	}, [busy, flushSoon])
+		if (!busy && reload.pending) flushSoon()
+	}, [busy, reload, flushSoon])
 
 	useEffect(() => {
 		if (!projectId) return
-		let socket: WebSocket | null = null
-		let attempt = 0
-		let stopped = false
-		let retry: ReturnType<typeof setTimeout> | null = null
-
-		const connect = () => {
-			retry = null
-			const url = new URL(liveSocketPath(projectId), window.location.href)
-			url.protocol = url.protocol === 'https:' ? 'wss:' : 'ws:'
-			const ws = new WebSocket(url)
-			socket = ws
-			ws.onopen = () => {
-				// Changes made while we were disconnected never reached us
-				if (attempt > 0) markChanged()
-				attempt = 0
-			}
-			ws.onmessage = event => {
-				if (parseLiveMessage(event.data)?.type === 'changed') markChanged()
-			}
-			ws.onclose = event => {
-				if (socket === ws) socket = null
-				if (stopped) return
-				// Access was taken away: one reload shows it, and there is nothing to reconnect to
-				if (event.code === CLOSE_REVOKED) return markChanged()
-				retry = setTimeout(connect, reconnectDelay(attempt++))
-			}
-		}
-
-		const ping = setInterval(() => {
-			if (socket?.readyState === WebSocket.OPEN) socket.send(LIVE_PING)
-		}, PING_MS)
-
-		// Reconnecting reloads on open, covering changes the dropped socket missed
-		const reconnectNow = () => {
-			if (retry === null) return
-			clearTimeout(retry)
-			connect()
-		}
+		const url = new URL(liveSocketPath(projectId), window.location.href)
+		url.protocol = url.protocol === 'https:' ? 'wss:' : 'ws:'
+		const live = connectLive(url, markChanged)
+		const ping = setInterval(live.ping, PING_MS)
 		const onVisible = () => {
 			if (document.visibilityState !== 'visible') return
-			if (pending.current) flushSoon()
-			reconnectNow()
+			if (reload.pending) flushSoon()
+			live.reconnectNow()
 		}
-		// Back online: skip the rest of the backoff, which can run 30 s after a long drop
-		window.addEventListener('online', reconnectNow)
+		window.addEventListener('online', live.replace)
 		document.addEventListener('visibilitychange', onVisible)
-		connect()
 
 		return () => {
-			stopped = true
 			clearInterval(ping)
-			if (retry !== null) clearTimeout(retry)
-			window.removeEventListener('online', reconnectNow)
+			window.removeEventListener('online', live.replace)
 			document.removeEventListener('visibilitychange', onVisible)
-			socket?.close()
+			live.stop()
 		}
-	}, [projectId, markChanged, flushSoon])
+	}, [projectId, markChanged, flushSoon, reload])
 
 	useEffect(
 		() => () => {

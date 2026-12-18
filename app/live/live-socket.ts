@@ -1,0 +1,75 @@
+import { CLOSE_REVOKED, LIVE_PING, parseLiveMessage, reconnectDelay } from './messages'
+
+export interface LiveSocket {
+	ping(): void
+	/** Skips the rest of the backoff, which can run 30 s, if the socket is down. */
+	reconnectNow(): void
+	/** Opens a new socket even if this one looks fine: after a network drop a dead one can still report OPEN. */
+	replace(): void
+	stop(): void
+}
+
+/** Keeps a socket to the board open; onChanged also runs when a new one opens after a gap, for changes missed in it. */
+export function connectLive(url: string | URL, onChanged: () => void): LiveSocket {
+	let socket: WebSocket | null = null
+	let retry: ReturnType<typeof setTimeout> | null = null
+	let attempt = 0
+	let missed = false
+	let ended = false
+
+	const connect = () => {
+		if (retry !== null) clearTimeout(retry)
+		retry = null
+		const ws = new WebSocket(url)
+		socket = ws
+		ws.onopen = () => {
+			attempt = 0
+			if (missed) onChanged()
+			missed = false
+		}
+		ws.onmessage = event => {
+			if (parseLiveMessage(event.data)?.type === 'changed') onChanged()
+		}
+		ws.onclose = event => {
+			socket = null
+			// Access was taken away: one reload shows it, and there is nothing to reconnect to
+			if (event.code === CLOSE_REVOKED) {
+				ended = true
+				return onChanged()
+			}
+			missed = true
+			retry = setTimeout(connect, reconnectDelay(attempt++))
+		}
+	}
+
+	// Silences the old socket first, so its late close can't start a second connection
+	const drop = () => {
+		if (socket === null) return
+		socket.onopen = socket.onmessage = socket.onclose = null
+		socket.close()
+		socket = null
+	}
+
+	connect()
+
+	return {
+		ping: () => {
+			if (socket?.readyState === WebSocket.OPEN) socket.send(LIVE_PING)
+		},
+		reconnectNow: () => {
+			if (retry !== null) connect()
+		},
+		replace: () => {
+			if (ended) return
+			drop()
+			missed = true
+			connect()
+		},
+		stop: () => {
+			ended = true
+			if (retry !== null) clearTimeout(retry)
+			retry = null
+			drop()
+		},
+	}
+}
