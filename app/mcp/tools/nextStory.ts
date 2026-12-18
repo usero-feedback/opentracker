@@ -13,7 +13,8 @@ import { defineTool } from '../types'
 // Rejected first: it needs rework before anything new is begun
 const PICKABLE_STATES = ['rejected', 'unstarted'] as const satisfies readonly StoryState[]
 const WORK_TYPES = ['feature', 'bug', 'chore'] as const satisfies readonly StoryType[]
-const MAX_CLAIM_ATTEMPTS = 10
+// A caller loses at most once to each caller racing it, so this is how many agents can start together without an error
+const MAX_CLAIM_ATTEMPTS = 25
 
 type WorkType = (typeof WORK_TYPES)[number]
 export interface Candidate {

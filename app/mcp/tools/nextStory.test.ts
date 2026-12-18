@@ -172,6 +172,14 @@ describe('next_story', () => {
 		expect(states.every(s => s.state === 'started')).toBe(true)
 	})
 
+	it('twenty agents starting at once each get a story, none of them an error', async () => {
+		const p = await project('Burst')
+		await Promise.all(Array.from({ length: 22 }, (_, i) => story(p, `Burst ${i}`, 'unstarted', i)))
+		const results = await Promise.all(Array.from({ length: 20 }, () => next(p)))
+		const picked = results.map(r => Picked.parse(r).story.id)
+		expect(new Set(picked).size).toBe(20)
+	})
+
 	it('decides the icebox by state, so a scheduled story missing its iteration is still picked and repaired', async () => {
 		const p = await project('Invariant')
 		const iced = await story(p, 'Iced with an iteration', 'unscheduled', 0)
