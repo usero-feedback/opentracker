@@ -23,6 +23,11 @@ describe('windowIterations', () => {
 		expect(hidden).toBe(110)
 	})
 
+	it('keeps an empty current iteration, whose header still shows its accepted points', () => {
+		const all = [iteration(1, 0, true), iteration(2, 1)]
+		expect(windowIterations(all, 200, never)).toEqual({ shown: all, hidden: 0 })
+	})
+
 	it('shows everything when it fits', () => {
 		const all = [iteration(1, 3, true), iteration(2, 4)]
 		expect(windowIterations(all, 200, never)).toEqual({ shown: all, hidden: 0 })

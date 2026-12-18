@@ -17,7 +17,7 @@ export function windowIterations<S, T extends IterationLike<S>>(
 	let hidden = 0
 	for (const iteration of iterations) {
 		const room = iteration.isCurrent ? iteration.stories.length : limit - cards
-		if (room <= 0) {
+		if (!iteration.isCurrent && room <= 0) {
 			hidden += iteration.stories.length
 			continue
 		}
