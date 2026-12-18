@@ -51,7 +51,7 @@ export function CommentSection({ storyId, comments: initialComments, commentCoun
 	const write = (text: string) => {
 		setNewComment(text)
 		if (text.trim()) writeDraft(storyId, 'comment', userId, { text, base: '', sent: [] })
-		else clearDraft(storyId, 'comment')
+		else clearDraft(storyId, 'comment', userId)
 	}
 	useLayoutEffect(() => {
 		const draft = readDraft(storyId, 'comment', userId)

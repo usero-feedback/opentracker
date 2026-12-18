@@ -71,7 +71,7 @@ export function useAutosaveField(story: Story, field: EditableField): AutosaveFi
 		setEditState(next)
 		if (drafted === null) return
 		if (next) writeDraft(story.id, drafted, userId, next)
-		else clearDraft(story.id, drafted)
+		else clearDraft(story.id, drafted, userId)
 	}
 
 	const result: unknown = fetcher.data
@@ -143,7 +143,7 @@ export function useAutosaveField(story: Story, field: EditableField): AutosaveFi
 		if (drafted === null) return
 		const stored = readDraft(story.id, drafted, userId)
 		const spent = stored && (isSettled(drafted, stored, saved) || isSpent(drafted, stored, saved, updatedAt))
-		if (spent) clearDraft(story.id, drafted)
+		if (spent) clearDraft(story.id, drafted, userId)
 		else if (stored) {
 			const draft = { ...stored, leftAt: undefined }
 			editRef.current = draft

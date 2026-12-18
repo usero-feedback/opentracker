@@ -16,7 +16,6 @@ const DraftSchema = z.object({
 export type Draft = z.infer<typeof DraftSchema>
 
 const StoredDraft = DraftSchema.extend({
-	userId: z.string().nullable(),
 	// The tab it is being typed in, until that page goes
 	tab: z.string().nullable(),
 	at: z.number(),
@@ -70,7 +69,7 @@ export function afterSending(box: string, sent: string): string {
 	return rest.startsWith(sent) ? rest.slice(sent.length).trimStart() : box
 }
 
-const draftKey = (storyId: string, field: DraftField) => `draft:${storyId}:${field}`
+const draftKey = (storyId: string, field: DraftField, userId: string | null) => `draft:${userId ?? ''}:${storyId}:${field}`
 
 // Holds drafts when the browser refuses to store them, so a card that moves still keeps its text
 const memory = new Map<string, string>()
@@ -150,23 +149,28 @@ if (typeof window !== 'undefined') {
 	window.addEventListener('pageshow', releaseDrafts, { capture: true })
 }
 
-/** Someone else's draft on a shared browser reads as none. */
+/** Each account on a shared browser has its own. */
 export function readDraft(storyId: string, field: DraftField, userId: string | null): Draft | null {
-	const stored = readStored(draftKey(storyId, field))
-	if (!stored || stored.userId !== userId) return null
+	const key = draftKey(storyId, field, userId)
+	const stored = readStored(key)
+	if (!stored) return null
+	written.add(key)
 	return { text: stored.text, base: stored.base, sent: stored.sent, leftAt: stored.leftAt }
 }
 
 export function writeDraft(storyId: string, field: DraftField, userId: string | null, draft: Draft): void {
-	const key = draftKey(storyId, field)
+	const key = draftKey(storyId, field, userId)
 	written.add(key)
-	writeRaw(key, { ...draft, userId, tab: leaving ? null : TAB, at: Date.now() })
+	writeRaw(key, { ...draft, tab: leaving ? null : TAB, at: Date.now() })
 }
 
-export function clearDraft(storyId: string, field: DraftField): void {
-	const key = draftKey(storyId, field)
+function clearKey(key: string): void {
 	written.delete(key)
 	if (readStored(key)) removeRaw(key)
+}
+
+export function clearDraft(storyId: string, field: DraftField, userId: string | null): void {
+	clearKey(draftKey(storyId, field, userId))
 }
 
 const DraftSave = z.union([
@@ -185,6 +189,9 @@ export function clearSavedDraft(payload: unknown): void {
 			: 'title' in save.data
 				? ['title', save.data.title]
 				: ['description', save.data.description]
-	const stored = readStored(draftKey(save.data.storyId, field))
-	if (stored && trimmed(field, stored.text) === trimmed(field, text)) clearDraft(save.data.storyId, field)
+	// The save doesn't say whose it was, but only this page's own drafts are in `written`
+	for (const key of [...written].filter(k => k.endsWith(`:${save.data.storyId}:${field}`))) {
+		const stored = readStored(key)
+		if (stored && trimmed(field, stored.text) === trimmed(field, text)) clearKey(key)
+	}
 }
