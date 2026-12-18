@@ -1,10 +1,11 @@
+import type { Draft } from '~/utils/story-drafts'
 import type { Story } from './types'
 
 /** The open story's fields that save on their own, by the name the board's update action takes. */
 export type EditableField = 'title' | 'description' | 'storyType' | 'state' | 'points' | 'deadline' | 'proofUrl'
 
-/** baseDescription is the text a description edit began from, so the server keeps task ticks saved meanwhile. */
-export type StoryUpdate = Partial<Record<EditableField | 'baseDescription', string>>
+/** The base is the text an edit began from, so the server refuses to overwrite someone else's change made since. */
+export type StoryUpdate = Partial<Record<EditableField | 'baseTitle' | 'baseDescription', string>> & { sent?: string[] }
 
 /** The field's saved value as its control shows it. */
 export function savedValue(field: EditableField, story: Story): string {
@@ -37,12 +38,13 @@ function wireValue(field: EditableField, value: string): string {
  * The one-field update for an edit, or null when there is nothing to send. It diffs against the value the field had
  * when editing began, so a change someone else saved meanwhile is only replaced by a real edit.
  */
-export function fieldUpdate(field: EditableField, value: string, baseline: string): StoryUpdate | null {
-	const next = wireValue(field, value)
-	if (next === wireValue(field, baseline)) return null
+export function fieldUpdate(field: EditableField, { text, base, sent }: Draft): StoryUpdate | null {
+	const next = wireValue(field, text)
+	if (next === wireValue(field, base)) return null
 	// An emptied title keeps the saved one
 	if (field === 'title' && next === '') return null
-	if (field === 'description') return { description: next, baseDescription: baseline }
+	if (field === 'title') return { title: next, baseTitle: base, sent }
+	if (field === 'description') return { description: next, baseDescription: base, sent }
 	return { [field]: next }
 }
 

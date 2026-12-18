@@ -1,4 +1,4 @@
-import { useState, useEffect } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { useFetcher, useFetchers, useSubmit } from 'react-router'
 import { z } from 'zod'
 import { X, Link2, Copy, Check, Trash2, Calendar, Pencil, Eye, OctagonX } from 'lucide-react'
@@ -19,7 +19,9 @@ import { CommentSection } from './CommentSection'
 import { SaveMark } from './SaveMark'
 import { StoryHistory } from './StoryHistory'
 import { StoryLabels } from './StoryLabels'
-import { useAutosaveField } from './use-autosave-field'
+import { DraftNote } from './DraftNote'
+import { forgetStory, useKeptFocus, wasFocused } from './open-fields'
+import { fieldFetcherKey, useAutosaveField } from './use-autosave-field'
 import { OwnersField, RequesterField } from './StoryPeople'
 import type { Story, StoryType, StoryState, Label } from './types'
 
@@ -74,7 +76,15 @@ export function ExpandedStoryDetails({ story, allLabels, onClose }: ExpandedStor
 	const deadline = useAutosaveField(story, 'deadline')
 	const proofUrl = useAutosaveField(story, 'proofUrl')
 	const [proofUrlInvalid, setProofUrlInvalid] = useState(false)
-	const [isEditingDescription, setIsEditingDescription] = useState(false)
+	// 'asked' takes the focus; 'draft' opened itself to show text that is not saved
+	const [editor, setEditor] = useState<'closed' | 'asked' | 'draft'>('closed')
+	const isEditingDescription = editor !== 'closed'
+	const editorRef = useRef<HTMLTextAreaElement>(null)
+	const descriptionKey = fieldFetcherKey(story.id, 'description')
+	useLayoutEffect(() => {
+		if (description.editing || wasFocused(descriptionKey)) setEditor(open => (open === 'closed' ? 'draft' : open))
+	}, [description.editing, descriptionKey])
+	useKeptFocus(descriptionKey, editorRef, isEditingDescription)
 	const [copied, setCopied] = useState<'id' | 'link' | null>(null)
 	const blocked = useBlockedReason(story)
 	const [editingBlocked, setEditingBlocked] = useState(false)
@@ -107,6 +117,7 @@ export function ExpandedStoryDetails({ story, allLabels, onClose }: ExpandedStor
 
 	const handleDelete = () => {
 		if (confirm('Delete this story?')) {
+			forgetStory(story.id)
 			// Close the expanded view before submitting delete
 			onClose()
 			deleteFetcher.submit(jsonToFormData({ type: 'delete', storyId: story.id }), { method: 'POST' })
@@ -284,7 +295,6 @@ export function ExpandedStoryDetails({ story, allLabels, onClose }: ExpandedStor
 								id={`deadline-${story.id}`}
 								type='date'
 								value={deadline.value}
-								onFocus={deadline.begin}
 								onChange={e => deadline.change(e.target.value)}
 								onBlur={() => deadline.commit()}
 								onKeyDown={e => {
@@ -359,7 +369,6 @@ export function ExpandedStoryDetails({ story, allLabels, onClose }: ExpandedStor
 										type='url'
 										inputMode='url'
 										value={proofUrl.value}
-										onFocus={proofUrl.begin}
 										onChange={e => {
 											proofUrl.change(e.target.value)
 											setProofUrlInvalid(false)
@@ -414,7 +423,7 @@ export function ExpandedStoryDetails({ story, allLabels, onClose }: ExpandedStor
 				<div className='px-3 py-3 border-b border-slate-700'>
 					<div className='flex items-center gap-2 mb-2'>
 						<span className='text-xs text-slate-400 uppercase tracking-wide'>Description</span>
-						<SaveMark status={description.status} error={description.error} field='Description' />
+						<SaveMark status={description.status} error={description.error} field='Description' draft={description.overtaken} />
 						<div className='flex-1' />
 						<button
 							type='button'
@@ -422,7 +431,7 @@ export function ExpandedStoryDetails({ story, allLabels, onClose }: ExpandedStor
 							onMouseDown={e => e.preventDefault()}
 							onClick={() => {
 								if (isEditingDescription) description.commit()
-								setIsEditingDescription(!isEditingDescription)
+								setEditor(isEditingDescription ? 'closed' : 'asked')
 							}}
 							className='p-1 hover:bg-slate-700 rounded transition-colors'
 							title={isEditingDescription ? 'Preview' : 'Edit'}
@@ -437,9 +446,9 @@ export function ExpandedStoryDetails({ story, allLabels, onClose }: ExpandedStor
 					</div>
 					{isEditingDescription ? (
 						<Textarea
-							autoFocus
+							ref={editorRef}
+							autoFocus={editor === 'asked'}
 							value={description.value}
-							onFocus={description.begin}
 							onChange={e => description.change(e.target.value)}
 							// Saves but stays open: collapsing on blur would move whatever was just clicked
 							onBlur={() => description.commit()}
@@ -447,14 +456,14 @@ export function ExpandedStoryDetails({ story, allLabels, onClose }: ExpandedStor
 								if (
 									escapeReverts(e, () => {
 										description.revert()
-										setIsEditingDescription(false)
+										setEditor('closed')
 									})
 								)
 									return
 								if ((e.metaKey || e.ctrlKey) && e.key === 'Enter') {
 									e.preventDefault()
 									description.commit()
-									setIsEditingDescription(false)
+									setEditor('closed')
 								}
 							}}
 							placeholder='Add a description... (Markdown supported)'
@@ -465,7 +474,7 @@ export function ExpandedStoryDetails({ story, allLabels, onClose }: ExpandedStor
 					) : shownDescription ? (
 						<div
 							className='min-h-[80px] p-3 bg-slate-700/50 rounded-md border border-slate-700 cursor-pointer hover:border-slate-600 transition-colors'
-							onClick={() => setIsEditingDescription(true)}
+							onClick={() => setEditor('asked')}
 						>
 							<Markdown gfm onToggleTask={toggleTask}>
 								{shownDescription}
@@ -474,10 +483,22 @@ export function ExpandedStoryDetails({ story, allLabels, onClose }: ExpandedStor
 					) : (
 						<div
 							className='min-h-[80px] p-3 bg-slate-700/50 rounded-md border border-slate-700 border-dashed cursor-pointer hover:border-slate-600 transition-colors flex items-center justify-center'
-							onClick={() => setIsEditingDescription(true)}
+							onClick={() => setEditor('asked')}
 						>
 							<span className='text-sm text-slate-500'>Click to add a description...</span>
 						</div>
+					)}
+					{description.overtaken && (
+						<DraftNote
+							field='Description'
+							onSaveDraft={description.saveDraft}
+							onUseSaved={() => {
+								description.revert()
+								setEditor('closed')
+							}}
+						>
+							{description.saved ? <Markdown gfm>{description.saved}</Markdown> : <span className='text-slate-500'>Empty</span>}
+						</DraftNote>
 					)}
 				</div>
 

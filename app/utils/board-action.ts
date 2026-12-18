@@ -1,5 +1,7 @@
 import { data } from 'react-router'
 import { toast } from '~/hooks/use-toast'
+import { formDataToJson } from './deserialise'
+import { clearSavedDraft } from './story-drafts'
 
 function errorMessage(result: unknown): string | null {
 	if (typeof result !== 'object' || result === null || !('error' in result)) return null
@@ -15,10 +17,14 @@ const showError = (description: string) => toast({ title: 'Error', description, 
 
 /** Runs a board action from the browser and toasts its failure, once, whichever component sent it. */
 export async function runBoardAction(request: Request, serverAction: () => Promise<unknown>) {
+	const sent = request.clone()
 	try {
 		const result = await serverAction()
 		const error = errorMessage(result)
-		if (error === null) return result
+		if (error === null) {
+			clearSavedDraft(formDataToJson(await sent.formData()))
+			return result
+		}
 		showError(error)
 		// React Router skips the reload after a 4xx, which would leave a stale board behind a refused change
 		return data(result, { status: 200 })

@@ -22,6 +22,7 @@ import {
 	type StoredEvent,
 	type StoryChange,
 } from './story-events.server'
+import { savedVersion } from './story-drafts'
 import { keepTheirTicks, parseTasks, setTaskDone } from './tasks'
 import { storyOwner, type StoryOwner } from './owners'
 import { addOwner, OWNERS_INCLUDE, ownIfUnowned, removeOwner, replaceOwners, type OwnerAdd } from './owners.server'
@@ -630,13 +631,16 @@ export function createTrackerDb(
 			return { status: 'conflict' }
 		},
 
-		// Saves an edit begun from `base`, keeping task ticks saved meanwhile; compare-and-swap like toggleTask
-		async editDescription(id: string, base: string, description: string): Promise<boolean> {
+		// Saves an edit of one of `versions`, keeping task ticks saved meanwhile; refused over anyone else's edit
+		async editDescription(id: string, versions: readonly string[], description: string): Promise<'ok' | 'notFound' | 'conflict'> {
 			for (let attempt = 0; attempt < 3; attempt++) {
 				const story = await prisma.story.findFirst({ where: { id, projectId }, select: { description: true } })
-				if (!story) return false
+				if (!story) return 'notFound'
+				if (story.description === description) return 'ok'
+				const base = savedVersion('description', versions, story.description)
+				if (base === undefined) return 'conflict'
 				const merged = keepTheirTicks(base, story.description, description)
-				if (merged === story.description) return true
+				if (merged === story.description) return 'ok'
 				const result = await prisma.story.updateMany({
 					where: { id, projectId, description: story.description },
 					data: { description: merged, updatedAt: new Date() },
@@ -644,10 +648,10 @@ export function createTrackerDb(
 				if (result.count > 0) {
 					changed()
 					await recordChanges(id, [{ field: 'description', oldValue: story.description, newValue: merged }])
-					return true
+					return 'ok'
 				}
 			}
-			return (await this.updateStory(id, { description })) !== undefined
+			return 'conflict'
 		},
 
 		async deleteStory(id: string): Promise<boolean> {

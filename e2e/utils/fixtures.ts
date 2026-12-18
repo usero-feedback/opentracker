@@ -1,4 +1,5 @@
 import { expect, type Locator, type Page, type Request } from '@playwright/test'
+import { z } from 'zod'
 
 // Shared account, created by global-setup. It accumulates projects across runs, so use
 // signupFreshUser() for anything that needs a clean slate.
@@ -49,6 +50,37 @@ export async function clipboardText(page: Page): Promise<string> {
 	} finally {
 		await paste.close()
 	}
+}
+
+// Opens the board and waits for its live socket; the handshake finishes just after the socket is created
+export async function openBoard(page: Page, projectId: string, search = ''): Promise<void> {
+	const socket = page.waitForEvent('websocket', ws => ws.url().endsWith(`/tracker/${projectId}/live`))
+	await page.goto(`/tracker/${projectId}${search}`)
+	await waitForHydration(page)
+	await socket
+	await page.waitForTimeout(500)
+}
+
+export async function createApiKey(page: Page): Promise<string> {
+	await page.goto('/profile')
+	await waitForHydration(page)
+	await page.getByRole('button', { name: 'Create a key and copy the command' }).click()
+	const command = page.getByLabel('Command to connect Claude Code')
+	await expect(command).toContainText('Bearer lt_')
+	return z.string().parse(/Bearer (lt_[\w-]+)/.exec((await command.textContent()) ?? '')?.[1])
+}
+
+const McpReply = z.object({ result: z.object({ content: z.array(z.object({ text: z.string() })).nonempty() }) })
+let rpcId = 0
+
+// Calls an MCP tool as an agent would and returns its parsed JSON answer
+export async function mcp(page: Page, key: string, name: string, args: Record<string, unknown>): Promise<unknown> {
+	const res = await page.request.post('/mcp', {
+		headers: { Authorization: `Bearer ${key}`, Accept: 'application/json, text/event-stream' },
+		data: { jsonrpc: '2.0', id: ++rpcId, method: 'tools/call', params: { name, arguments: args } },
+	})
+	expect(res.ok()).toBe(true)
+	return JSON.parse(McpReply.parse(await res.json()).result.content[0].text)
 }
 
 // Login and signup are rate limited per cf-connecting-ip (10/min). Locally every test shares one IP, so

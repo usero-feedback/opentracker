@@ -7,13 +7,27 @@ export function SaveMark({
 	status,
 	error,
 	field,
+	draft = false,
 	className,
 }: {
 	status: SaveStatus
 	error: string | null
 	field: string
+	/** The field shows text kept on this device, not what is saved */
+	draft?: boolean
 	className?: string
 }) {
+	if (draft && status !== 'saving') {
+		return (
+			<span
+				role='status'
+				className={cn('inline-flex h-4 shrink-0 items-center text-[11px] leading-none text-slate-400', className)}
+			>
+				<span className='sr-only'>{field} </span>
+				Draft
+			</span>
+		)
+	}
 	return (
 		<span role='status' className={cn('inline-flex h-4 shrink-0 items-center text-[11px] leading-none', className)}>
 			{status === 'saving' && <span className='save-mark-saving text-slate-500'>Saving</span>}

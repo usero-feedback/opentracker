@@ -1,12 +1,17 @@
-import { useEffect, useRef, useState } from 'react'
-import { useFetcher, useSubmit } from 'react-router'
+import { useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { useFetcher, useParams, useSubmit } from 'react-router'
 import { formDataToJson, jsonToFormData } from '~/utils/deserialise'
+import { clearDraft, isOvertaken, isSettled, markSent, readDraft, writeDraft, type Draft } from '~/utils/story-drafts'
+import { useBoardPeople } from './BoardAccess'
+import { trackOpen, wasFocused } from './open-fields'
 import { fieldUpdate, savedValue, type EditableField } from './story-update'
 import type { Story } from './types'
 
 export type SaveStatus = 'idle' | 'saving' | 'saved' | 'error'
 
 const SAVED_FOR_MS = 1800
+// A save sent before its card moved: whatever it answers is new here
+const MOVED = Symbol('moved')
 
 export const fieldFetcherKey = (storyId: string, field: EditableField) => `field-${storyId}-${field}`
 
@@ -16,11 +21,14 @@ export interface AutosaveField {
 	editing: boolean
 	status: SaveStatus
 	error: string | null
-	/** Remembers the value editing starts from; call on focus. */
-	begin: () => void
+	/** Someone else changed the saved text under this edit; it waits here until saveDraft or revert. */
+	overtaken: boolean
+	saved: string
 	change: (value: string) => void
 	/** Saves the edit if it changed anything; pass a value to save it in one step (selects, clear buttons). */
 	commit: (value?: string) => void
+	/** Saves the edit over whatever is there now. */
+	saveDraft: () => void
 	/** Back to the saved value (Esc). */
 	revert: () => void
 }
@@ -30,104 +38,166 @@ function actionError(data: unknown): string | null {
 	return typeof data.error === 'string' ? data.error : 'Not saved'
 }
 
+const draftField = (field: EditableField) => (field === 'title' || field === 'description' ? field : null)
+
 /** One field of the open story that saves on its own fetcher, so fields never wait on or overwrite each other. */
 export function useAutosaveField(story: Story, field: EditableField): AutosaveField {
 	const key = fieldFetcherKey(story.id, field)
 	const fetcher = useFetcher({ key })
 	const submit = useSubmit()
+	const { projectId } = useParams()
+	const userId = useBoardPeople().me?.userId ?? null
+	const drafted = draftField(field)
 	const saved = savedValue(field, story)
-	const [draft, setDraft] = useState<string | null>(null)
+	const [edit, setEditState] = useState<Draft | null>(null)
 	const [status, setStatus] = useState<SaveStatus>('idle')
 	const [error, setError] = useState<string | null>(null)
-	// The value the field had when editing began; the edit is diffed against it, never against live updates
-	const baseline = useRef<string | null>(null)
-	const submitted = useRef<string | null>(null)
+	// A save that landed before the board reloaded, so the old value never flashes back
+	const [landed, setLanded] = useState<string | null>(null)
+	// `before` is the fetcher's last answer when it was sent, so only a new one counts
+	const sending = useRef<{ text: string; over: string; before: unknown } | null>(null)
 
 	const inFlight = fetcher.state !== 'idle'
 	const pendingRaw = inFlight && fetcher.formData ? formDataToJson(fetcher.formData)[field] : undefined
 	const pending = typeof pendingRaw === 'string' ? (field === 'points' && pendingRaw === '' ? 'unestimated' : pendingRaw) : null
-	const value = draft ?? pending ?? saved
+	const shown = pending ?? landed ?? saved
+	const overtaken = drafted !== null && edit !== null && landed === null && isOvertaken(drafted, edit, saved)
 
 	// Kept in step on every write, so a blur in the same tick as Esc or Enter sees the latest edit
-	const draftRef = useRef<string | null>(null)
-	const setEdit = (next: string | null) => {
-		draftRef.current = next
-		setDraft(next)
+	const editRef = useRef<Draft | null>(null)
+	const setEdit = (next: Draft | null) => {
+		editRef.current = next
+		setEditState(next)
+		if (drafted === null) return
+		if (next) writeDraft(story.id, drafted, userId, next)
+		else clearDraft(story.id, drafted)
 	}
-	const wasInFlight = useRef(false)
+
 	const result: unknown = fetcher.data
 	useEffect(() => {
 		if (inFlight) {
-			wasInFlight.current = true
+			// A card that moved mid-save picks the save up here
+			if (pending !== null) sending.current ??= { text: pending, over: saved, before: MOVED }
 			return
 		}
-		if (!wasInFlight.current) return
-		wasInFlight.current = false
+		const sent = sending.current
+		if (!sent || sent.before === result) return
+		sending.current = null
 		const failed = actionError(result)
 		if (failed !== null) {
 			// The edit stays in the field, so nothing typed is lost
-			submitted.current = null
 			setStatus('error')
 			setError(failed)
 			return
 		}
+		const current = editRef.current
 		// Typing that went on during the save stays an edit of its own
-		if (draftRef.current === submitted.current) {
-			setEdit(null)
-			baseline.current = null
-		} else baseline.current = submitted.current
-		submitted.current = null
+		if (current && current.text !== sent.text) setEdit({ text: current.text, base: sent.text, sent: [] })
+		else setEdit(null)
+		if (sent.over === saved) setLanded(sent.text)
 		setStatus('saved')
 		setError(null)
 		const timer = setTimeout(() => setStatus(current => (current === 'saved' ? 'idle' : current)), SAVED_FOR_MS)
 		return () => clearTimeout(timer)
 	}, [inFlight, result])
 
-	const begin = () => {
-		if (baseline.current === null) baseline.current = value
-	}
+	// A reload brings new story objects; a failed one keeps the old
+	useEffect(() => setLanded(null), [story])
 
-	const commit = (next?: string) => {
-		const edit = next ?? draftRef.current
-		if (edit === null) {
-			baseline.current = null
-			return
-		}
+	const send = (draft: Draft) => {
 		// Enter then blur: the first already sent it
-		if (edit === submitted.current) return
-		begin()
-		const update = fieldUpdate(field, edit, baseline.current ?? saved)
+		if (draft.text === sending.current?.text) return
+		const update = fieldUpdate(field, draft)
 		if (!update) {
 			setEdit(null)
-			baseline.current = null
 			if (status === 'error') setStatus('idle')
 			return
 		}
-		setEdit(edit)
-		submitted.current = edit
+		setEdit(markSent(draft))
+		sending.current = { text: draft.text, over: saved, before: result }
 		setStatus('saving')
-		submit(jsonToFormData({ type: 'update', storyId: story.id, ...update }), {
+		void submit(jsonToFormData({ type: 'update', storyId: story.id, ...update }), {
 			method: 'POST',
+			// Named, because a card that is leaving saves from the next page
+			action: `/tracker/${projectId}`,
 			navigate: false,
 			fetcherKey: key,
 		})
 	}
 
+	const commit = (next?: string) => {
+		const current = editRef.current
+		const text = next ?? current?.text
+		if (text === undefined) return
+		const draft = current ? { ...current, text } : { text, base: shown, sent: [] }
+		if (drafted !== null && landed === null && isOvertaken(drafted, draft, saved)) setEdit(draft)
+		else send(draft)
+	}
+
+	const commitRef = useRef(commit)
+	commitRef.current = commit
+
+	// Before paint, so a reopened card never flashes the saved text first
+	useLayoutEffect(() => {
+		if (drafted === null) return
+		const draft = readDraft(story.id, drafted, userId)
+		if (draft && isSettled(drafted, draft, saved)) clearDraft(story.id, drafted)
+		else if (draft) {
+			editRef.current = draft
+			setEditState(draft)
+			// A save already on its way carries it; otherwise send it now, unless its card only moved mid-typing
+			if (pending !== null) sending.current ??= { text: pending, over: saved, before: MOVED }
+			if (!wasFocused(key)) commitRef.current()
+		}
+		return trackOpen(key, story.id, () => commitRef.current())
+	}, [drafted, key, story.id, userId])
+
+	// The board caught up with the draft, as when a save sent on leaving lands after a reload
+	useEffect(() => {
+		if (drafted !== null && editRef.current?.text === saved && !sending.current) setEdit(null)
+	}, [saved])
+
+	// Leaving the page: the router's request would die with it, so this one is sent to outlive it
+	useEffect(() => {
+		if (drafted === null) return
+		const onPageHide = () => {
+			const draft = editRef.current
+			if (!draft || isOvertaken(drafted, draft, saved)) return
+			const update = fieldUpdate(field, draft)
+			if (!update) return
+			writeDraft(story.id, drafted, userId, markSent(draft))
+			const body = new URLSearchParams({ json: JSON.stringify({ type: 'update', storyId: story.id, ...update }) })
+			// The draft stays until a later visit sees it saved
+			fetch(`/tracker/${projectId}.data`, { method: 'POST', body, keepalive: true }).catch(() => {})
+		}
+		const onHidden = () => {
+			if (document.visibilityState === 'hidden') commitRef.current()
+		}
+		window.addEventListener('pagehide', onPageHide)
+		document.addEventListener('visibilitychange', onHidden)
+		return () => {
+			window.removeEventListener('pagehide', onPageHide)
+			document.removeEventListener('visibilitychange', onHidden)
+		}
+	}, [drafted, field, projectId, saved, story.id, userId])
+
 	return {
-		value,
-		editing: draft !== null,
+		value: edit?.text ?? shown,
+		editing: edit !== null,
 		status: inFlight ? 'saving' : status,
 		error,
-		begin,
+		overtaken,
+		saved,
 		change: next => {
-			begin()
-			setEdit(next)
+			setEdit({ ...(editRef.current ?? { base: shown, sent: [] }), text: next })
 			if (status === 'error') setStatus('idle')
 		},
 		commit,
+		saveDraft: () => {
+			if (editRef.current) send({ text: editRef.current.text, base: saved, sent: [] })
+		},
 		revert: () => {
 			setEdit(null)
-			baseline.current = null
 			setStatus('idle')
 			setError(null)
 		},

@@ -258,6 +258,24 @@ describe('public board action', () => {
 		)
 	})
 
+	it('refuses a title or description edit over someone else’s change, but not over a task tick or its own save', async () => {
+		const projectId = ids.privateProject
+		const { id: storyId } = await prisma.story.create({
+			data: { projectId, number: 40, title: 'Theirs', type: 'feature', description: '- [x] Ship it' },
+		})
+		const edit = async (fields: Record<string, unknown>) =>
+			(await act(projectId, ownerCookie, { type: 'update', storyId, ...fields })).status
+		const saved = () => prisma.story.findUniqueOrThrow({ where: { id: storyId }, select: { title: true, description: true } })
+
+		expect(await edit({ title: 'Mine', baseTitle: 'Old', sent: [] })).toBe(409)
+		expect(await edit({ description: 'Mine', baseDescription: 'Old', sent: [] })).toBe(409)
+		expect(await saved()).toEqual({ title: 'Theirs', description: '- [x] Ship it' })
+
+		expect(await edit({ title: 'Mine', baseTitle: 'Old', sent: ['Theirs'] })).toBe(200)
+		expect(await edit({ description: '- [ ] Ship it\nNotes', baseDescription: '- [ ] Ship it', sent: [] })).toBe(200)
+		expect(await saved()).toEqual({ title: 'Mine', description: '- [x] Ship it\nNotes' })
+	})
+
 	it('records board edits as the owner, and reverts one from history', async () => {
 		const projectId = ids.privateProject
 		const { id: storyId } = await prisma.story.create({

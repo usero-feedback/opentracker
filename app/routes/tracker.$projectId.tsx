@@ -49,6 +49,7 @@ import { runBoardAction } from '~/utils/board-action'
 import { deserialise, jsonToFormData, formDataToJson } from '~/utils/deserialise'
 import { epicDescriptionArg, epicNameArg, epicRankArg } from '~/utils/epics'
 import { createEpic, deleteEpic, listEpics, updateEpic } from '~/utils/epics.server'
+import { savedVersion } from '~/utils/story-drafts'
 import { parseStoryParam } from '~/utils/story-link'
 import { useLiveBoard } from '~/hooks/use-live-board'
 import { projectChanged, revokeViewersLater } from '~/live/notify.server'
@@ -289,8 +290,11 @@ const ActionSchema = z.discriminatedUnion('type', [
 		storyId: z.string(),
 		title: z.string().optional(),
 		description: z.string().optional(),
-		// The description the edit began from, so task ticks saved meanwhile are kept
+		// The text the edit began from, so it never overwrites someone else's change made since
+		baseTitle: z.string().optional(),
 		baseDescription: z.string().optional(),
+		// The sender's own earlier versions of it, which may or may not have been saved
+		sent: z.array(z.string()).optional(),
 		storyType: z.enum(['feature', 'bug', 'chore', 'release']).optional(),
 		state: z.enum(['unscheduled', 'unstarted', 'started', 'finished', 'delivered', 'accepted', 'rejected']).optional(),
 		points: z.string().optional(),
@@ -520,11 +524,19 @@ export const action = async ({ params, request, context }: ActionFunctionArgs) =
 				// Only releases have a deadline
 				if (actionData.storyType !== undefined && actionData.storyType !== 'release') updates.deadline = null
 				if (actionData.proofUrl !== undefined) updates.proofUrl = actionData.proofUrl === '' ? null : actionData.proofUrl
+				const ownVersions = (base: string) => [base, ...(actionData.sent ?? [])]
+				const conflict = () => data({ error: 'Someone else changed this. Yours is kept as a draft.' }, { status: 409 })
+				if (actionData.title !== undefined && actionData.baseTitle !== undefined) {
+					const stored = await prisma.story.findFirst({ where: { id: actionData.storyId, projectId }, select: { title: true } })
+					if (!stored) return data({ error: 'Story not found' }, { status: 404 })
+					const versions = [actionData.title, ...ownVersions(actionData.baseTitle)]
+					if (savedVersion('title', versions, stored.title) === undefined) return conflict()
+				}
 				// After the checks above, so a refused edit saves nothing
 				if (description !== undefined && baseDescription !== undefined) {
-					if (!(await trackerDb.editDescription(actionData.storyId, baseDescription, description))) {
-						return data({ error: 'Story not found' }, { status: 404 })
-					}
+					const result = await trackerDb.editDescription(actionData.storyId, ownVersions(baseDescription), description)
+					if (result === 'notFound') return data({ error: 'Story not found' }, { status: 404 })
+					if (result === 'conflict') return conflict()
 				}
 				const updated = await trackerDb.updateStory(actionData.storyId, updates)
 				if (!updated) return data({ error: 'Story not found' }, { status: 404 })
@@ -1655,9 +1667,10 @@ export default function Tracker() {
 													</button>
 												)}
 
-												{/* Accepted stories (when expanded) */}
-												{showAccepted &&
-													optimisticAcceptedStories.map(story => (
+												{/* Accepted stories (when expanded), and an open one, which never vanishes mid-edit */}
+												{optimisticAcceptedStories
+													.filter(story => showAccepted || story.number === expandedStoryNumber)
+													.map(story => (
 														<div
 															key={story.id}
 															ref={getStoryRef(story.id)}

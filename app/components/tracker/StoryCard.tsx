@@ -1,7 +1,7 @@
 import { useSortable } from '@dnd-kit/sortable'
 import { CSS } from '@dnd-kit/utilities'
 import { ListChecks, MessageSquare } from 'lucide-react'
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { Link, useFetcher, useNavigate } from 'react-router'
 import { cn } from '~/lib/utils'
 import { jsonToFormData } from '~/utils/deserialise'
@@ -18,7 +18,9 @@ import { ProofLink } from './ProofLink'
 import { ReadOnlyStoryDetails } from './ReadOnlyStoryDetails'
 import { RejectReason } from './RejectReason'
 import { SaveMark } from './SaveMark'
-import { useAutosaveField } from './use-autosave-field'
+import { DraftNote } from './DraftNote'
+import { useKeptFocus } from './open-fields'
+import { fieldFetcherKey, useAutosaveField } from './use-autosave-field'
 import { StartedBy } from './StartedBy'
 import type { Label, Story, StoryState } from './types'
 
@@ -48,15 +50,17 @@ const fitHeight = (el: HTMLTextAreaElement) => {
 // The open story's title: saves on blur or Enter, Esc puts back the saved title
 function TitleField({ story, className }: { story: Story; className: string }) {
 	const title = useAutosaveField(story, 'title')
+	const ref = useRef<HTMLTextAreaElement>(null)
+	useLayoutEffect(() => {
+		if (ref.current) fitHeight(ref.current)
+	}, [title.value])
+	useKeptFocus(fieldFetcherKey(story.id, 'title'), ref)
 	const isRelease = story.type === 'release'
 	return (
 		<div className='relative'>
 			<textarea
-				ref={el => {
-					if (el) fitHeight(el)
-				}}
+				ref={ref}
 				value={title.value}
-				onFocus={title.begin}
 				onChange={e => title.change(e.target.value)}
 				onBlur={() => title.commit()}
 				onKeyDown={e => {
@@ -89,8 +93,14 @@ function TitleField({ story, className }: { story: Story; className: string }) {
 				status={title.status}
 				error={title.error}
 				field='Title'
-				className='pointer-events-none absolute -bottom-3.5 right-1'
+				draft={title.overtaken}
+				className={cn('pointer-events-none', title.overtaken ? 'pl-1.5' : 'absolute -bottom-3.5 right-1')}
 			/>
+			{title.overtaken && (
+				<DraftNote field='Title' onSaveDraft={title.saveDraft} onUseSaved={title.revert}>
+					{title.saved}
+				</DraftNote>
+			)}
 		</div>
 	)
 }

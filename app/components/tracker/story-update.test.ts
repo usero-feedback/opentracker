@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { fieldUpdate, parsePoints, savedValue } from './story-update'
+import { fieldUpdate, parsePoints, savedValue, type EditableField } from './story-update'
 import type { Story } from './types'
 
 const story: Story = {
@@ -28,25 +28,32 @@ const story: Story = {
 	updatedAt: new Date(),
 }
 
+const update = (field: EditableField, text: string, base: string, sent: string[] = []) => fieldUpdate(field, { text, base, sent })
+
 describe('fieldUpdate', () => {
 	it('sends only the field that changed, and nothing for an unchanged one', () => {
-		expect(fieldUpdate('description', 'New', 'Old description')).toEqual({
+		expect(update('description', 'New', 'Old description')).toEqual({
 			description: 'New',
 			baseDescription: 'Old description',
+			sent: [],
 		})
-		expect(fieldUpdate('points', '2', savedValue('points', story))).toBeNull()
-		expect(fieldUpdate('title', '  Old title ', 'Old title')).toBeNull()
+		expect(update('points', '2', savedValue('points', story))).toBeNull()
+		expect(update('title', '  Old title ', 'Old title')).toBeNull()
+	})
+
+	it('tells the server which texts a title edit may replace', () => {
+		expect(update('title', ' New ', 'Old title', ['Ne'])).toEqual({ title: 'New', baseTitle: 'Old title', sent: ['Ne'] })
 	})
 
 	it('clears points, a deadline or a proof link with an empty string', () => {
-		expect(fieldUpdate('points', 'unestimated', '2')).toEqual({ points: '' })
-		expect(fieldUpdate('deadline', '', '2027-01-31')).toEqual({ deadline: '' })
-		expect(fieldUpdate('proofUrl', ' https://github.com/o/r/pull/1 ', '')).toEqual({ proofUrl: 'https://github.com/o/r/pull/1' })
-		expect(fieldUpdate('proofUrl', '', 'https://preview.example.com')).toEqual({ proofUrl: '' })
+		expect(update('points', 'unestimated', '2')).toEqual({ points: '' })
+		expect(update('deadline', '', '2027-01-31')).toEqual({ deadline: '' })
+		expect(update('proofUrl', ' https://github.com/o/r/pull/1 ', '')).toEqual({ proofUrl: 'https://github.com/o/r/pull/1' })
+		expect(update('proofUrl', '', 'https://preview.example.com')).toEqual({ proofUrl: '' })
 	})
 
 	it('keeps the saved title when the field is emptied', () => {
-		expect(fieldUpdate('title', '   ', 'Old title')).toBeNull()
+		expect(update('title', '   ', 'Old title')).toBeNull()
 	})
 
 	it('diffs against the value when editing began, so a change saved meanwhile survives an untouched field', () => {
@@ -54,11 +61,11 @@ describe('fieldUpdate', () => {
 		const live = { ...story, state: 'finished' as const }
 		const begun = savedValue('state', story)
 		// The field was not changed: nothing is sent, the agent's state stands
-		expect(fieldUpdate('state', begun, begun)).toBeNull()
+		expect(update('state', begun, begun)).toBeNull()
 		// Diffing against the live value instead would send the stale state back
-		expect(fieldUpdate('state', begun, savedValue('state', live))).toEqual({ state: 'unstarted' })
+		expect(update('state', begun, savedValue('state', live))).toEqual({ state: 'unstarted' })
 		// A real edit is sent
-		expect(fieldUpdate('state', 'started', begun)).toEqual({ state: 'started' })
+		expect(update('state', 'started', begun)).toEqual({ state: 'started' })
 	})
 })
 
