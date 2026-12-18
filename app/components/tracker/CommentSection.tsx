@@ -1,12 +1,14 @@
-import { useState, useEffect } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { useFetcher, useParams } from 'react-router'
 import { Loader2, MessageSquare } from 'lucide-react'
 import { Textarea } from '~/components/ui/textarea'
 import { Button } from '~/components/ui/button'
 import { Markdown } from '~/components/ui/markdown'
 import type { CommentsData } from '~/routes/tracker.$projectId_.comments'
-import { jsonToFormData } from '~/utils/deserialise'
-import { useBoardViewer } from './BoardAccess'
+import { formDataToJson, jsonToFormData } from '~/utils/deserialise'
+import { afterSending, clearDraft, readDraft, writeDraft } from '~/utils/story-drafts'
+import { useBoardPeople, useBoardViewer } from './BoardAccess'
+import { useKeptFocus } from './open-fields'
 import { UserAvatar, useCurrentUserName } from './UserAvatar'
 import type { Comment } from './types'
 
@@ -35,13 +37,44 @@ function formatRelativeTime(date: Date): string {
 
 export function CommentSection({ storyId, comments: initialComments, commentCount }: CommentSectionProps) {
 	const { readOnly } = useBoardViewer()
-	const fetcher = useFetcher<CommentsResponse>()
+	// Keyed, so a card that moves while a comment posts still hears the answer
+	const fetcher = useFetcher<CommentsResponse>({ key: `comment-${storyId}` })
 	const { projectId } = useParams()
 	const commentsFetcher = useFetcher<CommentsData>()
+	const userId = useBoardPeople().me?.userId ?? null
 	const [newComment, setNewComment] = useState('')
+	const [error, setError] = useState<string | null>(null)
 	const [isCollapsed, setIsCollapsed] = useState(false)
-	// Who is writing, for the composer and a comment still posting
 	const currentName = useCurrentUserName()
+	const box = useRef<HTMLTextAreaElement>(null)
+	useKeptFocus(`comment-${storyId}`, box, !isCollapsed)
+
+	const write = (text: string) => {
+		setNewComment(text)
+		if (text.trim()) writeDraft(storyId, 'comment', userId, { text, base: '', sent: [] })
+		else clearDraft(storyId, 'comment')
+	}
+	useLayoutEffect(() => {
+		const draft = readDraft(storyId, 'comment', userId)
+		if (draft) setNewComment(draft.text)
+	}, [storyId, userId])
+
+	// The box keeps its text until the server has it
+	const posting = useRef<string | null>(null)
+	const { state, data: answer, formData } = fetcher
+	useEffect(() => {
+		// Answered once it is past submitting; the board reloads after that
+		if (state === 'submitting') {
+			const content = formData ? formDataToJson(formData).content : undefined
+			if (typeof content === 'string') posting.current = content
+			return
+		}
+		const sent = posting.current
+		posting.current = null
+		if (sent === null) return
+		if (answer && 'comments' in answer) write(afterSending(newComment, sent))
+		else setError(answer && 'error' in answer ? answer.error : 'Not saved')
+	}, [state, answer, formData])
 
 	// addComment answers with the full list, so it's the freshest source once it has run
 	const postedComments = fetcher.data && 'comments' in fetcher.data ? fetcher.data.comments : undefined
@@ -50,7 +83,6 @@ export function CommentSection({ storyId, comments: initialComments, commentCoun
 	const needsToLoadComments = !loadedComments && commentsFetcher.state === 'idle' && !commentsFetcher.data
 	const isLoadingComments = needsToLoadComments || (!loadedComments && commentsFetcher.state !== 'idle')
 
-	const pendingContent = fetcher.state === 'submitting' ? fetcher.formData?.get('content') : null
 	const comments = loadedComments ?? []
 
 	// Lazy-load comments when section is expanded and comments haven't been loaded yet
@@ -60,20 +92,14 @@ export function CommentSection({ storyId, comments: initialComments, commentCoun
 		}
 	}, [isCollapsed, needsToLoadComments, projectId, storyId, commentsFetcher])
 
+	const isSubmitting = fetcher.state !== 'idle'
+
 	const handleSubmit = (e?: React.FormEvent) => {
 		e?.preventDefault()
-		if (!newComment.trim()) return
-
-		fetcher.submit(
-			jsonToFormData({
-				type: 'addComment',
-				storyId,
-				content: newComment.trim(),
-			}),
-			{ method: 'POST' },
-		)
-
-		setNewComment('')
+		if (!newComment.trim() || isSubmitting) return
+		setError(null)
+		posting.current = newComment.trim()
+		void fetcher.submit(jsonToFormData({ type: 'addComment', storyId, content: posting.current }), { method: 'POST' })
 	}
 
 	const handleKeyDown = (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
@@ -83,8 +109,7 @@ export function CommentSection({ storyId, comments: initialComments, commentCoun
 		}
 	}
 
-	const isSubmitting = fetcher.state !== 'idle'
-	const displayCount = (loadedComments ? loadedComments.length : commentCount) + (typeof pendingContent === 'string' ? 1 : 0)
+	const displayCount = loadedComments ? loadedComments.length : commentCount
 
 	return (
 		<div className='px-3 py-3 border-t border-slate-700'>
@@ -109,23 +134,18 @@ export function CommentSection({ storyId, comments: initialComments, commentCoun
 					)}
 
 					{/* Comments List */}
-					{!isLoadingComments && (comments.length > 0 || typeof pendingContent === 'string') && (
+					{!isLoadingComments && comments.length > 0 && (
 						<div className='space-y-0 mb-4' aria-label='Comments'>
 							{comments.map(comment => (
 								<CommentRow key={comment.id} author={comment.author} time={formatRelativeTime(comment.createdAt)}>
 									{comment.content}
 								</CommentRow>
 							))}
-							{typeof pendingContent === 'string' && (
-								<CommentRow author={currentName} time='posting' pending>
-									{pendingContent}
-								</CommentRow>
-							)}
 						</div>
 					)}
 
 					{/* Empty State */}
-					{!isLoadingComments && comments.length === 0 && typeof pendingContent !== 'string' && (
+					{!isLoadingComments && comments.length === 0 && (
 						<div className='py-6 text-center mb-4'>
 							<MessageSquare className='h-8 w-8 text-slate-600 mx-auto mb-2' />
 							<p className='text-sm text-slate-500'>No comments yet</p>
@@ -140,8 +160,12 @@ export function CommentSection({ storyId, comments: initialComments, commentCoun
 
 							<div className='flex-1'>
 								<Textarea
+									ref={box}
 									value={newComment}
-									onChange={e => setNewComment(e.target.value)}
+									onChange={e => {
+										write(e.target.value)
+										setError(null)
+									}}
 									onKeyDown={handleKeyDown}
 									placeholder='Write a comment... (Markdown supported)'
 									className='min-h-[60px] text-sm bg-slate-700 border-slate-700 focus:border-blue-400 resize-none'
@@ -149,7 +173,13 @@ export function CommentSection({ storyId, comments: initialComments, commentCoun
 									aria-label='New comment'
 								/>
 								<div className='flex items-center justify-between mt-2'>
-									<span className='text-[10px] text-slate-500'>Cmd+Enter to submit</span>
+									{error === null ? (
+										<span className='text-[10px] text-slate-500'>Cmd+Enter to submit</span>
+									) : (
+										<span role='alert' className='text-[11px] text-red-300'>
+											{error}
+										</span>
+									)}
 									<Button
 										type='submit'
 										size='sm'
@@ -168,19 +198,9 @@ export function CommentSection({ storyId, comments: initialComments, commentCoun
 	)
 }
 
-function CommentRow({
-	author,
-	time,
-	pending,
-	children,
-}: {
-	author: string | null
-	time: string
-	pending?: boolean
-	children: string
-}) {
+function CommentRow({ author, time, children }: { author: string | null; time: string; children: string }) {
 	return (
-		<div className={`flex gap-3 py-3 border-b border-slate-700/50 last:border-b-0 ${pending ? 'opacity-60' : ''}`}>
+		<div className='flex gap-3 py-3 border-b border-slate-700/50 last:border-b-0'>
 			<UserAvatar name={author} />
 			<div className='flex-1 min-w-0'>
 				<div className='flex items-baseline gap-2'>
