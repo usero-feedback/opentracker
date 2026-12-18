@@ -9,6 +9,7 @@ import {
 	sameColumnPlacement,
 	transitionPosition,
 	type DropPlacement,
+	type Ordered,
 } from './story-position'
 import type { StoryState } from './tracker-db.server'
 
@@ -39,6 +40,45 @@ describe('transitionPosition', () => {
 
 	it('goes to the bottom after the last higher-ranked story', () => {
 		expect(transitionPosition(col(['d', 0, 'delivered'], ['f', 1, 'finished']), 'unstarted')).toBe(2)
+	})
+
+	it('keeps the same positions as before when stored order is display order', () => {
+		const column = col(['d', 0, 'delivered'], ['f', 1, 'finished'], ['s', 2, 'started'], ['r', 3, 'rejected'], ['u', 4])
+		const states = ['delivered', 'finished', 'started', 'rejected', 'unstarted'] as const
+		expect(states.map(state => transitionPosition(column, state))).toEqual([-1, 0.5, 1.5, 2.5, 3.5])
+	})
+
+	// Place a story, then read the column back in the board's display order
+	const enter = (column: Array<Ordered & { state: StoryState }>, state: StoryState) =>
+		[...column, { id: 'new', number: 99, position: transitionPosition(column, state), state }]
+			.sort(compareCurrentOrder)
+			.map(s => s.id)
+
+	it('lands right after higher-ranked work when an unstarted story is stored level with it', () => {
+		const column = col(['d', 10, 'delivered'], ['u', 10], ['s', 10.5, 'started'])
+		expect(enter(column, 'started')).toEqual(['d', 'new', 's', 'u'])
+	})
+
+	it('goes no further down than it must when older work in progress ties', () => {
+		const column = col(['d', 10, 'delivered'], ['s1', 10, 'started'], ['s2', 10.5, 'started'], ['u', 3])
+		expect(enter(column, 'started')).toEqual(['d', 's1', 'new', 's2', 'u'])
+	})
+
+	it('reads tied work in progress in story number order, whatever order the rows come in', () => {
+		const rows = [
+			{ id: 'f', number: 2, position: 5, state: 'finished' as const },
+			{ id: 'r', number: 1, position: 5, state: 'rejected' as const },
+			{ id: 's', number: 3, position: 6, state: 'started' as const },
+		]
+		expect(enter(rows, 'started')).toEqual(['r', 'f', 'new', 's'])
+		expect(enter([...rows].reverse(), 'started')).toEqual(['r', 'f', 'new', 's'])
+	})
+
+	it('goes to the top of the unstarted group when that is stored above work in progress', () => {
+		const column = col(['u1', 5], ['s', 10, 'started'], ['u2', 20])
+		expect(enter(column, 'unstarted')).toEqual(['s', 'new', 'u1', 'u2'])
+		expect(enter(column, 'delivered')).toEqual(['new', 's', 'u1', 'u2'])
+		expect(enter(column, 'rejected')).toEqual(['s', 'new', 'u1', 'u2'])
 	})
 })
 

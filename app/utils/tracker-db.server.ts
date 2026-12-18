@@ -502,7 +502,7 @@ export function createTrackerDb(
 							projectId,
 							state: data.state === 'unscheduled' ? 'unscheduled' : { in: [...CURRENT_COLUMN_STATES] },
 						},
-						select: { position: true, state: true },
+						select: { id: true, number: true, position: true, state: true },
 					}),
 					reserveStoryNumber(prisma, projectId),
 				])
@@ -510,7 +510,7 @@ export function createTrackerDb(
 				const position =
 					data.state !== 'unstarted' && isCurrentColumnState(data.state)
 						? transitionPosition(
-								column.map(s => ({ position: s.position, state: s.state as StoryState })),
+								column.map(s => ({ ...s, state: s.state as StoryState })),
 								data.state,
 							)
 						: appendPosition(column, number)
@@ -733,10 +733,10 @@ export function createTrackerDb(
 		async positionAfterTransition(id: string, target: StoryState): Promise<number> {
 			const column = await prisma.story.findMany({
 				where: { projectId, id: { not: id }, state: { in: [...CURRENT_COLUMN_STATES] } },
-				select: { position: true, state: true },
+				select: { id: true, number: true, position: true, state: true },
 			})
 			return transitionPosition(
-				column.map(s => ({ position: s.position, state: s.state as StoryState })),
+				column.map(s => ({ ...s, state: s.state as StoryState })),
 				target,
 			)
 		},

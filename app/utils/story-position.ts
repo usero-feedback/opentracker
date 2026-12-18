@@ -51,16 +51,21 @@ interface Positioned {
 	position: number
 }
 
-/** Top of the target state's group: right after the last Current story whose state ranks above it. */
-export function transitionPosition(column: ReadonlyArray<Positioned & { state: StoryState }>, target: StoryState): number {
-	const sorted = [...column].sort((a, b) => a.position - b.position)
+/** Top of the target state's group: right after the last story, in display order, whose state ranks above it. */
+export function transitionPosition(column: ReadonlyArray<Ordered & { state: StoryState }>, target: StoryState): number {
+	const sorted = [...column].sort(compareCurrentOrder)
 	const rank = STATE_PRIORITY[target]
 	let lastAbove = -1
 	sorted.forEach((story, i) => {
 		if (STATE_PRIORITY[story.state] < rank) lastAbove = i
 	})
 	if (lastAbove === -1) return sorted.length > 0 ? sorted[0].position - 1 : 0
-	return between(sorted[lastAbove].position, sorted[lastAbove + 1]?.position)
+	const above = sorted[lastAbove].position
+	const below = sorted.slice(lastAbove + 1)
+	// Older rows can store unstarted stories above work in progress
+	if (target === 'unstarted' && below.length > 0 && below[0].position <= above) return below[0].position - 1
+	// Past any tie with the story above, so the next one down stays below
+	return between(above, below.find(s => s.position > above)?.position)
 }
 
 export function endPosition(column: ReadonlyArray<Positioned>): number {
