@@ -25,13 +25,14 @@ test.describe('Pivotal Tracker import', () => {
 		await waitForHydration(page)
 
 		await expect(page.getByRole('status').filter({ hasText: 'Imported' })).toHaveText(
-			'Imported 16 stories, 11 labels, 10 comments. 4 estimates changed to fit 1, 2, 4, 8.',
+			'Imported 16 stories, 11 labels, 10 comments.',
 		)
 		await expect(page.getByRole('button', { name: /^Icebox/ })).toHaveText(/Icebox\s*3/)
 
-		// A started story sits in Current with its label and Pivotal's estimate rounded up
+		// A started story sits in Current with its label and Pivotal's estimate: the board took the export's Fibonacci scale
 		const invoice = story(page, 'Invoice PDF export')
 		await expect(invoice).toBeVisible()
+		await expect(invoice.getByText('3', { exact: true }).first()).toBeVisible()
 		await expect(invoice.getByRole('button', { name: 'Finish story' })).toBeVisible()
 		await expect(invoice).toContainText('billing')
 

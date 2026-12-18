@@ -170,14 +170,15 @@ test.describe('Tracker board', () => {
 			await expect(card.getByRole('combobox').filter({ hasText: 'Bug' })).toBeVisible()
 		})
 
-		test('chore still offers points in the dialog', async ({ page }) => {
+		test('chore takes no points in the dialog until the project estimates them', async ({ page }) => {
 			const title = `Chore ${Date.now()}`
 			await page.locator('[aria-label="Add story to Icebox"]:visible').first().click()
 			const dialog = page.getByRole('dialog', { name: 'Add Story' })
 			await dialog.locator('#title').fill(title)
+			await expect(dialog.getByRole('combobox').filter({ hasText: 'Unestimated' })).toBeVisible()
 			await dialog.getByRole('combobox').filter({ hasText: 'Feature' }).click()
 			await page.getByRole('option', { name: 'Chore' }).click()
-			await expect(dialog.getByRole('combobox').filter({ hasText: 'Unestimated' })).toBeVisible()
+			await expect(dialog.getByRole('combobox').filter({ hasText: 'Unestimated' })).toHaveCount(0)
 			await dialog.getByRole('button', { name: 'Add to Icebox' }).click()
 			await expect(story(page, title)).toBeVisible()
 		})

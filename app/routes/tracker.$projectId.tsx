@@ -216,7 +216,8 @@ export const loader = async ({ params, request, context }: LoaderFunctionArgs) =
 			acceptedStories: storiesFor(access, counted(acceptedStories)),
 			doneStories: doneStories && storiesFor(access, counted(doneStories)),
 			labels,
-			stats,
+			// Summed from the counted points, so the header agrees with the iterations below it
+			stats: { ...stats, currentPoints: counted(currentStories).reduce((sum, s) => sum + (s.points ?? 0), 0) },
 			project: {
 				name: project.name,
 				velocity: project.velocityOverride ?? computedVelocity,
