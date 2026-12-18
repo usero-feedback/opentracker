@@ -2,7 +2,7 @@ import { useSortable } from '@dnd-kit/sortable'
 import { CSS } from '@dnd-kit/utilities'
 import { ListChecks, MessageSquare } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
-import { useFetcher } from 'react-router'
+import { Link, useFetcher } from 'react-router'
 import { cn } from '~/lib/utils'
 import { jsonToFormData } from '~/utils/deserialise'
 import { daysLate, formatIterationDate, formatProjectedDate } from '~/utils/iteration-planning'
@@ -127,6 +127,8 @@ interface StoryCardProps {
 	draggable?: boolean
 	/** Moves an icebox story to the top of the backlog */
 	onPlan?: (story: Story) => void
+	/** Away from the board: the card only links to its story there */
+	to?: string
 }
 
 export function StoryCard({
@@ -141,8 +143,11 @@ export function StoryCard({
 	projectedDate,
 	draggable = true,
 	onPlan,
+	to,
 }: StoryCardProps) {
-	const { readOnly, estimateBugsAndChores } = useBoardViewer()
+	const viewer = useBoardViewer()
+	const { estimateBugsAndChores } = viewer
+	const readOnly = viewer.readOnly || to !== undefined
 	const meId = useBoardPeople().me?.userId ?? null
 	const { owners } = useShownOwners(story)
 	// Keyed so a pending transition survives the card remounting in another group
@@ -222,11 +227,11 @@ export function StoryCard({
 			aria-describedby={dragAttributes?.['aria-describedby']}
 			aria-disabled={dragAttributes?.['aria-disabled']}
 			aria-pressed={dragAttributes?.['aria-pressed']}
-			onClick={handleCardClick}
-			onKeyDown={handleKeyDown}
-			tabIndex={0}
-			role='button'
-			aria-label={`Story: ${story.title}`}
+			onClick={to === undefined ? handleCardClick : undefined}
+			onKeyDown={to === undefined ? handleKeyDown : undefined}
+			tabIndex={to === undefined ? 0 : undefined}
+			role={to === undefined ? 'button' : undefined}
+			aria-label={to === undefined ? `Story: ${story.title}` : undefined}
 		>
 			{/* Drag handle - only this area initiates drag */}
 			<div
@@ -264,7 +269,17 @@ export function StoryCard({
 								isRelease ? 'font-semibold text-blue-100' : 'text-slate-200',
 							)}
 						>
-							{story.title}
+							{to === undefined ? (
+								story.title
+							) : (
+								// The link covers the whole card
+								<Link
+									to={to}
+									className='after:absolute after:inset-0 focus-visible:outline-none focus-visible:after:ring-2 focus-visible:after:ring-inset focus-visible:after:ring-blue-400'
+								>
+									{story.title}
+								</Link>
+							)}
 						</div>
 					)}
 					{isRelease && <ReleaseDates projected={projectedDate} deadline={story.deadline} />}
@@ -309,9 +324,13 @@ export function StoryCard({
 				{/* State buttons */}
 				{readOnly ? (
 					<div className='ml-auto flex items-center gap-1 shrink-0'>
-						{proofUrl && <ProofLink url={proofUrl} />}
+						{proofUrl && (
+							<span className='relative inline-flex'>
+								<ProofLink url={proofUrl} />
+							</span>
+						)}
 						<OwnerStack owners={owners} meId={meId} />
-						<ReadOnlyState state={story.state} />
+						{to === undefined && <ReadOnlyState state={story.state} />}
 					</div>
 				) : (
 					<div className='ml-auto flex items-center gap-1 shrink-0' onClick={e => e.stopPropagation()}>

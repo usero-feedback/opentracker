@@ -1,19 +1,14 @@
 import type { PrismaClient } from '@prisma/client'
 import { isMemberRole } from '~/utils/board-access'
+import { readChunks } from '~/utils/id-chunks'
 import { PROJECT_SELECT, serializeProject } from '../access'
 import { defineTool } from '../types'
 
 /** Story counts per state, by project id; a project with no stories is missing. */
 export async function storiesByState(prisma: PrismaClient, projectIds: string[]): Promise<Map<string, Record<string, number>>> {
-	// D1 caps a statement's bound values near 100, and Prisma doesn't split a groupBy
-	const chunks = Array.from({ length: Math.ceil(projectIds.length / 90) }, (_, i) => projectIds.slice(i * 90, (i + 1) * 90))
-	const counts = (
-		await Promise.all(
-			chunks.map(chunk =>
-				prisma.story.groupBy({ by: ['projectId', 'state'], where: { projectId: { in: chunk } }, _count: { id: true } }),
-			),
-		)
-	).flat()
+	const counts = await readChunks(projectIds, chunk =>
+		prisma.story.groupBy({ by: ['projectId', 'state'], where: { projectId: { in: chunk } }, _count: { id: true } }),
+	)
 	const byProject = new Map<string, Record<string, number>>()
 	for (const row of counts) {
 		const entry = byProject.get(row.projectId) ?? {}

@@ -4,6 +4,7 @@
 import { Prisma, type PrismaClient } from '@prisma/client'
 import { keyDisplayName } from './agent-presence'
 import { displayName } from './board-access'
+import { readChunks } from './id-chunks'
 import { iterationNumberAt } from './iterations'
 import { CALENDAR_SELECT, projectCalendar } from './project-settings'
 import { loadEstimateRules } from './project-settings.server'
@@ -290,6 +291,25 @@ function mapStoryWithoutComments(record: {
 		createdAt: record.createdAt,
 		updatedAt: record.updatedAt,
 	}
+}
+
+/** What this person owns in these projects and still has to do; the caller has checked access to each. */
+export async function getOwnedOpenStories(
+	prisma: PrismaClient,
+	userId: string,
+	projectIds: readonly string[],
+): Promise<Array<Story & { projectId: string }>> {
+	const rows = await readChunks(projectIds, chunk =>
+		prisma.story.findMany({
+			where: { projectId: { in: chunk }, state: { in: [...CURRENT_COLUMN_STATES] }, owners: { some: { userId } } },
+			include: {
+				labels: { include: { label: true } },
+				...PRESENCE_INCLUDE,
+				_count: { select: { comments: true } },
+			},
+		}),
+	)
+	return rows.map(row => ({ ...mapStoryWithoutComments(row), projectId: row.projectId }))
 }
 
 // ============================================================================

@@ -1,12 +1,19 @@
-import { Plus, Search } from 'lucide-react'
+import { OctagonX, Plus, Search } from 'lucide-react'
 import { useState, useMemo } from 'react'
 import type { LoaderFunctionArgs, MetaFunction } from 'react-router'
 import { data, Link, redirect, useLoaderData } from 'react-router'
+import { BoardPeopleProvider } from '~/components/tracker/BoardAccess'
+import { MyWorkView } from '~/components/tracker/MyWorkView'
+import { StoryCard } from '~/components/tracker/StoryCard'
 import { TrackerHeader } from '~/components/tracker/TrackerHeader'
 import { Button } from '~/components/ui/button'
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '~/components/ui/card'
 import { Input } from '~/components/ui/input'
+import { isMemberRole } from '~/utils/board-access'
 import { getPrisma } from '~/utils/db.server'
+import { myWorkCount } from '~/utils/my-work'
+import { myWorkAcross, projectStats, STATS_PROJECT_SELECT } from '~/utils/overview.server'
+import { storyOwner } from '~/utils/owners'
 import { requireUser } from '~/utils/session.server'
 
 export const meta: MetaFunction = () => {
@@ -56,18 +63,15 @@ export const loader = async ({ request, context }: LoaderFunctionArgs) => {
 			role: true,
 			project: {
 				select: {
-					id: true,
 					name: true,
-					velocity: true,
-					iterationLength: true,
-					createdAt: true,
 					updatedAt: true,
 					_count: { select: { stories: true } },
+					...STATS_PROJECT_SELECT,
 				},
 			},
 		},
 	})
-	const projects = memberships.map(m => ({ ...m.project, role: m.role }))
+	const projects = memberships.flatMap(m => (isMemberRole(m.role) ? [{ ...m.project, role: m.role }] : []))
 
 	// Skip the list when there is nothing to choose from, unless it was asked for (?list)
 	const wantsList = new URL(request.url).searchParams.has('list')
@@ -78,7 +82,15 @@ export const loader = async ({ request, context }: LoaderFunctionArgs) => {
 		return redirect(`/tracker/${projects[0].id}`)
 	}
 
-	return data({ projects })
+	const [stats, myWork] = await Promise.all([projectStats(prisma, projects), myWorkAcross(prisma, user.id, projects)])
+	return data({
+		projects: projects.flatMap(({ id, name, role, updatedAt, iterationLength, _count }) => {
+			const projectStats = stats.get(id)
+			return projectStats ? [{ id, name, role, updatedAt, iterationLength, storyCount: _count.stories, stats: projectStats }] : []
+		}),
+		myWork: myWork.map(({ project, groups }) => ({ project: { id: project.id, name: project.name }, groups })),
+		me: storyOwner(user),
+	})
 }
 
 type ProjectGroup = 'recent' | 'thisMonth' | 'older'
@@ -109,7 +121,7 @@ function groupProjectsByRecency(projects: Array<{ updatedAt: Date }>): Map<Proje
 }
 
 export default function TrackerIndex() {
-	const { projects } = useLoaderData<typeof loader>()
+	const { projects, myWork, me } = useLoaderData<typeof loader>()
 	const [searchTerm, setSearchTerm] = useState('')
 
 	const filteredProjects = useMemo(() => {
@@ -118,6 +130,11 @@ export default function TrackerIndex() {
 		}
 		return projects.filter(project => project.name.toLowerCase().includes(searchTerm.toLowerCase()))
 	}, [projects, searchTerm])
+
+	const shownWork = useMemo(
+		() => myWork.filter(work => filteredProjects.some(project => project.id === work.project.id)),
+		[myWork, filteredProjects],
+	)
 
 	const groupedProjectIndices = useMemo(() => {
 		return groupProjectsByRecency(filteredProjects)
@@ -134,6 +151,7 @@ export default function TrackerIndex() {
 				<div className='grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4'>
 					{projectIndices.map(index => {
 						const project = filteredProjects[index]
+						const { stats } = project
 						return (
 							<Link key={project.id} to={`/tracker/${project.id}`} className='block'>
 								<Card className='hover:border-slate-600 transition-colors cursor-pointer h-full'>
@@ -146,13 +164,32 @@ export default function TrackerIndex() {
 												</span>
 											)}
 										</div>
-										<CardDescription>
-											{project._count.stories} {project._count.stories === 1 ? 'story' : 'stories'}
+										<CardDescription className='flex flex-wrap items-center gap-x-3 gap-y-1'>
+											<span>
+												{project.storyCount} {project.storyCount === 1 ? 'story' : 'stories'}
+											</span>
+											{stats.delivered > 0 && (
+												<span className='flex items-center gap-1.5 font-medium text-amber-300'>
+													<span aria-hidden className='h-1.5 w-1.5 rounded-full bg-amber-400' />
+													{stats.delivered} to review
+												</span>
+											)}
+											{stats.blocked > 0 && (
+												<span className='flex items-center gap-1 font-medium text-red-300'>
+													<OctagonX aria-hidden className='h-3.5 w-3.5' />
+													{stats.blocked} blocked
+												</span>
+											)}
 										</CardDescription>
 									</CardHeader>
 									<CardContent>
 										<div className='text-sm text-slate-400 space-y-1'>
-											<div>Velocity: {project.velocity} points</div>
+											{stats.plannedPoints > 0 && (
+												<div className='font-medium text-slate-200'>
+													This iteration: {stats.acceptedPoints} of {stats.plannedPoints} points
+												</div>
+											)}
+											<div>Velocity: {stats.velocity} points</div>
 											<div>Iteration: {project.iterationLength} days</div>
 											<div className='text-slate-500 text-xs mt-2'>Updated {formatRelativeTime(new Date(project.updatedAt))}</div>
 										</div>
@@ -207,6 +244,35 @@ export default function TrackerIndex() {
 						{renderProjectGroup('Recent', groupedProjectIndices.get('recent') ?? [])}
 						{renderProjectGroup('This Month', groupedProjectIndices.get('thisMonth') ?? [])}
 						{renderProjectGroup('Older', groupedProjectIndices.get('older') ?? [])}
+						{shownWork.length > 0 && (
+							<BoardPeopleProvider value={{ people: [], me }}>
+								<section aria-labelledby='my-work'>
+									<h2 id='my-work' className='text-xl font-semibold mb-4 text-slate-300'>
+										My work
+									</h2>
+									<div className='grid grid-cols-1 lg:grid-cols-2 items-start gap-4'>
+										{shownWork.map(({ project, groups }) => (
+											<section
+												key={project.id}
+												aria-label={project.name}
+												className='min-w-0 overflow-hidden rounded-xl border bg-slate-900/30'
+											>
+												<div className='flex items-center gap-2 bg-slate-900 px-3 py-2'>
+													<h3 className='truncate text-sm font-semibold text-slate-200'>{project.name}</h3>
+													<span className='text-xs tabular-nums text-slate-500'>{myWorkCount(groups)}</span>
+												</div>
+												<MyWorkView
+													groups={groups}
+													renderStory={story => (
+														<StoryCard key={story.id} story={story} to={`/tracker/${project.id}?story=${story.number}`} />
+													)}
+												/>
+											</section>
+										))}
+									</div>
+								</section>
+							</BoardPeopleProvider>
+						)}
 					</>
 				)}
 			</div>
