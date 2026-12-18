@@ -20,13 +20,20 @@ export function isWorkInProgress(state: string): boolean {
 }
 
 // Current shows work in progress above unstarted stories whatever the stored positions say, then position order
-export function compareCurrentOrder(
-	a: Positioned & { state: StoryState; id: string },
-	b: Positioned & { state: StoryState; id: string },
-): number {
+export function compareCurrentOrder(a: Ordered & { state: StoryState }, b: Ordered & { state: StoryState }): number {
 	const group = Number(!isWorkInProgress(a.state)) - Number(!isWorkInProgress(b.state))
 	if (group !== 0) return group
-	return a.position - b.position || a.id.localeCompare(b.id)
+	return comparePosition(a, b)
+}
+
+// Equal positions fall back to the story number, as list_stories and next_story order them, so every view agrees
+export function comparePosition(a: Ordered, b: Ordered): number {
+	return a.position - b.position || (a.number ?? 0) - (b.number ?? 0) || a.id.localeCompare(b.id)
+}
+
+interface Ordered extends Positioned {
+	id: string
+	number?: number
 }
 
 // Order within Current after a transition: delivered, finished, started, rejected, then unstarted
@@ -58,6 +65,11 @@ export function transitionPosition(column: ReadonlyArray<Positioned & { state: S
 
 export function endPosition(column: ReadonlyArray<Positioned>): number {
 	return column.length > 0 ? Math.max(...column.map(s => s.position)) + 1 : 0
+}
+
+/** The end of a column for a story joining it; parallel appends read the same end, so the number's fraction keeps them apart in number order. */
+export function appendPosition(column: ReadonlyArray<Positioned>, number: number): number {
+	return endPosition(column) + (number % 1_000_000) / 1_000_000
 }
 
 export type DropPlacement = 'before' | 'after'

@@ -8,7 +8,7 @@ import { iterationNumberAt } from './iterations'
 import { CALENDAR_SELECT, projectCalendar } from './project-settings'
 import { loadEstimateRules } from './project-settings.server'
 import { defaultLabelColor, findLabelByName, normaliseLabelName } from './label-colors'
-import { CURRENT_COLUMN_STATES, endPosition, isCurrentColumnState, transitionPosition } from './story-position'
+import { appendPosition, CURRENT_COLUMN_STATES, isCurrentColumnState, transitionPosition } from './story-position'
 import { createWithRetry, reserveStoryNumber } from './story-number'
 import {
 	asText,
@@ -326,7 +326,7 @@ export function createTrackerDb(
 						select: { comments: true },
 					},
 				},
-				orderBy: { position: 'asc' },
+				orderBy: [{ position: 'asc' }, { number: 'asc' }],
 			})
 
 			return stories.map(mapStoryWithoutComments)
@@ -350,7 +350,7 @@ export function createTrackerDb(
 						select: { comments: true },
 					},
 				},
-				orderBy: { position: 'asc' },
+				orderBy: [{ position: 'asc' }, { number: 'asc' }],
 			})
 
 			return stories.map(mapStoryWithoutComments)
@@ -499,7 +499,7 @@ export function createTrackerDb(
 								column.map(s => ({ position: s.position, state: s.state as StoryState })),
 								data.state,
 							)
-						: endPosition(column)
+						: appendPosition(column, number)
 
 				const story = await prisma.story.create({
 					data: {
@@ -728,15 +728,18 @@ export function createTrackerDb(
 		},
 
 		async endOfColumn(column: 'current' | 'icebox', excludeId: string): Promise<number> {
-			const stories = await prisma.story.findMany({
+			const [stories, story] = await Promise.all([
+				prisma.story.findMany({
 				where: {
 					projectId,
 					id: { not: excludeId },
 					state: column === 'icebox' ? 'unscheduled' : { in: [...CURRENT_COLUMN_STATES] },
 				},
 				select: { position: true },
-			})
-			return endPosition(stories)
+				}),
+				prisma.story.findUnique({ where: { id: excludeId }, select: { number: true } }),
+			])
+			return appendPosition(stories, story?.number ?? 0)
 		},
 
 		// State transitions; use applyStoryState from callers so the iteration stays consistent

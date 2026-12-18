@@ -1,6 +1,8 @@
 import { describe, expect, it } from 'vitest'
 import {
+	appendPosition,
 	compareCurrentOrder,
+	comparePosition,
 	currentDropPosition,
 	dropPosition,
 	endPosition,
@@ -131,5 +133,24 @@ describe('compareCurrentOrder', () => {
 	it('puts work in progress above unstarted stories stored above it, each group by position', () => {
 		const current = col(['old', 0], ['done', 1, 'finished'], ['next', 2], ['back', 3, 'rejected'], ['tie', 2])
 		expect([...current].sort(compareCurrentOrder).map(s => s.id)).toEqual(['done', 'back', 'old', 'next', 'tie'])
+	})
+
+	it('orders equal positions by story number, as list_stories and next_story do, not by id', () => {
+		const tied = [
+			{ id: 'zzz', number: 1, position: 2, state: 'unstarted' as const },
+			{ id: 'aaa', number: 2, position: 2, state: 'unstarted' as const },
+		]
+		expect([...tied].sort(compareCurrentOrder).map(s => s.id)).toEqual(['zzz', 'aaa'])
+		expect([...tied].sort(comparePosition).map(s => s.id)).toEqual(['zzz', 'aaa'])
+	})
+})
+
+describe('appendPosition', () => {
+	it('keeps parallel appends that read the same column end apart, in number order', () => {
+		const column = col(['a', 0], ['b', 3])
+		const positions = [12, 10, 11].map(number => appendPosition(column, number))
+		expect(new Set(positions).size).toBe(3)
+		expect(positions.every(p => p > 3 && p < 5)).toBe(true)
+		expect(appendPosition(column, 10)).toBeLessThan(appendPosition(column, 11))
 	})
 })

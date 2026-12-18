@@ -26,6 +26,7 @@ import { deadlineArg } from '~/utils/deadline'
 import { normaliseLabelName } from '~/utils/label-colors'
 import {
 	compareCurrentOrder,
+	comparePosition,
 	currentDropPosition,
 	dropPosition,
 	endPosition,
@@ -948,14 +949,8 @@ export default function Tracker() {
 		return {
 			// Current: work in progress first, then position
 			optimisticCurrentStories: currentSorted,
-			// Icebox: unscheduled only, sorted by position (with stable secondary sort by ID)
-			optimisticIceboxStories: updated
-				.filter(s => s.state === 'unscheduled')
-				.sort((a, b) => {
-					const posDiff = a.position - b.position
-					if (posDiff !== 0) return posDiff
-					return a.id.localeCompare(b.id)
-				}),
+			// Icebox: unscheduled only, in position order
+			optimisticIceboxStories: updated.filter(s => s.state === 'unscheduled').sort(comparePosition),
 			// Accepted: for the "Show X accepted stories" toggle
 			optimisticAcceptedStories: acceptedSorted,
 		}

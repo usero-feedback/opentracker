@@ -2,6 +2,8 @@ import type { PrismaClient } from '@prisma/client'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { z } from 'zod'
 import { createTestDb } from '~/test/d1'
+import { compareCurrentOrder, comparePosition } from '~/utils/story-position'
+import { createTrackerDb } from '~/utils/tracker-db.server'
 import { mcpContext, okOf, runTool } from '~/test/mcp'
 import type { McpContext } from '../types'
 import { createProject } from './createProject'
@@ -74,5 +76,20 @@ describe('list_stories', () => {
 				s => s.title,
 			),
 		).toEqual(['Rejected', 'Old unstarted'])
+	})
+
+	it('parallel creates get their own positions, and the board shows them in the order agents list them', async () => {
+		const projectId = String(okOf(await runTool(createProject, { name: 'Parallel' }, me)).id)
+		const titles = Array.from({ length: 10 }, (_, i) => `Parallel ${i}`)
+		await Promise.all(titles.map(title => runTool(createStory, { projectId, title }, me)))
+		await Promise.all(titles.map(title => runTool(createStory, { projectId, title: `${title} current`, state: 'unstarted' }, me)))
+
+		const db = createTrackerDb(prisma, projectId)
+		const [icebox, current] = await Promise.all([db.getIceboxStories(), db.getCurrentStories()])
+		expect(new Set(icebox.map(s => s.position)).size).toBe(10)
+		expect(new Set(current.map(s => s.position)).size).toBe(10)
+		const board = [...[...current].sort(compareCurrentOrder), ...[...icebox].sort(comparePosition)].map(s => s.title)
+		const listed = Listed.parse(okOf(await runTool(listStories, { projectId }, me)))
+		expect(listed.stories.map(s => s.title)).toEqual(board)
 	})
 })
