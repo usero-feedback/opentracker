@@ -4,13 +4,19 @@ This directory contains end-to-end tests for opentracker using Playwright.
 
 ## Setup
 
-Playwright has been installed and configured. Chromium browser is the only browser configured for faster test execution.
+`npm run test:e2e` runs Chromium only. Firefox and WebKit (Safari's engine) run on demand, after
+`npx playwright install firefox webkit`.
 
 ## Running Tests
 
 ```bash
-# Run all E2E tests
+# Run all E2E tests in Chromium
 npm run test:e2e
+
+# One other browser, or all three
+npx playwright test --project=firefox
+npx playwright test --project=webkit
+npm run test:e2e:all
 
 # Run tests in headed mode (with browser UI)
 npm run test:e2e -- --headed
@@ -39,7 +45,7 @@ e2e/
 
 - **Base URL**: http://localhost:5173
 - **Test timeout**: 30 seconds
-- **Browser**: Chromium only
+- **Browsers**: Chromium by default, Firefox and WebKit on demand
 - **Screenshots**: Captured on failure
 - **Retries**: 0 (no automatic retries)
 

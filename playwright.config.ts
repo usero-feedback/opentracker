@@ -24,6 +24,15 @@ export default defineConfig({
 			name: 'chromium',
 			use: { ...devices['Desktop Chrome'] },
 		},
+		// On demand: --project=firefox, --project=webkit, or npm run test:e2e:all
+		{
+			name: 'firefox',
+			use: { ...devices['Desktop Firefox'] },
+		},
+		{
+			name: 'webkit',
+			use: { ...devices['Desktop Safari'] },
+		},
 	],
 	// Skip auto-starting a server when the caller pinned a base URL.
 	webServer: process.env.PLAYWRIGHT_BASE_URL

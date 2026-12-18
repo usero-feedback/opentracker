@@ -17,7 +17,8 @@
     "preview": "npm run build && vite preview",
     "typecheck": "rm -rf build && npm run cf-typegen && react-router typegen && tsc -b",
     "test": "npx vitest run app scripts",
-    "test:e2e": "playwright test",
+    "test:e2e": "playwright test --project=chromium",
+    "test:e2e:all": "playwright test",
     "prepare": "husky"
   },
   "lint-staged": {
