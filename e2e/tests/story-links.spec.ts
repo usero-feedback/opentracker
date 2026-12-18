@@ -140,6 +140,8 @@ test.describe('Story links', () => {
 		const { projectId, create } = await setup(page)
 		for (let i = 1; i <= 30; i++) await create(`Filler ${i}`, { state: 'unstarted' })
 		await follow(page, projectId, 20)
+		// Long enough for any scrolling to settle
+		await page.waitForTimeout(1_500)
 		await expectOpen(page, 'Filler 20')
 	})
 
