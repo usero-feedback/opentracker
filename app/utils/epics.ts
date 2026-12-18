@@ -77,13 +77,31 @@ export function progressShares(progress: EpicProgress): { accepted: number; inPr
 		: { accepted: totals.accepted / total, inProgress: totals.inProgress / total }
 }
 
-/** The position that puts an epic at `rank` (1 is the top) among the others, given in order. */
-export function rankPosition(others: ReadonlyArray<number>, rank: number): number {
+interface Placed {
+	id: string
+	position: number
+}
+
+// Where an epic goes to sit at `rank` (1 is the top) among the others, `spread` (0 to 1) of the way between its neighbours.
+// When those tie or have no room left between them, `shifted` pushes the ones below down.
+export function placeAtRank(others: ReadonlyArray<Placed>, rank: number, spread = 0.5): { position: number; shifted: Placed[] } {
 	const index = Math.min(Math.max(rank - 1, 0), others.length)
-	const prev = others[index - 1]
-	const next = others[index]
-	if (prev === undefined) return next === undefined ? 0 : next - 1
-	return next === undefined ? prev + 1 : (prev + next) / 2
+	const prev = others[index - 1]?.position
+	const next = others[index]?.position
+	const low = prev ?? (next === undefined ? 0 : next - 2)
+	const high = next ?? low + 2
+	const between = low + (high - low) * spread
+	if (between > low && between < high) return { position: between, shifted: [] }
+
+	const position = low + 1
+	const shifted: Placed[] = []
+	let last = position
+	for (const { id, position: current } of others.slice(index)) {
+		if (current > last) break
+		last++
+		shifted.push({ id, position: last })
+	}
+	return { position, shifted }
 }
 
 /** The list with one item moved to `rank`, as the server will return it. */

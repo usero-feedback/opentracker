@@ -1,4 +1,5 @@
-import type { PrismaClient } from '@prisma/client'
+import { PrismaD1 } from '@prisma/adapter-d1'
+import { PrismaClient } from '@prisma/client'
 import type { AppLoadContext } from 'react-router'
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import { z } from 'zod'
@@ -10,6 +11,7 @@ import type { McpContext } from '~/mcp/types'
 import { action, loader } from '~/routes/tracker.$projectId'
 import type { MemberRole } from '~/utils/board-access'
 import { jsonToFormData } from '~/utils/deserialise'
+import { listEpics } from '~/utils/epics.server'
 import { sessionCookie, testContext } from './context'
 import { createTestDb } from './d1'
 import { errorOf, mcpContext, okOf, runTool } from './mcp'
@@ -20,6 +22,7 @@ vi.mock('@aws-sdk/client-ses', () => ({ SESClient: class {}, SendEmailCommand: c
 const ROLES = ['owner', 'member', 'viewer'] as const satisfies readonly MemberRole[]
 type Who = (typeof ROLES)[number] | 'stranger'
 
+let db: Awaited<ReturnType<typeof createTestDb>>['db']
 let prisma: PrismaClient
 let dispose: () => Promise<void>
 let context: AppLoadContext
@@ -28,10 +31,11 @@ let projectId = ''
 let number = 0
 
 beforeAll(async () => {
-	const db = await createTestDb()
-	prisma = db.prisma
-	dispose = db.dispose
-	context = testContext(db.db)
+	const test = await createTestDb()
+	db = test.db
+	prisma = test.prisma
+	dispose = test.dispose
+	context = testContext(db)
 	for (const who of [...ROLES, 'stranger'] as const) {
 		const user = await prisma.user.create({ data: { email: `${who}@example.com`, password: 'x' } })
 		users[who] = { id: user.id, cookie: await sessionCookie(context, user), mcp: await mcpContext(prisma, user) }
@@ -141,6 +145,69 @@ describe('epics on the board', () => {
 		await act({ type: 'deleteEpic', epicId: await epicId('c') })
 		expect(context.liveChanges.has(projectId)).toBe(true)
 		expect(await epicNames()).toEqual(['a', 'b'])
+	})
+
+	it('gives epics added at once their own positions, and reorders ones that tie', async () => {
+		const names = Array.from({ length: 8 }, (_, i) => `p${i}`)
+		const added = await Promise.all(names.map(name => act({ type: 'createEpic', name })))
+		expect(added.map(r => r.status)).toEqual(names.map(() => 200))
+		const positions = await prisma.epic.findMany({ where: { projectId }, select: { position: true } })
+		expect(new Set(positions.map(p => p.position)).size).toBe(8)
+
+		await prisma.epic.updateMany({ where: { projectId }, data: { position: 0 } })
+		for (const rank of [1, 4, 8]) {
+			const before = await epicNames()
+			const name = before[5]
+			const rest = before.filter(n => n !== name)
+			await act({ type: 'updateEpic', epicId: await epicId(name), rank })
+			expect(await epicNames()).toEqual([...rest.slice(0, rank - 1), name, ...rest.slice(rank - 1)])
+		}
+	})
+
+	it('loads with one query when there are no epics, and never scans every StoryLabel', async () => {
+		const rules = { estimateBugsAndChores: false }
+		const queries: Array<{ sql: string; values: unknown[] }> = []
+		const recorded = new Proxy(db, {
+			get(target, prop) {
+				if (prop === 'prepare') {
+					return (sql: string) => ({
+						bind: (...values: unknown[]) => {
+							queries.push({ sql, values })
+							return target.prepare(sql).bind(...values)
+						},
+					})
+				}
+				const value: unknown = Reflect.get(target, prop)
+				return typeof value === 'function' ? value.bind(target) : value
+			},
+		})
+		const client = new PrismaClient({ adapter: new PrismaD1(recorded) })
+		try {
+			expect(await listEpics(client, projectId, rules)).toEqual([])
+			expect(queries).toHaveLength(1)
+
+			await act({ type: 'createEpic', name: 'Billing' })
+			const { labelId } = await prisma.epic.findFirstOrThrow({ where: { projectId } })
+			await addStory('started', 2, labelId)
+			queries.length = 0
+			expect((await listEpics(client, projectId, rules))[0].progress.points.inProgress).toBe(2)
+			const storyLabelQueries = queries.filter(q => q.sql.includes('StoryLabel'))
+			expect(storyLabelQueries).toHaveLength(2)
+			for (const { sql, values } of storyLabelQueries) {
+				const plan = await db
+					.prepare(`EXPLAIN QUERY PLAN ${sql}`)
+					.bind(...values)
+					.all<{ detail: string }>()
+				const steps = plan.results.map(step => step.detail)
+				// StoryLabel is only ever looked up by label or story id
+				expect(steps.join('\n')).toMatch(
+					/SEARCH .*(StoryLabel_labelId_idx \(labelId=\?\)|StoryLabel_1 \(storyId=\? AND labelId=\?\))/,
+				)
+				expect(steps.filter(step => step.startsWith('SCAN'))).toEqual([])
+			}
+		} finally {
+			await client.$disconnect()
+		}
 	})
 
 	it('deletes the epic and keeps its label and stories', async () => {

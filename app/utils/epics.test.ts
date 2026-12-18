@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { epicNameArg, epicProgress, moveToRank, progressShares, rankPosition, type EpicStory } from './epics'
+import { epicNameArg, epicProgress, moveToRank, placeAtRank, progressShares, type EpicStory } from './epics'
 
 const story = (state: EpicStory['state'], points: number | null, type: EpicStory['type'] = 'feature'): EpicStory => ({
 	state,
@@ -63,27 +63,51 @@ describe('progressShares', () => {
 })
 
 describe('order', () => {
+	const at = (...positions: number[]) => positions.map((position, i) => ({ id: `e${i}`, position }))
+	/** The order after the save; the sort is stable, as the server's tie-break is. */
+	const saveAt = (items: Array<{ id: string; position: number }>, id: string, rank: number) => {
+		const others = items.filter(i => i.id !== id)
+		const { position, shifted } = placeAtRank(others, rank)
+		const moved = new Map(shifted.map(s => [s.id, s.position]))
+		return [...others.map(o => ({ ...o, position: moved.get(o.id) ?? o.position })), { id, position }].sort(
+			(a, b) => a.position - b.position,
+		)
+	}
+
 	it('finds a position for every rank, and treats past the end as last', () => {
-		expect(rankPosition([], 1)).toBe(0)
-		expect(rankPosition([4, 6], 1)).toBe(3)
-		expect(rankPosition([4, 6], 2)).toBe(5)
-		expect(rankPosition([4, 6], 3)).toBe(7)
-		expect(rankPosition([4, 6], 99)).toBe(7)
+		expect(placeAtRank([], 1)).toEqual({ position: 1, shifted: [] })
+		expect([1, 2, 3, 99].map(rank => placeAtRank(at(4, 6), rank).position)).toEqual([3, 5, 7, 7])
 	})
 
-	it('shows a drop where the server will put it', () => {
-		const items = ['a', 'b', 'c', 'd'].map((id, position) => ({ id, position }))
-		for (const { id } of items) {
-			for (let rank = 1; rank <= items.length; rank++) {
-				const others = items.filter(i => i.id !== id)
-				const position = rankPosition(
-					others.map(o => o.position),
-					rank,
-				)
-				const saved = [...others, { id, position }].sort((a, b) => a.position - b.position)
-				expect(moveToRank(items, id, rank).map(i => i.id)).toEqual(saved.map(i => i.id))
+	it('shows a drop where the server will put it, tied positions included', () => {
+		for (const items of [at(0, 1, 2, 3), at(0, 0, 0, 0), at(0, 0, 1, 1)]) {
+			for (const { id } of items) {
+				for (let rank = 1; rank <= items.length; rank++) {
+					expect(saveAt(items, id, rank).map(i => i.id)).toEqual(moveToRank(items, id, rank).map(i => i.id))
+				}
 			}
 		}
+	})
+
+	it('keeps making room when the same gap is used over and over', () => {
+		let items = at(1, 2, 3)
+		for (let i = 0; i < 200; i++) {
+			const id = items[2].id
+			const expected = moveToRank(items, id, 2).map(e => e.id)
+			items = saveAt(items, id, 2)
+			expect(items.map(e => e.id)).toEqual(expected)
+			expect(new Set(items.map(e => e.position)).size).toBe(3)
+		}
+	})
+
+	it('pushes only as many down as it needs to', () => {
+		expect(placeAtRank(at(0, 0, 1.5, 9), 2)).toEqual({
+			position: 1,
+			shifted: [
+				{ id: 'e1', position: 2 },
+				{ id: 'e2', position: 3 },
+			],
+		})
 	})
 })
 
