@@ -7,6 +7,14 @@ import { liveSocketPath } from '~/live/messages'
 const DEBOUNCE_MS = 300
 const PING_MS = 30_000
 
+// "Offline" only means no internet: a board served from this machine still answers
+function serverAnswers(): Promise<boolean> {
+	return fetch('/favicon.ico', { method: 'HEAD', cache: 'no-store' }).then(
+		() => true,
+		() => false,
+	)
+}
+
 /** Reloads the board when its project changes anywhere, waiting out drags (paused), in-flight saves and hidden tabs. */
 export function useLiveBoard({ paused }: { paused: boolean }): void {
 	const { projectId } = useParams()
@@ -31,10 +39,13 @@ export function useLiveBoard({ paused }: { paused: boolean }): void {
 
 	const flushSoon = useCallback(() => {
 		if (timer.current !== null) clearTimeout(timer.current)
-		timer.current = setTimeout(() => {
+		// A hidden or disconnected tab keeps the change pending and reloads once when it's back
+		const ready = () => reload.pending && !busyRef.current && !document.hidden && !live.current?.isDown()
+		timer.current = setTimeout(async () => {
 			timer.current = null
-			// A hidden or offline tab keeps the change pending and reloads once when it's back; a failed reload loses the board
-			if (!reload.pending || busyRef.current || document.hidden || !navigator.onLine || live.current?.isDown()) return
+			if (!ready()) return
+			// A socket can outlive the network, and a failed reload swaps the board for an error page
+			if (!navigator.onLine && (!(await serverAnswers()) || !ready())) return
 			reload.reloading()
 			void revalidate.current()
 		}, DEBOUNCE_MS)
