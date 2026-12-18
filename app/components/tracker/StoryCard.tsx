@@ -2,7 +2,7 @@ import { useSortable } from '@dnd-kit/sortable'
 import { CSS } from '@dnd-kit/utilities'
 import { ListChecks, MessageSquare } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
-import { Link, useFetcher } from 'react-router'
+import { Link, useFetcher, useNavigate } from 'react-router'
 import { cn } from '~/lib/utils'
 import { jsonToFormData } from '~/utils/deserialise'
 import { daysLate, formatIterationDate, formatProjectedDate } from '~/utils/iteration-planning'
@@ -129,6 +129,8 @@ interface StoryCardProps {
 	onPlan?: (story: Story) => void
 	/** Away from the board: the card only links to its story there */
 	to?: string
+	/** For a story sent without its description; null for no tasks */
+	tasks?: ReturnType<typeof taskProgress>
 }
 
 export function StoryCard({
@@ -144,6 +146,7 @@ export function StoryCard({
 	draggable = true,
 	onPlan,
 	to,
+	tasks: countedTasks,
 }: StoryCardProps) {
 	const viewer = useBoardViewer()
 	const { estimateBugsAndChores } = viewer
@@ -160,7 +163,8 @@ export function StoryCard({
 	const config = storyTypeConfig[story.type]
 	const Icon = config.icon
 	const stateButton = getStateButton(story)
-	const tasks = taskProgress(story.description)
+	const tasks = countedTasks === undefined ? taskProgress(story.description) : countedTasks
+	const navigate = useNavigate()
 	const blockedReason = useBlockedReason(story).reason
 
 	const { attributes, listeners, setNodeRef, setActivatorNodeRef, transform, transition, isDragging } = useSortable({
@@ -186,6 +190,11 @@ export function StoryCard({
 		if (busy || submittingRef.current) return
 		submittingRef.current = true
 		fetcher.submit(jsonToFormData({ type: 'transition', storyId: story.id, action, reason }), { method: 'POST' })
+	}
+
+	// The badge and initials sit above the card's link, so a click on them follows it too
+	const followLink = (e: React.MouseEvent) => {
+		if (to !== undefined && e.target instanceof Element && !e.target.closest('a')) navigate(to)
 	}
 
 	const handleCardClick = () => {
@@ -227,7 +236,7 @@ export function StoryCard({
 			aria-describedby={dragAttributes?.['aria-describedby']}
 			aria-disabled={dragAttributes?.['aria-disabled']}
 			aria-pressed={dragAttributes?.['aria-pressed']}
-			onClick={to === undefined ? handleCardClick : undefined}
+			onClick={to === undefined ? handleCardClick : followLink}
 			onKeyDown={to === undefined ? handleKeyDown : undefined}
 			tabIndex={to === undefined ? 0 : undefined}
 			role={to === undefined ? 'button' : undefined}
@@ -285,7 +294,12 @@ export function StoryCard({
 					{isRelease && <ReleaseDates projected={projectedDate} deadline={story.deadline} />}
 					{(story.labels.length > 0 || story.commentCount > 0 || tasks || blockedReason !== null) && (
 						<div className='flex flex-wrap items-center gap-1 mt-1'>
-							{blockedReason !== null && <BlockedMark reason={blockedReason} />}
+							{blockedReason !== null && (
+								// Above the card's link, so the reason shows on hover
+								<span className='relative inline-flex'>
+									<BlockedMark reason={blockedReason} />
+								</span>
+							)}
 							{story.labels.map(label => (
 								<span
 									key={label.id}
@@ -323,12 +337,8 @@ export function StoryCard({
 
 				{/* State buttons */}
 				{readOnly ? (
-					<div className='ml-auto flex items-center gap-1 shrink-0'>
-						{proofUrl && (
-							<span className='relative inline-flex'>
-								<ProofLink url={proofUrl} />
-							</span>
-						)}
+					<div className='relative ml-auto flex items-center gap-1 shrink-0'>
+						{proofUrl && <ProofLink url={proofUrl} />}
 						<OwnerStack owners={owners} meId={meId} />
 						{to === undefined && <ReadOnlyState state={story.state} />}
 					</div>
