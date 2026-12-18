@@ -5,11 +5,8 @@ import { OWNERS_INCLUDE } from '~/utils/owners.server'
 import { splitEvery } from '~/utils/pivotal-import/chunks'
 import { countedPoints } from '~/utils/project-settings'
 import { IMPORT_ACTOR, type Actor, type StoryChange } from '~/utils/story-events.server'
-import type { QueuedEvent, StorySnapshot } from './queue.server'
+import { MAX_BATCH_STORIES, MAX_EVENTS, type QueuedEvent, type StorySnapshot } from './queue.server'
 
-/** Events one request sends one by one; a `batch` event stands for the rest. */
-export const MAX_EVENTS = 50
-const MAX_BATCH_STORIES = 50
 // D1 binds at most about 98 values in a query
 const STORIES_PER_QUERY = 90
 
@@ -131,7 +128,8 @@ export function capPayloads(payloads: WebhookPayload[]): WebhookPayload[] {
 	if (!last) return payloads
 	const stories = [...new Set(rest.flatMap(p => p.story?.number ?? []))].slice(0, MAX_BATCH_STORIES)
 	const { at, project, actor } = last
-	return [...payloads.slice(0, MAX_EVENTS), { event: 'batch', at, project, actor, batch: { events: rest.length, stories } }]
+	const events = rest.reduce((sum, p) => sum + (p.batch?.events ?? 1), 0)
+	return [...payloads.slice(0, MAX_EVENTS), { event: 'batch', at, project, actor, batch: { events, stories } }]
 }
 
 /** What to send for one project's changes; a story deleted by a later request is left to that request's event. */
@@ -199,6 +197,8 @@ export function buildPayloads(
 				]
 			case 'import':
 				return [{ event: 'import', ...base, import: { stories: event.stories } }]
+			case 'more':
+				return [{ event: 'batch', ...base, batch: { events: event.events, stories: [] } }]
 		}
 	})
 }

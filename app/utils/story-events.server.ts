@@ -1,8 +1,8 @@
 import type { PrismaClient } from '@prisma/client'
-import { queueWebhook } from '~/webhooks/queue.server'
+import { queueStoryWebhooks, queueWebhook } from '~/webhooks/queue.server'
 import { keyDisplayName } from './agent-presence'
 import { seesNames, type BoardAccess, type MemberRole } from './board-access'
-import { EVENT_ROWS_PER_INSERT } from './pivotal-import/chunks'
+import { EVENT_ROWS_PER_INSERT, REMOVAL_ROWS_PER_INSERT, splitEvery } from './pivotal-import/chunks'
 import { isStoryField, type StoryField } from './story-fields'
 
 /** Who is making a change: a person on the board, an API key (MCP or REST), or the Pivotal import. */
@@ -126,6 +126,25 @@ export async function recordStoryEvents(
 		await insertEventRows(prisma, eventRows(actor, projectId, storyId, changes))
 	} catch (error) {
 		console.error(`recordStoryEvents failed (storyId=${storyId}):`, error)
+	}
+}
+
+// A Worker holds six connections open at once
+const INSERTS_AT_ONCE = 6
+
+/** The same value taken off many stories, in as few inserts as D1 allows; throws if one fails. */
+export async function recordRemovals(
+	prisma: PrismaClient,
+	actor: Actor,
+	projectId: string,
+	storyIds: string[],
+	{ field, oldValue }: { field: StoryField; oldValue: string },
+): Promise<void> {
+	queueStoryWebhooks(prisma, projectId, actor, storyIds, [{ field, oldValue, newValue: null }])
+	const row = { projectId, actorUserId: actor.userId, actorKeyId: actor.keyId, actorLabel: actor.label, field, oldValue }
+	const inserts = splitEvery(storyIds, REMOVAL_ROWS_PER_INSERT)
+	for (const group of splitEvery(inserts, INSERTS_AT_ONCE)) {
+		await Promise.all(group.map(ids => prisma.storyEvent.createMany({ data: ids.map(storyId => ({ ...row, storyId })) })))
 	}
 }
 

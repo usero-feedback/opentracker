@@ -21,7 +21,7 @@ import type { McpContext, McpToolDefinition, McpToolResult } from './types'
 
 export const MCP_SERVER_NAME = 'tracker'
 /** Bump on every tool change and add a changelog row to docs/mcp.md. */
-export const MCP_SERVER_VERSION = '1.13.0'
+export const MCP_SERVER_VERSION = '1.13.1'
 
 /** Sent in the initialize result; Claude Code shows the model only tool names until it loads one, so this routes the workflow. */
 export const MCP_SERVER_INSTRUCTIONS = `Tracker is a lightweight story board (icebox, backlog, current iteration, done). Auth is an API key from https://tracker.usero.io/profile sent as "Authorization: Bearer lt_...". If a call returns 401, ask the user for a key; there is no signup flow here.

@@ -152,6 +152,7 @@ describe('next_story', () => {
 
 	it('a claim fails when a teammate took the story after it was picked', async () => {
 		const p = await project('Taken')
+		await prisma.projectMember.create({ data: { projectId: p, userId: other.user.id, role: 'member' } })
 		const id = await story(p, 'Going', 'unstarted', 0)
 		const candidate = await pickNext(prisma, p, me.user.id, undefined, [])
 		if (!candidate) throw new Error('expected a candidate')

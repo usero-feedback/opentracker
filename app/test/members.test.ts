@@ -543,7 +543,7 @@ describe('invites', () => {
 		const first = await tokenOf(await invite('back@example.com'))
 		const back = await newUser('back@example.com')
 		expect((await acceptInvite(prisma, first, back)).status).toBe('joined')
-		await removeMember(prisma, inviteProject, back.id)
+		await removeMember(prisma, inviteProject, back.id, userActor(back))
 		const second = await tokenOf(await invite('back@example.com'))
 		expect(second).not.toBe(first)
 		expect((await acceptInvite(prisma, second, back)).status).toBe('joined')
@@ -589,7 +589,7 @@ describe('invites', () => {
 		expect(joined instanceof Response && joined.headers.get('Location')).toBe(`/tracker/${inviteProject}`)
 		const again = await settle(() => inviteLoader(page))
 		expect(again instanceof Response && again.headers.get('Location')).toBe(`/tracker/${inviteProject}`)
-		await removeMember(prisma, inviteProject, users.stranger.id)
+		await removeMember(prisma, inviteProject, users.stranger.id, userActor(users.stranger))
 
 		const signedOutPost = await settle(() =>
 			inviteAction({ request: post(`http://localhost/invite/${token}`, null, {}), params: { token }, context }),
@@ -626,11 +626,12 @@ describe('last owner', () => {
 
 	it('cannot be demoted or removed, and can once there is another owner', async () => {
 		const refusal = { ok: false, error: 'A project needs at least one owner. Make someone else an owner first.' }
-		expect(await changeRole(prisma, soloProject, users.owner.id, 'member')).toEqual(refusal)
-		expect(await removeMember(prisma, soloProject, users.owner.id)).toEqual(refusal)
-		expect(await changeRole(prisma, soloProject, users.member.id, 'owner')).toEqual({ ok: true })
-		expect(await changeRole(prisma, soloProject, users.owner.id, 'viewer')).toEqual({ ok: true })
-		expect(await removeMember(prisma, soloProject, users.member.id)).toEqual(refusal)
+		const actor = userActor(users.owner)
+		expect(await changeRole(prisma, soloProject, users.owner.id, 'member', actor)).toEqual(refusal)
+		expect(await removeMember(prisma, soloProject, users.owner.id, actor)).toEqual(refusal)
+		expect(await changeRole(prisma, soloProject, users.member.id, 'owner', actor)).toEqual({ ok: true })
+		expect(await changeRole(prisma, soloProject, users.owner.id, 'viewer', actor)).toEqual({ ok: true })
+		expect(await removeMember(prisma, soloProject, users.member.id, actor)).toEqual(refusal)
 	})
 
 	it('keeps an owner when two owners demote or remove each other at the same moment', async () => {
@@ -653,16 +654,16 @@ describe('last owner', () => {
 
 		const demoted = await pair('Race demote')
 		const demotions = await Promise.all([
-			changeRole(prisma, demoted, users.owner.id, 'member'),
-			changeRole(prisma, demoted, users.member.id, 'member'),
+			changeRole(prisma, demoted, users.owner.id, 'member', userActor(users.member)),
+			changeRole(prisma, demoted, users.member.id, 'member', userActor(users.owner)),
 		])
 		expect(demotions.filter(r => r.ok)).toHaveLength(1)
 		expect(await owners(demoted)).toBe(1)
 
 		const removed = await pair('Race remove')
 		const removals = await Promise.all([
-			removeMember(prisma, removed, users.owner.id),
-			removeMember(prisma, removed, users.member.id),
+			removeMember(prisma, removed, users.owner.id, userActor(users.member)),
+			removeMember(prisma, removed, users.member.id, userActor(users.owner)),
 		])
 		expect(removals.filter(r => r.ok)).toHaveLength(1)
 		expect(await owners(removed)).toBe(1)

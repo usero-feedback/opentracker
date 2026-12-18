@@ -26,6 +26,7 @@ import {
 } from '~/utils/members.server'
 import { projectChanged, revokeUserLater } from '~/live/notify.server'
 import { requireUser } from '~/utils/session.server'
+import { userActor } from '~/utils/story-events.server'
 
 export const meta: MetaFunction<typeof loader> = ({ data }) => [
 	{ title: `Members · ${data?.project.name ?? 'Project'} · opentracker` },
@@ -95,7 +96,7 @@ export const action = async ({ params, request, context }: ActionFunctionArgs) =
 	}
 
 	if (input.type === 'leave') {
-		const left = await removeMember(prisma, project.id, user.id)
+		const left = await removeMember(prisma, project.id, user.id, userActor(user))
 		if (!left.ok) return data<MembersActionData>({ type: 'error', error: left.error }, { status: 409 })
 		projectChanged(prisma, project.id)
 		revokeUserLater(context, project.id, user.id)
@@ -147,13 +148,13 @@ export const action = async ({ params, request, context }: ActionFunctionArgs) =
 			await revokeInvite(prisma, project.id, input.inviteId)
 			return data<MembersActionData>({ type: 'done' })
 		case 'changeRole': {
-			const changed = await changeRole(prisma, project.id, input.userId, input.role)
+			const changed = await changeRole(prisma, project.id, input.userId, input.role, userActor(user))
 			if (!changed.ok) return data<MembersActionData>({ type: 'error', error: changed.error }, { status: 409 })
 			projectChanged(prisma, project.id)
 			return data<MembersActionData>({ type: 'done' })
 		}
 		case 'remove': {
-			const removed = await removeMember(prisma, project.id, input.userId)
+			const removed = await removeMember(prisma, project.id, input.userId, userActor(user))
 			if (!removed.ok) return data<MembersActionData>({ type: 'error', error: removed.error }, { status: 409 })
 			projectChanged(prisma, project.id)
 			revokeUserLater(context, project.id, input.userId)

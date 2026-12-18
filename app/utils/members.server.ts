@@ -1,5 +1,8 @@
 import { Prisma, type PrismaClient } from '@prisma/client'
 import { displayName, isMemberRole, type MemberRole } from './board-access'
+import { dropFormerOwner } from './former-owners.server'
+import { canOwnStories } from './owners'
+import type { Actor } from './story-events.server'
 
 export const INVITE_TTL_DAYS = 14
 const DAY_MS = 24 * 60 * 60 * 1000
@@ -273,11 +276,13 @@ function keepsAnOwner(projectId: string, userId: string, role: string): Prisma.P
 	return role === 'owner' ? { ...row, project: { members: { some: { role: 'owner', userId: { not: userId } } } } } : row
 }
 
+/** A change to viewer also takes them off the project's unaccepted stories, recorded as the actor's. */
 export async function changeRole(
 	prisma: PrismaClient,
 	projectId: string,
 	userId: string,
 	role: MemberRole,
+	actor: Actor,
 ): Promise<MemberChange> {
 	const member = await prisma.projectMember.findUnique({
 		where: { projectId_userId: { projectId, userId } },
@@ -287,15 +292,20 @@ export async function changeRole(
 	if (member.role === role) return { ok: true }
 	const where = role === 'owner' ? { projectId, userId } : keepsAnOwner(projectId, userId, member.role)
 	const { count } = await prisma.projectMember.updateMany({ where, data: { role } })
-	return count > 0 ? { ok: true } : { ok: false, error: member.role === 'owner' ? LAST_OWNER : GONE }
+	if (count === 0) return { ok: false, error: member.role === 'owner' ? LAST_OWNER : GONE }
+	if (!canOwnStories(role)) await dropFormerOwner(prisma, projectId, userId, actor)
+	return { ok: true }
 }
 
-export async function removeMember(prisma: PrismaClient, projectId: string, userId: string): Promise<MemberChange> {
+/** Takes someone off the project, and off its unaccepted stories; the actor is whoever removed them, or themselves when they leave. */
+export async function removeMember(prisma: PrismaClient, projectId: string, userId: string, actor: Actor): Promise<MemberChange> {
 	const member = await prisma.projectMember.findUnique({
 		where: { projectId_userId: { projectId, userId } },
 		select: { role: true },
 	})
 	if (!member) return { ok: true }
 	const { count } = await prisma.projectMember.deleteMany({ where: keepsAnOwner(projectId, userId, member.role) })
-	return count > 0 || member.role !== 'owner' ? { ok: true } : { ok: false, error: LAST_OWNER }
+	if (count === 0) return member.role === 'owner' ? { ok: false, error: LAST_OWNER } : { ok: true }
+	await dropFormerOwner(prisma, projectId, userId, actor)
+	return { ok: true }
 }

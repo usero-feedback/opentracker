@@ -1,6 +1,7 @@
 import type { Prisma, PrismaClient } from '@prisma/client'
 import { z } from 'zod'
 import { projectChanged } from '~/live/notify.server'
+import { currentOwner } from '~/utils/former-owners.server'
 import { ownIfUnowned } from '~/utils/owners.server'
 import { latestRejectionReason } from '~/utils/rejection'
 import { applyStoryState } from '~/utils/story-state'
@@ -23,9 +24,9 @@ export interface Candidate {
 	iteration: number | null
 }
 
-/** Stories nobody owns, or this person does; a teammate's name on a story keeps agents off it. */
-const takeableBy = (userId: string | null): Prisma.StoryWhereInput => ({
-	OR: [{ owners: { none: {} } }, { owners: { some: { userId: userId ?? '' } } }],
+/** Stories nobody on the project owns, or this person does; a teammate's name on a story keeps agents off it, a former one's doesn't. */
+const takeableBy = (projectId: string, userId: string | null): Prisma.StoryWhereInput => ({
+	OR: [{ owners: { none: currentOwner(projectId) } }, { owners: { some: { userId: userId ?? '' } } }],
 })
 
 /** The next story in pick order for this user, skipping ids another caller already claimed. */
@@ -45,7 +46,7 @@ export async function pickNext(
 				type: type ?? { not: 'release' },
 				blockedReason: null,
 				id: { notIn: skip },
-				...takeableBy(userId),
+				...takeableBy(projectId, userId),
 			},
 			orderBy: [{ position: 'asc' }, { number: 'asc' }],
 			select: { id: true, iteration: true },
@@ -64,7 +65,7 @@ export async function claimStory(prisma: PrismaClient, projectId: string, candid
 		async updateStoryFields(id, fields) {
 			const now = new Date()
 			const result = await prisma.story.updateMany({
-				where: { id, projectId, state: candidate.state, ...takeableBy(actor.userId) },
+				where: { id, projectId, state: candidate.state, ...takeableBy(projectId, actor.userId) },
 				data: { ...fields, acceptedAt: null, ...startStamp(fields.state, actor.keyId, now), updatedAt: now },
 			})
 			claimed = result.count > 0
@@ -96,10 +97,10 @@ async function nothingToPickUp(ctx: McpContext, projectId: string, type: WorkTyp
 	// Work next_story would take if it weren't blocked, or someone else's
 	const pickable = { projectId, state: { in: [...PICKABLE_STATES] }, type: type ?? { not: 'release' } }
 	const blockedPromise = ctx.prisma.story.count({
-		where: { ...pickable, blockedReason: { not: null }, ...takeableBy(ctx.user.id) },
+		where: { ...pickable, blockedReason: { not: null }, ...takeableBy(projectId, ctx.user.id) },
 	})
 	const othersPromise = ctx.prisma.story.count({
-		where: { ...pickable, owners: { some: {}, none: { userId: ctx.user.id } } },
+		where: { ...pickable, owners: { some: currentOwner(projectId), none: { userId: ctx.user.id } } },
 	})
 	const [groups, blocked, ownedByOthers] = await Promise.all([groupsPromise, blockedPromise, othersPromise])
 	const count = (state: StoryState) => groups.find(g => g.state === state)?._count._all ?? 0
@@ -128,7 +129,7 @@ async function nothingToPickUp(ctx: McpContext, projectId: string, type: WorkTyp
 export const nextStory = defineTool({
 	name: 'next_story',
 	description:
-		"Pick up the next story to work on, for working the board in a loop: next_story, do the work, update_story state \"finished\", repeat. Takes rejected stories first (they need rework; rejectionReason is the reviewer's note when they left one), then the top unstarted story in board order (current iteration, then backlog). Never picks started, finished, delivered or accepted work, blocked stories, the icebox or releases, and skips stories owned by someone other than this API key's user (unowned ones and your own are fine). With start (default true) it moves the story to started under this API key's name, and parallel callers never get the same story. Returns the story with labels and comments newest first, and previousState. When nothing is left it returns story: null with a message and counts (including blocked and ownedByOthers), not an error.",
+		"Pick up the next story to work on, for working the board in a loop: next_story, do the work, update_story state \"finished\", repeat. Takes rejected stories first (they need rework; rejectionReason is the reviewer's note when they left one), then the top unstarted story in board order (current iteration, then backlog). Never picks started, finished, delivered or accepted work, blocked stories, the icebox or releases, and skips stories owned by someone other than this API key's user (unowned ones and your own are fine; an owner who has left the project or is now a viewer counts as none). With start (default true) it moves the story to started under this API key's name, and parallel callers never get the same story. Returns the story with labels and comments newest first, and previousState. When nothing is left it returns story: null with a message and counts (including blocked and ownedByOthers), not an error.",
 	inputSchema: {
 		projectId: projectIdArg,
 		start: z.boolean().default(true).describe('Mark the story started (claims it). false only peeks.'),

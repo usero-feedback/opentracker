@@ -1,5 +1,6 @@
 import { Prisma, type PrismaClient } from '@prisma/client'
 import { projectChanged } from '~/live/notify.server'
+import { canWorkIn, currentOwner, takeOffStory } from './former-owners.server'
 import { listMembers, normaliseEmail, type MemberRow } from './members.server'
 import { canOwnStories, MAX_OWNERS } from './owners'
 import { recordStoryEvents, type Actor, type StoryChange } from './story-events.server'
@@ -10,14 +11,21 @@ export const OWNERS_INCLUDE = {
 	select: { createdAt: true, user: { select: { id: true, email: true } } },
 } as const
 
-/** Starting a story nobody owns makes whoever started it the owner, as in Pivotal. */
+/** Starting a story nobody on the project owns makes whoever started it the owner, as in Pivotal, in place of people who left. */
 export async function ownIfUnowned(prisma: PrismaClient, actor: Actor, projectId: string, storyId: string): Promise<boolean> {
 	if (actor.userId === null) return false
-	const [owners, user] = await Promise.all([
-		prisma.storyOwner.count({ where: { storyId } }),
+	const [current, former, user] = await Promise.all([
+		prisma.storyOwner.count({ where: { storyId, ...currentOwner(projectId) } }),
+		prisma.storyOwner.findMany({ where: { storyId, NOT: currentOwner(projectId) }, ...OWNERS_INCLUDE }),
 		prisma.user.findUnique({ where: { id: actor.userId }, select: { email: true } }),
 	])
-	if (owners > 0 || !user) return false
+	if (current > 0 || !user) return false
+	const left = await takeOff(
+		prisma,
+		storyId,
+		former.map(o => o.user),
+	)
+	await recordStoryEvents(prisma, actor, projectId, storyId, left)
 	try {
 		await prisma.storyOwner.create({ data: { storyId, userId: actor.userId } })
 	} catch (error) {
@@ -29,14 +37,19 @@ export async function ownIfUnowned(prisma: PrismaClient, actor: Actor, projectId
 	return true
 }
 
-/** One change per owner added (null → email) or removed (email → null). */
-export function ownerChanges(before: string[], after: string[]): StoryChange[] {
-	const had = new Set(before)
-	const has = new Set(after)
-	return [
-		...after.filter(email => !had.has(email)).map(email => ({ field: 'owner' as const, oldValue: null, newValue: email })),
-		...before.filter(email => !has.has(email)).map(email => ({ field: 'owner' as const, oldValue: email, newValue: null })),
-	]
+const ownerAdded = (email: string): StoryChange => ({ field: 'owner', oldValue: null, newValue: email })
+
+/** Takes these people off the story; one change (email → null) for each this call took off, not someone else's at the same moment. */
+async function takeOff(
+	prisma: PrismaClient,
+	storyId: string,
+	people: ReadonlyArray<{ id: string; email: string }>,
+): Promise<StoryChange[]> {
+	const changes: StoryChange[] = []
+	for (const { id, email } of people) {
+		if (await takeOffStory(prisma, storyId, id)) changes.push({ field: 'owner', oldValue: email, newValue: null })
+	}
+	return changes
 }
 
 /** Replaces the story's owners; the caller has checked each one may own stories here. */
@@ -49,10 +62,13 @@ export async function replaceOwners(
 	const current = await prisma.storyOwner.findMany({ where: { storyId }, ...OWNERS_INCLUDE })
 	const before = current.map(o => o.user)
 	const wanted = new Set(owners.map(o => o.userId))
-	const removed = before.filter(u => !wanted.has(u.id)).map(u => u.id)
 	const had = new Set(before.map(u => u.id))
 	const added = owners.filter(o => !had.has(o.userId))
-	if (removed.length > 0) await prisma.storyOwner.deleteMany({ where: { storyId, userId: { in: removed } } })
+	const removals = await takeOff(
+		prisma,
+		storyId,
+		before.filter(u => !wanted.has(u.id)),
+	)
 	const now = Date.now()
 	for (const [i, owner] of added.entries()) {
 		// upsert, so a quick double submit can't fail on the primary key; a millisecond apart keeps the order given
@@ -63,17 +79,14 @@ export async function replaceOwners(
 		})
 	}
 	const addedIds = added.map(o => o.userId)
-	const kept = await keepWithinLimit(prisma, projectId, storyId, addedIds)
-	return ownerChanges(
-		before.map(u => u.email),
-		owners.filter(o => had.has(o.userId) || kept.has(o.userId)).map(o => o.email),
-	)
+	const kept = await keepAllowed(prisma, projectId, storyId, addedIds)
+	return [...added.filter(o => kept.has(o.userId)).map(o => ownerAdded(o.email)), ...removals]
 }
 
 const FULL_CHECKS = 5
 
-/** D1 has no transactions, so owners just added only stand once the story is seen within the limit; returns who stayed. */
-async function keepWithinLimit(
+/** D1 has no transactions, so owners just added only stand once they are seen on the project and within the limit; returns who stayed. */
+async function keepAllowed(
 	prisma: PrismaClient,
 	projectId: string,
 	storyId: string,
@@ -86,6 +99,14 @@ async function keepWithinLimit(
 		// A board may have loaded while they were there
 		projectChanged(prisma, projectId)
 	}
+	if (mine.length === 0) return new Set()
+	// Someone removed since the caller checked: their stories may have been cleared before this one was added
+	const working = await prisma.projectMember.findMany({
+		where: { ...canWorkIn(projectId), userId: { in: mine } },
+		select: { userId: true },
+	})
+	const gone = mine.filter(id => !working.some(m => m.userId === id))
+	if (gone.length > 0) await backOut(gone)
 	for (let check = 0; check < FULL_CHECKS && mine.length > 0; check++) {
 		const now = await prisma.storyOwner.findMany({
 			where: { storyId },
@@ -125,20 +146,21 @@ export async function addOwner(prisma: PrismaClient, projectId: string, storyId:
 		if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2002') return { ok: true, changes: [] }
 		throw error
 	}
-	const kept = await keepWithinLimit(prisma, projectId, storyId, [userId])
-	return kept.has(userId) ? { ok: true, changes: ownerChanges([], [person.email]) } : { ok: false, error: TOO_MANY_OWNERS }
+	const kept = await keepAllowed(prisma, projectId, storyId, [userId])
+	if (kept.has(userId)) return { ok: true, changes: [ownerAdded(person.email)] }
+	const stillHere = await prisma.projectMember.count({ where: { ...canWorkIn(projectId), userId } })
+	if (stillHere > 0) return { ok: false, error: TOO_MANY_OWNERS }
+	const others = able.filter(m => m.userId !== userId)
+	return { ok: false, error: cannotOwn('That person', others) }
 }
 
 /** Takes one person off the story and leaves the rest; no change when they don't own it. */
 export async function removeOwner(prisma: PrismaClient, storyId: string, userId: string): Promise<StoryChange[]> {
 	const owner = await prisma.storyOwner.findUnique({
 		where: { storyId_userId: { storyId, userId } },
-		select: { user: { select: { email: true } } },
+		select: { user: { select: { id: true, email: true } } },
 	})
-	if (!owner) return []
-	// Of two removes at once, only the one that deleted the row records it
-	const { count } = await prisma.storyOwner.deleteMany({ where: { storyId, userId } })
-	return count === 0 ? [] : ownerChanges([owner.user.email], [])
+	return owner ? takeOff(prisma, storyId, [owner.user]) : []
 }
 
 type OwnerRef = { userId: string; email: string }
