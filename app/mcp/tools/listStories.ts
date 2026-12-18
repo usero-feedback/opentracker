@@ -1,4 +1,4 @@
-import type { Prisma } from '@prisma/client'
+import type { Prisma, PrismaClient } from '@prisma/client'
 import { z } from 'zod'
 import { keyDisplayName } from '~/utils/agent-presence'
 import { displayName } from '~/utils/board-access'
@@ -36,12 +36,30 @@ export const STORY_FILTERS = {
 		.describe('Only stories this person owns: "me" for this API key\'s user, or a member\'s email.'),
 }
 
-const pageArgs = {
+export const PAGE_ARGS = {
 	limit: z.number().int().min(1).max(LIST_STORIES_MAX_LIMIT).default(LIST_STORIES_DEFAULT_LIMIT),
 	offset: z.number().int().min(0).default(0).describe('Stories to skip; pass nextOffset from the previous page.'),
 }
 
-type StoryPageArgs = z.infer<z.ZodObject<typeof STORY_FILTERS & typeof pageArgs>>
+type StoryPageArgs = z.infer<z.ZodObject<typeof STORY_FILTERS & typeof PAGE_ARGS>>
+
+/** The "Rejected: " comments of the rejected stories here, in one query, so rejectionReason is real without loading all comments. */
+export async function rejectionComments(
+	prisma: PrismaClient,
+	stories: ReadonlyArray<{ id: string; state: string }>,
+): Promise<Map<string, Comment[]>> {
+	const ids = stories.filter(s => s.state === 'rejected').map(s => s.id)
+	const rows =
+		ids.length === 0
+			? []
+			: await prisma.comment.findMany({
+					where: { storyId: { in: ids }, content: { startsWith: REJECTION_PREFIX } },
+					select: { id: true, storyId: true, content: true, createdAt: true },
+				})
+	const byStory = new Map<string, Comment[]>()
+	for (const c of rows) byStory.set(c.storyId, [...(byStory.get(c.storyId) ?? []), { ...c, author: null }])
+	return byStory
+}
 
 /** One page of a project's stories, for list_stories and the REST API; the caller has checked access. */
 export async function storyPage(ctx: McpContext, project: StoryProject, args: StoryPageArgs): Promise<McpToolResult> {
@@ -89,19 +107,7 @@ export async function storyPage(ctx: McpContext, project: StoryProject, args: St
 	})
 	const rows = (await Promise.all(pages)).flat()
 
-	// One query for every rejected story's "Rejected: " comments, so rejectionReason is real without loading all comments
-	const rejectedIds = rows.filter(r => r.state === 'rejected').map(r => r.id)
-	const rejectionComments =
-		rejectedIds.length === 0
-			? []
-			: await ctx.prisma.comment.findMany({
-					where: { storyId: { in: rejectedIds }, content: { startsWith: REJECTION_PREFIX } },
-					select: { id: true, storyId: true, content: true, createdAt: true },
-				})
-	const commentsByStory = new Map<string, Comment[]>()
-	for (const c of rejectionComments) {
-		commentsByStory.set(c.storyId, [...(commentsByStory.get(c.storyId) ?? []), { ...c, author: null }])
-	}
+	const commentsByStory = await rejectionComments(ctx.prisma, rows)
 
 	// The plan needs the whole backlog, so only read it for a page with a planned release
 	const hasRelease = rows.some(r => r.type === 'release' && r.state !== 'unscheduled' && r.state !== 'accepted')
@@ -142,7 +148,7 @@ export async function storyPage(ctx: McpContext, project: StoryProject, args: St
 export const listStories = defineTool({
 	name: 'list_stories',
 	description: `List stories in a project in board order, without comments: the current iteration and backlog top to bottom (work in progress first, then unstarted), then the icebox top to bottom. Filter by state, type, label name, text or owner ("me" lists your own work); accepted stories are excluded unless you ask for state "accepted". Pages of ${LIST_STORIES_DEFAULT_LIMIT} (max ${LIST_STORIES_MAX_LIMIT}); when hasMore is true call again with offset = nextOffset. A release in the current iteration or backlog has projectedDate (YYYY-MM-DD), the last day of the iteration it lands in at the current velocity; compare it with deadline. It is null on everything else. Use get_story for one story with its comments.`,
-	inputSchema: { projectId: projectIdArg, ...STORY_FILTERS, ...pageArgs },
+	inputSchema: { projectId: projectIdArg, ...STORY_FILTERS, ...PAGE_ARGS },
 	readOnly: true,
 	handler: async (args, ctx) => {
 		const access = await requireProjectAccess(ctx, args.projectId, 'read')

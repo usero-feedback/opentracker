@@ -27,6 +27,9 @@ A story has a requester and up to five owners, picked from the team in the open 
 story nobody owns makes you its owner, as in Pivotal, and My work in the sidebar lists everything you own that isn't accepted yet.
 A Pivotal import makes you the owner or requester where the CSV names you, and keeps other people's names in the description.
 
+The projects page shows each project's current iteration (points accepted of planned), how many stories wait for review and how
+many are blocked, with your work from every project below.
+
 An epic is a name on a label: every story with the label is in it. Epics in the sidebar lists them in priority order, drag to
 reorder, each with a bar of accepted, in progress and unstarted points. Renaming an epic renames its label; deleting one keeps the
 label and its stories.
@@ -44,7 +47,7 @@ claude mcp add --transport http tracker https://your-tracker.example.com/mcp --h
 ```
 
 Any MCP client that speaks streamable HTTP works the same way (Cursor, OpenCode). The tools are `list_projects`, `list_stories`,
-`get_story`, `next_story`, `create_story`, `update_story`, `add_comment`, `list_labels`, `create_label`, `list_epics`,
+`my_work`, `get_story`, `next_story`, `create_story`, `update_story`, `add_comment`, `list_labels`, `create_label`, `list_epics`,
 `create_epic`, `update_epic`, `move_story`, `create_project` and `update_project`. A key acts as you on every project you are a
 member of, with your role there, so a viewer's key reads but cannot write. `update_story` handles the state changes: `started`
 when the agent begins (the card shows the API key's name and how long ago, and a story with no owners becomes the key user's),
@@ -52,7 +55,7 @@ when the agent begins (the card shows the API key's name and how long ago, and a
 beside Accept and Reject), and the agent leaves its notes with `add_comment`. To work the board in a loop, the agent calls
 `next_story` (rejected stories first, with the reviewer's `rejectionReason`, then the top of the queue, skipping stories a
 teammate owns, started for it so two agents never take the same one), does the work, marks it `finished` and calls `next_story`
-again; `list_stories` with `owner: "me"` is its own work. Delivered, accepted and rejected are the review steps a human usually
+again; `my_work` lists its own work across every project. Delivered, accepted and rejected are the review steps a human usually
 takes on the board; a reject can carry a one-line reason, saved as a comment. Every change to a story is kept in its history,
 which `get_story` returns and the open story shows with a revert per change. Details, transport and the env var config in
 [docs/mcp.md](docs/mcp.md).
