@@ -93,6 +93,7 @@ export function BlockedForm({
 				onKeyDown={e => {
 					if (e.key !== 'Escape') return
 					// Close the editor, not the whole story
+					e.preventDefault()
 					e.stopPropagation()
 					onCancel()
 				}}

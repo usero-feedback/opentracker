@@ -21,6 +21,39 @@
 		'Inter', ui-sans-serif, system-ui, sans-serif, 'Apple Color Emoji', 'Segoe UI Emoji', 'Segoe UI Symbol', 'Noto Color Emoji';
 }
 
+/* Open story fields: "Saving" only shows on a slow save; "Saved" holds, then fades */
+@keyframes save-mark-in {
+	from {
+		opacity: 0;
+	}
+}
+@keyframes save-mark-saved {
+	0% {
+		opacity: 0;
+		transform: translateY(2px);
+	}
+	12%,
+	72% {
+		opacity: 1;
+		transform: none;
+	}
+	100% {
+		opacity: 0;
+	}
+}
+.save-mark-saving {
+	animation: save-mark-in 0.2s ease-out 0.5s both;
+}
+.save-mark-saved {
+	animation: save-mark-saved 1.8s ease-out forwards;
+}
+@media (prefers-reduced-motion: reduce) {
+	.save-mark-saving,
+	.save-mark-saved {
+		animation: none;
+	}
+}
+
 html,
 body {
 	/* @apply bg-gray-950; */

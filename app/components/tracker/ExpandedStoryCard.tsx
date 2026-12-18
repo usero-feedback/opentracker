@@ -15,13 +15,22 @@ import { storyTypeConfig, storyStateConfig } from './constants'
 import { inDialog } from './BoardAccess'
 import { BlockedBanner, BlockedForm, confirmAcceptBlocked, useBlockedReason } from './Blocked'
 import { CommentSection } from './CommentSection'
+import { SaveMark } from './SaveMark'
 import { StoryLabels } from './StoryLabels'
-import { changedStoryFields } from './story-update'
+import { useAutosaveField } from './use-autosave-field'
 import { UserAvatar, useCurrentUserEmail } from './UserAvatar'
 import type { Story, StoryType, StoryState, Label } from './types'
 
 const TaskTick = z.object({ type: z.literal('toggleTask'), storyId: z.string(), line: z.number(), done: z.boolean() })
 const taskFetcherKey = (storyId: string, line: number) => `task-${storyId}-${line}`
+
+const STORY_TYPES = ['feature', 'bug', 'chore', 'release'] as const satisfies readonly StoryType[]
+const STORY_STATES = Object.keys(storyStateConfig) as StoryState[]
+const asStoryType = (value: string): StoryType => STORY_TYPES.find(t => t === value) ?? 'feature'
+const asStoryState = (value: string): StoryState => STORY_STATES.find(s => s === value) ?? 'unscheduled'
+
+const rowClass = 'flex items-center gap-2 px-3 py-2 border-b border-slate-700'
+const rowLabel = 'w-32 shrink-0 text-xs text-slate-400 uppercase tracking-wide'
 
 // Each line ticks on its own fetcher; the server applies it to the saved description, the card overlays it until then
 function useTaskTicks(storyId: string) {
@@ -49,6 +58,16 @@ function useTaskTicks(storyId: string) {
 	return pending
 }
 
+/** Esc in a field undoes that field's edit; it never reaches the card, which would close. */
+function escapeReverts(e: React.KeyboardEvent<HTMLElement>, revert: () => void) {
+	if (e.key !== 'Escape') return false
+	e.preventDefault()
+	e.stopPropagation()
+	revert()
+	e.currentTarget.blur()
+	return true
+}
+
 interface ExpandedStoryDetailsProps {
 	story: Story
 	allLabels: Label[]
@@ -56,23 +75,26 @@ interface ExpandedStoryDetailsProps {
 }
 
 export function ExpandedStoryDetails({ story, allLabels, onClose }: ExpandedStoryDetailsProps) {
-	const fetcher = useFetcher()
 	const deleteFetcher = useFetcher()
 	const submit = useSubmit()
 	const pendingTicks = useTaskTicks(story.id)
-	const [description, setDescription] = useState(story.description)
-	const [storyType, setStoryType] = useState<StoryType>(story.type)
-	const [state, setState] = useState<StoryState>(story.state)
-	const [points, setPoints] = useState<string>(story.points?.toString() ?? 'unestimated')
-	const [deadline, setDeadline] = useState<string>(story.deadline ?? '')
-	const [proofUrl, setProofUrl] = useState<string>(story.proofUrl ?? '')
+	const description = useAutosaveField(story, 'description')
+	const storyType = useAutosaveField(story, 'storyType')
+	const state = useAutosaveField(story, 'state')
+	const points = useAutosaveField(story, 'points')
+	const deadline = useAutosaveField(story, 'deadline')
+	const proofUrl = useAutosaveField(story, 'proofUrl')
 	const [proofUrlInvalid, setProofUrlInvalid] = useState(false)
-	const [isDirty, setIsDirty] = useState(false)
 	const [isEditingDescription, setIsEditingDescription] = useState(false)
 	const requesterEmail = useCurrentUserEmail()
 	const [copied, setCopied] = useState<'id' | 'link' | null>(null)
 	const blocked = useBlockedReason(story)
 	const [editingBlocked, setEditingBlocked] = useState(false)
+
+	const type = asStoryType(storyType.value)
+	const shownState = asStoryState(state.value)
+	const config = storyTypeConfig[type]
+	const Icon = config.icon
 
 	const copy = async (kind: 'id' | 'link', text: string) => {
 		await navigator.clipboard.writeText(text)
@@ -80,100 +102,48 @@ export function ExpandedStoryDetails({ story, allLabels, onClose }: ExpandedStor
 		setTimeout(() => setCopied(current => (current === kind ? null : current)), 1500)
 	}
 
-	const config = storyTypeConfig[storyType]
-	const Icon = config.icon
-
-	// CRITICAL FIX: All hooks MUST be called before any conditional returns (Rules of Hooks)
-	// Track fetcher completion to reset isDirty and close card on success
-	useEffect(() => {
-		if (fetcher.state === 'idle' && fetcher.data?.success) {
-			setIsDirty(false)
-			onClose()
-		}
-	}, [fetcher.state, fetcher.data, onClose])
-
-	// The story as it was when editing began; Save diffs against it, so live updates underneath aren't reverted
-	const baseline = useRef(story)
-
-	// Follow saved changes (an agent's edit, a revalidation) unless there are unsaved edits
-	useEffect(() => {
-		if (!isDirty) {
-			baseline.current = story
-			setDescription(story.description)
-			setStoryType(story.type)
-			setState(story.state)
-			setPoints(story.points?.toString() ?? 'unestimated')
-			setDeadline(story.deadline ?? '')
-			setProofUrl(story.proofUrl ?? '')
-		}
-	}, [story, isDirty])
-
-	// ESC key to close expanded card
+	// Esc closes the card unless a field used it to undo an edit; every field has already saved on blur.
+	// React listens on the document too, so a field's stopPropagation can't stop this listener; defaultPrevented can
 	useEffect(() => {
 		const handleKeyDown = (e: KeyboardEvent) => {
-			if (e.key === 'Escape' && !inDialog(e.target)) {
-				// Check for unsaved changes before closing
-				if (isDirty && !confirm('You have unsaved changes. Discard them?')) {
-					return
-				}
-				onClose()
-			}
+			if (e.key === 'Escape' && !e.defaultPrevented && !inDialog(e.target)) onClose()
 		}
-
 		document.addEventListener('keydown', handleKeyDown)
 		return () => document.removeEventListener('keydown', handleKeyDown)
-	}, [isDirty, onClose])
+	}, [onClose])
 
 	// Hide if delete is pending - MUST be after all hooks
 	if (deleteFetcher.state !== 'idle') {
 		return null
 	}
 
-	const handleSave = () => {
-		if (proofUrl.trim() && !isProofUrl(proofUrl.trim())) {
-			setProofUrlInvalid(true)
-			return
-		}
-		const changes = changedStoryFields(baseline.current, { description, storyType, state, points, deadline, proofUrl })
-		if (changes.state === 'accepted' && !confirmAcceptBlocked(blocked.reason)) return
-		fetcher.submit(jsonToFormData({ type: 'update', storyId: story.id, ...changes }), { method: 'POST' })
-		// Don't set isDirty(false) here - wait for success in useEffect
-	}
-
-	const handleCancel = () => {
-		// HIGH PRIORITY FIX #4: Confirm before discarding unsaved changes
-		if (isDirty && !confirm('You have unsaved changes. Discard them?')) {
-			return
-		}
-		setDescription(story.description)
-		setStoryType(story.type)
-		setState(story.state)
-		setPoints(story.points?.toString() ?? 'unestimated')
-		setDeadline(story.deadline ?? '')
-		setProofUrl(story.proofUrl ?? '')
-		setIsDirty(false)
-		onClose()
-	}
-
 	const handleDelete = () => {
 		if (confirm('Delete this story?')) {
-			// CRITICAL FIX #3: Close expanded view BEFORE submitting delete
+			// Close the expanded view before submitting delete
 			onClose()
 			deleteFetcher.submit(jsonToFormData({ type: 'delete', storyId: story.id }), { method: 'POST' })
 		}
 	}
 
-	const markDirty = () => setIsDirty(true)
+	const commitProofUrl = (value?: string) => {
+		const next = (value ?? proofUrl.value).trim()
+		if (next && !isProofUrl(next)) {
+			setProofUrlInvalid(true)
+			return
+		}
+		setProofUrlInvalid(false)
+		proofUrl.commit(value)
+	}
 
-	// Saved text with in-flight ticks applied; unsaved edits show as typed
-	const shownDescription = isDirty
-		? description
-		: [...pendingTicks].reduce((text, [line, done]) => setTaskDone(text, line, done), story.description)
+	// The edit in progress as typed; otherwise the saved text with in-flight ticks applied
+	const shownDescription = description.editing
+		? description.value
+		: [...pendingTicks].reduce((text, [line, done]) => setTaskDone(text, line, done), description.value)
 
 	const toggleTask = (line: number, done: boolean) => {
-		// Unsaved edits: the tick is part of the edit and saves with it
-		if (isDirty) {
-			setDescription(setTaskDone(description, line, done))
+		// An unsaved edit (one that failed to save) takes the tick with it
+		if (description.editing) {
+			description.commit(setTaskDone(description.value, line, done))
 			return
 		}
 		const task = parseTasks(story.description).find(t => t.line === line)
@@ -223,6 +193,7 @@ export function ExpandedStoryDetails({ story, allLabels, onClose }: ExpandedStor
 						)}
 					</button>
 					<button
+						type='button'
 						onClick={handleDelete}
 						className='p-2 hover:bg-red-100 rounded transition-colors'
 						title='Delete'
@@ -244,20 +215,13 @@ export function ExpandedStoryDetails({ story, allLabels, onClose }: ExpandedStor
 					)}
 					<div className='flex-1' />
 					<button
-						onClick={handleCancel}
-						className='px-3 py-1 text-xs font-medium text-slate-300 hover:bg-slate-700 rounded transition-colors'
+						type='button'
+						onClick={onClose}
+						className='h-8 w-8 inline-flex items-center justify-center text-slate-400 hover:text-slate-100 hover:bg-slate-700 rounded transition-colors focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-slate-400'
+						aria-label='Close story'
+						title='Close (Esc)'
 					>
-						Cancel
-					</button>
-					<button
-						onClick={handleSave}
-						disabled={!isDirty}
-						className={cn(
-							'px-3 py-1 text-xs font-medium rounded transition-colors',
-							isDirty ? 'bg-blue-600 hover:bg-blue-500 text-white' : 'bg-slate-700 text-slate-500 cursor-not-allowed',
-						)}
-					>
-						Save
+						<X className='h-4 w-4' />
 					</button>
 				</div>
 
@@ -282,49 +246,31 @@ export function ExpandedStoryDetails({ story, allLabels, onClose }: ExpandedStor
 
 				{/* Metadata Table */}
 				<div className='border-b border-slate-700'>
-					{/* Story Type */}
-					<div className='flex items-center px-3 py-2 border-b border-slate-700'>
-						<span className='w-32 text-xs text-slate-400 uppercase tracking-wide'>Story Type</span>
-						<div className='flex items-center gap-2'>
-							<div className={config.color}>
-								<Icon className='h-4 w-4' />
-							</div>
-							<Select
-								value={storyType}
-								onValueChange={v => {
-									setStoryType(v as StoryType)
-									// Clear points when switching to release (releases don't have points)
-									if (v === 'release') {
-										setPoints('unestimated')
-									}
-									markDirty()
-								}}
-							>
-								<SelectTrigger className='h-9 w-28 text-xs bg-slate-700 border-slate-700'>
-									<SelectValue />
-								</SelectTrigger>
-								<SelectContent>
-									<SelectItem value='feature'>Feature</SelectItem>
-									<SelectItem value='bug'>Bug</SelectItem>
-									<SelectItem value='chore'>Chore</SelectItem>
-									<SelectItem value='release'>Release</SelectItem>
-								</SelectContent>
-							</Select>
+					<div className={rowClass}>
+						<span className={rowLabel}>Story Type</span>
+						<div className={config.color}>
+							<Icon className='h-4 w-4' />
 						</div>
+						<Select value={type} onValueChange={v => storyType.commit(v)}>
+							<SelectTrigger className='h-9 w-28 text-xs bg-slate-700 border-slate-700' aria-label='Story type'>
+								<SelectValue />
+							</SelectTrigger>
+							<SelectContent>
+								<SelectItem value='feature'>Feature</SelectItem>
+								<SelectItem value='bug'>Bug</SelectItem>
+								<SelectItem value='chore'>Chore</SelectItem>
+								<SelectItem value='release'>Release</SelectItem>
+							</SelectContent>
+						</Select>
+						<SaveMark status={storyType.status} error={storyType.error} field='Story type' />
 					</div>
 
-					{/* Points - not shown for releases */}
-					{storyType !== 'release' && (
-						<div className='flex items-center px-3 py-2 border-b border-slate-700'>
-							<span className='w-32 text-xs text-slate-400 uppercase tracking-wide'>Points</span>
-							<Select
-								value={points}
-								onValueChange={v => {
-									setPoints(v)
-									markDirty()
-								}}
-							>
-								<SelectTrigger className='h-9 w-28 text-xs bg-slate-700 border-slate-700'>
+					{/* Releases carry no points; switching to one clears them on the server */}
+					{type !== 'release' && (
+						<div className={rowClass}>
+							<span className={rowLabel}>Points</span>
+							<Select value={points.value} onValueChange={v => points.commit(v)}>
+								<SelectTrigger className='h-9 w-28 text-xs bg-slate-700 border-slate-700' aria-label='Points'>
 									<SelectValue placeholder='Unestimated' />
 								</SelectTrigger>
 								<SelectContent>
@@ -335,84 +281,86 @@ export function ExpandedStoryDetails({ story, allLabels, onClose }: ExpandedStor
 									<SelectItem value='8'>8</SelectItem>
 								</SelectContent>
 							</Select>
+							<SaveMark status={points.status} error={points.error} field='Points' />
 						</div>
 					)}
 
-					{/* Deadline - only for releases */}
-					{storyType === 'release' && (
-						<div className='flex items-center px-3 py-2 border-b border-slate-700'>
-							<span className='w-32 text-xs text-slate-400 uppercase tracking-wide'>Deadline</span>
-							<div className='flex items-center gap-2'>
-								<Calendar className='h-4 w-4 text-slate-400' />
-								<Input
-									type='date'
-									value={deadline}
-									onChange={e => {
-										setDeadline(e.target.value)
-										markDirty()
-									}}
-									className='h-9 w-36 text-xs bg-slate-700 border-slate-700'
-								/>
-								{deadline && (
-									<button
-										onClick={() => {
-											setDeadline('')
-											markDirty()
-										}}
-										className='p-1 hover:bg-slate-600 rounded text-slate-400 hover:text-slate-200'
-										title='Clear deadline'
-									>
-										<X className='h-3.5 w-3.5' />
-									</button>
-								)}
-							</div>
-						</div>
-					)}
-
-					{/* State */}
-					<div className='flex items-center px-3 py-2 border-b border-slate-700'>
-						<span className='w-32 text-xs text-slate-400 uppercase tracking-wide'>State</span>
-						<div className='flex items-center gap-2'>
-							<Select
-								value={state}
-								onValueChange={v => {
-									setState(v as StoryState)
-									markDirty()
+					{type === 'release' && (
+						<div className={rowClass}>
+							<label htmlFor={`deadline-${story.id}`} className={rowLabel}>
+								Deadline
+							</label>
+							<Calendar className='h-4 w-4 text-slate-400' />
+							<Input
+								id={`deadline-${story.id}`}
+								type='date'
+								value={deadline.value}
+								onFocus={deadline.begin}
+								onChange={e => deadline.change(e.target.value)}
+								onBlur={() => deadline.commit()}
+								onKeyDown={e => {
+									if (escapeReverts(e, deadline.revert)) return
+									if (e.key !== 'Enter') return
+									e.preventDefault()
+									deadline.commit()
 								}}
-							>
-								<SelectTrigger
-									className={cn(
-										'h-9 w-32 text-xs border',
-										storyStateConfig[state].bgClass,
-										storyStateConfig[state].textClass,
-										storyStateConfig[state].borderClass,
-									)}
+								className='h-9 w-36 text-xs bg-slate-700 border-slate-700'
+							/>
+							{deadline.value && (
+								<button
+									type='button'
+									onClick={() => deadline.commit('')}
+									className='p-1 hover:bg-slate-600 rounded text-slate-400 hover:text-slate-200'
+									aria-label='Clear deadline'
+									title='Clear deadline'
 								>
-									<SelectValue />
-								</SelectTrigger>
-								<SelectContent>
-									{(Object.keys(storyStateConfig) as StoryState[]).map(stateKey => {
-										const config = storyStateConfig[stateKey]
-										return (
-											<SelectItem key={stateKey} value={stateKey}>
-												<div className='flex items-center gap-2'>
-													<span className={cn('w-2 h-2 rounded-full', config.bgClass.replace('/20', ''))} />
-													{config.label}
-												</div>
-											</SelectItem>
-										)
-									})}
-								</SelectContent>
-							</Select>
+									<X className='h-3.5 w-3.5' />
+								</button>
+							)}
+							<SaveMark status={deadline.status} error={deadline.error} field='Deadline' />
 						</div>
+					)}
+
+					<div className={rowClass}>
+						<span className={rowLabel}>State</span>
+						<Select
+							value={shownState}
+							onValueChange={v => {
+								if (v === 'accepted' && !confirmAcceptBlocked(blocked.reason)) return
+								state.commit(v)
+							}}
+						>
+							<SelectTrigger
+								aria-label='State'
+								className={cn(
+									'h-9 w-32 text-xs border',
+									storyStateConfig[shownState].bgClass,
+									storyStateConfig[shownState].textClass,
+									storyStateConfig[shownState].borderClass,
+								)}
+							>
+								<SelectValue />
+							</SelectTrigger>
+							<SelectContent>
+								{STORY_STATES.map(stateKey => {
+									const stateConfig = storyStateConfig[stateKey]
+									return (
+										<SelectItem key={stateKey} value={stateKey}>
+											<div className='flex items-center gap-2'>
+												<span className={cn('w-2 h-2 rounded-full', stateConfig.bgClass.replace('/20', ''))} />
+												{stateConfig.label}
+											</div>
+										</SelectItem>
+									)
+								})}
+							</SelectContent>
+						</Select>
+						<SaveMark status={state.status} error={state.error} field='State' />
 					</div>
 
-					{storyType !== 'release' && (
+					{type !== 'release' && (
 						<div className='flex items-start px-3 py-2 border-b border-slate-700'>
-							<label
-								htmlFor={`proof-${story.id}`}
-								className='w-32 shrink-0 pt-2.5 text-xs text-slate-400 uppercase tracking-wide'
-							>
+							<label htmlFor={`proof-${story.id}`} className={cn(rowLabel, 'pt-2.5')}>
 								Proof
 							</label>
 							<div className='flex-1 min-w-0'>
@@ -421,16 +369,24 @@ export function ExpandedStoryDetails({ story, allLabels, onClose }: ExpandedStor
 										id={`proof-${story.id}`}
 										type='url'
 										inputMode='url'
-										value={proofUrl}
+										value={proofUrl.value}
+										onFocus={proofUrl.begin}
 										onChange={e => {
-											setProofUrl(e.target.value)
+											proofUrl.change(e.target.value)
 											setProofUrlInvalid(false)
-											markDirty()
 										}}
+										onBlur={() => commitProofUrl()}
 										onKeyDown={e => {
+											if (
+												escapeReverts(e, () => {
+													proofUrl.revert()
+													setProofUrlInvalid(false)
+												})
+											)
+												return
 											if (e.key !== 'Enter') return
 											e.preventDefault()
-											handleSave()
+											commitProofUrl()
 										}}
 										placeholder='PR or preview URL'
 										aria-invalid={proofUrlInvalid}
@@ -440,20 +396,17 @@ export function ExpandedStoryDetails({ story, allLabels, onClose }: ExpandedStor
 											proofUrlInvalid && 'border-red-400 focus-visible:ring-red-400',
 										)}
 									/>
-									{proofUrl && (
+									{proofUrl.value && (
 										<button
 											type='button'
-											onClick={() => {
-												setProofUrl('')
-												setProofUrlInvalid(false)
-												markDirty()
-											}}
+											onClick={() => commitProofUrl('')}
 											className='p-2 hover:bg-slate-600 rounded text-slate-400 hover:text-slate-200'
 											aria-label='Clear proof link'
 										>
 											<X className='h-3.5 w-3.5' />
 										</button>
 									)}
+									<SaveMark status={proofUrl.status} error={proofUrl.error} field='Proof' />
 								</div>
 								{proofUrlInvalid && (
 									<p id={`proof-error-${story.id}`} role='alert' className='mt-1 text-xs text-red-300'>
@@ -465,8 +418,8 @@ export function ExpandedStoryDetails({ story, allLabels, onClose }: ExpandedStor
 					)}
 
 					{/* Requester */}
-					<div className='flex items-center px-3 py-2 border-b border-slate-700'>
-						<span className='w-32 shrink-0 text-xs text-slate-400 uppercase tracking-wide'>Requester</span>
+					<div className={rowClass}>
+						<span className={rowLabel}>Requester</span>
 						<div className='flex items-center gap-2 min-w-0'>
 							<UserAvatar email={requesterEmail} />
 							<span className='text-xs text-slate-300 truncate'>{requesterEmail ?? 'You'}</span>
@@ -478,7 +431,7 @@ export function ExpandedStoryDetails({ story, allLabels, onClose }: ExpandedStor
 						<span className='w-32 text-xs text-slate-400 uppercase tracking-wide'>Owners</span>
 						<div className='flex items-center gap-2'>
 							<span className='text-xs text-slate-500'>&lt;none&gt;</span>
-							<button className='p-2 hover:bg-slate-700 rounded' aria-label='Add owner'>
+							<button type='button' className='p-2 hover:bg-slate-700 rounded' aria-label='Add owner'>
 								<Plus className='h-3.5 w-3.5 text-slate-500' />
 							</button>
 						</div>
@@ -487,12 +440,21 @@ export function ExpandedStoryDetails({ story, allLabels, onClose }: ExpandedStor
 
 				{/* Description */}
 				<div className='px-3 py-3 border-b border-slate-700'>
-					<div className='flex items-center justify-between mb-2'>
+					<div className='flex items-center gap-2 mb-2'>
 						<span className='text-xs text-slate-400 uppercase tracking-wide'>Description</span>
+						<SaveMark status={description.status} error={description.error} field='Description' />
+						<div className='flex-1' />
 						<button
-							onClick={() => setIsEditingDescription(!isEditingDescription)}
+							type='button'
+							// Keep focus in the textarea, so its blur doesn't race this click
+							onMouseDown={e => e.preventDefault()}
+							onClick={() => {
+								if (isEditingDescription) description.commit()
+								setIsEditingDescription(!isEditingDescription)
+							}}
 							className='p-1 hover:bg-slate-700 rounded transition-colors'
 							title={isEditingDescription ? 'Preview' : 'Edit'}
+							aria-label={isEditingDescription ? 'Preview description' : 'Edit description'}
 						>
 							{isEditingDescription ? (
 								<Eye className='h-3.5 w-3.5 text-slate-400' />
@@ -503,12 +465,28 @@ export function ExpandedStoryDetails({ story, allLabels, onClose }: ExpandedStor
 					</div>
 					{isEditingDescription ? (
 						<Textarea
-							value={description}
-							onChange={e => {
-								setDescription(e.target.value)
-								markDirty()
+							autoFocus
+							value={description.value}
+							onFocus={description.begin}
+							onChange={e => description.change(e.target.value)}
+							// Saves but stays open: collapsing on blur would move whatever was just clicked
+							onBlur={() => description.commit()}
+							onKeyDown={e => {
+								if (
+									escapeReverts(e, () => {
+										description.revert()
+										setIsEditingDescription(false)
+									})
+								)
+									return
+								if ((e.metaKey || e.ctrlKey) && e.key === 'Enter') {
+									e.preventDefault()
+									description.commit()
+									setIsEditingDescription(false)
+								}
 							}}
 							placeholder='Add a description... (Markdown supported)'
+							aria-label='Description'
 							className='min-h-[200px] text-sm bg-slate-700 border-slate-700 focus:border-blue-400'
 							rows={8}
 						/>

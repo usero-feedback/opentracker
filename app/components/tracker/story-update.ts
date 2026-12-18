@@ -1,36 +1,47 @@
-import type { Story, StoryState, StoryType } from './types'
+import type { Story } from './types'
 
-export interface StoryDraft {
-	description: string
-	storyType: StoryType
-	state: StoryState
-	points: string // '1' | '2' | '4' | '8' | 'unestimated'
-	deadline: string
-	proofUrl: string
+/** The open story's fields that save on their own, by the name the board's update action takes. */
+export type EditableField = 'title' | 'description' | 'storyType' | 'state' | 'points' | 'deadline' | 'proofUrl'
+
+export type StoryUpdate = Partial<Record<EditableField, string>>
+
+/** The field's saved value as its control shows it. */
+export function savedValue(field: EditableField, story: Story): string {
+	switch (field) {
+		case 'title':
+			return story.title
+		case 'description':
+			return story.description
+		case 'storyType':
+			return story.type
+		case 'state':
+			return story.state
+		case 'points':
+			return story.points?.toString() ?? 'unestimated'
+		case 'deadline':
+			return story.deadline ?? ''
+		case 'proofUrl':
+			return story.proofUrl ?? ''
+	}
 }
 
-export interface StoryUpdate {
-	description?: string
-	storyType?: StoryType
-	state?: StoryState
-	points?: string
-	deadline?: string
-	proofUrl?: string
+// What the action receives: '' clears points, a deadline or a proof link
+function wireValue(field: EditableField, value: string): string {
+	if (field === 'points') return value === 'unestimated' ? '' : value
+	if (field === 'title' || field === 'proofUrl') return value.trim()
+	return value
 }
 
-// Only the fields the user changed since `story` (the snapshot taken when editing began), so concurrent edits survive
-export function changedStoryFields(story: Story, draft: StoryDraft): StoryUpdate {
-	const update: StoryUpdate = {}
-	if (draft.description !== story.description) update.description = draft.description
-	if (draft.storyType !== story.type) update.storyType = draft.storyType
-	if (draft.state !== story.state) update.state = draft.state
-	const points = draft.points === 'unestimated' ? '' : draft.points
-	if (points !== (story.points?.toString() ?? '')) update.points = points
-	const deadline = draft.storyType === 'release' ? draft.deadline : ''
-	if (deadline !== (story.deadline ?? '')) update.deadline = deadline
-	const proofUrl = draft.proofUrl.trim()
-	if (proofUrl !== (story.proofUrl ?? '')) update.proofUrl = proofUrl
-	return update
+/**
+ * The one-field update for an edit, or null when there is nothing to send. It diffs against the value the field had
+ * when editing began, so a change someone else saved meanwhile is only replaced by a real edit.
+ */
+export function fieldUpdate(field: EditableField, value: string, baseline: string): StoryUpdate | null {
+	const next = wireValue(field, value)
+	if (next === wireValue(field, baseline)) return null
+	// An emptied title keeps the saved one
+	if (field === 'title' && next === '') return null
+	return { [field]: next }
 }
 
 export function parsePoints(value: unknown): number | null {

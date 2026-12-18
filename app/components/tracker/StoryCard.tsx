@@ -15,6 +15,8 @@ import { ExpandedStoryDetails } from './ExpandedStoryCard'
 import { ProofLink } from './ProofLink'
 import { ReadOnlyStoryDetails } from './ReadOnlyStoryDetails'
 import { RejectReason } from './RejectReason'
+import { SaveMark } from './SaveMark'
+import { useAutosaveField } from './use-autosave-field'
 import { StartedBy } from './StartedBy'
 import type { Label, Story, StoryState } from './types'
 
@@ -33,6 +35,61 @@ function ReadOnlyState({ state }: { state: StoryState }) {
 		>
 			{config.label}
 		</span>
+	)
+}
+
+const fitHeight = (el: HTMLTextAreaElement) => {
+	el.style.height = 'auto'
+	el.style.height = `${el.scrollHeight}px`
+}
+
+// The open story's title: saves on blur or Enter, Esc puts back the saved title
+function TitleField({ story, className }: { story: Story; className: string }) {
+	const title = useAutosaveField(story, 'title')
+	const isRelease = story.type === 'release'
+	return (
+		<div className='relative'>
+			<textarea
+				ref={el => {
+					if (el) fitHeight(el)
+				}}
+				value={title.value}
+				onFocus={title.begin}
+				onChange={e => title.change(e.target.value)}
+				onBlur={() => title.commit()}
+				onKeyDown={e => {
+					if (e.key === 'Escape') {
+						// Undo the edit, not close the story
+						e.preventDefault()
+						e.stopPropagation()
+						title.revert()
+						e.currentTarget.blur()
+					} else if (e.key === 'Enter') {
+						e.preventDefault()
+						title.commit()
+						e.currentTarget.blur()
+					}
+				}}
+				onClick={e => e.stopPropagation()}
+				// Keep the drag sensors off the title so selecting text doesn't drag the card
+				onPointerDown={e => e.stopPropagation()}
+				onTouchStart={e => e.stopPropagation()}
+				onInput={e => fitHeight(e.currentTarget)}
+				rows={1}
+				className={cn(
+					'w-full text-xs leading-normal bg-transparent border border-transparent hover:border-slate-600 focus:border-blue-400 focus:outline-none px-1 py-0.5 rounded resize-none overflow-hidden',
+					className,
+					isRelease && 'font-semibold',
+				)}
+				aria-label='Story title'
+			/>
+			<SaveMark
+				status={title.status}
+				error={title.error}
+				field='Title'
+				className='pointer-events-none absolute -bottom-3.5 right-1'
+			/>
+		</div>
 	)
 }
 
@@ -67,8 +124,6 @@ export function StoryCard({
 	useEffect(() => {
 		if (!busy) submittingRef.current = false
 	}, [busy])
-	const [editingTitle, setEditingTitle] = useState(story.title)
-	const [isTitleDirty, setIsTitleDirty] = useState(false)
 	const config = storyTypeConfig[story.type]
 	const Icon = config.icon
 	const stateButton = getStateButton(story)
@@ -103,39 +158,7 @@ export function StoryCard({
 	const handleCardClick = () => {
 		// A story still being created has number 0 until the server saves it, so it can't open yet
 		if (!isDragging && story.number !== 0) {
-			if (isExpanded) {
-				onExpand?.(null) // Close
-			} else {
-				onExpand?.(story.number) // Open
-				setEditingTitle(story.title)
-				setIsTitleDirty(false)
-			}
-		}
-	}
-
-	const handleTitleChange = (e: React.ChangeEvent<HTMLTextAreaElement>) => {
-		setEditingTitle(e.target.value)
-		setIsTitleDirty(true)
-	}
-
-	const handleTitleSubmit = () => {
-		if (isTitleDirty && editingTitle.trim() !== story.title) {
-			// Title only, so a Save in the open card can't be overwritten with stale fields
-			fetcher.submit(jsonToFormData({ type: 'update', storyId: story.id, title: editingTitle.trim() }), { method: 'POST' })
-		}
-		setIsTitleDirty(false)
-	}
-
-	const handleTitleKeyDown = (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
-		if (e.key === 'Enter') {
-			e.preventDefault()
-			handleTitleSubmit()
-			;(e.target as HTMLTextAreaElement).blur()
-		} else if (e.key === 'Escape') {
-			e.preventDefault()
-			setEditingTitle(story.title)
-			setIsTitleDirty(false)
-			;(e.target as HTMLTextAreaElement).blur()
+			onExpand?.(isExpanded ? null : story.number)
 		}
 	}
 
@@ -205,34 +228,7 @@ export function StoryCard({
 				{/* Story content */}
 				<div className='flex-1 min-w-0'>
 					{isExpanded && !isDragOverlay && !readOnly ? (
-						<textarea
-							ref={el => {
-								if (el) {
-									el.style.height = 'auto'
-									el.style.height = el.scrollHeight + 'px'
-								}
-							}}
-							value={editingTitle}
-							onChange={handleTitleChange}
-							onBlur={handleTitleSubmit}
-							onKeyDown={handleTitleKeyDown}
-							onClick={e => e.stopPropagation()}
-							// Keep the drag sensors off the title so selecting text doesn't drag the card
-							onPointerDown={e => e.stopPropagation()}
-							onTouchStart={e => e.stopPropagation()}
-							rows={1}
-							className={cn(
-								'w-full text-xs leading-normal bg-transparent border border-transparent hover:border-slate-600 focus:border-blue-400 focus:outline-none px-1 py-0.5 rounded resize-none overflow-hidden',
-								isRelease && riskStyle ? riskStyle.text : 'text-slate-200',
-								isRelease && 'font-semibold',
-							)}
-							onInput={e => {
-								const target = e.target as HTMLTextAreaElement
-								target.style.height = 'auto'
-								target.style.height = target.scrollHeight + 'px'
-							}}
-							aria-label='Story title'
-						/>
+						<TitleField story={story} className={isRelease && riskStyle ? riskStyle.text : 'text-slate-200'} />
 					) : (
 						<div
 							className={cn(
