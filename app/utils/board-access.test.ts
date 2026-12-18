@@ -1,15 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { ACTION_INTENTS } from '~/routes/tracker.$projectId'
-import {
-	boardAccess,
-	canEdit,
-	canManage,
-	canRunIntent,
-	displayName,
-	OWNER_INTENTS,
-	READ_INTENTS,
-	seesNames,
-} from './board-access'
+import { boardAccess, canEdit, canManage, canRunIntent, displayName, OWNER_INTENTS, seesNames } from './board-access'
 
 const project = (isPublic: boolean, role?: string) => ({ isPublic, members: role ? [{ role }] : [] })
 
@@ -36,26 +27,18 @@ describe('boardAccess', () => {
 describe('what each level may do', () => {
 	const levels = ['owner', 'member', 'viewer', 'public', null] as const
 
-	it('runs every board intent by the matrix: reads for all, sharing for owners, the rest for owners and members', () => {
+	it('runs every board intent by the matrix: sharing for owners, the rest for owners and members', () => {
 		for (const intent of ACTION_INTENTS) {
 			for (const access of levels) {
-				const expected =
-					access === null
-						? false
-						: READ_INTENTS.has(intent)
-							? true
-							: OWNER_INTENTS.has(intent)
-								? access === 'owner'
-								: access === 'owner' || access === 'member'
+				const expected = access === 'owner' || (access === 'member' && !OWNER_INTENTS.has(intent))
 				expect(canRunIntent(access, intent), `${access} ${intent}`).toBe(expected)
 			}
 		}
 	})
 
 	it('names the intents that are not ordinary writes', () => {
-		expect([...READ_INTENTS]).toEqual(['getComments'])
 		expect([...OWNER_INTENTS]).toEqual(['setPublic'])
-		for (const intent of [...READ_INTENTS, ...OWNER_INTENTS]) expect(ACTION_INTENTS).toContain(intent)
+		for (const intent of OWNER_INTENTS) expect(ACTION_INTENTS).toContain(intent)
 	})
 
 	it('lets owners and members edit, owners manage, and everyone but the public see names', () => {

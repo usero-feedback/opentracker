@@ -20,6 +20,7 @@ import { action as restCreateStory } from '~/routes/api.projects.$projectId.stor
 import { loader as restListProjects } from '~/routes/api.projects'
 import { action as boardAction, ACTION_INTENTS, loader as boardLoader } from '~/routes/tracker.$projectId'
 import { loader as burnupLoader } from '~/routes/tracker.$projectId_.burnup'
+import { loader as commentsLoader } from '~/routes/tracker.$projectId_.comments'
 import { loader as exportLoader } from '~/routes/tracker.$projectId_.export[.]csv'
 import { action as membersAction, loader as membersLoader } from '~/routes/tracker.$projectId_.members'
 import { action as inviteAction, loader as inviteLoader } from '~/routes/_.invite.$token'
@@ -51,7 +52,6 @@ import { errorOf, mcpContext, okOf, runTool } from './mcp'
 vi.mock('@aws-sdk/client-ses', () => ({ SESClient: class {}, SendEmailCommand: class {} }))
 
 const SECRET = 'test-session-secret'
-const CommentsReply = z.object({ comments: z.array(z.object({ author: z.string().nullable() })) })
 const ROLES = ['owner', 'member', 'viewer'] as const
 type Who = MemberRole | 'stranger'
 const WHO: readonly Who[] = [...ROLES, 'stranger']
@@ -226,7 +226,6 @@ describe('board action by role', () => {
 			reorder: { type: 'reorder', storyId, order: 5, column: 'icebox' },
 			setVelocity: { type: 'setVelocity', velocity: 3 },
 			addComment: { type: 'addComment', storyId, content: 'Hello' },
-			getComments: { type: 'getComments', storyId },
 			setPublic: { type: 'setPublic', isPublic: false },
 			setBlocked: { type: 'setBlocked', storyId, reason: 'Waiting' },
 			addOwner: { type: 'addOwner', storyId, userId: users.member.id },
@@ -240,7 +239,6 @@ describe('board action by role', () => {
 
 	const expected = (who: Who, intent: string): number => {
 		if (who === 'stranger') return 404
-		if (intent === 'getComments') return 200
 		if (intent === 'setPublic') return who === 'owner' ? 200 : 403
 		return who === 'viewer' ? 403 : 200
 	}
@@ -449,12 +447,9 @@ describe('authorship on the board', () => {
 		})
 
 		const comments = async (who: Who | null) => {
-			const result = await boardAction({
-				request: post(url, who, { type: 'getComments', storyId: story.id }),
-				params: { projectId: openId },
-				context,
-			})
-			return CommentsReply.parse(result.data).comments.map(c => c.author)
+			const request = get(`${url}/comments?story=${story.id}`, who)
+			const result = await commentsLoader({ request, params: { projectId: openId }, context })
+			return result.data.comments.map(c => c.author)
 		}
 		expect(await comments('viewer')).toEqual(['owner'])
 		expect(await comments(null)).toEqual([null])

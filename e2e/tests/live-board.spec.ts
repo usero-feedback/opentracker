@@ -1,6 +1,14 @@
 import { test, expect, type Browser, type Locator, type Page, type Request, type Route } from '@playwright/test'
 import { z } from 'zod'
-import { boardActionSaved, createProject, errorToast, signupFreshUser, waitForHydration } from '../utils/fixtures'
+import {
+	boardActionSaved,
+	createProject,
+	errorToast,
+	isCommentsLoad,
+	isPageLoad,
+	signupFreshUser,
+	waitForHydration,
+} from '../utils/fixtures'
 
 const story = (page: Page, title: string): Locator => page.getByRole('button', { name: `Story: ${title}` })
 
@@ -235,11 +243,11 @@ test.describe('Live board', () => {
 
 		// Hold the comments until the change has been announced
 		const held = Promise.withResolvers<void>()
-		await interceptAction(page, 'getComments', async route => {
+		await page.route(/\/comments\.data/, async route => {
 			await held.promise
 			await route.continue()
 		})
-		const opening = page.waitForRequest(r => isActionRequest(r, 'getComments'))
+		const opening = page.waitForRequest(isCommentsLoad)
 		await story(page, 'Opened card').click()
 		await opening
 		await mcp(page, key, 'create_story', { projectId, title: 'Filed while opening' })
@@ -272,7 +280,7 @@ test.describe('Live board', () => {
 		await waitForHydration(page)
 
 		await page.route(/\.data/, async route => {
-			const isBoardLoad = route.request().method() === 'GET' && !route.request().url().includes('_routes=root')
+			const isBoardLoad = isPageLoad(route.request()) && !route.request().url().includes('_routes=root')
 			if (isBoardLoad) await new Promise(resolve => setTimeout(resolve, 1_000))
 			await route.continue()
 		})
@@ -323,6 +331,20 @@ test.describe('Live board', () => {
 		await card.getByRole('button', { name: 'Start story' }).click()
 		await expect(errorToast(page, 'Not saved')).toHaveCount(1)
 		await expect(card.getByRole('button', { name: 'Start story' })).toBeEnabled()
+		await expectNotReloaded(page)
+	})
+
+	test('comments that fail to load say so and keep the board', async ({ page }) => {
+		await signupFreshUser(page)
+		const projectId = await createProject(page, `No comments ${Date.now()}`)
+		await waitForHydration(page)
+		const key = await createApiKey(page)
+		await mcp(page, key, 'create_story', { projectId, title: 'Opened offline' })
+		await openBoard(page, projectId)
+		await page.route(/\/comments\.data/, route => route.abort())
+		await story(page, 'Opened offline').click()
+		await expect(errorToast(page, 'Something went wrong')).toHaveCount(1)
+		await expect(page.getByRole('button', { name: 'Close story' })).toBeVisible()
 		await expectNotReloaded(page)
 	})
 

@@ -1,11 +1,5 @@
 import { useState, useEffect, useLayoutEffect, useRef, useMemo, useCallback } from 'react'
-import type {
-	ActionFunctionArgs,
-	ClientActionFunctionArgs,
-	LoaderFunctionArgs,
-	MetaFunction,
-	ShouldRevalidateFunction,
-} from 'react-router'
+import type { ActionFunctionArgs, ClientActionFunctionArgs, LoaderFunctionArgs, MetaFunction } from 'react-router'
 import { data, Link, redirect, useFetcher, useFetchers, useLoaderData, useSearchParams, useSubmit } from 'react-router'
 import { useToast } from '~/hooks/use-toast'
 import { ImportResultBanner } from '~/components/ImportResultBanner'
@@ -50,7 +44,7 @@ import { groupMyWork, myWorkCount } from '~/utils/my-work'
 import { getPrisma } from '~/utils/db.server'
 import { getLoginRedirectString, getUser } from '~/utils/session.server'
 import { storiesFor } from '~/utils/agent-presence'
-import { boardAccess, canEdit, canRunIntent, isReadSubmission, membershipOf, seesNames } from '~/utils/board-access'
+import { boardAccess, canEdit, canRunIntent, membershipOf } from '~/utils/board-access'
 import { runBoardAction } from '~/utils/board-action'
 import { deserialise, jsonToFormData, formDataToJson } from '~/utils/deserialise'
 import { epicDescriptionArg, epicNameArg, epicRankArg } from '~/utils/epics'
@@ -263,7 +257,7 @@ export const loader = async ({ params, request, context }: LoaderFunctionArgs) =
 	}
 }
 
-// Action schemas
+// Saves only. A read sent as an action cancels an earlier save's reload when it lands, so reads get a loader route
 const ActionSchema = z.discriminatedUnion('type', [
 	z.object({
 		type: z.literal('transition'),
@@ -345,10 +339,6 @@ const ActionSchema = z.discriminatedUnion('type', [
 		content: z.string().min(1),
 	}),
 	z.object({
-		type: z.literal('getComments'),
-		storyId: z.string(),
-	}),
-	z.object({
 		type: z.literal('setPublic'),
 		isPublic: z.boolean(),
 	}),
@@ -398,10 +388,6 @@ const ActionSchema = z.discriminatedUnion('type', [
 ])
 
 export const ACTION_INTENTS = ActionSchema.options.map(option => option.shape.type.value)
-
-// Loading a story's comments changes nothing, so it must not reload the board (a late reload could undo a view switch)
-export const shouldRevalidate: ShouldRevalidateFunction = ({ formData, defaultShouldRevalidate }) =>
-	isReadSubmission(formData) ? false : defaultShouldRevalidate
 
 // Every board save passes through here, so one place shows a failure
 export const clientAction = ({ request, serverAction }: ClientActionFunctionArgs) => runBoardAction(request, serverAction)
@@ -641,11 +627,6 @@ export const action = async ({ params, request, context }: ActionFunctionArgs) =
 				const deleted = await deleteEpic(prisma, projectId, actionData.epicId, trackerDb.actor)
 				if (!deleted) return data({ error: 'Epic not found' }, { status: 404 })
 				break
-			}
-			case 'getComments': {
-				// Fetch comments for a story (lazy-loaded when story is expanded)
-				const comments = await trackerDb.getStoryComments(actionData.storyId)
-				return data({ success: true, comments: seesNames(access) ? comments : comments.map(c => ({ ...c, author: null })) })
 			}
 		}
 

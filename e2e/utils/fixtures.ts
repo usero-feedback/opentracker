@@ -1,4 +1,4 @@
-import { expect, type Locator, type Page } from '@playwright/test'
+import { expect, type Locator, type Page, type Request } from '@playwright/test'
 
 // Shared account, created by global-setup. It accumulates projects across runs, so use
 // signupFreshUser() for anything that needs a clean slate.
@@ -14,13 +14,19 @@ export async function waitForHydration(page: Page, timeout = 30_000): Promise<vo
 	await expect(page.locator('html')).toHaveAttribute('data-hydrated', 'true', { timeout })
 }
 
+// An open card loading its comments
+export const isCommentsLoad = (r: Request): boolean => r.method() === 'GET' && r.url().includes('/comments.data')
+
+// The router loading the page's own data, not an open card's comments
+export const isPageLoad = (r: Request): boolean => r.method() === 'GET' && r.url().includes('.data') && !isCommentsLoad(r)
+
 // Resolves once a board action of this type has been saved and the loader has revalidated
 export function boardActionSaved(page: Page, type: string): Promise<void> {
 	const isAction = (method: string, body: string | null) =>
 		method === 'POST' && (body ?? '').includes(`%22type%22%3A%22${type}%22`)
 	return (async () => {
 		await page.waitForResponse(r => isAction(r.request().method(), r.request().postData()))
-		await page.waitForResponse(r => r.request().method() === 'GET' && r.url().includes('.data'))
+		await page.waitForResponse(r => isPageLoad(r.request()))
 	})()
 }
 

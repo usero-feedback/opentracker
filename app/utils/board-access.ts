@@ -1,5 +1,3 @@
-import { formDataToJson } from './deserialise'
-
 export const MEMBER_ROLES = ['owner', 'member', 'viewer'] as const
 export type MemberRole = (typeof MEMBER_ROLES)[number]
 
@@ -33,28 +31,11 @@ export function canManage(access: BoardAccess | null): boolean {
 	return access === 'owner'
 }
 
-/** Read-only intents anyone who can see the board may run. */
-export const READ_INTENTS: ReadonlySet<string> = new Set(['getComments'])
-
-/** Whether a submitted form only reads, so it neither reloads the board nor counts as a save. */
-export function isReadSubmission(formData: FormData | undefined): boolean {
-	if (!formData?.has('json')) return false
-	try {
-		const intent = formDataToJson(formData).type
-		return typeof intent === 'string' && READ_INTENTS.has(intent)
-	} catch {
-		return false
-	}
-}
-
 /** Board intents only an owner may run. */
 export const OWNER_INTENTS: ReadonlySet<string> = new Set(['setPublic'])
 
 export function canRunIntent(access: BoardAccess | null, intent: string): boolean {
-	if (access === null) return false
-	if (READ_INTENTS.has(intent)) return true
-	if (OWNER_INTENTS.has(intent)) return canManage(access)
-	return canEdit(access)
+	return OWNER_INTENTS.has(intent) ? canManage(access) : canEdit(access)
 }
 
 /** Members and invited viewers see who wrote what; the public sees no names. */

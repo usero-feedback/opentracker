@@ -1,6 +1,6 @@
 import { test, expect, type Locator, type Page } from '@playwright/test'
 import { z } from 'zod'
-import { boardActionSaved, createProject, signupFreshUser, waitForHydration } from '../utils/fixtures'
+import { boardActionSaved, createProject, isPageLoad, signupFreshUser, waitForHydration } from '../utils/fixtures'
 
 // Regressions from the multi-user stress run (docs/pm/tasks/realtime-stress.md)
 
@@ -152,7 +152,7 @@ test.describe('Realtime with several boards and agents', () => {
 		page.on('request', r => {
 			// The root loader (session) may revalidate; the board's own loader must not
 			const routes = new URL(r.url()).searchParams.get('_routes')
-			if (r.method() === 'GET' && r.url().includes('.data') && routes !== 'root') reloads++
+			if (isPageLoad(r) && routes !== 'root') reloads++
 		})
 		await story(page, 'Has a comment').click()
 		await expect(page.getByText('First note')).toBeVisible()

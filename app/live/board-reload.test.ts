@@ -1,36 +1,23 @@
 import { describe, expect, it } from 'vitest'
-import { jsonToFormData } from '~/utils/deserialise'
 import { boardActivity, PendingReload, type FetcherLike } from './board-reload'
 
-const submission = (state: FetcherLike['state'], type: string, data?: unknown): FetcherLike => ({
-	state,
-	formMethod: 'POST',
-	formData: jsonToFormData({ type }),
-	data,
-})
+const save = (state: FetcherLike['state'], data?: unknown): FetcherLike => ({ state, formMethod: 'POST', data })
+const READ: FetcherLike = { state: 'loading' }
 const activity = (...fetchers: FetcherLike[]) => boardActivity({ navigation: 'idle', revalidation: 'idle', fetchers })
 const IDLE = { loading: false, busy: false }
 
 describe('boardActivity', () => {
-	it('ignores reads: opening a card, and the history it loads', () => {
-		expect(activity(submission('submitting', 'getComments'), submission('loading', 'getComments'))).toEqual(IDLE)
-		expect(activity({ state: 'loading' })).toEqual(IDLE)
+	it('ignores reads: the comments and history an open card loads', () => {
+		expect(activity(READ, READ)).toEqual(IDLE)
 	})
 
 	it('waits for a save, and counts the reload after it as a load', () => {
-		expect(activity(submission('submitting', 'update'))).toEqual({ loading: false, busy: true })
-		expect(activity(submission('loading', 'getComments'), submission('loading', 'update'))).toEqual({ loading: true, busy: true })
+		expect(activity(save('submitting'))).toEqual({ loading: false, busy: true })
+		expect(activity(READ, save('loading'))).toEqual({ loading: true, busy: true })
 	})
 
 	it('does not count a save that never reached the server as a load', () => {
-		expect(activity(submission('loading', 'update', { error: 'Not saved', unsent: true }))).toEqual({
-			loading: false,
-			busy: true,
-		})
-	})
-
-	it('treats a form it cannot read as a save', () => {
-		expect(activity({ state: 'submitting', formMethod: 'POST', formData: new FormData() }).busy).toBe(true)
+		expect(activity(save('loading', { error: 'Not saved', unsent: true }))).toEqual({ loading: false, busy: true })
 	})
 
 	it('counts navigations and revalidations', () => {

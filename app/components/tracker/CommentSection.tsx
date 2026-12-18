@@ -1,10 +1,10 @@
 import { useState, useEffect } from 'react'
-import { useFetcher, useFetchers, useNavigation } from 'react-router'
+import { useFetcher, useParams } from 'react-router'
 import { Loader2, MessageSquare } from 'lucide-react'
 import { Textarea } from '~/components/ui/textarea'
 import { Button } from '~/components/ui/button'
 import { Markdown } from '~/components/ui/markdown'
-import { isWriteInFlight } from '~/live/board-reload'
+import type { CommentsData } from '~/routes/tracker.$projectId_.comments'
 import { jsonToFormData } from '~/utils/deserialise'
 import { useBoardViewer } from './BoardAccess'
 import { UserAvatar, useCurrentUserName } from './UserAvatar'
@@ -36,7 +36,8 @@ function formatRelativeTime(date: Date): string {
 export function CommentSection({ storyId, comments: initialComments, commentCount }: CommentSectionProps) {
 	const { readOnly } = useBoardViewer()
 	const fetcher = useFetcher<CommentsResponse>()
-	const commentsFetcher = useFetcher<CommentsResponse>()
+	const { projectId } = useParams()
+	const commentsFetcher = useFetcher<CommentsData>()
 	const [newComment, setNewComment] = useState('')
 	const [isCollapsed, setIsCollapsed] = useState(false)
 	// Who is writing, for the composer and a comment still posting
@@ -48,19 +49,16 @@ export function CommentSection({ storyId, comments: initialComments, commentCoun
 	const loadedComments = postedComments ?? initialComments ?? fetchedComments
 	const needsToLoadComments = !loadedComments && commentsFetcher.state === 'idle' && !commentsFetcher.data
 	const isLoadingComments = needsToLoadComments || (!loadedComments && commentsFetcher.state !== 'idle')
-	// Comments landing during a save's reload would cancel it, so they wait their turn
-	const navigating = useNavigation().state !== 'idle'
-	const saving = useFetchers().some(isWriteInFlight) || navigating
 
 	const pendingContent = fetcher.state === 'submitting' ? fetcher.formData?.get('content') : null
 	const comments = loadedComments ?? []
 
 	// Lazy-load comments when section is expanded and comments haven't been loaded yet
 	useEffect(() => {
-		if (!isCollapsed && needsToLoadComments && !saving) {
-			commentsFetcher.submit(jsonToFormData({ type: 'getComments', storyId }), { method: 'POST' })
+		if (!isCollapsed && needsToLoadComments && projectId) {
+			void commentsFetcher.load(`/tracker/${projectId}/comments?story=${encodeURIComponent(storyId)}`)
 		}
-	}, [isCollapsed, needsToLoadComments, saving, storyId, commentsFetcher])
+	}, [isCollapsed, needsToLoadComments, projectId, storyId, commentsFetcher])
 
 	const handleSubmit = (e?: React.FormEvent) => {
 		e?.preventDefault()

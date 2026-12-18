@@ -2,6 +2,7 @@ import type { PrismaClient } from '@prisma/client'
 import type { AppLoadContext } from 'react-router'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { action, ACTION_INTENTS, loader } from '~/routes/tracker.$projectId'
+import { loader as commentsLoader } from '~/routes/tracker.$projectId_.comments'
 import { loader as exportLoader } from '~/routes/tracker.$projectId_.export[.]csv'
 import { loader as historyLoader } from '~/routes/tracker.$projectId_.history'
 import { jsonToFormData } from '~/utils/deserialise'
@@ -106,6 +107,18 @@ async function historyStatus(projectId: string, storyId: string, cookie: string 
 	}
 }
 
+async function comments(projectId: string, storyId: string, cookie: string | null) {
+	const req = new Request(`http://localhost/tracker/${projectId}/comments?story=${storyId}`, {
+		headers: cookie ? { Cookie: cookie } : {},
+	})
+	try {
+		return (await commentsLoader({ request: req, params: { projectId }, context })).data.comments
+	} catch (thrown) {
+		if (thrown instanceof Response) return thrown.status
+		throw thrown
+	}
+}
+
 // One valid payload per board intent; a new intent without one fails the coverage test below
 function payloads(): Record<string, Record<string, unknown>> {
 	const storyId = ids.story
@@ -122,7 +135,6 @@ function payloads(): Record<string, Record<string, unknown>> {
 		reorder: { type: 'reorder', storyId, order: 5, column: 'icebox' },
 		setVelocity: { type: 'setVelocity', velocity: 3 },
 		addComment: { type: 'addComment', storyId, content: 'Spam' },
-		getComments: { type: 'getComments', storyId },
 		setPublic: { type: 'setPublic', isPublic: false },
 		setBlocked: { type: 'setBlocked', storyId, reason: 'Vandalised' },
 		revert: { type: 'revert', eventId: 'any-event' },
@@ -172,12 +184,7 @@ describe('public board action', () => {
 	] as const) {
 		it(`rejects every write from a ${who} on a public board`, async () => {
 			for (const [intent, body] of Object.entries(payloads())) {
-				const result = await act(ids.publicProject, cookie(), body)
-				if (intent === 'getComments') {
-					expect(result.status, intent).toBe(200)
-				} else {
-					expect(result.status, intent).toBe(403)
-				}
+				expect((await act(ids.publicProject, cookie(), body)).status, intent).toBe(403)
 			}
 		})
 
@@ -202,9 +209,11 @@ describe('public board action', () => {
 		expect(story.comments.map(c => c.content)).toEqual(['First comment'])
 	})
 
-	it('lets a visitor read comments on a public board', async () => {
-		const result = await act(ids.publicProject, null, payloads().getComments)
-		expect(result.data).toMatchObject({ success: true, comments: [{ content: 'First comment' }] })
+	it('lets a visitor read comments on a public board, and nobody else’s', async () => {
+		expect(await comments(ids.publicProject, ids.story, null)).toMatchObject([{ content: 'First comment' }])
+		for (const cookie of [null, strangerCookie]) expect(await comments(ids.privateProject, ids.story, cookie)).toBe(404)
+		// A story asked for through another project shows nothing
+		expect(await comments(ids.privateProject, ids.story, ownerCookie)).toEqual([])
 	})
 
 	it('lets only the owner download the CSV export', async () => {

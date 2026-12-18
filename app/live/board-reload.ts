@@ -1,19 +1,16 @@
 import { isUnsent } from '~/utils/board-action'
-import { isReadSubmission } from '~/utils/board-access'
 
 type LoadState = 'idle' | 'loading' | 'submitting'
 
 export interface FetcherLike {
 	state: LoadState
 	formMethod?: string
-	formData?: FormData
 	data?: unknown
 }
 
-/** A save on its way or reloading the board after; fetcher.load and read intents like getComments are neither. */
+/** A save on its way or reloading the board after; fetcher.load, as comments and history use, is neither. */
 export function isWriteInFlight(fetcher: FetcherLike): boolean {
-	if (fetcher.state === 'idle' || fetcher.formMethod === undefined || fetcher.formMethod === 'GET') return false
-	return !isReadSubmission(fetcher.formData)
+	return fetcher.state !== 'idle' && fetcher.formMethod !== undefined && fetcher.formMethod !== 'GET'
 }
 
 /** loading: the board's own data is being fetched. busy: a live reload should wait. */

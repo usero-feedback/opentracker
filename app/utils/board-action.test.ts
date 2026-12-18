@@ -31,8 +31,7 @@ describe('runBoardAction', () => {
 		}
 		const result = await runBoardAction(request('reorder'), offline)
 		expect(result).toMatchObject({ data: { error: 'Not saved', unsent: true }, init: { status: 503 } })
-		await runBoardAction(request('getComments'), offline)
-		expect(shown()).toEqual(['Not saved', 'Something went wrong'])
+		expect(shown()).toEqual(['Not saved'])
 	})
 
 	it('leaves redirects and cancelled requests to the router', async () => {
