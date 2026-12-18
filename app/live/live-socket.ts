@@ -6,16 +6,18 @@ export interface LiveSocket {
 	reconnectNow(): void
 	/** Opens a new socket even if this one looks fine: after a network drop a dead one can still report OPEN. */
 	replace(): void
-	/** The connection was lost and isn't back; onChanged will run when it is. */
-	isDown(): boolean
 	stop(): void
 }
+
+// Tries in a row that never opened before the board is asked to reload anyway
+const REFUSED_LIMIT = 2
 
 /** Keeps a socket to the board open; onChanged also runs when a new one opens after a gap, for changes missed in it. */
 export function connectLive(url: string | URL, onChanged: () => void): LiveSocket {
 	let socket: WebSocket | null = null
 	let retry: ReturnType<typeof setTimeout> | null = null
 	let attempt = 0
+	let refused = 0
 	let missed = false
 	let ended = false
 
@@ -26,6 +28,7 @@ export function connectLive(url: string | URL, onChanged: () => void): LiveSocke
 		socket = ws
 		ws.onopen = () => {
 			attempt = 0
+			refused = 0
 			if (missed) onChanged()
 			missed = false
 		}
@@ -40,6 +43,8 @@ export function connectLive(url: string | URL, onChanged: () => void): LiveSocke
 				return onChanged()
 			}
 			missed = true
+			// Access taken away while this board was disconnected looks like this; a reload tells
+			if (attempt > 0 && ++refused === REFUSED_LIMIT) onChanged()
 			retry = setTimeout(connect, reconnectDelay(attempt++))
 		}
 	}
@@ -67,7 +72,6 @@ export function connectLive(url: string | URL, onChanged: () => void): LiveSocke
 			missed = true
 			connect()
 		},
-		isDown: () => missed && !ended,
 		stop: () => {
 			ended = true
 			if (retry !== null) clearTimeout(retry)

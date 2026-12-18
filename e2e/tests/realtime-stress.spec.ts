@@ -143,6 +143,75 @@ test.describe('Realtime with several boards and agents', () => {
 		await expect(story(page, 'Filed while offline')).toBeVisible({ timeout: 3_000 })
 	})
 
+	test('a change that arrives offline over a socket still open waits, then shows once back online', async ({
+		page,
+		browserName,
+	}) => {
+		test.skip(browserName !== 'chromium', 'Only Chromium keeps the socket open through offline emulation')
+		const { projectId, key } = await setup(page, 'Open socket')
+		await openBoard(page, projectId)
+		await page.context().setOffline(true)
+		await mcp(page, key, 'create_story', { projectId, title: 'Heard while offline', state: 'unstarted' })
+		await page.waitForTimeout(1_500)
+		await expect(page.getByRole('textbox', { name: 'Add a story to Current' })).toBeVisible()
+		await page.context().setOffline(false)
+		await expect(story(page, 'Heard while offline')).toBeVisible({ timeout: 3_000 })
+	})
+
+	test('a board that fails to reload stays on screen, history included, and catches up by itself', async ({ page }) => {
+		const { projectId, key } = await setup(page, 'Flaky')
+		await mcp(page, key, 'create_story', { projectId, title: 'Already here', state: 'unstarted' })
+		await openBoard(page, projectId)
+		await story(page, 'Already here').click()
+		await page.getByRole('button', { name: 'History' }).click()
+		await expect(page.getByText('created this')).toBeVisible()
+
+		// First a dropped connection, then a server error, both with the browser online
+		let failed = 0
+		await page.route(/\.data/, route => {
+			if (route.request().method() !== 'GET') return route.fallback()
+			failed++
+			return failed % 2 === 1 ? route.abort() : route.fulfill({ status: 503, body: 'Service unavailable' })
+		})
+		await mcp(page, key, 'create_story', { projectId, title: 'Filed on a bad day', state: 'unstarted' })
+		await expect.poll(() => failed, { timeout: 10_000 }).toBeGreaterThan(3)
+		await expect(story(page, 'Already here')).toBeVisible()
+		await expect(page.getByText('created this')).toBeVisible()
+		await expect(page.locator('li[data-state="open"]')).toHaveCount(0)
+
+		await page.unrouteAll({ behavior: 'ignoreErrors' })
+		await expect(story(page, 'Filed on a bad day')).toBeVisible({ timeout: 15_000 })
+	})
+
+	test('a board made private while a visitor is offline closes when they are back', async ({ page, browser, browserName }) => {
+		test.skip(browserName !== 'chromium', 'Only Chromium keeps the socket open through offline emulation')
+		const { projectId } = await setup(page, 'Revoked')
+		await openBoard(page, projectId)
+		const setPublic = async (to: boolean) => {
+			await page.getByRole('button', { name: /^Sharing/ }).click()
+			const toggle = page.getByRole('dialog', { name: 'Sharing' }).getByRole('switch', { name: 'Public project' })
+			const saved = boardActionSaved(page, 'setPublic')
+			await toggle.click()
+			await saved
+			await expect(toggle).toHaveAttribute('aria-checked', String(to))
+			await page.keyboard.press('Escape')
+		}
+		await setPublic(true)
+		const context = await browser.newContext({ baseURL: test.info().project.use.baseURL })
+		try {
+			const guest = await context.newPage()
+			await openBoard(guest, projectId)
+			await context.setOffline(true)
+			await setPublic(false)
+			await guest.waitForTimeout(2_000)
+			expect(new URL(guest.url()).pathname).toBe(`/tracker/${projectId}`)
+			await context.setOffline(false)
+			await guest.waitForURL(/\/login/, { timeout: 10_000 })
+		} finally {
+			await context.close()
+		}
+	})
+
 	test('opening a card loads its comments without reloading the board', async ({ page }) => {
 		const { projectId, key } = await setup(page, 'Comments')
 		const { id } = Id.parse(await mcp(page, key, 'create_story', { projectId, title: 'Has a comment', state: 'unstarted' }))

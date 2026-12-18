@@ -6,6 +6,7 @@ import {
 	Outlet,
 	Scripts,
 	ScrollRestoration,
+	type ShouldRevalidateFunctionArgs,
 	useLoaderData,
 	useMatches,
 	useRouteLoaderData,
@@ -35,6 +36,13 @@ export async function loader({ context, request }: Route.LoaderArgs) {
 		frontendConfig,
 		user,
 	}
+}
+
+// A board reloading or saving never changes who is signed in, and a failure here would replace the board with the error page
+export const shouldRevalidate = ({ currentUrl, nextUrl, formAction, defaultShouldRevalidate }: ShouldRevalidateFunctionArgs) => {
+	const onBoard = /^\/tracker\/[^/]+$/.test(currentUrl.pathname) && currentUrl.pathname === nextUrl.pathname
+	const bySelf = formAction === undefined || new URL(formAction, currentUrl).pathname === currentUrl.pathname
+	return onBoard && bySelf ? false : defaultShouldRevalidate
 }
 
 export const links: LinksFunction = () => [

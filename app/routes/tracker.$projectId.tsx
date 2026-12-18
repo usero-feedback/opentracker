@@ -1,5 +1,11 @@
 import { useState, useEffect, useLayoutEffect, useRef, useMemo, useCallback } from 'react'
-import type { ActionFunctionArgs, ClientActionFunctionArgs, LoaderFunctionArgs, MetaFunction } from 'react-router'
+import type {
+	ActionFunctionArgs,
+	ClientActionFunctionArgs,
+	ClientLoaderFunctionArgs,
+	LoaderFunctionArgs,
+	MetaFunction,
+} from 'react-router'
 import { data, Link, redirect, useFetcher, useFetchers, useLoaderData, useSearchParams, useSubmit } from 'react-router'
 import { useToast } from '~/hooks/use-toast'
 import { ImportResultBanner } from '~/components/ImportResultBanner'
@@ -52,6 +58,7 @@ import { createEpic, deleteEpic, listEpics, updateEpic } from '~/utils/epics.ser
 import { savedVersion } from '~/utils/story-drafts'
 import { parseStoryParam } from '~/utils/story-link'
 import { useLiveBoard } from '~/hooks/use-live-board'
+import { boardCache } from '~/live/board-cache'
 import { projectChanged, revokeViewersLater } from '~/live/notify.server'
 import { proofUrlArg } from '~/utils/proof-url'
 import { REJECTION_REASON_MAX, rejectionComment } from '~/utils/rejection'
@@ -256,6 +263,10 @@ export const loader = async ({ params, request, context }: LoaderFunctionArgs) =
 		throw new Response(error instanceof Error ? error.message : 'Failed to load tracker data', { status: 503 })
 	}
 }
+
+// A reload that fails keeps the board on screen, and useLiveBoard tries again; only the first load can show the error page
+export const clientLoader = ({ params, request, serverLoader }: ClientLoaderFunctionArgs) =>
+	boardCache.load(params.projectId, request.signal, () => serverLoader<typeof loader>())
 
 // Saves only. A read sent as an action cancels an earlier save's reload when it lands, so reads get a loader route
 const ActionSchema = z.discriminatedUnion('type', [
@@ -776,6 +787,7 @@ const reorderFetcherKey = (storyId: string) => `reorder-${storyId}`
 
 // Main Tracker Component
 export default function Tracker() {
+	const board = useLoaderData<typeof loader>()
 	const {
 		currentStories,
 		iceboxStories,
@@ -793,7 +805,7 @@ export default function Tracker() {
 		access,
 		readOnly,
 		signedIn,
-	} = useLoaderData<typeof loader>()
+	} = board
 	const boardPeople = useMemo(() => ({ people, me }), [people, me])
 	const epicCount = readOnly && epics.length === 0 ? undefined : epics.length
 	// This iteration's accepts, or every accepted story once the Done view has loaded them
@@ -1148,7 +1160,7 @@ export default function Tracker() {
 	const [searchQuery, setSearchQuery] = useState('')
 	const [activeStory, setActiveStory] = useState<Story | null>(null)
 	const [draggingEpic, setDraggingEpic] = useState(false)
-	useLiveBoard({ paused: activeStory !== null || draggingEpic })
+	useLiveBoard(board, { paused: activeStory !== null || draggingEpic })
 
 	// Ref for story elements
 	const storyRefs = useRef<Map<string, HTMLDivElement>>(new Map())

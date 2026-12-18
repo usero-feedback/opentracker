@@ -4,6 +4,7 @@ import { ChevronRight, Loader2, Undo2 } from 'lucide-react'
 import { cn } from '~/lib/utils'
 import { startedAgo } from '~/utils/agent-presence'
 import { jsonToFormData } from '~/utils/deserialise'
+import type { HistoryAnswer } from '~/routes/tracker.$projectId_.history'
 import { lineDiff } from '~/utils/line-diff'
 import type { HistoryData, HistoryEntry } from '~/utils/story-events.server'
 import { describeChange, type ChangeDetail } from './history-text'
@@ -159,7 +160,7 @@ export function StoryHistory({ storyId }: { storyId: string }) {
 	const { projectId } = useParams()
 	const [open, setOpen] = useState(false)
 	const [limit, setLimit] = useState(PAGE)
-	const fetcher = useFetcher<HistoryData>({ key: `history-${storyId}` })
+	const fetcher = useFetcher<HistoryAnswer>({ key: `history-${storyId}` })
 	const url = `/tracker/${projectId}/history?story=${encodeURIComponent(storyId)}&limit=${limit}`
 	// Loads once per open or page; after that the router reloads it with the board
 	const load = useRef(fetcher.load)
@@ -169,7 +170,13 @@ export function StoryHistory({ storyId }: { storyId: string }) {
 		if (open && projectId) void load.current(url)
 	}, [open, url, projectId])
 
-	const history = fetcher.data
+	// A reload that fails keeps the changes already listed
+	const [history, setHistory] = useState<HistoryData | null>(null)
+	const answer = fetcher.data
+	useEffect(() => {
+		if (answer && 'entries' in answer) setHistory(answer)
+	}, [answer])
+	const failed = fetcher.state === 'idle' && answer !== undefined && 'error' in answer
 	const now = new Date()
 
 	return (
@@ -188,7 +195,15 @@ export function StoryHistory({ storyId }: { storyId: string }) {
 			</button>
 			{open && (
 				<div className='px-3 pb-3'>
-					{!history ? (
+					{!history && failed ? (
+						<button
+							type='button'
+							onClick={() => void load.current(url)}
+							className='rounded py-1 text-xs text-slate-400 hover:text-slate-100 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-slate-400'
+						>
+							Not loaded. Try again
+						</button>
+					) : !history ? (
 						<p className='flex items-center gap-2 py-1 text-xs text-slate-500'>
 							<Loader2 className='h-3 w-3 animate-spin' aria-hidden />
 							Loading history

@@ -1,7 +1,9 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { useFetchers, useLoaderData, useNavigation, useParams, useRevalidator } from 'react-router'
+import { useFetchers, useNavigation, useParams, useRevalidator } from 'react-router'
+import type { TrackerLoaderData } from '~/components/tracker/types'
+import { boardCache } from '~/live/board-cache'
 import { boardActivity, PendingReload } from '~/live/board-reload'
-import { connectLive, type LiveSocket } from '~/live/live-socket'
+import { connectLive } from '~/live/live-socket'
 import { liveSocketPath } from '~/live/messages'
 
 const DEBOUNCE_MS = 300
@@ -16,19 +18,23 @@ function serverAnswers(): Promise<boolean> {
 }
 
 /** Reloads the board when its project changes anywhere, waiting out drags (paused), in-flight saves and hidden tabs. */
-export function useLiveBoard({ paused }: { paused: boolean }): void {
+export function useLiveBoard(loaderData: TrackerLoaderData, { paused }: { paused: boolean }): void {
 	const { projectId } = useParams()
 	const revalidator = useRevalidator()
 	const navigation = useNavigation()
 	const fetchers = useFetchers()
-	const loaderData: unknown = useLoaderData()
+
+	// A reload that fails keeps what is on screen; leaving the board forgets it
+	useEffect(() => {
+		if (projectId) boardCache.show(projectId, loaderData)
+	}, [projectId, loaderData])
+	useEffect(() => () => boardCache.leave(), [])
 
 	const activity = boardActivity({ navigation: navigation.state, revalidation: revalidator.state, fetchers })
 	const loading = activity.loading
 	const busy = paused || activity.busy
 
 	const [reload] = useState(() => new PendingReload())
-	const live = useRef<LiveSocket | null>(null)
 	const timer = useRef<ReturnType<typeof setTimeout> | null>(null)
 	const busyRef = useRef(busy)
 	const revalidate = useRef(revalidator.revalidate)
@@ -39,16 +45,20 @@ export function useLiveBoard({ paused }: { paused: boolean }): void {
 
 	const flushSoon = useCallback(() => {
 		if (timer.current !== null) clearTimeout(timer.current)
-		// A hidden or disconnected tab keeps the change pending and reloads once when it's back
-		const ready = () => reload.pending && !busyRef.current && !document.hidden && !live.current?.isDown()
-		timer.current = setTimeout(async () => {
-			timer.current = null
-			if (!ready()) return
-			// A socket can outlive the network, and a failed reload swaps the board for an error page
-			if (!navigator.onLine && (!(await serverAnswers()) || !ready())) return
-			reload.reloading()
-			void revalidate.current()
-		}, DEBOUNCE_MS)
+		// A hidden tab keeps the change pending and reloads once when it's back
+		const ready = () => reload.pending && !busyRef.current && !document.hidden
+		timer.current = setTimeout(
+			async () => {
+				timer.current = null
+				if (!ready()) return
+				// A socket can outlive the network, so ask before a reload that would only fail
+				if (!navigator.onLine && (!(await serverAnswers()) || !ready())) return
+				reload.reloading()
+				void revalidate.current()
+				// After a failed reload the next one waits longer each time
+			},
+			Math.max(DEBOUNCE_MS, boardCache.retryIn()),
+		)
 	}, [reload])
 
 	const markChanged = useCallback(() => {
@@ -73,22 +83,26 @@ export function useLiveBoard({ paused }: { paused: boolean }): void {
 		const url = new URL(liveSocketPath(projectId), window.location.href)
 		url.protocol = url.protocol === 'https:' ? 'wss:' : 'ws:'
 		const socket = connectLive(url, markChanged)
-		live.current = socket
 		const ping = setInterval(socket.ping, PING_MS)
 		const onVisible = () => {
 			if (document.visibilityState !== 'visible') return
 			if (reload.pending) flushSoon()
 			socket.reconnectNow()
 		}
-		window.addEventListener('online', socket.replace)
+		const onOnline = () => {
+			boardCache.retryNow()
+			socket.replace()
+			// A revoked socket is never replaced, so nothing else would run the reload it asked for
+			if (reload.pending) flushSoon()
+		}
+		window.addEventListener('online', onOnline)
 		document.addEventListener('visibilitychange', onVisible)
 
 		return () => {
 			clearInterval(ping)
-			window.removeEventListener('online', socket.replace)
+			window.removeEventListener('online', onOnline)
 			document.removeEventListener('visibilitychange', onVisible)
 			socket.stop()
-			live.current = null
 		}
 	}, [projectId, markChanged, flushSoon, reload])
 

@@ -1,4 +1,4 @@
-import type { LoaderFunctionArgs } from 'react-router'
+import type { ClientLoaderFunctionArgs, LoaderFunctionArgs } from 'react-router'
 import { data } from 'react-router'
 import { z } from 'zod'
 import { boardAccess, canEdit, isMemberRole, membershipOf, type MemberRole } from '~/utils/board-access'
@@ -6,6 +6,18 @@ import { getPrisma } from '~/utils/db.server'
 import { getUser } from '~/utils/session.server'
 import { HISTORY_PAGE, historyEntries, type HistoryData } from '~/utils/story-events.server'
 import { createTrackerDb } from '~/utils/tracker-db.server'
+
+export type HistoryAnswer = HistoryData | { error: string }
+
+// A failed load keeps the board: thrown, it would replace the whole page with the error page
+export const clientLoader = async ({ request, serverLoader }: ClientLoaderFunctionArgs): Promise<HistoryAnswer> => {
+	try {
+		return await serverLoader<typeof loader>()
+	} catch (error) {
+		if (request.signal.aborted) throw error
+		return { error: 'Not loaded' }
+	}
+}
 
 const Query = z.object({ story: z.string().min(1), limit: z.coerce.number().int().min(1).max(500).default(HISTORY_PAGE) })
 
