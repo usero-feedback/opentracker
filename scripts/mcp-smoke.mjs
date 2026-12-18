@@ -252,5 +252,20 @@ check(
 	unstartedAgain,
 )
 
+// Story history: every change, newest first, with the key's name
+const withHistory = await call('get_story', { projectId: review.id, storyId: agentStarted.id })
+const history = withHistory.history ?? []
+check(
+	'get_story returns history newest first, named for the key',
+	history[0]?.field === 'state' &&
+		history[0]?.oldValue === 'started' &&
+		history[0]?.newValue === 'unstarted' &&
+		history[0]?.actor === agentStarted.startedBy &&
+		history[0]?.actorType === 'apiKey' &&
+		history.some(e => e.field === 'proofUrl' && e.oldValue === proofUrl && e.newValue === null) &&
+		history.at(-1)?.field === 'created',
+	history,
+)
+
 console.log(failures === 0 ? '\nALL PASSED' : `\n${failures} FAILED`)
 process.exit(failures === 0 ? 0 : 1)

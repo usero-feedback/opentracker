@@ -30,8 +30,9 @@ the API key's name and how long ago), `finished` when the work is done with `pro
 card beside Accept and Reject), and the agent leaves its notes with `add_comment`. To work the board in a loop, the agent calls
 `next_story` (rejected stories first, with the reviewer's `rejectionReason`, then the top of the queue, started for it so two
 agents never take the same one), does the work, marks it `finished` and calls `next_story` again. Delivered, accepted and rejected
-are the review steps a human usually takes on the board; a reject can carry a one-line reason, saved as a comment. Details,
-transport and the env var config in [docs/mcp.md](docs/mcp.md).
+are the review steps a human usually takes on the board; a reject can carry a one-line reason, saved as a comment. Every change to
+a story is kept in its history, which `get_story` returns and the open story shows with a revert per change. Details, transport
+and the env var config in [docs/mcp.md](docs/mcp.md).
 
 A REST API is also available, see `API.md`.
 
