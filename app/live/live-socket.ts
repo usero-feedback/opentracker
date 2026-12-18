@@ -6,6 +6,8 @@ export interface LiveSocket {
 	reconnectNow(): void
 	/** Opens a new socket even if this one looks fine: after a network drop a dead one can still report OPEN. */
 	replace(): void
+	/** The connection was lost and isn't back; onChanged will run when it is. */
+	isDown(): boolean
 	stop(): void
 }
 
@@ -65,6 +67,7 @@ export function connectLive(url: string | URL, onChanged: () => void): LiveSocke
 			missed = true
 			connect()
 		},
+		isDown: () => missed && !ended,
 		stop: () => {
 			ended = true
 			if (retry !== null) clearTimeout(retry)

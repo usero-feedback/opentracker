@@ -1320,8 +1320,7 @@ export default function Tracker() {
 		}
 	}
 
-	// Helper to get ref callback for a story
-	// Issue #16: Clean up refs when stories are deleted
+	// React calls it with null when a card goes, so the map only ever holds drawn cards, unsaved ones included
 	const getStoryRef = (storyId: string) => (el: HTMLDivElement | null) => {
 		if (el) {
 			storyRefs.current.set(storyId, el)
@@ -1329,22 +1328,6 @@ export default function Tracker() {
 			storyRefs.current.delete(storyId)
 		}
 	}
-
-	// Issue #16: Clean up refs for deleted stories
-	useEffect(() => {
-		const allStoryIds = new Set([
-			...currentStories.map(s => s.id),
-			...iceboxStories.map(s => s.id),
-			...doneStories.map(s => s.id),
-		])
-
-		// Remove refs for stories that no longer exist
-		for (const storyId of storyRefs.current.keys()) {
-			if (!allStoryIds.has(storyId)) {
-				storyRefs.current.delete(storyId)
-			}
-		}
-	}, [currentStories, iceboxStories, doneStories])
 
 	// Shows where a just added or planned story went: its card lights up, or on a phone the tab it went to
 	const [revealStoryId, setRevealStoryId] = useState<string | null>(null)

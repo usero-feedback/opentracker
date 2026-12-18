@@ -102,11 +102,24 @@ describe('connectLive', () => {
 		expect(onChanged).toHaveBeenCalledTimes(1)
 	})
 
+	it('is down from a drop until the next open', () => {
+		const live = connectLive('ws://board/live', vi.fn())
+		expect(live.isDown()).toBe(false)
+		latest().open()
+		latest().drop()
+		expect(live.isDown()).toBe(true)
+		live.reconnectNow()
+		expect(live.isDown()).toBe(true)
+		latest().open()
+		expect(live.isDown()).toBe(false)
+	})
+
 	it('reloads once when access is revoked and never connects again', () => {
 		const onChanged = vi.fn()
 		const live = connectLive('ws://board/live', onChanged)
 		latest().open()
 		latest().drop(CLOSE_REVOKED)
+		expect(live.isDown()).toBe(false)
 		expect(onChanged).toHaveBeenCalledTimes(1)
 		live.replace()
 		live.reconnectNow()

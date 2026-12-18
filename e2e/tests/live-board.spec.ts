@@ -250,6 +250,17 @@ test.describe('Live board', () => {
 		await expect(page.getByText('No comments yet')).toBeVisible()
 	})
 
+	test('a board served from this machine stays live while the machine is offline', async ({ page }) => {
+		await signupFreshUser(page)
+		const projectId = await createProject(page, `No internet ${Date.now()}`)
+		await waitForHydration(page)
+		const key = await createApiKey(page)
+		await page.addInitScript(() => Object.defineProperty(navigator, 'onLine', { value: false }))
+		await openBoard(page, projectId)
+		await mcp(page, key, 'create_story', { projectId, title: 'Filed without internet' })
+		await expect(story(page, 'Filed without internet')).toBeVisible({ timeout: 5_000 })
+	})
+
 	test('opening a card while a save reloads the board does not lose the reload', async ({ page }) => {
 		await signupFreshUser(page)
 		const projectId = await createProject(page, `Reloading ${Date.now()}`)
