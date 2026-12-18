@@ -65,7 +65,6 @@ export const loader = async ({ request, context }: LoaderFunctionArgs) => {
 				select: {
 					name: true,
 					updatedAt: true,
-					_count: { select: { stories: true } },
 					...STATS_PROJECT_SELECT,
 				},
 			},
@@ -84,9 +83,9 @@ export const loader = async ({ request, context }: LoaderFunctionArgs) => {
 
 	const [stats, myWork] = await Promise.all([projectStats(prisma, projects), myWorkAcross(prisma, user.id, projects)])
 	return data({
-		projects: projects.flatMap(({ id, name, role, updatedAt, iterationLength, _count }) => {
+		projects: projects.flatMap(({ id, name, role, updatedAt, iterationLength }) => {
 			const projectStats = stats.get(id)
-			return projectStats ? [{ id, name, role, updatedAt, iterationLength, storyCount: _count.stories, stats: projectStats }] : []
+			return projectStats ? [{ id, name, role, updatedAt, iterationLength, stats: projectStats }] : []
 		}),
 		myWork: myWork.map(({ project, groups }) => ({ project: { id: project.id, name: project.name }, groups })),
 		me: storyOwner(user),
@@ -166,7 +165,7 @@ export default function TrackerIndex() {
 										</div>
 										<CardDescription className='flex flex-wrap items-center gap-x-3 gap-y-1'>
 											<span>
-												{project.storyCount} {project.storyCount === 1 ? 'story' : 'stories'}
+												{stats.stories} {stats.stories === 1 ? 'story' : 'stories'}
 											</span>
 											{stats.delivered > 0 && (
 												<span className='flex items-center gap-1.5 font-medium text-amber-300'>

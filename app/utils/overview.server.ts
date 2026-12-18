@@ -33,6 +33,8 @@ export interface StatsProject {
 }
 
 export interface ProjectStats {
+	/** Every story, accepted and icebox included */
+	stories: number
 	/** The board's velocity: set by hand, else the average */
 	velocity: number
 	/** Points accepted in the current iteration, and everything it holds, as its header on the board says */
@@ -51,7 +53,7 @@ interface Plan {
 	windowStart: Date
 }
 
-/** The projects page's numbers, by project id, in three or four queries however many projects; the caller has checked access. */
+/** The projects page's numbers, by project id, in four or five queries however many projects; the caller has checked access. */
 export async function projectStats(
 	prisma: PrismaClient,
 	projects: readonly StatsProject[],
@@ -66,7 +68,11 @@ export async function projectStats(
 	const ids = projects.map(p => p.id)
 	const earliest = new Date(Math.min(...plans.map(p => p.windowStart.getTime())))
 
-	const [open, dated, undated] = await Promise.all([
+	const [counts, open, dated, undated] = await Promise.all([
+		// Not a _count on the project, which counts every project's stories in the database
+		readChunks(ids, chunk =>
+			prisma.story.groupBy({ by: ['projectId'], where: { projectId: { in: chunk } }, _count: { id: true } }),
+		),
 		readChunks(ids, chunk =>
 			prisma.story.findMany({
 				where: { projectId: { in: chunk }, state: { in: [...CURRENT_COLUMN_STATES] } },
@@ -97,6 +103,7 @@ export async function projectStats(
 		),
 	])
 
+	const totals = new Map(counts.map(c => [c.projectId, c._count.id]))
 	const openBy = byProject(open)
 	const acceptsBy = byProject([...dated, ...undated].map(s => ({ ...s, acceptedAt: s.acceptedAt ?? s.updatedAt })))
 	const startedEarlier = await acceptedBeforeWindow(prisma, plans, acceptsBy)
@@ -122,6 +129,7 @@ export async function projectStats(
 				{ velocity, calendar, acceptedPoints, now },
 			)
 			const stats: ProjectStats = {
+				stories: totals.get(project.id) ?? 0,
 				velocity,
 				acceptedPoints,
 				plannedPoints: iterations[0]?.totalPoints ?? 0,
