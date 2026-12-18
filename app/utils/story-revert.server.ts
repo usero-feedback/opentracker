@@ -54,8 +54,9 @@ export async function revertStoryEvent(db: TrackerDb, eventId: string): Promise<
 			const type = StoryTypeValue.safeParse(old)
 			if (!type.success) return { error: 'Cannot revert this change', status: 400 }
 			edits.type = type.data
-			// Same rule as an edit: releases carry no points
+			// Same rule as an edit: releases carry no points, and only releases have a deadline
 			if (type.data === 'release') edits.points = null
+			else edits.deadline = null
 			break
 		}
 		case 'points': {

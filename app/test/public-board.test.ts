@@ -261,6 +261,26 @@ describe('public board action', () => {
 		expect((await act(projectId, ownerCookie, { type: 'revert', eventId: 'missing' })).status).toBe(404)
 	})
 
+	it('clears the deadline when a release stops being one, by an edit or a revert', async () => {
+		const projectId = ids.privateProject
+		const { id: storyId } = await prisma.story.create({
+			data: { projectId, number: 3, title: 'Launch', type: 'feature', state: 'unstarted', iteration: 1 },
+		})
+		const saved = () => prisma.story.findUniqueOrThrow({ where: { id: storyId } })
+		await act(projectId, ownerCookie, { type: 'update', storyId, storyType: 'release' })
+		await act(projectId, ownerCookie, { type: 'update', storyId, deadline: '2027-02-01' })
+		expect(await saved()).toMatchObject({ type: 'release', deadline: '2027-02-01' })
+
+		const typeChange = (await history(projectId, storyId, ownerCookie)).entries.find(e => e.field === 'type')
+		expect((await act(projectId, ownerCookie, { type: 'revert', eventId: typeChange?.id ?? '' })).status).toBe(200)
+		expect(await saved()).toMatchObject({ type: 'feature', deadline: null })
+
+		await act(projectId, ownerCookie, { type: 'update', storyId, storyType: 'release' })
+		await act(projectId, ownerCookie, { type: 'update', storyId, deadline: '2027-03-01' })
+		await act(projectId, ownerCookie, { type: 'update', storyId, storyType: 'chore' })
+		expect(await saved()).toMatchObject({ type: 'chore', deadline: null })
+	})
+
 	it('shows a public story history to visitors without emails or revert, and hides a private one', async () => {
 		await prisma.storyEvent.create({
 			data: {

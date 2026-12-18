@@ -82,6 +82,8 @@ export const updateStory = defineTool({
 		// Same rule as the edit form: switching to release clears points.
 		if (fields.type === 'release') updates.points = null
 		else if (fields.points !== undefined) updates.points = fields.points
+		// Only releases have a deadline
+		if (fields.type !== undefined && fields.type !== 'release') updates.deadline = null
 		if (fields.proofUrl !== undefined) updates.proofUrl = fields.proofUrl
 		if (labelNames !== undefined) {
 			const resolved = await resolveLabels(ctx, projectId, labelNames)

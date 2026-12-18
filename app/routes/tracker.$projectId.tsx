@@ -428,6 +428,8 @@ export const action = async ({ params, request, context }: ActionFunctionArgs) =
 				if (actionData.deadline !== undefined) {
 					updates.deadline = actionData.deadline === '' ? null : actionData.deadline
 				}
+				// Only releases have a deadline
+				if (actionData.storyType !== undefined && actionData.storyType !== 'release') updates.deadline = null
 				if (actionData.proofUrl !== undefined) updates.proofUrl = actionData.proofUrl === '' ? null : actionData.proofUrl
 				const updated = await trackerDb.updateStory(actionData.storyId, updates)
 				if (!updated) return data({ error: 'Story not found' }, { status: 404 })
