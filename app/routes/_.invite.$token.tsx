@@ -1,20 +1,45 @@
-import type { LoaderFunctionArgs, MetaFunction } from 'react-router'
-import { Form, Link, redirect, useLoaderData } from 'react-router'
+import type { ActionFunctionArgs, LoaderFunctionArgs, MetaFunction } from 'react-router'
+import { Form, Link, redirect, useActionData, useLoaderData, useNavigation } from 'react-router'
 import { GeneralErrorBoundary } from '~/components/GeneralErrorBoundary'
+import type { MemberRole } from '~/utils/board-access'
 import { getPrisma } from '~/utils/db.server'
-import { acceptInvite, findInvite, invitePath } from '~/utils/members.server'
+import { acceptInvite, findInvite, invitePath, inviteStatus, normaliseEmail, type AcceptResult } from '~/utils/members.server'
 import { routes } from '~/utils/routes'
-import { getUser } from '~/utils/session.server'
+import { getLoginRedirectString, getUser } from '~/utils/session.server'
 
 export const meta: MetaFunction = () => [{ title: 'Invite · opentracker' }, { name: 'robots', content: 'noindex' }]
 
 type InviteState =
+	| { status: 'open'; inviterName: string; projectName: string; role: MemberRole }
 	| { status: 'notFound'; signedIn: boolean }
 	| { status: 'expired'; inviterName: string; projectName: string }
 	| { status: 'used'; email: string; projectName: string; signedIn: boolean }
 	| { status: 'wrongEmail'; email: string; signedInAs: string; projectName: string; logoutAction: string }
 
-// Opening the link is accepting it: a signed-in invitee joins and lands on the board
+function stateOf(
+	result: Exclude<AcceptResult, { status: 'joined' | 'alreadyMember' }>,
+	token: string,
+	signedInAs: string,
+): InviteState {
+	switch (result.status) {
+		case 'notFound':
+			return { status: 'notFound', signedIn: true }
+		case 'used':
+			return { status: 'used', email: result.invite.email, projectName: result.invite.projectName, signedIn: true }
+		case 'expired':
+			return { status: 'expired', inviterName: result.invite.inviterName, projectName: result.invite.projectName }
+		case 'wrongEmail':
+			return {
+				status: 'wrongEmail',
+				email: result.invite.email,
+				signedInAs,
+				projectName: result.invite.projectName,
+				logoutAction: `/logout?${new URLSearchParams({ redirectTo: invitePath(token) }).toString()}`,
+			}
+	}
+}
+
+// Opening the link only shows the invite; joining is a POST, so no other site can join someone by linking here
 export const loader = async ({ params, request, context }: LoaderFunctionArgs): Promise<InviteState> => {
 	const token = params.token ?? ''
 	const prisma = getPrisma({ context })
@@ -27,35 +52,36 @@ export const loader = async ({ params, request, context }: LoaderFunctionArgs): 
 		if (invite.expiresAt <= new Date()) {
 			return { status: 'expired', inviterName: invite.inviterName, projectName: invite.projectName }
 		}
-		const hasAccount = (await prisma.user.findUnique({ where: { email: invite.email }, select: { id: true } })) !== null
-		const search = new URLSearchParams({ email: invite.email, redirectTo: invitePath(token) })
+		const email = normaliseEmail(invite.email)
+		const hasAccount = (await prisma.user.findUnique({ where: { email }, select: { id: true } })) !== null
+		const search = new URLSearchParams({ email, redirectTo: invitePath(token) })
 		throw redirect(`${hasAccount ? routes.login : routes.signup}?${search.toString()}`)
 	}
 
-	const result = await acceptInvite(prisma, token, user)
-	switch (result.status) {
-		case 'joined':
-		case 'alreadyMember':
-			throw redirect(routes.trackerProject(result.projectId))
-		case 'notFound':
-			return { status: 'notFound', signedIn: true }
-		case 'used':
-			return { status: 'used', email: result.invite.email, projectName: result.invite.projectName, signedIn: true }
-		case 'expired':
-			return { status: 'expired', inviterName: result.invite.inviterName, projectName: result.invite.projectName }
-		case 'wrongEmail':
-			return {
-				status: 'wrongEmail',
-				email: result.invite.email,
-				signedInAs: user.email,
-				projectName: result.invite.projectName,
-				logoutAction: `/logout?${new URLSearchParams({ redirectTo: invitePath(token) }).toString()}`,
-			}
-	}
+	const result = await inviteStatus(prisma, token, user)
+	if (result.status === 'alreadyMember') throw redirect(routes.trackerProject(result.projectId))
+	if (result.status !== 'open') return stateOf(result, token, user.email)
+	const { inviterName, projectName, role } = result.invite
+	return { status: 'open', inviterName, projectName, role }
+}
+
+export const action = async ({ params, request, context }: ActionFunctionArgs): Promise<InviteState> => {
+	const token = params.token ?? ''
+	const user = await getUser(request, context)
+	if (!user) throw redirect(getLoginRedirectString(request, invitePath(token)))
+	const result = await acceptInvite(getPrisma({ context }), token, user)
+	if (result.status === 'joined' || result.status === 'alreadyMember') throw redirect(routes.trackerProject(result.projectId))
+	return stateOf(result, token, user.email)
+}
+
+const ROLE_LINE: Record<MemberRole, string> = {
+	owner: 'as an owner',
+	member: 'as a member',
+	viewer: 'to view it',
 }
 
 const primary =
-	'inline-flex h-10 items-center justify-center rounded-md bg-slate-100 px-4 text-sm font-medium text-slate-900 transition-colors hover:bg-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-slate-400 focus-visible:ring-offset-2 focus-visible:ring-offset-slate-950'
+	'inline-flex h-10 items-center justify-center rounded-md bg-slate-100 px-4 text-sm font-medium text-slate-900 transition-colors hover:bg-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-slate-400 focus-visible:ring-offset-2 focus-visible:ring-offset-slate-950 disabled:opacity-60'
 
 function Message({ title, children, action }: { title: string; children: React.ReactNode; action: React.ReactNode }) {
 	return (
@@ -70,8 +96,26 @@ function Message({ title, children, action }: { title: string; children: React.R
 }
 
 export default function Invite() {
-	const state = useLoaderData<typeof loader>()
+	const loaded = useLoaderData<typeof loader>()
+	const acted = useActionData<typeof action>()
+	const joining = useNavigation().state !== 'idle'
+	const state = acted ?? loaded
 	switch (state.status) {
+		case 'open':
+			return (
+				<Message
+					title={`Join ${state.projectName}`}
+					action={
+						<Form method='post'>
+							<button type='submit' disabled={joining} className={primary}>
+								{joining ? 'Joining...' : `Join ${state.projectName}`}
+							</button>
+						</Form>
+					}
+				>
+					{state.inviterName} invited you {ROLE_LINE[state.role]}.
+				</Message>
+			)
 		case 'notFound':
 			return (
 				<Message

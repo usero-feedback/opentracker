@@ -1,4 +1,4 @@
-import type { PrismaClient } from '@prisma/client'
+import { Prisma, type PrismaClient } from '@prisma/client'
 import { displayName, isMemberRole, type MemberRole } from './board-access'
 
 export const INVITE_TTL_DAYS = 14
@@ -87,23 +87,67 @@ export async function createInvite(
 	if (members.some(m => normaliseEmail(m.email) === email)) {
 		return { ok: false, error: `${email} is already on this project.` }
 	}
+	const expiresAt = new Date(now.getTime() + INVITE_TTL_DAYS * DAY_MS)
+	const refresh = { role: input.role, expiresAt, invitedByUserId: input.invitedByUserId }
+	const key = { projectId_email: { projectId: input.projectId, email } }
+	const existing = await prisma.projectInvite.findUnique({ where: key, select: { id: true, acceptedAt: true } })
+	// An open invite keeps its id, so the link already sent keeps working; a used one (they left since) starts over
+	if (existing?.acceptedAt) await prisma.projectInvite.deleteMany({ where: { id: existing.id } })
+	if (existing && !existing.acceptedAt) {
+		await prisma.projectInvite.update({ where: { id: existing.id }, data: refresh })
+		return { ok: true, invite: { id: existing.id, email, ...refresh }, token: await inviteToken(input.secret, existing.id) }
+	}
 	const id = crypto.randomUUID()
 	const token = await inviteToken(input.secret, id)
-	const expiresAt = new Date(now.getTime() + INVITE_TTL_DAYS * DAY_MS)
-	await prisma.projectInvite.deleteMany({ where: { projectId: input.projectId, email } })
-	await prisma.projectInvite.create({
-		data: {
-			id,
-			projectId: input.projectId,
-			email,
-			role: input.role,
-			tokenHash: await hashInviteToken(token),
-			invitedByUserId: input.invitedByUserId,
-			expiresAt,
-			createdAt: now,
-		},
+	try {
+		await prisma.projectInvite.create({
+			data: { id, projectId: input.projectId, email, tokenHash: await hashInviteToken(token), createdAt: now, ...refresh },
+		})
+	} catch (error) {
+		// Two quick invites to one address: the other request created it first, so this one is the same invite
+		if (!(error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2002')) throw error
+		const winner = await prisma.projectInvite.findUniqueOrThrow({ where: key, select: { id: true } })
+		return { ok: true, invite: { id: winner.id, email, ...refresh }, token: await inviteToken(input.secret, winner.id) }
+	}
+	return { ok: true, invite: { id, email, ...refresh }, token }
+}
+
+export const INVITE_EMAIL_LIMITS = { perTenMinutes: 10, perDay: 50 } as const
+const MINUTE_MS = 60 * 1000
+// A brand new account sends no invite emails; its links still work
+const NEW_ACCOUNT_MS = 10 * MINUTE_MS
+
+/** send: the slot is taken and the email may go. Otherwise why not: a new account, over the limits, or this address just got one. */
+export type InviteEmailVerdict = 'send' | 'newAccount' | 'limited' | 'recent'
+
+/** Checks the sender's limits and, when it may send, logs the email first so a burst of requests counts every one. */
+export async function claimInviteEmail(
+	prisma: PrismaClient,
+	senderId: string,
+	to: string,
+	now = new Date(),
+): Promise<InviteEmailVerdict> {
+	const email = normaliseEmail(to)
+	const ago = (ms: number) => new Date(now.getTime() - ms)
+	const [sender, recentToAddress] = await Promise.all([
+		prisma.user.findUniqueOrThrow({ where: { id: senderId }, select: { createdAt: true } }),
+		prisma.inviteEmail.count({ where: { email, createdAt: { gt: ago(MINUTE_MS) } } }),
+	])
+	if (sender.createdAt > ago(NEW_ACCOUNT_MS)) return 'newAccount'
+	if (recentToAddress > 0) return 'recent'
+	const logged = await prisma.inviteEmail.create({ data: { userId: senderId, email, createdAt: now }, select: { id: true } })
+	// Only emails logged before this one count, so of a burst sent at once the first ones go out
+	const upToMine = (since: Date): Prisma.InviteEmailWhereInput => ({
+		userId: senderId,
+		OR: [{ createdAt: { gt: since, lt: now } }, { createdAt: now, id: { lte: logged.id } }],
 	})
-	return { ok: true, invite: { id, email, role: input.role, expiresAt }, token }
+	const [lastTen, lastDay] = await Promise.all([
+		prisma.inviteEmail.count({ where: upToMine(ago(10 * MINUTE_MS)) }),
+		prisma.inviteEmail.count({ where: upToMine(ago(24 * 60 * MINUTE_MS)) }),
+	])
+	if (lastTen <= INVITE_EMAIL_LIMITS.perTenMinutes && lastDay <= INVITE_EMAIL_LIMITS.perDay) return 'send'
+	await prisma.inviteEmail.delete({ where: { id: logged.id } })
+	return 'limited'
 }
 
 export async function revokeInvite(prisma: PrismaClient, projectId: string, inviteId: string): Promise<boolean> {
@@ -164,21 +208,25 @@ export async function inviteForRedirect(
 	return { inviterName: invite.inviterName, projectName: invite.projectName }
 }
 
-export type AcceptResult =
-	| { status: 'joined'; projectId: string; projectName: string }
+export type InviteStatus =
+	| { status: 'open'; invite: InviteDetails }
 	| { status: 'alreadyMember'; projectId: string }
 	| { status: 'notFound' }
 	| { status: 'used'; invite: InviteDetails }
 	| { status: 'expired'; invite: InviteDetails }
 	| { status: 'wrongEmail'; invite: InviteDetails }
 
-/** Joins the signed-in user if the invite is open, unexpired and addressed to their email (any case). */
-export async function acceptInvite(
+export type AcceptResult =
+	| Exclude<InviteStatus, { status: 'open' }>
+	| { status: 'joined'; projectId: string; projectName: string }
+
+/** What the signed-in user would get from this link, without changing anything. */
+export async function inviteStatus(
 	prisma: PrismaClient,
 	token: string,
 	user: { id: string; email: string },
 	now = new Date(),
-): Promise<AcceptResult> {
+): Promise<InviteStatus> {
 	const invite = await findInvite(prisma, token)
 	if (!invite) return { status: 'notFound' }
 	const existing = await prisma.projectMember.findUnique({
@@ -189,6 +237,19 @@ export async function acceptInvite(
 	if (invite.acceptedAt) return { status: 'used', invite }
 	if (invite.expiresAt <= now) return { status: 'expired', invite }
 	if (normaliseEmail(user.email) !== invite.email) return { status: 'wrongEmail', invite }
+	return { status: 'open', invite }
+}
+
+/** Joins the signed-in user if the invite is open, unexpired and addressed to their email (any case). */
+export async function acceptInvite(
+	prisma: PrismaClient,
+	token: string,
+	user: { id: string; email: string },
+	now = new Date(),
+): Promise<AcceptResult> {
+	const status = await inviteStatus(prisma, token, user, now)
+	if (status.status !== 'open') return status
+	const { invite } = status
 
 	// Claim first, so two tabs racing on one link join once
 	const claimed = await prisma.projectInvite.updateMany({ where: { id: invite.id, acceptedAt: null }, data: { acceptedAt: now } })
@@ -204,10 +265,12 @@ export async function acceptInvite(
 export type MemberChange = { ok: true } | { ok: false; error: string }
 
 const LAST_OWNER = 'A project needs at least one owner. Make someone else an owner first.'
+const GONE = 'They are no longer on this project.'
 
-async function isLastOwner(prisma: PrismaClient, projectId: string, userId: string): Promise<boolean> {
-	const owners = await prisma.projectMember.findMany({ where: { projectId, role: 'owner' }, select: { userId: true } })
-	return owners.length === 1 && owners[0]?.userId === userId
+/** This member's row, written only if it isn't an owner's or another owner remains, checked inside the one statement. */
+function keepsAnOwner(projectId: string, userId: string, role: string): Prisma.ProjectMemberWhereInput {
+	const row = { projectId, userId, role }
+	return role === 'owner' ? { ...row, project: { members: { some: { role: 'owner', userId: { not: userId } } } } } : row
 }
 
 export async function changeRole(
@@ -220,15 +283,19 @@ export async function changeRole(
 		where: { projectId_userId: { projectId, userId } },
 		select: { role: true },
 	})
-	if (!member) return { ok: false, error: 'They are no longer on this project.' }
+	if (!member) return { ok: false, error: GONE }
 	if (member.role === role) return { ok: true }
-	if (role !== 'owner' && (await isLastOwner(prisma, projectId, userId))) return { ok: false, error: LAST_OWNER }
-	await prisma.projectMember.update({ where: { projectId_userId: { projectId, userId } }, data: { role } })
-	return { ok: true }
+	const where = role === 'owner' ? { projectId, userId } : keepsAnOwner(projectId, userId, member.role)
+	const { count } = await prisma.projectMember.updateMany({ where, data: { role } })
+	return count > 0 ? { ok: true } : { ok: false, error: member.role === 'owner' ? LAST_OWNER : GONE }
 }
 
 export async function removeMember(prisma: PrismaClient, projectId: string, userId: string): Promise<MemberChange> {
-	if (await isLastOwner(prisma, projectId, userId)) return { ok: false, error: LAST_OWNER }
-	await prisma.projectMember.deleteMany({ where: { projectId, userId } })
-	return { ok: true }
+	const member = await prisma.projectMember.findUnique({
+		where: { projectId_userId: { projectId, userId } },
+		select: { role: true },
+	})
+	if (!member) return { ok: true }
+	const { count } = await prisma.projectMember.deleteMany({ where: keepsAnOwner(projectId, userId, member.role) })
+	return count > 0 || member.role !== 'owner' ? { ok: true } : { ok: false, error: LAST_OWNER }
 }

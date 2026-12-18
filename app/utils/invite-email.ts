@@ -6,6 +6,8 @@ export interface InviteEmailInput {
 	url: string
 }
 
+export const INVITE_SUBJECT = "You're invited to a project on opentracker"
+
 function escapeHtml(value: string): string {
 	return value.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#39;')
 }
@@ -17,8 +19,9 @@ const ROLE_LINE: Record<InviteEmailInput['role'], string> = {
 }
 
 export function inviteEmail(input: InviteEmailInput): { subject: string; previewText: string; html: string; text: string } {
-	const subject = `${input.inviterName} invited you to ${input.projectName} on opentracker`
-	const previewText = `Join ${input.projectName} as ${input.role === 'owner' ? 'an owner' : `a ${input.role}`}.`
+	// Names come from whoever signed up, so they stay out of the subject and the inbox preview
+	const subject = INVITE_SUBJECT
+	const previewText = 'Open the email to see the project and join it.'
 	const inviter = escapeHtml(input.inviterName)
 	const project = escapeHtml(input.projectName)
 	const url = escapeHtml(input.url)

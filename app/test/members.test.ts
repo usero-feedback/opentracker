@@ -22,13 +22,15 @@ import { action as boardAction, ACTION_INTENTS, loader as boardLoader } from '~/
 import { loader as burnupLoader } from '~/routes/tracker.$projectId_.burnup'
 import { loader as exportLoader } from '~/routes/tracker.$projectId_.export[.]csv'
 import { action as membersAction, loader as membersLoader } from '~/routes/tracker.$projectId_.members'
-import { loader as inviteLoader } from '~/routes/_.invite.$token'
+import { action as inviteAction, loader as inviteLoader } from '~/routes/_.invite.$token'
 import { apiKeyStorageFields } from '~/utils/api-auth.server'
 import type { MemberRole } from '~/utils/board-access'
 import { jsonToFormData } from '~/utils/deserialise'
 import {
 	acceptInvite,
 	changeRole,
+	claimInviteEmail,
+	INVITE_EMAIL_LIMITS,
 	createInvite,
 	findInvite,
 	INVITE_TTL_DAYS,
@@ -36,6 +38,7 @@ import {
 	removeMember,
 	revokeInvite,
 } from '~/utils/members.server'
+import { inviteEmail } from '~/utils/invite-email'
 import { createImportToken } from '~/utils/pivotal-import/import-token'
 import { userActor } from '~/utils/story-events.server'
 import { createTrackerDb } from '~/utils/tracker-db.server'
@@ -516,12 +519,31 @@ describe('invites', () => {
 		expect((await acceptInvite(prisma, token, right)).status).toBe('joined')
 	})
 
-	it('replaces an open invite when the same address is invited again, so the old link stops working', async () => {
-		const first = await tokenOf(await invite('twice@example.com', 'viewer'))
+	it('keeps one invite per address: inviting again keeps the link and takes the new role and expiry', async () => {
+		const sent = new Date(Date.now() - (INVITE_TTL_DAYS + 1) * 24 * 60 * 60 * 1000)
+		const first = await tokenOf(await invite('twice@example.com', 'viewer', sent))
 		const second = await tokenOf(await invite('twice@example.com', 'member'))
-		expect(await findInvite(prisma, first)).toBeNull()
-		expect(await findInvite(prisma, second)).toMatchObject({ role: 'member', email: 'twice@example.com', inviterName: 'owner' })
+		expect(second).toBe(first)
+		const now = await findInvite(prisma, first)
+		expect(now).toMatchObject({ role: 'member', email: 'twice@example.com', inviterName: 'owner' })
+		expect(now && now.expiresAt > new Date()).toBe(true)
 		expect(await prisma.projectInvite.count({ where: { projectId: inviteProject, email: 'twice@example.com' } })).toBe(1)
+	})
+
+	it('answers two quick invites to one address with the same invite, not an error', async () => {
+		const [a, b] = await Promise.all([invite('quick@example.com'), invite('quick@example.com')])
+		expect(await tokenOf(a)).toBe(await tokenOf(b))
+		expect(await prisma.projectInvite.count({ where: { projectId: inviteProject, email: 'quick@example.com' } })).toBe(1)
+	})
+
+	it('gives someone who joined and left a fresh link when invited again', async () => {
+		const first = await tokenOf(await invite('back@example.com'))
+		const back = await newUser('back@example.com')
+		expect((await acceptInvite(prisma, first, back)).status).toBe('joined')
+		await removeMember(prisma, inviteProject, back.id)
+		const second = await tokenOf(await invite('back@example.com'))
+		expect(second).not.toBe(first)
+		expect((await acceptInvite(prisma, second, back)).status).toBe('joined')
 	})
 
 	it('refuses to invite someone already on the project', async () => {
@@ -543,17 +565,33 @@ describe('invites', () => {
 		if (!(signedOut instanceof Response)) throw new Error('expected a redirect')
 		expect(signedOut.headers.get('Location')).toBe(`/signup?email=fresh%40example.com&redirectTo=%2Finvite%2F${token}`)
 
-		const existing = await tokenOf(await invite('stranger@example.com'))
+		// Any case in the invite finds the lowercase account
+		const existing = await tokenOf(await invite('Stranger@Example.com'))
 		const toLogin = await settle(() =>
 			inviteLoader({ request: get(`http://localhost/invite/${existing}`, null), params: { token: existing }, context }),
 		)
 		expect(toLogin instanceof Response && toLogin.headers.get('Location')).toContain('/login?email=stranger%40example.com')
 
+		// Opening the link only shows the invite; the POST joins
+		const page = { request: get(`http://localhost/invite/${existing}`, 'stranger'), params: { token: existing }, context }
+		expect(await inviteLoader(page)).toEqual({ status: 'open', inviterName: 'owner', projectName: 'Invites', role: 'member' })
+		expect(await prisma.projectMember.count({ where: { projectId: inviteProject, userId: users.stranger.id } })).toBe(0)
 		const joined = await settle(() =>
-			inviteLoader({ request: get(`http://localhost/invite/${existing}`, 'stranger'), params: { token: existing }, context }),
+			inviteAction({
+				request: post(`http://localhost/invite/${existing}`, 'stranger', {}),
+				params: { token: existing },
+				context,
+			}),
 		)
 		expect(joined instanceof Response && joined.headers.get('Location')).toBe(`/tracker/${inviteProject}`)
+		const again = await settle(() => inviteLoader(page))
+		expect(again instanceof Response && again.headers.get('Location')).toBe(`/tracker/${inviteProject}`)
 		await removeMember(prisma, inviteProject, users.stranger.id)
+
+		const signedOutPost = await settle(() =>
+			inviteAction({ request: post(`http://localhost/invite/${token}`, null, {}), params: { token }, context }),
+		)
+		expect(signedOutPost instanceof Response && signedOutPost.headers.get('Location')).toContain('/login?redirectTo=')
 
 		const missing = await inviteLoader({
 			request: get('http://localhost/invite/nope', 'member'),
@@ -591,6 +629,95 @@ describe('last owner', () => {
 		expect(await changeRole(prisma, soloProject, users.owner.id, 'viewer')).toEqual({ ok: true })
 		expect(await removeMember(prisma, soloProject, users.member.id)).toEqual(refusal)
 	})
+
+	it('keeps an owner when two owners demote or remove each other at the same moment', async () => {
+		const pair = async (name: string) =>
+			(
+				await prisma.project.create({
+					data: {
+						name,
+						userId: users.owner.id,
+						members: {
+							create: [
+								{ userId: users.owner.id, role: 'owner' },
+								{ userId: users.member.id, role: 'owner' },
+							],
+						},
+					},
+				})
+			).id
+		const owners = (id: string) => prisma.projectMember.count({ where: { projectId: id, role: 'owner' } })
+
+		const demoted = await pair('Race demote')
+		const demotions = await Promise.all([
+			changeRole(prisma, demoted, users.owner.id, 'member'),
+			changeRole(prisma, demoted, users.member.id, 'member'),
+		])
+		expect(demotions.filter(r => r.ok)).toHaveLength(1)
+		expect(await owners(demoted)).toBe(1)
+
+		const removed = await pair('Race remove')
+		const removals = await Promise.all([
+			removeMember(prisma, removed, users.owner.id),
+			removeMember(prisma, removed, users.member.id),
+		])
+		expect(removals.filter(r => r.ok)).toHaveLength(1)
+		expect(await owners(removed)).toBe(1)
+	})
+})
+
+describe('invite email limits', () => {
+	const sender = async (minutesOld: number) =>
+		(
+			await prisma.user.create({
+				data: {
+					email: `sender-${crypto.randomUUID()}@example.com`,
+					password: 'x',
+					createdAt: new Date(Date.now() - minutesOld * 60_000),
+				},
+			})
+		).id
+	const at = (minutesFromNow: number) => new Date(Date.now() + minutesFromNow * 60_000)
+
+	it('sends nothing from an account under 10 minutes old', async () => {
+		expect(await claimInviteEmail(prisma, await sender(5), 'a@example.com')).toBe('newAccount')
+		expect(await claimInviteEmail(prisma, await sender(11), 'a@example.com')).toBe('send')
+	})
+
+	it('skips an address emailed under a minute ago, by anyone, in any case', async () => {
+		const [one, two] = await Promise.all([sender(60), sender(60)])
+		expect(await claimInviteEmail(prisma, one, 'Same@Example.com')).toBe('send')
+		expect(await claimInviteEmail(prisma, two, 'same@example.com')).toBe('recent')
+		expect(await claimInviteEmail(prisma, two, 'same@example.com', at(2))).toBe('send')
+	})
+
+	it('allows 10 emails per 10 minutes and 50 a day per sender, the first of a burst going out', async () => {
+		const id = await sender(60 * 48)
+		const burst = await Promise.all(Array.from({ length: 12 }, (_, i) => claimInviteEmail(prisma, id, `burst${i}@example.com`)))
+		expect(burst.filter(v => v === 'send')).toHaveLength(INVITE_EMAIL_LIMITS.perTenMinutes)
+		expect(burst.filter(v => v === 'limited')).toHaveLength(2)
+		let sent = 10
+		for (let window = 1; window <= 5; window++) {
+			for (let i = 0; i < 10; i++) {
+				const verdict = await claimInviteEmail(prisma, id, `day${window}-${i}@example.com`, at(window * 11))
+				if (verdict === 'send') sent++
+			}
+		}
+		expect(sent).toBe(INVITE_EMAIL_LIMITS.perDay)
+		expect(await prisma.inviteEmail.count({ where: { userId: id } })).toBe(INVITE_EMAIL_LIMITS.perDay)
+	})
+
+	it('uses a fixed subject and keeps the project name out of it and the preview', () => {
+		const message = inviteEmail({
+			inviterName: 'mallory',
+			projectName: 'Your account is locked',
+			role: 'member',
+			url: 'https://x/invite/t',
+		})
+		expect(message.subject).toBe("You're invited to a project on opentracker")
+		expect(message.previewText).not.toContain('locked')
+		expect(message.html).toContain('Your account is locked')
+	})
 })
 
 describe('members page', () => {
@@ -615,12 +742,32 @@ describe('members page', () => {
 		const result = await act('owner', { type: 'invite', email: 'new@example.com', role: 'viewer' })
 		log.mockRestore()
 		if (result instanceof Response) throw new Error('unexpected response')
-		expect(result.data).toMatchObject({ type: 'invited', email: 'new@example.com', emailed: false })
+		expect(result.data).toMatchObject({ type: 'invited', email: 'new@example.com', sent: 'off' })
 		expect(result.data.type === 'invited' && result.data.link).toMatch(/^http:\/\/localhost\/invite\/[A-Za-z0-9_-]{40,}$/)
 		for (const who of ['member', 'viewer'] as const) {
 			const refused = await act(who, { type: 'invite', email: 'x@example.com', role: 'member' })
 			expect(refused instanceof Response ? 0 : refused.init?.status, who).toBe(403)
 		}
+	})
+
+	it('with email set up, still gives a new account the link but sends nothing', async () => {
+		const env = {
+			...context.cloudflare.env,
+			ENVIRONMENT: 'prod',
+			SES_AWS_ACCESS_KEY_ID: 'k',
+			SES_AWS_SECRET_ACCESS_KEY: 's',
+			EMAIL_FROM: 'a@b.c',
+		}
+		const prod = { ...context, cloudflare: { ...context.cloudflare, env } }
+		const sent = vi.spyOn(console, 'log').mockImplementation(() => {})
+		const result = await membersAction({
+			request: post(url(), 'owner', { type: 'invite', email: 'brand-new@example.com', role: 'member' }),
+			params: { projectId },
+			context: prod,
+		})
+		sent.mockRestore()
+		expect(result instanceof Response ? null : result.data).toMatchObject({ type: 'invited', sent: 'newAccount' })
+		expect(await prisma.inviteEmail.count({ where: { email: 'brand-new@example.com' } })).toBe(0)
 	})
 
 	it('closes the removed member’s live board when an owner removes them', async () => {

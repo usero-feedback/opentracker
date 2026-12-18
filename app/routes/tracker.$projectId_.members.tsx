@@ -14,7 +14,9 @@ import { isEmailConfigured, sendEmailViaSES } from '~/utils/email.server'
 import { inviteEmail } from '~/utils/invite-email'
 import {
 	changeRole,
+	claimInviteEmail,
 	createInvite,
+	type InviteEmailVerdict,
 	inviteToken,
 	invitePath,
 	listMembers,
@@ -74,8 +76,11 @@ const MembersAction = z.discriminatedUnion('type', [
 	z.object({ type: z.literal('leave') }),
 ])
 
+/** What happened to the invite email; the link is returned either way. */
+type InviteEmailOutcome = 'emailed' | 'off' | 'failed' | Exclude<InviteEmailVerdict, 'send'>
+
 export type MembersActionData =
-	| { type: 'invited'; email: string; link: string; emailed: boolean }
+	| { type: 'invited'; email: string; link: string; sent: InviteEmailOutcome }
 	| { type: 'done' }
 	| { type: 'error'; error: string }
 
@@ -112,15 +117,17 @@ export const action = async ({ params, request, context }: ActionFunctionArgs) =
 		})
 		if (!created.ok) return data<MembersActionData>({ type: 'error', error: created.error }, { status: 409 })
 		const link = `${origin}${invitePath(created.token)}`
-		// Sent now, in this request; the copyable link covers a slow or missing mail setup
+		const invited = (email: InviteEmailOutcome) =>
+			data<MembersActionData>({ type: 'invited', email: created.invite.email, link, sent: email })
+		// Sent now, in this request; the copyable link covers a slow, missing or limited mail setup
 		const message = inviteEmail({ inviterName: displayName(user.email), projectName: project.name, role: inviteRole, url: link })
-		const sent = await sendEmailViaSES({ to: created.invite.email, ...message }, context)
-		return data<MembersActionData>({
-			type: 'invited',
-			email: created.invite.email,
-			link,
-			emailed: sent && isEmailConfigured(context),
-		})
+		if (!isEmailConfigured(context)) {
+			await sendEmailViaSES({ to: created.invite.email, ...message }, context)
+			return invited('off')
+		}
+		const verdict = await claimInviteEmail(prisma, user.id, created.invite.email)
+		if (verdict !== 'send') return invited(verdict)
+		return invited((await sendEmailViaSES({ to: created.invite.email, ...message }, context)) ? 'emailed' : 'failed')
 	}
 
 	switch (input.type) {
@@ -202,6 +209,23 @@ function ErrorLine({ fetcher }: { fetcher: ReturnType<typeof useFetcher<MembersA
 	)
 }
 
+function inviteNote(sent: InviteEmailOutcome, email: string): string {
+	switch (sent) {
+		case 'emailed':
+			return `Emailed ${email}. You can also send them this link.`
+		case 'off':
+			return `Send ${email} this link to join.`
+		case 'failed':
+			return `The email didn't go out. Send ${email} this link instead.`
+		case 'recent':
+			return `${email} got an invite email a minute ago, so no new one. Here's the same link.`
+		case 'limited':
+			return `That's a lot of invite emails for now, so none went out. Send ${email} this link.`
+		case 'newAccount':
+			return `Invite emails start 10 minutes after you sign up. Send ${email} this link for now.`
+	}
+}
+
 function InviteForm() {
 	const fetcher = useFetcher<MembersActionData>({ key: 'invite' })
 	const [email, setEmail] = useState('')
@@ -273,9 +297,7 @@ function InviteForm() {
 				<div className='mt-4 rounded-lg border border-dashed border-emerald-500/40 bg-emerald-500/[0.06] p-3 motion-safe:animate-in motion-safe:fade-in'>
 					<p aria-live='polite' className='flex items-center gap-2 text-xs text-emerald-200'>
 						<span aria-hidden className='h-1.5 w-1.5 rounded-full bg-emerald-400' />
-						{result.emailed
-							? `Emailed ${result.email}. You can also send them this link.`
-							: `Send ${result.email} this link to join.`}
+						{inviteNote(result.sent, result.email)}
 					</p>
 					<div className='mt-2 flex items-stretch gap-2'>
 						<input

@@ -43,6 +43,10 @@ async function acceptAsNewUser(browser: Browser, link: string, email: string, pr
 	await expect(page.getByPlaceholder('Email')).toHaveValue(email)
 	await page.getByPlaceholder('Password').fill(TEST_USER_PASSWORD)
 	await page.getByRole('button', { name: 'Create Account' }).click()
+	// Back on the invite, which joins only on a click
+	await page.waitForURL(/\/invite\//, { timeout: 15000 })
+	await waitForHydration(page)
+	await page.getByRole('button', { name: 'Join Team board' }).click()
 	await page.waitForURL(new RegExp(`/tracker/${projectId}$`), { timeout: 15000 })
 	await waitForHydration(page)
 	return { page, close: () => context.close() }
