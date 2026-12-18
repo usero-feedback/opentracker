@@ -378,5 +378,5 @@ check('my_work leaves out stories I do not own', !work.stories?.some(s => s.id =
 const workPage = await call('my_work', { limit: 1, offset: 1 })
 check('my_work pages', workPage.returned === 1 && workPage.stories[0].id === inHand.id && workPage.hasMore === true, workPage)
 
-console.log(failures === 0 ?'\nALL PASSED' : `\n${failures} FAILED`)
+console.log(failures === 0 ? '\nALL PASSED' : `\n${failures} FAILED`)
 process.exit(failures === 0 ? 0 : 1)
