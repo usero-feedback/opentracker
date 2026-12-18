@@ -2,6 +2,7 @@ import type { PrismaClient } from '@prisma/client'
 import type { AppLoadContext } from 'react-router'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { z } from 'zod'
+import { notifyWritesThrough } from '~/live/notify.server'
 import { createStory } from '~/mcp/tools/createStory'
 import { getStory } from '~/mcp/tools/getStory'
 import { listStories } from '~/mcp/tools/listStories'
@@ -12,6 +13,7 @@ import type { McpContext } from '~/mcp/types'
 import { action as boardAction, loader as boardLoader } from '~/routes/tracker.$projectId'
 import { jsonToFormData } from '~/utils/deserialise'
 import { ownerMembership } from '~/utils/members.server'
+import { addOwner, replaceOwners } from '~/utils/owners.server'
 import { loadExportStories } from '~/utils/pivotal-import/export.server'
 import { createTestDb } from './d1'
 import { sessionCookie, testContext } from './context'
@@ -253,6 +255,48 @@ describe('board changes that land together', () => {
 		expect((await ownerIds(storyId)).sort()).toEqual([...saved].sort())
 		expect(saved).toHaveLength(5)
 		expect(await ownerEvents(storyId)).toHaveLength(saved.length)
+	})
+
+	// A client whose first owner write lands just after these rivals', with the projects it pinged
+	function racing(storyId: string, rivals: string[]) {
+		let raced = false
+		const storyOwner = new Proxy(prisma.storyOwner, {
+			get(target, key) {
+				const method: unknown = Reflect.get(target, key)
+				if ((key !== 'create' && key !== 'upsert') || typeof method !== 'function') return method
+				return async (args: unknown): Promise<unknown> => {
+					if (!raced) {
+						raced = true
+						await prisma.storyOwner.createMany({ data: rivals.map(userId => ({ storyId, userId, createdAt: new Date(0) })) })
+					}
+					return method.call(target, args)
+				}
+			},
+		})
+		const client = new Proxy(prisma, { get: (target, key) => (key === 'storyOwner' ? storyOwner : Reflect.get(target, key)) })
+		const pinged = new Set<string>()
+		notifyWritesThrough(client, pinged)
+		return { client, pinged }
+	}
+
+	it('pings the board when the loser of the last slot backs out', async () => {
+		const storyId = await newStory('Last slot')
+		const { client, pinged } = racing(storyId, extra.slice(0, 5))
+		expect(await addOwner(client, projectId, storyId, extra[5])).toMatchObject({ ok: false })
+		expect((await ownerIds(storyId)).sort()).toEqual(extra.slice(0, 5).sort())
+		expect([...pinged]).toEqual([projectId])
+	})
+
+	it('keeps a full-list change within five when others land first, and reports only who stayed', async () => {
+		const storyId = await newStory('Full list')
+		const { client, pinged } = racing(storyId, extra.slice(0, 3))
+		const wanted = extra.slice(3).map((userId, i) => ({ userId, email: `extra.${i + 3}@example.com` }))
+		expect(await replaceOwners(client, projectId, storyId, wanted)).toEqual([
+			{ field: 'owner', oldValue: null, newValue: 'extra.3@example.com' },
+			{ field: 'owner', oldValue: null, newValue: 'extra.4@example.com' },
+		])
+		expect((await ownerIds(storyId)).sort()).toEqual(extra.slice(0, 5).sort())
+		expect([...pinged]).toEqual([projectId])
 	})
 
 	it('refuses a sixth owner, and accepts one again after a remove', async () => {

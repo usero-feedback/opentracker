@@ -112,7 +112,7 @@ export async function moveStory(
 	const staying = story.owners.flatMap(o =>
 		members.filter(m => m.userId === o.userId && canOwnStories(m.role)).map(m => ({ userId: m.userId, email: m.email })),
 	)
-	const ownersDropped = await replaceOwners(prisma, storyId, staying)
+	const ownersDropped = await replaceOwners(prisma, toProjectId, storyId, staying)
 	projectChanged(prisma, fromProjectId, toProjectId)
 	// To the old project's webhooks the story is gone; they never learn where it went
 	queueWebhook(prisma, fromProjectId, actor, {

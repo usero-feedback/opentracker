@@ -732,7 +732,7 @@ export function createTrackerDb(
 		async setOwners(id: string, owners: ReadonlyArray<{ userId: string; email: string }>): Promise<boolean> {
 			const story = await prisma.story.findFirst({ where: { id, projectId }, select: { id: true } })
 			if (!story) return false
-			const changes = await replaceOwners(prisma, id, owners)
+			const changes = await replaceOwners(prisma, projectId, id, owners)
 			if (changes.length > 0) changed()
 			await recordChanges(id, changes)
 			return true

@@ -1,4 +1,5 @@
 import { Prisma, type PrismaClient } from '@prisma/client'
+import { projectChanged } from '~/live/notify.server'
 import { listMembers, normaliseEmail, type MemberRow } from './members.server'
 import { canOwnStories, MAX_OWNERS } from './owners'
 import { recordStoryEvents, type Actor, type StoryChange } from './story-events.server'
@@ -41,6 +42,7 @@ export function ownerChanges(before: string[], after: string[]): StoryChange[] {
 /** Replaces the story's owners; the caller has checked each one may own stories here. */
 export async function replaceOwners(
 	prisma: PrismaClient,
+	projectId: string,
 	storyId: string,
 	owners: ReadonlyArray<{ userId: string; email: string }>,
 ): Promise<StoryChange[]> {
@@ -60,13 +62,45 @@ export async function replaceOwners(
 			update: {},
 		})
 	}
+	const addedIds = added.map(o => o.userId)
+	const kept = await keepWithinLimit(prisma, projectId, storyId, addedIds)
 	return ownerChanges(
 		before.map(u => u.email),
-		owners.map(o => o.email),
+		owners.filter(o => had.has(o.userId) || kept.has(o.userId)).map(o => o.email),
 	)
 }
 
 const FULL_CHECKS = 5
+
+/** D1 has no transactions, so owners just added only stand once the story is seen within the limit; returns who stayed. */
+async function keepWithinLimit(
+	prisma: PrismaClient,
+	projectId: string,
+	storyId: string,
+	added: readonly string[],
+): Promise<ReadonlySet<string>> {
+	let mine = [...added]
+	const backOut = async (userIds: string[]) => {
+		await prisma.storyOwner.deleteMany({ where: { storyId, userId: { in: userIds } } })
+		mine = mine.filter(id => !userIds.includes(id))
+		// A board may have loaded while they were there
+		projectChanged(prisma, projectId)
+	}
+	for (let check = 0; check < FULL_CHECKS && mine.length > 0; check++) {
+		const now = await prisma.storyOwner.findMany({
+			where: { storyId },
+			orderBy: [{ createdAt: 'asc' }, { userId: 'asc' }],
+			select: { userId: true },
+		})
+		if (now.length <= MAX_OWNERS) return new Set(mine)
+		// Mine past the limit go; if none are, look again once the others have backed out
+		const past = now.slice(MAX_OWNERS).flatMap(o => (mine.includes(o.userId) ? [o.userId] : []))
+		if (past.length > 0) await backOut(past)
+	}
+	if (mine.length > 0) await backOut(mine)
+	return new Set()
+}
+
 const TOO_MANY_OWNERS = `A story can have at most ${MAX_OWNERS} owners.`
 const cannotOwn = (who: string, able: ReadonlyArray<{ email: string }>) =>
 	`${who} can't own stories in this project. Story owners must be one of: ${able.map(m => m.email).join(', ')}.`
@@ -91,19 +125,8 @@ export async function addOwner(prisma: PrismaClient, projectId: string, storyId:
 		if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2002') return { ok: true, changes: [] }
 		throw error
 	}
-	// D1 has no transactions, so check after writing: an add only stands once it has seen the story within the limit
-	for (let check = 0; check < FULL_CHECKS; check++) {
-		const now = await prisma.storyOwner.findMany({
-			where: { storyId },
-			orderBy: [{ createdAt: 'asc' }, { userId: 'asc' }],
-			select: { userId: true },
-		})
-		if (now.length <= MAX_OWNERS) return { ok: true, changes: ownerChanges([], [person.email]) }
-		// Past the limit: back out. Within it: look again once the others have
-		if (now.findIndex(o => o.userId === userId) >= MAX_OWNERS) break
-	}
-	await prisma.storyOwner.deleteMany({ where: { storyId, userId } })
-	return { ok: false, error: TOO_MANY_OWNERS }
+	const kept = await keepWithinLimit(prisma, projectId, storyId, [userId])
+	return kept.has(userId) ? { ok: true, changes: ownerChanges([], [person.email]) } : { ok: false, error: TOO_MANY_OWNERS }
 }
 
 /** Takes one person off the story and leaves the rest; no change when they don't own it. */
