@@ -19,7 +19,7 @@ import { SaveMark } from './SaveMark'
 import { StoryHistory } from './StoryHistory'
 import { StoryLabels } from './StoryLabels'
 import { useAutosaveField } from './use-autosave-field'
-import { UserAvatar, useCurrentUserEmail } from './UserAvatar'
+import { UserAvatar } from './UserAvatar'
 import type { Story, StoryType, StoryState, Label } from './types'
 
 const TaskTick = z.object({ type: z.literal('toggleTask'), storyId: z.string(), line: z.number(), done: z.boolean() })
@@ -87,7 +87,6 @@ export function ExpandedStoryDetails({ story, allLabels, onClose }: ExpandedStor
 	const proofUrl = useAutosaveField(story, 'proofUrl')
 	const [proofUrlInvalid, setProofUrlInvalid] = useState(false)
 	const [isEditingDescription, setIsEditingDescription] = useState(false)
-	const requesterEmail = useCurrentUserEmail()
 	const [copied, setCopied] = useState<'id' | 'link' | null>(null)
 	const blocked = useBlockedReason(story)
 	const [editingBlocked, setEditingBlocked] = useState(false)
@@ -422,8 +421,8 @@ export function ExpandedStoryDetails({ story, allLabels, onClose }: ExpandedStor
 					<div className={rowClass}>
 						<span className={rowLabel}>Requester</span>
 						<div className='flex items-center gap-2 min-w-0'>
-							<UserAvatar email={requesterEmail} />
-							<span className='text-xs text-slate-300 truncate'>{requesterEmail ?? 'You'}</span>
+							<UserAvatar name={story.requestedBy} />
+							<span className='text-xs text-slate-300 truncate'>{story.requestedBy ?? 'Unknown'}</span>
 						</div>
 					</div>
 

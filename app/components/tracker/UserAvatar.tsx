@@ -1,15 +1,17 @@
 import { useRouteLoaderData } from 'react-router'
 import { User } from 'lucide-react'
 import { cn } from '~/lib/utils'
+import { displayName } from '~/utils/board-access'
 import type { loader as rootLoader } from '~/root'
 
-// Projects have a single owner, so the signed-in user is the requester and every comment's author
-export function useCurrentUserEmail(): string | null {
-	return useRouteLoaderData<typeof rootLoader>('root')?.user?.email ?? null
+/** The signed-in person's display name, for what they are about to write. */
+export function useCurrentUserName(): string | null {
+	const email = useRouteLoaderData<typeof rootLoader>('root')?.user?.email
+	return email ? displayName(email) : null
 }
 
-export function UserAvatar({ email, className }: { email: string | null; className?: string }) {
-	const initial = email?.charAt(0).toUpperCase()
+export function UserAvatar({ name, className }: { name: string | null; className?: string }) {
+	const initial = name?.charAt(0).toUpperCase()
 	return (
 		<div
 			className={cn(

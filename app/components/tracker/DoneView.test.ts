@@ -22,6 +22,7 @@ function accepted(id: string, acceptedAt: string, points: number | null): Story 
 		startedAt: null,
 		startedBy: null,
 		proofUrl: null,
+		requestedBy: null,
 		labels: [],
 		comments: [],
 		commentCount: 0,

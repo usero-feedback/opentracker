@@ -3,6 +3,7 @@
 
 import type { Prisma, PrismaClient } from '@prisma/client'
 import { keyDisplayName } from './agent-presence'
+import { displayName } from './board-access'
 import { iterationNumberAt } from './iterations'
 import { defaultLabelColor, findLabelByName, normaliseLabelName } from './label-colors'
 import { CURRENT_COLUMN_STATES, endPosition, isCurrentColumnState, transitionPosition } from './story-position'
@@ -58,7 +59,15 @@ export interface Label {
 export interface Comment {
 	id: string
 	content: string
+	/** Display name of whoever wrote it; null when the account is gone or the viewer is the public */
+	author: string | null
 	createdAt: Date
+}
+
+const COMMENTS_INCLUDE = { orderBy: { createdAt: 'asc' }, include: { author: { select: { email: true } } } } as const
+
+function mapComment(c: { id: string; content: string; createdAt: Date; author: { email: string } | null }): Comment {
+	return { id: c.id, content: c.content, author: c.author ? displayName(c.author.email) : null, createdAt: c.createdAt }
 }
 
 export interface Story {
@@ -83,6 +92,8 @@ export interface Story {
 	/** Display name of the API key that started it; null for a person on the board */
 	startedBy: string | null
 	proofUrl: string | null
+	/** Display name of whoever filed it; null for the public or a deleted account */
+	requestedBy: string | null
 	createdAt: Date
 	updatedAt: Date
 }
@@ -112,19 +123,21 @@ export function stateChanges(
 }
 
 // Relation and columns every story read needs for presence and proof
-const PRESENCE_INCLUDE = { startedByKey: { select: { name: true } } } as const
+const PRESENCE_INCLUDE = { startedByKey: { select: { name: true } }, requestedBy: { select: { email: true } } } as const
 
 interface PresenceRecord {
 	startedAt: Date | null
 	proofUrl: string | null
 	startedByKey: { name: string } | null
+	requestedBy: { email: string } | null
 }
 
-function presenceFields(record: PresenceRecord): Pick<Story, 'startedAt' | 'startedBy' | 'proofUrl'> {
+function presenceFields(record: PresenceRecord): Pick<Story, 'startedAt' | 'startedBy' | 'proofUrl' | 'requestedBy'> {
 	return {
 		startedAt: record.startedAt,
 		startedBy: record.startedByKey ? keyDisplayName(record.startedByKey.name) : null,
 		proofUrl: record.proofUrl,
+		requestedBy: record.requestedBy ? displayName(record.requestedBy.email) : null,
 	}
 }
 
@@ -155,6 +168,7 @@ function mapStory(record: {
 	startedAt: Date | null
 	proofUrl: string | null
 	startedByKey: { name: string } | null
+	requestedBy: { email: string } | null
 	createdAt: Date
 	updatedAt: Date
 	labels: Array<{
@@ -168,6 +182,7 @@ function mapStory(record: {
 		id: string
 		content: string
 		createdAt: Date
+		author: { email: string } | null
 	}>
 	_count?: {
 		comments: number
@@ -188,11 +203,7 @@ function mapStory(record: {
 		acceptedAt: record.acceptedAt,
 		blockedReason: record.blockedReason,
 		labels: record.labels.map(sl => sl.label),
-		comments: record.comments.map(c => ({
-			id: c.id,
-			content: c.content,
-			createdAt: c.createdAt,
-		})),
+		comments: record.comments.map(mapComment),
 		commentCount: record._count?.comments ?? record.comments.length,
 		...presenceFields(record),
 		createdAt: record.createdAt,
@@ -219,6 +230,7 @@ function mapStoryWithoutComments(record: {
 	startedAt: Date | null
 	proofUrl: string | null
 	startedByKey: { name: string } | null
+	requestedBy: { email: string } | null
 	createdAt: Date
 	updatedAt: Date
 	labels: Array<{
@@ -259,7 +271,7 @@ function mapStoryWithoutComments(record: {
 // Public API - Multi-tenant tracker database
 // ============================================================================
 
-// actor: who is making the changes, for story history; its key, if any, is recorded on any story it starts.
+// actor: who is making the changes, for story history and as the author of stories and comments; its key, if any, is recorded on any story it starts.
 // record false: internal re-placement (a move between projects) that is not a change of its own
 export function createTrackerDb(
 	prisma: PrismaClient,
@@ -267,6 +279,7 @@ export function createTrackerDb(
 	{ actor = UNKNOWN_ACTOR, record = true }: { actor?: Actor; record?: boolean } = {},
 ) {
 	const actorKeyId = actor.keyId
+	const actorUserId = actor.userId
 	// Every write below calls this once it lands, so open boards reload
 	const changed = () => projectChanged(prisma, projectId)
 	const recordChanges = (storyId: string, changes: StoryChange[]) =>
@@ -364,9 +377,7 @@ export function createTrackerDb(
 							label: true,
 						},
 					},
-					comments: {
-						orderBy: { createdAt: 'asc' },
-					},
+					comments: COMMENTS_INCLUDE,
 					...PRESENCE_INCLUDE,
 					_count: {
 						select: { comments: true },
@@ -416,16 +427,8 @@ export function createTrackerDb(
 				return []
 			}
 
-			const comments = await prisma.comment.findMany({
-				where: { storyId },
-				orderBy: { createdAt: 'asc' },
-			})
-
-			return comments.map(c => ({
-				id: c.id,
-				content: c.content,
-				createdAt: c.createdAt,
-			}))
+			const comments = await prisma.comment.findMany({ where: { storyId }, ...COMMENTS_INCLUDE })
+			return comments.map(mapComment)
 		},
 
 		/** Newest first; empty for a story outside this project. */
@@ -487,13 +490,14 @@ export function createTrackerDb(
 						iteration: data.iteration,
 						position,
 						deadline: data.deadline,
+						requestedById: actorUserId,
 						labels: {
 							create: data.labels.map(label => ({ label: { connect: { id: label.id } } })),
 						},
 					},
 					include: {
 						labels: { include: { label: true } },
-						comments: { orderBy: { createdAt: 'asc' } },
+						comments: COMMENTS_INCLUDE,
 						...PRESENCE_INCLUDE,
 						_count: { select: { comments: true } },
 					},
@@ -803,18 +807,11 @@ export function createTrackerDb(
 		// Comments
 		async addComment(storyId: string, content: string): Promise<Comment> {
 			const comment = await prisma.comment.create({
-				data: {
-					storyId,
-					content,
-				},
+				data: { storyId, content, authorId: actorUserId },
+				include: COMMENTS_INCLUDE.include,
 			})
 			changed()
-
-			return {
-				id: comment.id,
-				content: comment.content,
-				createdAt: comment.createdAt,
-			}
+			return mapComment(comment)
 		},
 
 		async deleteComment(commentId: string): Promise<boolean> {

@@ -6,7 +6,7 @@ import { Button } from '~/components/ui/button'
 import { Markdown } from '~/components/ui/markdown'
 import { jsonToFormData } from '~/utils/deserialise'
 import { useBoardViewer } from './BoardAccess'
-import { UserAvatar, useCurrentUserEmail } from './UserAvatar'
+import { UserAvatar, useCurrentUserName } from './UserAvatar'
 import type { Comment } from './types'
 
 interface CommentSectionProps {
@@ -38,9 +38,8 @@ export function CommentSection({ storyId, comments: initialComments, commentCoun
 	const commentsFetcher = useFetcher<CommentsResponse>()
 	const [newComment, setNewComment] = useState('')
 	const [isCollapsed, setIsCollapsed] = useState(false)
-	// The owner wrote every comment; a visitor sees no name rather than their own
-	const currentEmail = useCurrentUserEmail()
-	const authorEmail = readOnly ? null : currentEmail
+	// Who is writing, for the composer and a comment still posting
+	const currentName = useCurrentUserName()
 
 	// addComment answers with the full list, so it's the freshest source once it has run
 	const postedComments = fetcher.data && 'comments' in fetcher.data ? fetcher.data.comments : undefined
@@ -111,12 +110,12 @@ export function CommentSection({ storyId, comments: initialComments, commentCoun
 					{!isLoadingComments && (comments.length > 0 || typeof pendingContent === 'string') && (
 						<div className='space-y-0 mb-4' aria-label='Comments'>
 							{comments.map(comment => (
-								<CommentRow key={comment.id} author={authorEmail} time={formatRelativeTime(comment.createdAt)}>
+								<CommentRow key={comment.id} author={comment.author} time={formatRelativeTime(comment.createdAt)}>
 									{comment.content}
 								</CommentRow>
 							))}
 							{typeof pendingContent === 'string' && (
-								<CommentRow author={authorEmail} time='posting' pending>
+								<CommentRow author={currentName} time='posting' pending>
 									{pendingContent}
 								</CommentRow>
 							)}
@@ -135,7 +134,7 @@ export function CommentSection({ storyId, comments: initialComments, commentCoun
 					{/* Comment Input */}
 					{!readOnly && (
 						<form onSubmit={handleSubmit} className='flex gap-3'>
-							<UserAvatar email={authorEmail} className='mt-1' />
+							<UserAvatar name={currentName} className='mt-1' />
 
 							<div className='flex-1'>
 								<Textarea
@@ -180,7 +179,7 @@ function CommentRow({
 }) {
 	return (
 		<div className={`flex gap-3 py-3 border-b border-slate-700/50 last:border-b-0 ${pending ? 'opacity-60' : ''}`}>
-			<UserAvatar email={author} />
+			<UserAvatar name={author} />
 			<div className='flex-1 min-w-0'>
 				<div className='flex items-baseline gap-2'>
 					{author && <span className='text-xs font-medium text-slate-300 truncate'>{author}</span>}
