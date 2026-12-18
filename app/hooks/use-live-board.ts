@@ -33,8 +33,8 @@ export function useLiveBoard({ paused }: { paused: boolean }): void {
 		if (timer.current !== null) clearTimeout(timer.current)
 		timer.current = setTimeout(() => {
 			timer.current = null
-			// A hidden or disconnected tab keeps the change pending and reloads once when it's back
-			if (!reload.pending || busyRef.current || document.hidden || live.current?.isDown()) return
+			// A hidden or offline tab keeps the change pending and reloads once when it's back; a failed reload loses the board
+			if (!reload.pending || busyRef.current || document.hidden || !navigator.onLine || live.current?.isDown()) return
 			reload.reloading()
 			void revalidate.current()
 		}, DEBOUNCE_MS)
