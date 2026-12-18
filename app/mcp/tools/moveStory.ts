@@ -5,7 +5,7 @@ import { defineTool } from '../types'
 export const moveStory = defineTool({
 	name: 'move_story',
 	description:
-		'Move a story, with its comments and labels, to another project. You must be an owner or member of both. It gets the next story number in the target, so its URL changes; the id stays. Labels are matched by name in the target and created there if missing. Placement: unscheduled and unstarted stories land in the icebox; started, finished, delivered and rejected keep their state in the current iteration; accepted stays accepted in Done with its acceptance date. Returns the moved story.',
+		'Move a story, with its comments and labels, to another project. You must be an owner or member of both. It gets the next story number in the target, so its URL changes; the id stays. Labels are matched by name in the target and created there if missing. Placement: unscheduled and unstarted stories land in the icebox; started, finished, delivered and rejected keep their state in the current iteration; accepted stays accepted in Done with its acceptance date. Points move as they are, even when the target uses another point scale; update_story re-estimates on it. Owners who are not owners or members of the target are dropped. Returns the moved story.',
 	inputSchema: {
 		projectId: projectIdArg.describe('The project the story is in now. Get it from list_projects.'),
 		storyId: storyIdArg,
@@ -23,6 +23,6 @@ export const moveStory = defineTool({
 		if (!to.ok) return { error: to.error }
 		const story = await moveStoryBetweenProjects(ctx.prisma, args.storyId, args.projectId, args.toProjectId, agentActor(ctx))
 		if (!story) return { error: `Story ${args.storyId} not found in project ${args.projectId}.` }
-		return { ok: serializeStory(ctx, args.toProjectId, story, false) }
+		return { ok: serializeStory(ctx, to.project, story, false) }
 	},
 })

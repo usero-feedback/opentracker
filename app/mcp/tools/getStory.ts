@@ -25,7 +25,7 @@ export function serializeHistory(events: StoredEvent[]) {
 
 export const getStory = defineTool({
 	name: 'get_story',
-	description: `One story in full: fields, label names, every comment oldest first, and history: the newest ${HISTORY_LIMIT} changes, newest first, each with at, actor (API key name, person, or "import"), actorType, field (created, title, description, type, points, priority, deadline, blockedReason, proofUrl, state, label, project) and oldValue/newValue as text (null for none; a label change has the name on one side; long values are cut at ${HISTORY_VALUE_MAX} characters). A rejected story carries rejectionReason, the newest "Rejected: " comment without the prefix (null when the reviewer gave none).`,
+	description: `One story in full: fields, label names, every comment oldest first, and history: the newest ${HISTORY_LIMIT} changes, newest first, each with at, actor (API key name, person, or "import"), actorType, field (created, title, description, type, points, priority, deadline, blockedReason, proofUrl, state, label, project, owner, requester, imported) and oldValue/newValue as text (null for none; a label or owner change has the name or email on one side; long values are cut at ${HISTORY_VALUE_MAX} characters). A rejected story carries rejectionReason, the newest "Rejected: " comment without the prefix (null when the reviewer gave none).`,
 	inputSchema: { projectId: projectIdArg, storyId: storyIdArg },
 	readOnly: true,
 	handler: async (args, ctx) => {
@@ -34,6 +34,6 @@ export const getStory = defineTool({
 		const db = createTrackerDb(ctx.prisma, args.projectId)
 		const [story, history] = await Promise.all([db.getStoryById(args.storyId), db.getStoryHistory(args.storyId, HISTORY_LIMIT)])
 		if (!story) return { error: `Story ${args.storyId} not found in project ${args.projectId}.` }
-		return { ok: { ...serializeStory(ctx, args.projectId, story, true), history: serializeHistory(history) } }
+		return { ok: { ...serializeStory(ctx, access.project, story, true), history: serializeHistory(history) } }
 	},
 })

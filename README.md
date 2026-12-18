@@ -44,11 +44,11 @@ key reads but cannot write. `update_story` handles the state changes: `started` 
 key's name and how long ago, and a story with no owners becomes the key user's), `owners` to set who is doing it, `finished` when
 the work is done with `proofUrl` set to the PR or preview link (shown on the card beside Accept and Reject), and the agent leaves
 its notes with `add_comment`. To work the board in a loop, the agent calls `next_story` (rejected stories first, with the
-reviewer's `rejectionReason`, then the top of the queue, started for it so two agents never take the same one), does the work,
-marks it `finished` and calls `next_story` again; `list_stories` with `owner: "me"` is its own work. Delivered, accepted and
-rejected are the review steps a human usually takes on the board; a reject can carry a one-line reason, saved as a comment. Every
-change to a story is kept in its history, which `get_story` returns and the open story shows with a revert per change. Details,
-transport and the env var config in [docs/mcp.md](docs/mcp.md).
+reviewer's `rejectionReason`, then the top of the queue, skipping stories a teammate owns, started for it so two agents never take
+the same one), does the work, marks it `finished` and calls `next_story` again; `list_stories` with `owner: "me"` is its own work.
+Delivered, accepted and rejected are the review steps a human usually takes on the board; a reject can carry a one-line reason,
+saved as a comment. Every change to a story is kept in its history, which `get_story` returns and the open story shows with a
+revert per change. Details, transport and the env var config in [docs/mcp.md](docs/mcp.md).
 
 A REST API is also available, see `API.md`.
 

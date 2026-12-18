@@ -102,7 +102,7 @@ export const listStories = defineTool({
 				stories: rows.map(r =>
 					serializeStory(
 						ctx,
-						args.projectId,
+						access.project,
 						{
 							...r,
 							type: r.type as StoryType,

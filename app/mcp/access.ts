@@ -2,7 +2,7 @@ import { z } from 'zod'
 import { canEdit, canManage, isMemberRole, type MemberRole } from '~/utils/board-access'
 import { MAX_OWNERS } from '~/utils/owners'
 import { resolveMember, resolveOwners } from '~/utils/owners.server'
-import { ANY_SCALE_POINTS, pointScaleOf, scaleValues } from '~/utils/project-settings'
+import { ANY_SCALE_POINTS, countedPoints, pointScaleOf, scaleValues } from '~/utils/project-settings'
 import { latestRejectionReason } from '~/utils/rejection'
 import { keyActor, type Actor } from '~/utils/story-events.server'
 import { createTrackerDb, type Label, type Story, type StoryState, type StoryType } from '~/utils/tracker-db.server'
@@ -63,22 +63,28 @@ export async function resolveMemberArg(ctx: McpContext, projectId: string, email
 /** read: any member; write: owners and members; manage: owners. */
 export type ProjectNeed = 'read' | 'write' | 'manage'
 
+/** What a story's JSON needs from its project. */
+export interface StoryProject {
+	id: string
+	estimateBugsAndChores: boolean
+}
+
 /** 404-shaped for both "missing" and "not a member", same as the REST routes, so ids cannot be enumerated. */
 export async function requireProjectAccess(
 	ctx: McpContext,
 	projectId: string,
 	need: ProjectNeed,
-): Promise<{ ok: true; role: MemberRole } | { ok: false; error: string }> {
+): Promise<{ ok: true; role: MemberRole; project: StoryProject } | { ok: false; error: string }> {
 	const member = await ctx.prisma.projectMember.findUnique({
 		where: { projectId_userId: { projectId, userId: ctx.user.id } },
-		select: { role: true },
+		select: { role: true, project: { select: { id: true, estimateBugsAndChores: true } } },
 	})
 	const role = member && isMemberRole(member.role) ? member.role : null
-	if (!role) {
+	if (!member || !role) {
 		return { ok: false, error: `Project ${projectId} not found for this API key. Call list_projects for the ids you can access.` }
 	}
 	const refusal = roleRefusal(role, need)
-	return refusal ? { ok: false, error: refusal } : { ok: true, role }
+	return refusal ? { ok: false, error: refusal } : { ok: true, role, project: member.project }
 }
 
 /** Why this role can't do it, or null when it can. */
@@ -165,7 +171,7 @@ export async function resolveLabels(
 	return { ok: true, labels: rows }
 }
 
-export function serializeStory(ctx: McpContext, projectId: string, story: Story, includeComments: boolean) {
+export function serializeStory(ctx: McpContext, project: StoryProject, story: Story, includeComments: boolean) {
 	return {
 		id: story.id,
 		number: story.number,
@@ -173,7 +179,8 @@ export function serializeStory(ctx: McpContext, projectId: string, story: Story,
 		description: story.description,
 		type: story.type,
 		state: story.state,
-		points: story.points,
+		// As the board shows them: none on a bug or chore the project doesn't estimate
+		points: countedPoints(story, project),
 		priority: story.priority,
 		iteration: story.iteration,
 		deadline: story.deadline,
@@ -201,6 +208,6 @@ export function serializeStory(ctx: McpContext, projectId: string, story: Story,
 			: {}),
 		createdAt: story.createdAt.toISOString(),
 		updatedAt: story.updatedAt.toISOString(),
-		url: storyUrl(ctx, projectId, story.number),
+		url: storyUrl(ctx, project.id, story.number),
 	}
 }

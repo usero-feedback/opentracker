@@ -15,6 +15,7 @@ import {
 	storyStateArg,
 	storyTypeArg,
 } from '../access'
+import { deadlineArg } from '~/utils/deadline'
 import { checkPoints } from '~/utils/project-settings.server'
 import { applyStoryState } from '~/utils/story-state'
 import { defineTool } from '../types'
@@ -30,11 +31,7 @@ export const createStory = defineTool({
 		type: storyTypeArg.default('feature'),
 		points: pointsArg.optional().describe(`${POINTS_HELP} Omit for unestimated.`),
 		labels: labelNamesArg.default([]),
-		deadline: z
-			.string()
-			.regex(/^\d{4}-\d{2}-\d{2}$/)
-			.optional()
-			.describe('YYYY-MM-DD, releases only.'),
+		deadline: deadlineArg.optional().describe('YYYY-MM-DD, releases only.'),
 		state: storyStateArg
 			.default('unscheduled')
 			.describe('Starting state. unscheduled = icebox; anything else goes into the current iteration.'),
@@ -83,6 +80,6 @@ export const createStory = defineTool({
 		const unchanged = args.state === data.state && !owners && !requester
 		const story = unchanged ? created : await db.getStoryById(created.id)
 		if (!story) return { error: `Story ${created.id} disappeared after create.` }
-		return { ok: serializeStory(ctx, args.projectId, story, false) }
+		return { ok: serializeStory(ctx, access.project, story, false) }
 	},
 })

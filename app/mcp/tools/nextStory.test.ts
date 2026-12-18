@@ -29,7 +29,14 @@ const Picked = z.object({
 const Empty = z.object({
 	story: z.null(),
 	message: z.string(),
-	counts: z.object({ started: z.number(), finished: z.number(), delivered: z.number(), blocked: z.number(), icebox: z.number() }),
+	counts: z.object({
+		started: z.number(),
+		finished: z.number(),
+		delivered: z.number(),
+		blocked: z.number(),
+		ownedByOthers: z.number(),
+		icebox: z.number(),
+	}),
 })
 
 beforeAll(async () => {
@@ -88,7 +95,7 @@ describe('next_story', () => {
 		expect(second).toMatchObject({ previousState: 'unstarted', story: { title: 'Fresh', state: 'started' } })
 
 		const empty = Empty.parse(await next(p))
-		expect(empty.counts).toEqual({ started: 3, finished: 1, delivered: 1, blocked: 0, icebox: 1 })
+		expect(empty.counts).toEqual({ started: 3, finished: 1, delivered: 1, blocked: 0, ownedByOthers: 0, icebox: 1 })
 		expect(empty.message).toContain('Nothing to pick up: no rejected or unstarted stories')
 		expect(empty.message).toContain('1 in the icebox')
 	})
@@ -112,13 +119,45 @@ describe('next_story', () => {
 	it('a claim only succeeds while the story is still in the picked state', async () => {
 		const p = await project('Claim')
 		const id = await story(p, 'Contested', 'unstarted', 0)
-		const candidate = await pickNext(prisma, p, undefined, [])
+		const candidate = await pickNext(prisma, p, me.user.id, undefined, [])
 		expect(candidate).toEqual({ id, state: 'unstarted', iteration: 1 })
 		if (!candidate) return
 		// Another agent starts it between the pick and the claim
 		await runTool(updateStory, { projectId: p, storyId: id, state: 'started' }, me)
 		expect(await claimStory(prisma, p, candidate, agentActor(me))).toBe(false)
-		expect(await pickNext(prisma, p, undefined, [])).toBeNull()
+		expect(await pickNext(prisma, p, me.user.id, undefined, [])).toBeNull()
+	})
+
+	it("leaves a teammate's stories alone, and takes unowned ones, your own and pairs you are in", async () => {
+		const p = await project('Owned')
+		await prisma.projectMember.create({ data: { projectId: p, userId: other.user.id, role: 'member' } })
+		const own = (storyId: string, ...users: McpContext[]) =>
+			prisma.storyOwner.createMany({ data: users.map(u => ({ storyId, userId: u.user.id })) })
+		const theirs = await story(p, 'Theirs', 'unstarted', 0)
+		await own(theirs, other)
+		const theirRework = await story(p, 'Their rework', 'rejected', 0)
+		await own(theirRework, other)
+		const pair = await story(p, 'Pair', 'unstarted', 1)
+		await own(pair, other, me)
+		const mine = await story(p, 'Mine', 'unstarted', 2)
+		await own(mine, me)
+		const free = await story(p, 'Free', 'unstarted', 3)
+
+		for (const id of [pair, mine, free]) expect(Picked.parse(await next(p)).story.id).toBe(id)
+		const empty = Empty.parse(await next(p))
+		expect(empty.counts).toMatchObject({ ownedByOthers: 2, blocked: 0 })
+		expect(empty.message).toContain('every rejected or unstarted story is owned by someone else (2).')
+		expect(Picked.parse(okOf(await runTool(nextStory, { projectId: p }, other))).story.id).toBe(theirRework)
+	})
+
+	it('a claim fails when a teammate took the story after it was picked', async () => {
+		const p = await project('Taken')
+		const id = await story(p, 'Going', 'unstarted', 0)
+		const candidate = await pickNext(prisma, p, me.user.id, undefined, [])
+		if (!candidate) throw new Error('expected a candidate')
+		await prisma.storyOwner.create({ data: { storyId: id, userId: other.user.id } })
+		expect(await claimStory(prisma, p, candidate, agentActor(me))).toBe(false)
+		expect((await prisma.story.findUniqueOrThrow({ where: { id }, select: { state: true } })).state).toBe('unstarted')
 	})
 
 	it('parallel calls never hand out the same story', async () => {

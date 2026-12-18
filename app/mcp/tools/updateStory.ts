@@ -121,6 +121,6 @@ export const updateStory = defineTool({
 
 		const story = await db.getStoryById(storyId)
 		if (!story) return { error: `Story ${storyId} disappeared during update.` }
-		return { ok: serializeStory(ctx, projectId, story, false) }
+		return { ok: serializeStory(ctx, access.project, story, false) }
 	},
 })
