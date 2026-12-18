@@ -9,7 +9,16 @@ const PIVOTAL_EXPORT = path.resolve('e2e/fixtures/acme_web_20250320_0915.csv')
 // The parts of the file a board shows; ids and exportedAt differ between projects by design
 const ExportFile = z.object({
 	format: z.literal('opentracker-export'),
-	project: z.object({ name: z.string(), iterationLength: z.number(), velocity: z.number(), createdAt: z.string() }),
+	project: z.object({
+		name: z.string(),
+		iterationLength: z.number(),
+		startWeekday: z.number(),
+		pointScale: z.string(),
+		estimateBugsAndChores: z.boolean(),
+		velocity: z.number(),
+		velocityWindow: z.number(),
+		createdAt: z.string(),
+	}),
 	labels: z.array(z.object({ name: z.string(), color: z.string() })),
 	stories: z.array(
 		z.object({
@@ -21,6 +30,8 @@ const ExportFile = z.object({
 			iteration: z.number().nullable(),
 			position: z.number(),
 			labels: z.array(z.string()),
+			requester: z.string().nullable(),
+			owners: z.array(z.string()),
 			comments: z.array(z.object({ body: z.string(), createdAt: z.string() })),
 			history: z.array(z.object({ field: z.string(), actor: z.string(), from: z.string().nullable() })),
 		}),

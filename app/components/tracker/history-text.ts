@@ -70,7 +70,8 @@ export function describeChange(entry: Pick<HistoryEntry, 'field' | 'oldValue' | 
 		case 'label':
 			return to !== null ? { text: `added label ${to}`, detail: null } : { text: `removed label ${from ?? ''}`, detail: null }
 		case 'imported':
-			return { text: 'imported this from an export', detail: null }
+			// Opens to name the people who aren't on this project
+			return { text: 'imported this from an export', detail: hidden || to === null ? null : 'text' }
 		case 'project':
 			if (hidden || from === null || to === null) return { text: 'moved this here from another project', detail: null }
 			return { text: `moved this from ${from} to ${to}`, detail: null }

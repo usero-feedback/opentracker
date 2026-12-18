@@ -1,18 +1,21 @@
 import type { Prisma, PrismaClient } from '@prisma/client'
 import { z } from 'zod'
 import { projectChanged } from '~/live/notify.server'
-import { ownerMembership } from '../members.server'
+import { listMembers, type MemberRow, normaliseEmail, ownerMembership } from '../members.server'
+import { canOwnStories } from '../owners'
 import {
-	COMMENT_ROWS_PER_INSERT,
+	EXPORT_COMMENT_ROWS_PER_INSERT,
 	EXPORT_STORY_ROWS_PER_INSERT,
 	exportInsertCount,
 	LABEL_ROWS_PER_INSERT,
 	MAX_INSERTS_ONE_STORY,
 	MAX_INSERTS_PER_REQUEST,
+	OWNER_ROWS_PER_INSERT,
 	splitEvery,
 } from '../pivotal-import/chunks'
 import { createImportToken } from '../pivotal-import/import-token'
 import { createLabels, type ImportAuth, requireImportProject } from '../pivotal-import/import.server'
+import { serializeSchedule } from '../project-settings'
 import { type Actor, insertEventRows, type StoryChange, type StoryEventRow, userActor } from '../story-events.server'
 import { type ExportHistory, ExportLabelSchema, ExportProjectSchema, type ExportStory, ExportStorySchema } from './format'
 
@@ -28,7 +31,11 @@ export const ExportImportRequestSchema = z.discriminatedUnion('type', [
 		project: ExportProjectSchema.pick({
 			velocity: true,
 			velocityOverride: true,
+			velocityWindow: true,
 			iterationLength: true,
+			iterationSchedule: true,
+			pointScale: true,
+			estimateBugsAndChores: true,
 			nextStoryNumber: true,
 			createdAt: true,
 		}),
@@ -50,7 +57,7 @@ export const ExportImportRequestSchema = z.discriminatedUnion('type', [
 ])
 export type ExportImportRequest = z.infer<typeof ExportImportRequestSchema>
 
-/** Creates the project with the export's calendar, velocity, counter and labels; private until the owner shares it. */
+/** Creates the project with the export's settings, counter and labels; private until the owner shares it. */
 export async function startExportImport(
 	prisma: PrismaClient,
 	userId: string,
@@ -59,6 +66,7 @@ export async function startExportImport(
 	now = new Date(),
 ): Promise<{ projectId: string; importToken: string }> {
 	const { project: settings } = input
+	const schedule = settings.iterationSchedule?.map(s => ({ from: s.from, start: new Date(s.start), length: s.length }))
 	const project = await prisma.project.create({
 		data: {
 			name: input.name,
@@ -66,7 +74,11 @@ export async function startExportImport(
 			members: ownerMembership(userId),
 			velocity: settings.velocity,
 			velocityOverride: settings.velocityOverride,
+			velocityWindow: settings.velocityWindow,
 			iterationLength: settings.iterationLength,
+			iterationSchedule: schedule ? serializeSchedule(schedule) : null,
+			pointScale: settings.pointScale,
+			estimateBugsAndChores: settings.estimateBugsAndChores,
 			nextStoryNumber: settings.nextStoryNumber,
 			createdAt: new Date(settings.createdAt),
 		},
@@ -78,17 +90,33 @@ export async function startExportImport(
 	return { projectId: project.id, importToken: await createImportToken(secret, userId, project.id, now) }
 }
 
-function historyActor(entry: ExportHistory, user: { id: string; email: string }, keyIds: Map<string, string>): Actor {
+type FindMember = (email: string) => MemberRow | undefined
+
+/** The requester, owners and comment authors who aren't on this project, as one line for the story's "imported" row. */
+export function unmatchedPeople(story: ExportStory, findMember: FindMember): string | null {
+	const parts: string[] = []
+	if (story.requester !== null && !findMember(story.requester)) parts.push(`requester ${story.requester}`)
+	for (const owner of story.owners) if (!findMember(owner)) parts.push(`owner ${owner}`)
+	// Numbered oldest first, as the file lists them
+	const comments = new Map<string, number[]>()
+	for (const [i, { author }] of story.comments.entries()) {
+		if (author === null || findMember(author)) continue
+		comments.set(author, [...(comments.get(author) ?? []), i + 1])
+	}
+	for (const [author, numbers] of comments)
+		parts.push(`${numbers.length === 1 ? 'comment' : 'comments'} ${numbers.join(', ')} by ${author}`)
+	return parts.length === 0 ? null : `Not on this project: ${parts.join('; ')}`
+}
+
+function historyActor(entry: ExportHistory, userId: string, findMember: FindMember, keyIds: Map<string, string>): Actor {
 	switch (entry.actorType) {
 		case 'import':
 			return { userId: null, keyId: null, label: entry.actor }
 		case 'person':
-			return { userId: entry.actor === user.email ? user.id : UNMATCHED_ACTOR_ID, keyId: null, label: entry.actor }
+			return { userId: findMember(entry.actor)?.userId ?? UNMATCHED_ACTOR_ID, keyId: null, label: entry.actor }
 		case 'agent': {
 			const keyId = keyIds.get(entry.actor)
-			return keyId
-				? { userId: user.id, keyId, label: entry.actor }
-				: { userId: null, keyId: UNMATCHED_ACTOR_ID, label: entry.actor }
+			return keyId ? { userId, keyId, label: entry.actor } : { userId: null, keyId: UNMATCHED_ACTOR_ID, label: entry.actor }
 		}
 	}
 }
@@ -118,10 +146,13 @@ export async function importExportStories(
 		projectId,
 		[...new Set(stories.flatMap(s => s.labels))].filter(name => !known.has(name)),
 	)
-	const [labels, keys] = await Promise.all([
+	const [labels, keys, members] = await Promise.all([
 		prisma.label.findMany({ where: { projectId }, select: { id: true, name: true } }),
 		prisma.apiKey.findMany({ where: { userId: user.id }, select: { id: true, name: true } }),
+		listMembers(prisma, projectId),
 	])
+	const membersByEmail = new Map(members.map(m => [normaliseEmail(m.email), m]))
+	const findMember: FindMember = email => membersByEmail.get(normaliseEmail(email))
 	const labelIds = new Map<string, string>()
 	for (const label of labels) if (!labelIds.has(label.name)) labelIds.set(label.name, label.id)
 	const keyIds = new Map(keys.map(k => [k.name, k.id]))
@@ -130,6 +161,7 @@ export async function importExportStories(
 	const storyRows: Prisma.StoryCreateManyInput[] = []
 	const commentRows: Prisma.CommentCreateManyInput[] = []
 	const labelRows: Prisma.StoryLabelCreateManyInput[] = []
+	const ownerRows: Prisma.StoryOwnerCreateManyInput[] = []
 	const events: StoryEventRow[] = []
 	for (const story of stories) {
 		const id = crypto.randomUUID()
@@ -152,12 +184,28 @@ export async function importExportStories(
 			startedByKeyId: story.startedBy === null ? null : (keyIds.get(story.startedBy) ?? null),
 			blockedReason: story.blockedReason,
 			proofUrl: story.proofUrl,
+			requestedById: story.requester === null ? null : (findMember(story.requester)?.userId ?? null),
 			createdAt: new Date(story.createdAt),
 			updatedAt: new Date(story.updatedAt),
 		})
 		for (const comment of story.comments) {
-			commentRows.push({ id: nextId(), storyId: id, content: comment.body, createdAt: new Date(comment.createdAt) })
+			commentRows.push({
+				id: nextId(),
+				storyId: id,
+				content: comment.body,
+				authorId: comment.author === null ? null : (findMember(comment.author)?.userId ?? null),
+				createdAt: new Date(comment.createdAt),
+			})
 		}
+		const ownerIds = new Set(
+			story.owners.flatMap(email => {
+				const member = findMember(email)
+				return member && canOwnStories(member.role) ? [member.userId] : []
+			}),
+		)
+		// A millisecond apart keeps the file's order
+		for (const [n, userId] of [...ownerIds].entries())
+			ownerRows.push({ storyId: id, userId, createdAt: new Date(now.getTime() + n) })
 		for (const name of new Set(story.labels)) {
 			const labelId = labelIds.get(name)
 			if (labelId) labelRows.push({ storyId: id, labelId })
@@ -174,14 +222,16 @@ export async function importExportStories(
 		})
 		for (const entry of story.history) {
 			const change = { field: entry.field, oldValue: entry.from, newValue: entry.to }
-			events.push(event(historyActor(entry, user, keyIds), change, new Date(entry.at)))
+			events.push(event(historyActor(entry, user.id, findMember, keyIds), change, new Date(entry.at)))
 		}
-		events.push(event(userActor(user), { field: 'imported', oldValue: story.id, newValue: null }, now))
+		const imported: StoryChange = { field: 'imported', oldValue: story.id, newValue: unmatchedPeople(story, findMember) }
+		events.push(event(userActor(user), imported, now))
 	}
 
 	for (const rows of splitEvery(storyRows, EXPORT_STORY_ROWS_PER_INSERT)) await prisma.story.createMany({ data: rows })
-	for (const rows of splitEvery(commentRows, COMMENT_ROWS_PER_INSERT)) await prisma.comment.createMany({ data: rows })
+	for (const rows of splitEvery(commentRows, EXPORT_COMMENT_ROWS_PER_INSERT)) await prisma.comment.createMany({ data: rows })
 	for (const rows of splitEvery(labelRows, LABEL_ROWS_PER_INSERT)) await prisma.storyLabel.createMany({ data: rows })
+	for (const rows of splitEvery(ownerRows, OWNER_ROWS_PER_INSERT)) await prisma.storyOwner.createMany({ data: rows })
 	await insertEventRows(prisma, events)
 	projectChanged(prisma, projectId)
 	return { imported: stories.length }

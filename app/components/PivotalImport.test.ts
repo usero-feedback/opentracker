@@ -7,22 +7,25 @@ import { parsePivotalCsv } from '~/utils/pivotal-import/pivotal'
 import type { ProjectExport } from '~/utils/project-export/format'
 import { runExportImport, runPivotalImport } from './PivotalImport'
 
-const Body = z.object({ type: z.string() })
+const Body = z.looseObject({ type: z.string() })
 
 // Answers the import endpoint like the server, except that `failing` request types fail
 function stubImportServer(failing: string[]) {
 	const sent: string[] = []
+	const bodies: unknown[] = []
 	const stored = new Map<string, string>()
 	vi.stubGlobal('sessionStorage', { setItem: (key: string, value: string) => stored.set(key, value) })
 	vi.stubGlobal('fetch', async (_url: string, init: { body: FormData }) => {
-		const { type } = Body.parse(JSON.parse(String(init.body.get('json'))))
+		const body = Body.parse(JSON.parse(String(init.body.get('json'))))
+		const { type } = body
 		sent.push(type)
+		bodies.push(body)
 		if (failing.includes(type)) return Response.json({ error: 'Nope' }, { status: 500 })
 		if (type === 'start' || type === 'startExport') return Response.json({ projectId: 'p1', importToken: 't' })
 		if (type === 'stories') return Response.json({ imported: 1, numbers: [{ pivotalId: '187000109', number: 7 }] })
 		return Response.json({ ok: true })
 	})
-	return { sent, stored }
+	return { sent, bodies, stored }
 }
 
 afterEach(() => {
@@ -65,6 +68,10 @@ describe('runExportImport', () => {
 			velocity: 10,
 			velocityOverride: null,
 			iterationLength: 7,
+			iterationSchedule: null,
+			pointScale: 'fibonacci',
+			estimateBugsAndChores: true,
+			velocityWindow: 2,
 			nextStoryNumber: 2,
 			isPublic: false,
 			createdAt: at,
@@ -87,6 +94,7 @@ describe('runExportImport', () => {
 				blockedReason: null,
 				proofUrl: null,
 				requester: null,
+				owners: [],
 				startedBy: null,
 				createdAt: at,
 				updatedAt: at,
@@ -99,9 +107,12 @@ describe('runExportImport', () => {
 	}
 
 	it('sends the stories in chunks and leaves a result line', async () => {
-		const { sent, stored } = stubImportServer([])
+		const { sent, bodies, stored } = stubImportServer([])
 		expect(await runExportImport('Acme', data, () => undefined)).toBe('p1')
 		expect(sent).toEqual(['startExport', 'exportStories'])
+		expect(bodies[0]).toMatchObject({
+			project: { iterationSchedule: null, pointScale: 'fibonacci', estimateBugsAndChores: true, velocityWindow: 2 },
+		})
 		expect(stored.get(importResultKey('p1'))).toBe('Imported 1 story, 1 label, 1 comment.')
 	})
 

@@ -6,6 +6,7 @@ import { loader as exportLoader } from '~/routes/tracker.$projectId_.export[.]js
 import { sessionCookie, testContext } from '~/test/context'
 import { createTestDb } from '~/test/d1'
 import { chunkExportStories, exportInsertCount, MAX_INSERTS_PER_REQUEST } from '../pivotal-import/chunks'
+import { ownerMembership } from '../members.server'
 import { ImportNotFoundError } from '../pivotal-import/import.server'
 import { EXPORT_PAGE, EXPORT_PROJECT_SELECT, projectExportPieces } from './export.server'
 import { type ExportStory, nextNumberAfter, type ProjectExport, readProjectExport } from './format'
@@ -13,6 +14,10 @@ import { ExportImportRequestSchema, importExportStories, startExportImport, UNMA
 
 const SECRET = 'test-secret'
 const NOW = new Date('2026-12-18T09:00:00Z')
+const SCHEDULE = [
+	{ from: 1, start: '2025-01-06T00:00:00.000Z', length: 14 },
+	{ from: 5, start: '2025-03-05T00:00:00.000Z', length: 7 },
+]
 
 let prisma: PrismaClient
 let db: Awaited<ReturnType<typeof createTestDb>>
@@ -95,9 +100,15 @@ async function seedProject(userId: string): Promise<string> {
 		data: {
 			name: 'Round trip',
 			userId,
+			members: ownerMembership(userId),
 			velocity: 7,
 			velocityOverride: 9,
-			iterationLength: 14,
+			velocityWindow: 2,
+			// Four fortnights from a Monday, then weeks from a Wednesday
+			iterationLength: 7,
+			iterationSchedule: JSON.stringify(SCHEDULE),
+			pointScale: 'fibonacci',
+			estimateBugsAndChores: true,
 			nextStoryNumber: 40,
 			createdAt: new Date('2025-01-06T00:00:00Z'),
 		},
@@ -132,6 +143,8 @@ async function seedProject(userId: string): Promise<string> {
 				startedByKeyId: key.id,
 				blockedReason: 'Waiting on TR-1',
 				proofUrl: 'https://github.com/o/r/pull/1',
+				requestedById: userId,
+				owners: { create: [{ userId }] },
 				labels: { create: [{ labelId: ux.id }, { labelId: api.id }] },
 			},
 		}),
@@ -157,7 +170,7 @@ async function seedProject(userId: string): Promise<string> {
 	await prisma.comment.createMany({
 		data: [
 			{ id: `${project.id}-c-b`, storyId: started.id, content: 'Second, same millisecond', createdAt: same },
-			{ id: `${project.id}-c-a`, storyId: started.id, content: 'First, same millisecond', createdAt: same },
+			{ id: `${project.id}-c-a`, storyId: started.id, content: 'First, same millisecond', authorId: userId, createdAt: same },
 			{ id: `${project.id}-c-c`, storyId: started.id, content: 'Later', createdAt: new Date('2025-02-04T00:00:00Z') },
 		],
 	})
@@ -219,7 +232,21 @@ describe('full project export', () => {
 		expect(first.file).toMatchObject({ format: 'opentracker-export', version: 1, exportedAt: NOW.toISOString() })
 		expect(first.file.stories.map(s => s.number)).toEqual([1, 3, 7, 12])
 		const started = first.file.stories[1]
-		expect(started).toMatchObject({ startedBy: 'claude-laptop', labels: ['api', 'ux'], requester: null })
+		expect(started).toMatchObject({
+			startedBy: 'claude-laptop',
+			labels: ['api', 'ux'],
+			requester: owner.email,
+			owners: [owner.email],
+		})
+		expect(started.comments.map(c => c.author)).toEqual([owner.email, null, null])
+		expect(first.file.project).toMatchObject({
+			iterationLength: 7,
+			iterationSchedule: SCHEDULE,
+			startWeekday: 3,
+			pointScale: 'fibonacci',
+			estimateBugsAndChores: true,
+			velocityWindow: 2,
+		})
 		expect(started.comments.map(c => c.body)).toEqual(['First, same millisecond', 'Second, same millisecond', 'Later'])
 		expect(started.history.map(h => [h.actorType, h.actor])).toEqual([
 			['import', 'import'],
@@ -263,6 +290,54 @@ describe('full project export', () => {
 		expect(copy.stories[1].startedBy).toBeNull()
 		const unmatched = await prisma.storyEvent.count({ where: { projectId: copyId, actorUserId: UNMATCHED_ACTOR_ID } })
 		expect(unmatched).toBe(2)
+		expect(copy.stories[1]).toMatchObject({ requester: null, owners: [] })
+		expect(copy.stories[1].comments.map(c => c.author)).toEqual([null, null, null])
+		expect(copy.stories[1].history.at(-1)).toMatchObject({
+			field: 'imported',
+			to: `Not on this project: requester ${owner.email}; owner ${owner.email}; comment 1 by ${owner.email}`,
+		})
+	}, 30_000)
+
+	it('names only people on the project, and an import keeps the ones it can match', async () => {
+		const teammate = await prisma.user.create({ data: { email: 'Sam@example.com', password: 'x' } })
+		const gone = await prisma.user.create({ data: { email: 'gone@example.com', password: 'x' } })
+		const projectId = await seedProject(owner.id)
+		await prisma.projectMember.create({ data: { projectId, userId: teammate.id, role: 'member' } })
+		const story = await prisma.story.findFirstOrThrow({ where: { projectId, number: 3 }, select: { id: true } })
+		await prisma.story.update({ where: { id: story.id }, data: { requestedById: teammate.id, updatedAt: NOW } })
+		await prisma.storyOwner.createMany({
+			data: [
+				{ storyId: story.id, userId: teammate.id, createdAt: new Date(Date.now() + 1000) },
+				{ storyId: story.id, userId: gone.id, createdAt: new Date(Date.now() + 2000) },
+			],
+		})
+		await prisma.comment.createMany({
+			data: [
+				{ storyId: story.id, content: 'From Sam', authorId: teammate.id, createdAt: new Date('2025-02-05T00:00:00Z') },
+				{ storyId: story.id, content: 'From someone gone', authorId: gone.id, createdAt: new Date('2025-02-06T00:00:00Z') },
+				{ storyId: story.id, content: 'Sam again', authorId: teammate.id, createdAt: new Date('2025-02-07T00:00:00Z') },
+			],
+		})
+
+		const { text, file } = await exportProject(projectId)
+		expect(text).not.toContain('gone@example.com')
+		expect(file.stories[1]).toMatchObject({ requester: 'Sam@example.com', owners: [owner.email, 'Sam@example.com'] })
+		expect(file.stories[1].comments.map(c => c.author)).toEqual([
+			owner.email,
+			null,
+			null,
+			'Sam@example.com',
+			null,
+			'Sam@example.com',
+		])
+
+		const { file: copy } = await exportProject(await importFile(file, owner))
+		expect(copy.stories[1]).toMatchObject({ requester: null, owners: [owner.email] })
+		expect(copy.stories[1].comments.map(c => c.author)).toEqual([owner.email, null, null, null, null, null])
+		expect(copy.stories[1].history.at(-1)?.to).toBe(
+			'Not on this project: requester Sam@example.com; owner Sam@example.com; comments 4, 6 by Sam@example.com',
+		)
+		expect(copy.stories[0].history.at(-1)?.to).toBeNull()
 	}, 30_000)
 
 	it('stops a chunk for a project the caller did not start', async () => {
@@ -318,10 +393,10 @@ describe('full project export', () => {
 			const exportQueries = counter.count()
 			expect(file.stories).toHaveLength(count)
 			expect(file.stories.every(s => s.comments.length === 1 && s.history.length === 3 && s.labels[0] === 'bulk')).toBe(true)
-			// The project and labels once, stories, story labels, comments and history per page, then one empty page
+			// The project, labels and members once, stories, story labels, owners, comments and history per page, then one empty page
 			const pages = Math.ceil(count / EXPORT_PAGE)
-			expect(exportQueries).toBeGreaterThan(pages * 4)
-			expect(exportQueries).toBeLessThanOrEqual(3 + pages * 4)
+			expect(exportQueries).toBeGreaterThan(pages * 5)
+			expect(exportQueries).toBeLessThanOrEqual(5 + pages * 5)
 
 			const chunks = chunkExportStories(file.stories)
 			for (const chunk of chunks) expect(exportInsertCount(chunk)).toBeLessThanOrEqual(MAX_INSERTS_PER_REQUEST)
@@ -362,6 +437,7 @@ const story: ExportStory = {
 	blockedReason: null,
 	proofUrl: null,
 	requester: null,
+	owners: [],
 	startedBy: null,
 	createdAt: NOW.toISOString(),
 	updatedAt: NOW.toISOString(),
@@ -395,6 +471,20 @@ describe('readProjectExport', () => {
 		expect(() => readProjectExport({ ...file, version: 2 })).toThrow('newer version')
 		expect(() => readProjectExport({ ...file, stories: [story, story] })).toThrow('Story number 1 appears twice')
 		expect(() => readProjectExport({ ...file, stories: [{ ...story, state: 'doing' }] })).toThrow('stories.0.state')
+		const backwards = { ...file.project, iterationSchedule: [...SCHEDULE].reverse() }
+		expect(() => readProjectExport({ ...file, project: backwards })).toThrow('must start at iteration 1')
+	})
+
+	it('reads a file made before owners and project settings were exported', () => {
+		const { owners: _owners, ...old } = story
+		const read = readProjectExport({ ...file, stories: [old] })
+		expect(read.stories[0].owners).toEqual([])
+		expect(read.project).toMatchObject({
+			iterationSchedule: null,
+			pointScale: 'powers',
+			estimateBugsAndChores: false,
+			velocityWindow: 3,
+		})
 	})
 })
 
@@ -439,9 +529,21 @@ describe('the busiest story', () => {
 })
 
 describe('JSON export route', () => {
-	it('lets only the owner download it', async () => {
+	it('lets only owners and members download it', async () => {
 		const projectId = await seedProject(owner.id)
-		const [ownerCookie, strangerCookie] = await Promise.all([sessionCookie(context, owner), sessionCookie(context, stranger)])
+		const [member, viewer] = await Promise.all([
+			prisma.user.create({ data: { email: 'member@example.com', password: 'x' } }),
+			prisma.user.create({ data: { email: 'viewer@example.com', password: 'x' } }),
+		])
+		await prisma.projectMember.createMany({
+			data: [
+				{ projectId, userId: member.id, role: 'member' },
+				{ projectId, userId: viewer.id, role: 'viewer' },
+			],
+		})
+		const [ownerCookie, strangerCookie, memberCookie, viewerCookie] = await Promise.all(
+			[owner, stranger, member, viewer].map(user => sessionCookie(context, user)),
+		)
 		const get = async (cookie: string | null) => {
 			const request = new Request(`http://localhost/tracker/${projectId}/export.json`, {
 				headers: cookie ? { Cookie: cookie } : {},
@@ -459,11 +561,14 @@ describe('JSON export route', () => {
 		expect(response.headers.get('Content-Disposition')).toMatch(/^attachment; filename="Round_trip_\d{8}_\d{4}\.json"$/)
 		const raw: unknown = await response.json()
 		expect(readProjectExport(raw).stories).toHaveLength(4)
+		expect((await get(memberCookie)).status).toBe(200)
+		expect((await get(viewerCookie)).status).toBe(404)
 		expect((await get(strangerCookie)).status).toBe(404)
 		expect((await get(null)).status).toBe(302)
 
-		// A public board is still the owner's to export
+		// A public board is still only the team's to export: the file holds people's emails
 		await prisma.project.update({ where: { id: projectId }, data: { isPublic: true } })
 		expect((await get(strangerCookie)).status).toBe(404)
+		expect((await get(viewerCookie)).status).toBe(404)
 	})
 })

@@ -5,7 +5,7 @@ import { importResultKey } from '~/components/ImportResultBanner'
 import { cn } from '~/lib/utils'
 import { jsonToFormData } from '~/utils/deserialise'
 import { chunkExportStories, chunkStories } from '~/utils/pivotal-import/chunks'
-import { DEFAULT_POINT_SCALE, scaleValues, type PointScale } from '~/utils/project-settings'
+import { scaleValues, type PointScale } from '~/utils/project-settings'
 import { buildImportPlan, type ImportPlan, type ImportSummary, projectNameFromFileName } from '~/utils/pivotal-import/mapping'
 import { parsePivotalCsv, PivotalImportError } from '~/utils/pivotal-import/pivotal'
 import { ExportFileError, nextNumberAfter, type ProjectExport, readProjectExport } from '~/utils/project-export/format'
@@ -110,7 +110,11 @@ export async function runExportImport(name: string, data: ProjectExport, onProgr
 			project: {
 				velocity: project.velocity,
 				velocityOverride: project.velocityOverride,
+				velocityWindow: project.velocityWindow,
 				iterationLength: project.iterationLength,
+				iterationSchedule: project.iterationSchedule,
+				pointScale: project.pointScale,
+				estimateBugsAndChores: project.estimateBugsAndChores,
 				nextStoryNumber: nextNumberAfter(data),
 				createdAt: project.createdAt,
 			},
@@ -128,7 +132,7 @@ export async function runExportImport(name: string, data: ProjectExport, onProgr
 		await post({ type: 'abort', projectId, importToken }).catch(() => undefined)
 		throw error
 	}
-	sessionStorage.setItem(importResultKey(projectId), resultLine(exportSummary(data), DEFAULT_POINT_SCALE))
+	sessionStorage.setItem(importResultKey(projectId), resultLine(exportSummary(data), project.pointScale))
 	return projectId
 }
 

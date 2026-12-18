@@ -1,8 +1,9 @@
 # Full project export (JSON)
 
-Export everything (JSON) in the board sidebar downloads one file, `<Project_name>_<yyyymmdd>_<hhmm>.json`. Only the project
-owner can download it (`GET /tracker/<projectId>/export.json`, anyone else gets a 404). Importing it on the new project page
-gives an identical project: same story numbers, order, states, iterations, labels, comments and history.
+Export everything (JSON) in the board sidebar downloads one file, `<Project_name>_<yyyymmdd>_<hhmm>.json`. Only the project's
+owners and members can download it (`GET /tracker/<projectId>/export.json`); viewers and the public get a 404, because the file
+holds people's emails. Importing it on the new project page gives an identical project: same settings, story numbers, order,
+states, iterations, labels, comments and history.
 
 Validation lives in `app/utils/project-export/format.ts` (zod); this page and that file must agree.
 
@@ -13,13 +14,18 @@ Validation lives in `app/utils/project-export/format.ts` (zod); this page and th
   "format": "opentracker-export",
   "version": 1,
   "exportedAt": "2026-12-18T09:00:00.000Z",
-  "project": { "id", "name", "velocity", "velocityOverride", "iterationLength", "nextStoryNumber", "isPublic", "createdAt" },
+  "project": {
+    "id", "name", "velocity", "velocityOverride", "velocityWindow",
+    "iterationLength", "iterationSchedule": [{ "from", "start", "length" }], "startWeekday",
+    "pointScale", "estimateBugsAndChores",
+    "nextStoryNumber", "isPublic", "createdAt"
+  },
   "labels": [{ "id", "name", "color" }],
   "stories": [
     {
       "id", "number", "type", "title", "description", "state", "points", "priority", "iteration", "position",
       "labels": ["label name"],
-      "deadline", "blockedReason", "proofUrl", "requester", "startedBy",
+      "deadline", "blockedReason", "proofUrl", "requester", "owners": ["email"], "startedBy",
       "createdAt", "updatedAt", "acceptedAt", "startedAt",
       "comments": [{ "id", "author", "body", "createdAt" }],
       "history": [{ "at", "actor", "actorType", "field", "from", "to" }]
@@ -29,13 +35,30 @@ Validation lives in `app/utils/project-export/format.ts` (zod); this page and th
 ```
 
 - Times are ISO 8601 in UTC. `null` means none.
-- `project.createdAt` is the start of iteration 1, so `iteration` numbers line up after an import.
 - `type`: feature, bug, chore, release. `state`: unscheduled (icebox), unstarted, started, finished, delivered, accepted,
-  rejected. `points`: 1, 2, 4, 8 or null. `deadline` (YYYY-MM-DD) is for releases only.
+  rejected. `deadline` (YYYY-MM-DD) is for releases only.
+- `points`: usually a value on the project's `pointScale`, or null. An estimate made before the scale changed keeps its value.
 - `labels` on a story are names from the top-level `labels` list, sorted.
-- `startedBy` is the API key name of the agent that started the story. `requester` and comment `author` are null until
-  projects have members.
+- `startedBy` is the API key name of the agent that started the story.
 - Stories are in number order, one per line. Comments and history are oldest first.
+
+## Project settings
+
+- `project.createdAt` is the start of iteration 1, so `iteration` numbers line up after an import.
+- `iterationLength` is the length in days of future iterations.
+- `iterationSchedule` is null until the length or start day changes. After that it lists each stretch of the calendar: from
+  iteration `from`, which starts on `start`, iterations run `length` days. The first is always iteration 1.
+- `startWeekday` (0 Sunday to 6 Saturday, UTC) is the day future iterations start on. It is there to read; an import takes the
+  calendar from `createdAt`, `iterationLength` and `iterationSchedule`.
+- `pointScale`: linear (0, 1, 2, 3), powers (0, 1, 2, 4, 8) or fibonacci (0, 1, 2, 3, 5, 8).
+- `estimateBugsAndChores`: whether bugs and chores take points and count toward velocity.
+- `velocity` is the initial velocity, `velocityOverride` the one set by hand on the board, and `velocityWindow` how many
+  finished iterations the average covers (1 to 4).
+
+## People
+
+`requester`, `owners` and comment `author` are the emails of people on the project when it was exported. Someone who has left
+is null, or missing from `owners`. `owners` is in the order they were added.
 
 ## History
 
@@ -43,14 +66,19 @@ One row per change to one field. `from` and `to` are text, `null` meaning none.
 
 - `actorType`: `person` (`actor` is their email), `agent` (`actor` is the API key name) or `import` (a Pivotal CSV import).
 - `field`: created, title, description, type, points, priority, deadline, blockedReason, proofUrl, state, label (added is
-  null → name, removed is name → null), project (moved between projects), imported.
-- `imported`: the story came from a JSON import; `from` is its id in the exported project.
+  null → name, removed is name → null), owner (the same, with emails), requester (emails), project (moved between projects),
+  imported.
+- `imported`: the story came from a JSON import. `from` is its id in the exported project. `to` names the people the import
+  couldn't match, such as `Not on this project: requester sam@example.com; comments 4, 6 by sam@example.com`, or is null.
+  Comments are numbered oldest first.
 
 ## Importing
 
 - The project starts private, whatever `isPublic` says. Ids are new; each story's old id is kept in its `imported` history row.
-- History actors match by email (you) or API key name (your keys); anyone else keeps their name and kind.
+- Requesters, owners, comment authors and the people in history match the new project's members by email. The importer is the
+  only member at that point, so everyone else stays as text in the story's `imported` row, and their history keeps their name.
+- Agents in history and `startedBy` match your API keys by name; anyone else's keep their name in history.
 - Stories go up in chunks that fit a Worker request, like the Pivotal CSV import. If a chunk fails the half-made project is
   deleted. One story can carry up to 2,000 comments and 6,000 history rows.
-- A file with a newer `version` than this server knows is refused. Unknown fields are ignored, so adding a field keeps
-  version 1; renaming, removing or changing the meaning of one bumps it.
+- A file with a newer `version` than this server knows is refused. Unknown fields are ignored and the settings and `owners` have
+  defaults, so adding a field keeps version 1; renaming, removing or changing the meaning of one bumps it.

@@ -9,8 +9,9 @@ export const NEW_LABEL_ROWS_PER_INSERT = Math.floor(BIND_LIMIT / 5)
 // Story history rows (10 columns); the import writes one "created" row per story
 export const EVENT_ROWS_PER_INSERT = Math.floor(BIND_LIMIT / 10)
 export const OWNER_ROWS_PER_INSERT = Math.floor(BIND_LIMIT / 3)
-// A full export's story rows also carry startedAt and startedByKeyId
-export const EXPORT_STORY_ROWS_PER_INSERT = Math.floor(BIND_LIMIT / 19)
+// A full export's story rows also carry startedAt and startedByKeyId, its comments their id and author
+export const EXPORT_STORY_ROWS_PER_INSERT = Math.floor(BIND_LIMIT / 20)
+export const EXPORT_COMMENT_ROWS_PER_INSERT = Math.floor(BIND_LIMIT / 6)
 
 // A Worker invocation may run 1000 D1 queries; one request stays far below that
 export const MAX_INSERTS_PER_REQUEST = 300
@@ -29,11 +30,18 @@ export interface RowCounts {
 
 const NO_ROWS: RowCounts = { stories: 0, comments: 0, labels: 0, owners: 0, events: 0 }
 
-function inserts(rows: RowCounts, storyRowsPerInsert = STORY_ROWS_PER_INSERT): number {
+interface RowsPerInsert {
+	stories: number
+	comments: number
+}
+const PIVOTAL_INSERTS: RowsPerInsert = { stories: STORY_ROWS_PER_INSERT, comments: COMMENT_ROWS_PER_INSERT }
+const EXPORT_INSERTS: RowsPerInsert = { stories: EXPORT_STORY_ROWS_PER_INSERT, comments: EXPORT_COMMENT_ROWS_PER_INSERT }
+
+function inserts(rows: RowCounts, perInsert: RowsPerInsert): number {
 	return (
-		Math.ceil(rows.stories / storyRowsPerInsert) +
+		Math.ceil(rows.stories / perInsert.stories) +
 		Math.ceil(rows.events / EVENT_ROWS_PER_INSERT) +
-		Math.ceil(rows.comments / COMMENT_ROWS_PER_INSERT) +
+		Math.ceil(rows.comments / perInsert.comments) +
 		Math.ceil(rows.labels / LABEL_ROWS_PER_INSERT) +
 		Math.ceil(rows.owners / OWNER_ROWS_PER_INSERT)
 	)
@@ -59,26 +67,31 @@ const pivotalRows = (story: PivotalCounted): RowCounts => ({
 })
 
 /** A story from a full export also writes its history and one "imported" row. */
-export const exportRows = (story: { comments: unknown[]; labels: unknown[]; history: unknown[] }): RowCounts => ({
+export const exportRows = (story: {
+	comments: unknown[]
+	labels: unknown[]
+	owners: unknown[]
+	history: unknown[]
+}): RowCounts => ({
 	stories: 1,
 	comments: story.comments.length,
 	labels: story.labels.length,
-	owners: 0,
+	owners: story.owners.length,
 	events: story.history.length + 1,
 })
 
 const total = <T>(items: readonly T[], rows: (item: T) => RowCounts) => items.reduce((n, item) => add(n, rows(item)), NO_ROWS)
 
 export function insertCount(stories: ReadonlyArray<PivotalCounted>): number {
-	return inserts(total(stories, pivotalRows))
+	return inserts(total(stories, pivotalRows), PIVOTAL_INSERTS)
 }
 
 export function exportInsertCount(stories: ReadonlyArray<Parameters<typeof exportRows>[0]>): number {
-	return inserts(total(stories, exportRows), EXPORT_STORY_ROWS_PER_INSERT)
+	return inserts(total(stories, exportRows), EXPORT_INSERTS)
 }
 
 /** Splits items, in order, into requests that each stay inside the insert and size budgets. */
-function chunkBy<T>(items: T[], rows: (item: T) => RowCounts, storyRowsPerInsert: number): T[][] {
+function chunkBy<T>(items: T[], rows: (item: T) => RowCounts, perInsert: RowsPerInsert): T[][] {
 	const chunks: T[][] = []
 	let chunk: T[] = []
 	let bytes = 0
@@ -86,7 +99,7 @@ function chunkBy<T>(items: T[], rows: (item: T) => RowCounts, storyRowsPerInsert
 	for (const item of items) {
 		const size = JSON.stringify(item).length
 		const next = add(counts, rows(item))
-		const over = bytes + size > MAX_REQUEST_BYTES || inserts(next, storyRowsPerInsert) > MAX_INSERTS_PER_REQUEST
+		const over = bytes + size > MAX_REQUEST_BYTES || inserts(next, perInsert) > MAX_INSERTS_PER_REQUEST
 		if (chunk.length > 0 && over) {
 			chunks.push(chunk)
 			chunk = []
@@ -102,11 +115,11 @@ function chunkBy<T>(items: T[], rows: (item: T) => RowCounts, storyRowsPerInsert
 }
 
 export function chunkStories(stories: ImportStory[]): ImportStory[][] {
-	return chunkBy(stories, pivotalRows, STORY_ROWS_PER_INSERT)
+	return chunkBy(stories, pivotalRows, PIVOTAL_INSERTS)
 }
 
 export function chunkExportStories<T extends Parameters<typeof exportRows>[0]>(stories: T[]): T[][] {
-	return chunkBy(stories, exportRows, EXPORT_STORY_ROWS_PER_INSERT)
+	return chunkBy(stories, exportRows, EXPORT_INSERTS)
 }
 
 export function splitEvery<T>(items: T[], size: number): T[][] {

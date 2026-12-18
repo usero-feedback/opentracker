@@ -64,6 +64,8 @@ function LinesChange({ from, to }: { from: string | null; to: string | null }) {
 }
 
 function Detail({ kind, entry }: { kind: Exclude<ChangeDetail, null>; entry: HistoryEntry }) {
+	// The old value is the story's id in the exported project, which means nothing here
+	if (entry.field === 'imported') return <p className='text-xs leading-5 break-words text-slate-100'>{entry.newValue}</p>
 	return kind === 'lines' ? (
 		<LinesChange from={entry.oldValue} to={entry.newValue} />
 	) : (

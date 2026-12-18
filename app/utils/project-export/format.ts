@@ -1,5 +1,7 @@
 import { z } from 'zod'
 import { BLOCKED_REASON_MAX } from '../blocked'
+import { DEFAULT_VELOCITY_WINDOW } from '../iterations'
+import { DEFAULT_POINT_SCALE, POINT_SCALE_NAMES, VELOCITY_WINDOWS } from '../project-settings'
 import { proofUrlArg } from '../proof-url'
 import { STORY_FIELDS } from '../story-fields'
 
@@ -51,6 +53,7 @@ export const ExportStorySchema = z.object({
 	blockedReason: z.string().max(BLOCKED_REASON_MAX).nullable(),
 	proofUrl: proofUrlArg.nullable(),
 	requester: person.nullable(),
+	owners: z.array(person).max(20).default([]),
 	startedBy: person.nullable(),
 	createdAt: iso,
 	updatedAt: iso,
@@ -67,12 +70,36 @@ export const ExportLabelSchema = z.object({
 	color: z.string().regex(/^#[0-9a-fA-F]{3,8}$/),
 })
 
+const ExportScheduleSchema = z
+	.array(z.object({ from: z.number().int().min(1).max(1_000_000), start: iso, length: z.number().int().min(1).max(60) }))
+	.min(1)
+	.max(1000)
+	.refine(
+		segments =>
+			segments[0]?.from === 1 &&
+			segments.every(
+				(s, i) => i === 0 || (s.from > segments[i - 1].from && Date.parse(s.start) > Date.parse(segments[i - 1].start)),
+			),
+		'The iteration schedule must start at iteration 1 and run in order',
+	)
+
 export const ExportProjectSchema = z.object({
 	id,
 	name: z.string().trim().min(1).max(200),
 	velocity: z.number().int().min(0).max(1000),
 	velocityOverride: z.number().int().min(0).max(1000).nullable(),
 	iterationLength: z.number().int().min(1).max(30),
+	// Defaults below read a file made before projects had these settings
+	iterationSchedule: ExportScheduleSchema.nullable().default(null),
+	// For readers of the file; the calendar itself is createdAt and iterationSchedule
+	startWeekday: z.number().int().min(0).max(6).optional(),
+	pointScale: z.enum(POINT_SCALE_NAMES).default(DEFAULT_POINT_SCALE),
+	estimateBugsAndChores: z.boolean().default(false),
+	velocityWindow: z
+		.number()
+		.int()
+		.refine(value => VELOCITY_WINDOWS.includes(value))
+		.default(DEFAULT_VELOCITY_WINDOW),
 	nextStoryNumber: z.number().int().min(1).max(10_000_001),
 	isPublic: z.boolean(),
 	createdAt: iso,
