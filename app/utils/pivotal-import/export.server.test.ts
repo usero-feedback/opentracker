@@ -200,7 +200,7 @@ describe('CSV export', () => {
 		})
 
 		const csv = exportPivotalCsv(
-			{ name: 'People', url: `http://localhost/tracker/${original}`, createdAt: daysAgo(60), iterationLength: 7 },
+			{ name: 'People', url: `http://localhost/tracker/${original}`, calendar: fixedCalendar(daysAgo(60), 7) },
 			await loadExportStories(prisma, original),
 		)
 		const [header, row] = parseCsv(csv)
