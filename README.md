@@ -8,6 +8,10 @@ goes started, finished, delivered, then accepted or rejected.
 
 Have a Pivotal Tracker CSV export? Pick it on the new project page and the stories, labels and comments land on a new board.
 
+Your data comes back out too. The board sidebar has Export CSV (Pivotal's columns) and Export everything (JSON): every story with
+its id, comments and full history, which imports back into an identical project. The format is in
+[docs/export-format.md](docs/export-format.md).
+
 Runs on Cloudflare Workers with a D1 database, free tier is enough. Hosted version at
 [tracker.usero.io](https://tracker.usero.io).
 
