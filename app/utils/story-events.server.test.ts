@@ -152,6 +152,9 @@ describe('story history', () => {
 			{ field: 'project', oldValue: 'Alpha', newValue: 'Beta', actorLabel: 'claude-laptop' },
 			{ field: 'state', oldValue: 'unstarted', newValue: 'unscheduled', actorLabel: 'claude-laptop' },
 		])
+		// Its whole history now belongs to the project it is in
+		const projects = await prisma.storyEvent.findMany({ where: { storyId: started.id }, select: { projectId: true } })
+		expect(new Set(projects.map(e => e.projectId))).toEqual(new Set([to]))
 	})
 
 	it('get_story returns the newest 20 changes, newest first', async () => {
@@ -218,6 +221,20 @@ describe('revert', () => {
 		expect((await db.getStoryById(story.id))?.labels).toEqual([])
 		await revertStoryEvent(db, await lastEventId(story.id))
 		expect((await db.getStoryById(story.id))?.labels.map(l => l.name)).toEqual(['ui'])
+	})
+
+	it('does not bring back a label deleted since it was removed', async () => {
+		const db = createTrackerDb(prisma, await project('Deleted label'), { actor: me })
+		const story = await db.createStory(draft('Tagged'))
+		const old = await db.findOrCreateLabel('legacy')
+		await db.addLabelToStory(story.id, old.id)
+		await db.removeLabelFromStory(story.id, old.id)
+		const removal = await lastEventId(story.id)
+		await prisma.label.delete({ where: { id: old.id } })
+
+		expect(await revertStoryEvent(db, removal)).toMatchObject({ status: 409, error: expect.stringContaining('no longer exists') })
+		expect(await db.getAllLabels()).toEqual([])
+		expect((await db.getStoryById(story.id))?.labels).toEqual([])
 	})
 
 	it('refuses a change from another project', async () => {

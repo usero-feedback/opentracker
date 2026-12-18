@@ -85,12 +85,24 @@ function RevertButton({ entry }: { entry: HistoryEntry }) {
 				'focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-slate-400',
 				failed ? 'text-red-300' : 'text-slate-500 hover:bg-slate-700 hover:text-slate-100 group-hover:text-slate-300',
 			)}
-			title={failed ? fetcher.data?.error : 'Set this back to how it was before this change'}
+			title='Set this back to how it was before this change'
 			aria-label={`Revert: ${entry.actor} ${describeChange(entry).text}`}
 		>
 			{busy ? <Loader2 className='h-3 w-3 animate-spin' aria-hidden /> : <Undo2 className='h-3 w-3' aria-hidden />}
 			{busy ? 'Reverting' : failed ? 'Not reverted' : 'Revert'}
 		</button>
+	)
+}
+
+// Why a revert was refused (a label deleted since), under the line it belongs to
+function RevertError({ eventId }: { eventId: string }) {
+	const fetcher = useFetcher<{ error?: string }>({ key: `revert-${eventId}` })
+	const error = fetcher.state === 'idle' ? fetcher.data?.error : undefined
+	if (typeof error !== 'string') return null
+	return (
+		<p role='alert' className='pb-1 text-xs text-red-300'>
+			{error}
+		</p>
 	)
 }
 
@@ -143,6 +155,7 @@ function HistoryRow({ entry, now }: { entry: HistoryEntry; now: Date }) {
 				)}
 				{entry.revertible && <RevertButton entry={entry} />}
 			</div>
+			<RevertError eventId={entry.id} />
 			{detail && open && (
 				<div className='pb-2 pr-1'>
 					<Detail kind={detail} entry={entry} />

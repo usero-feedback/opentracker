@@ -1,4 +1,5 @@
 import { z } from 'zod'
+import { findLabelByName } from './label-colors'
 import { applyStoryState } from './story-state'
 import { canRevert, isStoryField } from './story-events.server'
 import type { createTrackerDb, StoryEdits } from './tracker-db.server'
@@ -38,7 +39,9 @@ export async function revertStoryEvent(db: TrackerDb, eventId: string): Promise<
 				const added = story.labels.find(l => l.name === event.newValue)
 				if (added) await db.removeLabelFromStory(story.id, added.id)
 			} else {
-				const label = await db.findOrCreateLabel(old)
+				// A label deleted since is not brought back behind the owner's back
+				const label = findLabelByName(await db.getAllLabels(), old)
+				if (!label) return { error: `The label "${old}" no longer exists. Create it again to add it back.`, status: 409 }
 				await db.addLabelToStory(story.id, label.id)
 			}
 			return { ok: true }

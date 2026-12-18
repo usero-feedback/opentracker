@@ -103,6 +103,8 @@ export async function moveStory(
 	})
 	projectChanged(prisma, fromProjectId, toProjectId)
 	// Work in flight ends in the state it had; an unstarted story lands in the icebox
+	// The story's history moves with it
+	await prisma.storyEvent.updateMany({ where: { storyId }, data: { projectId: toProjectId } })
 	const changes: StoryChange[] = [{ field: 'project', oldValue: from.name, newValue: project.name }]
 	const finalState = placement.column === 'current' ? placement.state : fields.state
 	if (finalState !== story.state) changes.push({ field: 'state', oldValue: story.state, newValue: finalState })
