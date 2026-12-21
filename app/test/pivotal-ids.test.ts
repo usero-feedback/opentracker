@@ -11,10 +11,10 @@ import { loader as restStories } from '~/routes/api.projects.$projectId.stories'
 import { loader as pivotalLoader } from '~/routes/pivotal.$id'
 import { loader as boardLoader } from '~/routes/tracker.$projectId'
 import { action as importAction } from '~/routes/tracker.import'
-import { loader as findLoader, shouldRevalidate as findAgain } from '~/routes/tracker.$projectId_.find'
+import { loader as searchLoader } from '~/routes/tracker.$projectId_.search'
 import { apiKeyStorageFields } from '~/utils/api-auth.server'
 import { jsonToFormData } from '~/utils/deserialise'
-import { FILL_BATCH, fillPivotalIds, findPivotalStory, storyIdsFor } from '~/utils/pivotal-id.server'
+import { FILL_BATCH, fillPivotalIds, findPivotalStory, storyIdsFor, storyIdsForEach } from '~/utils/pivotal-id.server'
 import { importExportStories, startExportImport } from '~/utils/project-export/import.server'
 import { EXPORT_PROJECT_SELECT, projectExportPieces } from '~/utils/project-export/export.server'
 import { readProjectExport } from '~/utils/project-export/format'
@@ -176,10 +176,15 @@ describe('a lookup', () => {
 		await project([{ number: 7, pivotalId: ID }])
 		const { client, sent, reset } = countingClient(test.db)
 		try {
-			for (const look of [() => findPivotalStory(client, me.id, ID), () => storyIdsFor(client, projectId, ID)]) {
+			const looks = [
+				() => findPivotalStory(client, me.id, ID),
+				() => storyIdsFor(client, projectId, ID),
+				() => storyIdsForEach(client, projectId, [ID, '7', '8']),
+			]
+			for (const look of looks) {
 				reset()
 				await look()
-				const byId = sent().filter(sql => /WHERE.*`pivotalId` = /s.test(sql))
+				const byId = sent().filter(sql => /WHERE.*`pivotalId` (?:=|IN) /s.test(sql))
 				expect(byId).toHaveLength(1)
 				const binds = Array<string>((byId[0].match(/\?/g) ?? []).length).fill('1')
 				const plan = await test.db
@@ -195,8 +200,11 @@ describe('a lookup', () => {
 })
 
 describe('the board search for an id', () => {
-	const find = async (projectId: string, id: string, user: typeof me | null = me) =>
-		findLoader({ request: await request(`/tracker/${projectId}/find?id=${id}`, user), params: { projectId }, context })
+	const Found = z.object({ rows: z.array(z.object({ number: z.number(), state: z.string() })), acceptedToo: z.number() })
+	const find = async (projectId: string, id: string, user: typeof me | null = me) => {
+		const search = await request(`/tracker/${projectId}/search?q=${encodeURIComponent(id)}`, user)
+		return Found.parse(await searchLoader({ request: search, params: { projectId }, context }))
+	}
 
 	it('finds the story with that number first, then the one from Pivotal, long accepted or not', async () => {
 		const projectId = await project([
@@ -204,24 +212,32 @@ describe('the board search for an id', () => {
 			{ number: 12, state: 'unscheduled' },
 			{ number: 13, pivotalId: ID },
 		])
-		expect((await find(projectId, '12')).stories.map(s => [s.number, s.state])).toEqual([
+		expect((await find(projectId, '12')).rows.map(s => [s.number, s.state])).toEqual([
 			[12, 'unscheduled'],
 			[5, 'accepted'],
 		])
-		expect((await find(projectId, ID)).stories.map(s => s.number)).toEqual([13])
-		expect(await find(projectId, '18700010')).toEqual({ id: '18700010', stories: [] })
+		for (const query of [ID, `#${ID}`, `id:${ID}`]) expect((await find(projectId, query)).rows.map(s => s.number)).toEqual([13])
+		// Part of an id is no id
+		expect(await find(projectId, '18700010')).toEqual({ rows: [], acceptedToo: 0 })
 	})
 
-	it('is not repeated by every board reload', () => {
-		expect(findAgain()).toBe(false)
+	it('finds one imported before ids were kept, before the backfill has run', async () => {
+		const others = [
+			{ number: 1, description: `Like Pivotal #${ID}` },
+			{ number: 2, description: NOTE('99') },
+		]
+		const projectId = await project([...others, { number: 3, description: NOTE() }], { old: true })
+		// The first only mentions it, so it stays a finished story that matches too
+		expect(await find(projectId, ID)).toMatchObject({ rows: [{ number: 3 }], acceptedToo: 1 })
+		expect((await find(projectId, `id:${ID},99`)).rows.map(s => s.number).sort()).toEqual([2, 3])
 	})
 
 	it('answers whoever can see the board, for that board only', async () => {
 		const hidden = await project([{ number: 1, pivotalId: ID }])
 		const open = await project([{ number: 2, pivotalId: ID }], { isPublic: true })
-		expect((await find(open, ID, null)).stories.map(s => s.number)).toEqual([2])
+		expect((await find(open, ID, null)).rows.map(s => s.number)).toEqual([2])
 		for (const who of [stranger, null]) expect((await thrownBy(find(hidden, ID, who))).status).toBe(404)
-		expect((await thrownBy(find(open, 'abc'))).status).toBe(400)
+		expect((await thrownBy(find(open, ''))).status).toBe(400)
 	})
 })
 

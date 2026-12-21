@@ -1,12 +1,21 @@
 import { describe, expect, it } from 'vitest'
-import { needsBoardLoad, readBoardUrl, viewForStory, withEpic, withStory, withView } from './board-url'
+import { needsBoardLoad, readBoardUrl, viewForStory, withEpic, withQuery, withStory, withView } from './board-url'
 
 describe('readBoardUrl', () => {
 	it('reads the view, epic and story, and falls back to the board', () => {
-		expect(readBoardUrl('')).toEqual({ view: 'current', epicId: null, story: null })
-		expect(readBoardUrl('?view=done&story=7')).toEqual({ view: 'done', epicId: null, story: { number: 7 } })
+		expect(readBoardUrl('')).toEqual({ view: 'current', epicId: null, story: null, query: '' })
+		expect(readBoardUrl('?view=done&story=7')).toEqual({ view: 'done', epicId: null, story: { number: 7 }, query: '' })
 		expect(readBoardUrl('?epic=e1')).toMatchObject({ view: 'epics', epicId: 'e1' })
 		expect(readBoardUrl('?view=nonsense').view).toBe('current')
+	})
+
+	it('reads a search as typed, unless a story is open over it', () => {
+		expect(readBoardUrl('?view=done&q=+label%3Abilling+%2250%25%22+')).toMatchObject({
+			view: 'done',
+			query: 'label:billing "50%"',
+		})
+		expect(readBoardUrl('?q=card&story=7').query).toBe('')
+		expect(readBoardUrl(`?q=${'a '.repeat(5000)}`).query).toBe('a '.repeat(250).trim())
 	})
 })
 
@@ -15,6 +24,14 @@ describe('moving around', () => {
 		expect(withStory('?view=done', 7)).toBe('?view=done&story=7')
 		expect(withStory('?view=done&story=7', null)).toBe('?view=done')
 		expect(withStory('?story=7', null)).toBe('')
+	})
+
+	it('searches over the view it began on, and a story, view or epic ends the search', () => {
+		expect(withQuery('?view=done&story=7', 'label:"a b"')).toBe('?view=done&q=label%3A%22a+b%22')
+		expect(withQuery('?view=done&q=card', '')).toBe('?view=done')
+		expect(withStory('?q=card', 7)).toBe('?story=7')
+		expect(withView('?q=card', 'icebox')).toBe('?view=icebox')
+		expect(withEpic('?q=card', 'e1')).toBe('?epic=e1')
 	})
 
 	it('leaves the open story and epic behind on another view', () => {

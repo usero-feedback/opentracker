@@ -23,7 +23,7 @@ export interface SearchQuery {
 	root: SearchNode | null
 	/** Accepted stories count too: includedone:true or state:accepted */
 	includeDone: boolean
-	/** The whole query is one id, as in "#187000109" */
+	/** The whole query is one id, as in "#187000109", with or without includedone */
 	id: string | null
 }
 
@@ -76,8 +76,7 @@ const STATES: Record<string, StoryState> = {
 
 const TYPES: Record<string, StoryType> = { feature: 'feature', bug: 'bug', chore: 'chore', release: 'release' }
 
-const lookUp = <T>(table: Record<string, T>, key: string): T | undefined =>
-	Object.hasOwn(table, key) ? table[key] : undefined
+const lookUp = <T>(table: Record<string, T>, key: string): T | undefined => (Object.hasOwn(table, key) ? table[key] : undefined)
 
 /** "a,b" as values; undefined when any can't be read, or there are none. */
 function listOf<T>(value: string, read: (item: string) => T | null | undefined): T[] | undefined {
@@ -235,7 +234,8 @@ export function parseSearch(input: string): SearchQuery {
 		.trim()
 	const parser = new Parser(cleaned)
 	const root = parser.group(false, false)
-	return { root, includeDone: parser.includeDone, id: idInSearch(cleaned) }
+	const alone = cleaned.replace(/(?<!\S)includedone:(?:true|false)(?!\S)/gi, '')
+	return { root, includeDone: parser.includeDone, id: idInSearch(alone) }
 }
 
 /** Whether there is anything to look for yet. */

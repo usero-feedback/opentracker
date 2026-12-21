@@ -25,7 +25,7 @@ import {
 	useSensor,
 	useSensors,
 } from '@dnd-kit/core'
-import { Search, Menu } from 'lucide-react'
+import { Menu } from 'lucide-react'
 import { z } from 'zod'
 import { Button } from '~/components/ui/button'
 import { createTrackerDb, type NewStory, type TextEdits } from '~/utils/tracker-db.server'
@@ -60,7 +60,6 @@ import { epicDescriptionArg, epicNameArg, epicRankArg } from '~/utils/epics'
 import { createEpic, deleteEpic, listEpics, updateEpic } from '~/utils/epics.server'
 import { namesStory, parseStoryParam } from '~/utils/story-link'
 import { needsBoardLoad } from '~/utils/board-url'
-import { hasId, idInSearch } from '~/utils/pivotal-id'
 import { fillPivotalIdsLater } from '~/utils/pivotal-id.server'
 import { privateProofHider } from '~/github/repos.server'
 import { useBoardUrl } from '~/hooks/use-board-url'
@@ -90,7 +89,7 @@ import {
 } from '~/components/tracker'
 import { Wordmark } from '~/components/Wordmark'
 import { DoneView, windowDone } from '~/components/tracker/DoneView'
-import { FoundById, foundOutside, useFoundById } from '~/components/tracker/FoundById'
+import { SearchBox, SearchResults, useBoardSearch } from '~/components/tracker/BoardSearch'
 import { HoldTyping } from '~/components/tracker/HoldTyping'
 import { MissingStory } from '~/components/tracker/MissingStory'
 import { ShowMore } from '~/components/tracker/ShowMore'
@@ -1082,9 +1081,8 @@ export default function Tracker() {
 	useKeyboardShortcut(
 		'/',
 		useCallback(() => {
-			// On a phone the board's search sits on the Icebox tab
-			if (searchRef.current?.offsetParent === null) setMobileTab('icebox')
-			requestAnimationFrame(() => searchRef.current?.focus())
+			searchRef.current?.focus()
+			searchRef.current?.select()
 		}, []),
 	)
 
@@ -1142,8 +1140,11 @@ export default function Tracker() {
 	// The full add form: which column it adds to, and the title typed before it opened
 	const [addStoryTo, setAddStoryTo] = useState<{ column: AddStoryDestination; title: string; clear?: () => void } | null>(null)
 	const openDetails = (column: AddStoryDestination, title: string, clear: () => void) => setAddStoryTo({ column, title, clear })
-	const [searchQuery, setSearchQuery] = useState('')
-	const foundById = useFoundById(searchQuery)
+	const search = useBoardSearch(boardUrl.query, boardUrl.search)
+	const currentNumbers = useMemo(
+		() => new Set(iterations.flatMap(i => (i.isCurrent ? i.stories.map(s => s.number) : []))),
+		[iterations],
+	)
 	const [activeStory, setActiveStory] = useState<Story | null>(null)
 	const [draggingEpic, setDraggingEpic] = useState(false)
 	useLiveBoard(board, { paused: activeStory !== null || draggingEpic })
@@ -1206,8 +1207,6 @@ export default function Tracker() {
 		boardUrl.openStory(storyNumber, 'current')
 	}
 	const openFound = (story: { number: number; state: string }) => {
-		// The search would hide the rest of the column it opens in
-		setSearchQuery('')
 		if (story.state !== 'accepted') return openOnBoard(story.number)
 		setScrollToStory({ number: story.number, smooth: false })
 		boardUrl.openStory(story.number, 'done')
@@ -1369,19 +1368,6 @@ export default function Tracker() {
 		target?.animate([{ backgroundColor: 'rgb(59 130 246 / 0.45)' }, {}], { duration: 1200, easing: 'ease-out' })
 	}, [revealStoryId, optimisticCurrentStories, optimisticIceboxStories])
 
-	// Filter stories by search
-	const filterStories = (stories: Story[]) => {
-		if (!searchQuery) return stories
-		const query = searchQuery.toLowerCase()
-		const id = idInSearch(searchQuery)
-		return stories.filter(
-			s =>
-				(id !== null && hasId(s, id)) ||
-				s.title.toLowerCase().includes(query) ||
-				s.labels.some(l => l.name.toLowerCase().includes(query)),
-		)
-	}
-
 	// DnD handlers
 	// Issue #19: Add proper type guards instead of `as` assertions
 	const [movingByKeyboard, setMovingByKeyboard] = useState(false)
@@ -1447,8 +1433,8 @@ export default function Tracker() {
 	}
 
 	const handleAdded = (column: AddStoryDestination, storyId: string) => {
-		// A search could hide the new story
-		if (column === 'icebox') setSearchQuery('')
+		// Search results would hide the new story
+		search.clear()
 		setAddedIds(prev => new Set(prev).add(storyId))
 		setMobileTab(column)
 		setRevealStoryId(storyId)
@@ -1546,9 +1532,7 @@ export default function Tracker() {
 		[],
 	)
 
-	// Search sits in the Icebox header, so it only narrows the Icebox
-	const visibleIceboxStories = filterStories(optimisticIceboxStories)
-	const iceboxWindow = windowList(visibleIceboxStories, iceboxLimit, s => addedIds.has(s.id))
+	const iceboxWindow = windowList(optimisticIceboxStories, iceboxLimit, s => addedIds.has(s.id))
 	const shownIceboxStories = [...iceboxWindow.shown, ...iceboxWindow.kept]
 	// A card in either column; Plan only shows on icebox stories
 	const columnCard = (story: Story) => (
@@ -1572,11 +1556,9 @@ export default function Tracker() {
 		<ShowMore key='show-more' hidden={iceboxWindow.hidden} onShowMore={() => setIceboxLimit(n => n + LIST_WINDOW)} />,
 		...iceboxWindow.kept.map(columnCard),
 	]
-	const foundOutsideIcebox = foundOutside(foundById, visibleIceboxStories)
-	const filteredDoneStories = filterStories(doneStories)
 	const shownDoneStories = useMemo(
-		() => windowDone(filteredDoneStories, project.calendar, doneLimit),
-		[filteredDoneStories, project.calendar, doneLimit],
+		() => windowDone(doneStories, project.calendar, doneLimit),
+		[doneStories, project.calendar, doneLimit],
 	)
 	// A link to a story past the shown window (?story=) widens it before paint, so the card renders and the scroll finds it
 	useLayoutEffect(() => {
@@ -1585,11 +1567,11 @@ export default function Tracker() {
 		const backlog = iterations.filter(i => !i.isCurrent).flatMap(i => i.stories)
 		const backlogIndex = backlog.findIndex(s => isOpen(s) && !addedIds.has(s.id))
 		if (backlogIndex >= 0) setBacklogLimit(n => Math.max(n, backlogIndex + 1))
-		const iceboxIndex = visibleIceboxStories.findIndex(s => isOpen(s) && !addedIds.has(s.id))
+		const iceboxIndex = optimisticIceboxStories.findIndex(s => isOpen(s) && !addedIds.has(s.id))
 		if (iceboxIndex >= 0) setIceboxLimit(n => Math.max(n, iceboxIndex + 1))
-		const doneIndex = filteredDoneStories.findIndex(isOpen)
+		const doneIndex = doneStories.findIndex(isOpen)
 		if (doneIndex >= 0) setDoneLimit(n => Math.max(n, doneIndex + 1))
-	}, [expandedStoryNumber, iterations, visibleIceboxStories, filteredDoneStories, addedIds])
+	}, [expandedStoryNumber, iterations, optimisticIceboxStories, doneStories, addedIds])
 	const projectIsEmpty =
 		!readOnly && optimisticCurrentStories.length === 0 && optimisticIceboxStories.length === 0 && stats.doneCount === 0
 
@@ -1707,8 +1689,10 @@ export default function Tracker() {
 								)}
 							</div>
 
+							{!projectIsEmpty && <SearchBox search={search} inputRef={searchRef} onHelp={() => setShowShortcuts(true)} />}
+
 							{/* Mobile Tabs - only visible on mobile when in current view */}
-							{activeView === 'current' && (
+							{activeView === 'current' && search.query === null && (
 								<div className='md:hidden flex border-b border-slate-700 bg-slate-900'>
 									<button
 										ref={currentTabRef}
@@ -1727,12 +1711,23 @@ export default function Tracker() {
 											mobileTab === 'icebox' ? 'text-slate-100 border-b-2 border-blue-500' : 'text-slate-400 hover:text-slate-200'
 										}`}
 									>
-										Icebox <span className='text-slate-500'>{visibleIceboxStories.length}</span>
+										Icebox <span className='text-slate-500'>{optimisticIceboxStories.length}</span>
 									</button>
 								</div>
 							)}
 
-							<div className='flex-1 flex gap-2 overflow-hidden'>
+							{search.query !== null && (
+								<SearchResults
+									query={search.query}
+									answer={search.answer}
+									opened={search.opened}
+									currentNumbers={currentNumbers}
+									onOpen={openFound}
+									onIncludeDone={() => boardUrl.search(`includedone:true ${search.query}`)}
+								/>
+							)}
+							{/* Hidden under search results, not removed, so Back finds the columns as they were left */}
+							<div className={search.query === null ? 'flex-1 flex gap-2 overflow-hidden' : 'hidden'}>
 								<HoldTyping />
 								{/* Current + Icebox side by side - Desktop shows both, Mobile shows based on tab */}
 								{activeView === 'current' && (
@@ -1833,28 +1828,13 @@ export default function Tracker() {
 										>
 											<div className='flex h-11 shrink-0 items-center gap-2 px-3 border-b border-slate-700 bg-slate-900'>
 												<span className='hidden sm:inline text-sm font-semibold text-slate-200'>Icebox</span>
-												<span className='hidden sm:inline text-xs text-slate-500'>{visibleIceboxStories.length}</span>
-												<div className='flex-1' />
-												<div className={projectIsEmpty ? 'hidden' : 'relative'}>
-													<Search className='absolute left-2 top-1/2 -translate-y-1/2 h-3.5 w-3.5 text-slate-500' />
-													<input
-														type='text'
-														placeholder='Search icebox'
-														aria-label='Search icebox'
-														// Hidden on an empty project, so / has nothing to focus there and stays put
-														ref={projectIsEmpty ? undefined : searchRef}
-														value={searchQuery}
-														onChange={e => setSearchQuery(e.target.value)}
-														className='w-full sm:w-36 pl-7 pr-2 py-1 text-xs bg-slate-800 border border-slate-700 rounded text-slate-200 placeholder-slate-500 focus:outline-none focus:border-slate-600'
-													/>
-												</div>
+												<span className='hidden sm:inline text-xs text-slate-500'>{optimisticIceboxStories.length}</span>
 											</div>
 											{!readOnly && (
 												<AddStoryRow column='icebox' autoFocus={projectIsEmpty} onAdded={handleAdded} onDetails={openDetails} />
 											)}
 
 											<div className='flex-1 overflow-y-auto'>
-												<FoundById search={searchQuery} stories={foundOutsideIcebox} onOpen={openFound} />
 												<DroppableColumn id='icebox-column' stories={shownIceboxStories}>
 													{iceboxCards}
 													{projectIsEmpty ? (
@@ -1865,11 +1845,8 @@ export default function Tracker() {
 															Connect an agent
 														</Link>
 													) : (
-														visibleIceboxStories.length === 0 &&
-														foundOutsideIcebox.length === 0 && (
-															<div className='p-4 text-center text-sm text-slate-500'>
-																{searchQuery ? `No stories match "${searchQuery}"` : 'Nothing in the Icebox'}
-															</div>
+														optimisticIceboxStories.length === 0 && (
+															<div className='p-4 text-center text-sm text-slate-500'>Nothing in the Icebox</div>
 														)
 													)}
 												</DroppableColumn>
@@ -1883,30 +1860,15 @@ export default function Tracker() {
 									<div className='flex-1 flex flex-col bg-slate-900/30 overflow-hidden'>
 										<div className='flex items-center gap-2 px-3 py-2 border-b border-slate-700 bg-slate-900'>
 											<span className='text-sm font-semibold text-slate-200'>Icebox</span>
-											<span className='text-xs text-slate-500'>{visibleIceboxStories.length}</span>
-											<div className='flex-1' />
-											<div className='relative'>
-												<Search className='absolute left-2 top-1/2 -translate-y-1/2 h-3.5 w-3.5 text-slate-500' />
-												<input
-													type='text'
-													placeholder='Search icebox'
-													ref={searchRef}
-													value={searchQuery}
-													onChange={e => setSearchQuery(e.target.value)}
-													className='w-full sm:w-48 pl-7 pr-2 py-1 text-xs bg-slate-800 border border-slate-700 rounded text-slate-200 placeholder-slate-500 focus:outline-none focus:border-slate-600'
-												/>
-											</div>
+											<span className='text-xs text-slate-500'>{optimisticIceboxStories.length}</span>
 										</div>
 										{!readOnly && <AddStoryRow column='icebox' onAdded={handleAdded} onDetails={openDetails} />}
 
 										<div className='flex-1 overflow-y-auto'>
-											<FoundById search={searchQuery} stories={foundOutsideIcebox} onOpen={openFound} />
 											<DroppableColumn id='icebox-column' stories={shownIceboxStories}>
 												{iceboxCards}
-												{visibleIceboxStories.length === 0 && foundOutsideIcebox.length === 0 && (
-													<div className='p-4 text-center text-sm text-slate-500'>
-														{searchQuery ? `No stories match "${searchQuery}"` : 'Nothing in the Icebox'}
-													</div>
+												{optimisticIceboxStories.length === 0 && (
+													<div className='p-4 text-center text-sm text-slate-500'>Nothing in the Icebox</div>
 												)}
 											</DroppableColumn>
 										</div>
@@ -1975,18 +1937,6 @@ export default function Tracker() {
 										<div className='flex items-center gap-2 px-3 py-2 border-b border-slate-700 bg-slate-900'>
 											<span className='text-sm font-semibold text-slate-200'>Done</span>
 											<span className='text-xs text-slate-500'>{stats.doneCount}</span>
-											<div className='flex-1' />
-											<div className='relative'>
-												<Search className='absolute left-2 top-1/2 -translate-y-1/2 h-3.5 w-3.5 text-slate-500' />
-												<input
-													type='text'
-													placeholder='Search done'
-													ref={searchRef}
-													value={searchQuery}
-													onChange={e => setSearchQuery(e.target.value)}
-													className='w-full sm:w-48 pl-7 pr-2 py-1 text-xs bg-slate-800 border border-slate-700 rounded text-slate-200 placeholder-slate-500 focus:outline-none focus:border-slate-600'
-												/>
-											</div>
 										</div>
 
 										{/* Pulses with this iteration's accepts until ?view=done brings the rest */}
@@ -1994,7 +1944,6 @@ export default function Tracker() {
 											className={`flex-1 overflow-y-auto ${allDoneStories === null ? 'animate-pulse' : ''}`}
 											aria-busy={allDoneStories === null}
 										>
-											<FoundById search={searchQuery} stories={foundOutside(foundById, filteredDoneStories)} onOpen={openFound} />
 											<DroppableColumn id='done-column' stories={shownDoneStories}>
 												<DoneView
 													stories={shownDoneStories}
@@ -2018,7 +1967,7 @@ export default function Tracker() {
 													)}
 												/>
 												<ShowMore
-													hidden={filteredDoneStories.length - shownDoneStories.length}
+													hidden={doneStories.length - shownDoneStories.length}
 													onShowMore={() => setDoneLimit(n => n + LIST_WINDOW)}
 												/>
 												{allDoneStories !== null && allDoneStories.length === 0 && (

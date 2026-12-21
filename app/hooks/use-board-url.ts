@@ -1,13 +1,17 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { useLocation, useNavigate, useNavigation } from 'react-router'
 import type { Story } from '~/components/tracker/types'
-import { readBoardUrl, viewForStory, withEpic, withStory, withView, type BoardView } from '~/utils/board-url'
+import { readBoardUrl, viewForStory, withEpic, withQuery, withStory, withView, type BoardView } from '~/utils/board-url'
 
 interface BoardLocation {
 	view: BoardView
 	epicId: string | null
 	/** The open story */
 	storyNumber: number | null
+	/** What the search box looks for; '' when nothing */
+	query: string
+	/** A first search is a step in the browser's history, so Back leaves it; typing on is not */
+	search: (query: string) => void
 	/** Whether the URL names this story; null stands for any named by id */
 	isLinkTo: (number: number | null) => boolean
 	/** Opens a story as a step in the browser's history, so Back closes it */
@@ -54,7 +58,7 @@ export function useBoardUrl({
 		if (url.view === landing) setLanding(null)
 	}, [url.view, landing])
 
-	// A second Esc before the first has closed the story must not go back twice
+	// A second Esc before the first has closed the story or search must not go back twice
 	const closingFrom = useRef<string | null>(null)
 	useEffect(() => {
 		closingFrom.current = null
@@ -65,10 +69,29 @@ export function useBoardUrl({
 		void navigate({ search }, { replace: true, preventScrollReset: true })
 	}
 
+	/** Back to where it was opened from, or the board under it when it was linked to. */
+	const leave = (search: string) => {
+		if (closingFrom.current === location.key) return
+		closingFrom.current = location.key
+		if (openedHere(location.state)) void navigate(-1)
+		else replaceWith(search)
+	}
+
 	return {
 		view: landing ?? url.view,
 		epicId: landing === null ? url.epicId : null,
 		storyNumber,
+		query: url.query,
+		search: query => {
+			if (query === url.query) return
+			if (query === '') return leave(withQuery(location.search, ''))
+			const isOn = url.query !== ''
+			setLanding(null)
+			void navigate(
+				{ search: withQuery(location.search, query) },
+				{ replace: isOn, state: isOn ? location.state : { openedHere: true }, preventScrollReset: true },
+			)
+		},
 		isLinkTo: number => url.story !== null && ('number' in url.story ? url.story.number === number : number === null),
 		openStory: (number, view) => {
 			landedOn.current = number
@@ -87,13 +110,11 @@ export function useBoardUrl({
 			)
 		},
 		closeStory: () => {
-			if (url.story === null || closingFrom.current === location.key) return
-			closingFrom.current = location.key
-			if (openedHere(location.state)) void navigate(-1)
-			else replaceWith(withStory(location.search, null))
+			if (url.story !== null) leave(withStory(location.search, null))
 		},
 		changeView: view => {
-			if (view !== url.view || url.epicId !== null || landing !== null) replaceWith(withView(location.search, view))
+			if (view !== url.view || url.epicId !== null || url.query !== '' || landing !== null)
+				replaceWith(withView(location.search, view))
 		},
 		openEpic: epicId => replaceWith(withEpic(location.search, epicId)),
 	}

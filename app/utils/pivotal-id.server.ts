@@ -65,13 +65,13 @@ export function fillPivotalIdsLater(context: AppLoadContext, projectId: string):
 	context.cloudflare.ctx.waitUntil(fill)
 }
 
-/** Stories in these projects with this Pivotal id, lowest number first, filled in yet or not. */
-async function withPivotalId(prisma: PrismaClient, projectIds: readonly string[], pivotalId: string) {
-	const select = { id: true, projectId: true, number: true } as const
+/** Stories in these projects with one of these Pivotal ids, lowest number first, filled in yet or not. */
+async function withPivotalId(prisma: PrismaClient, projectIds: readonly string[], pivotalIds: readonly string[]) {
+	const select = { id: true, projectId: true, number: true, pivotalId: true } as const
 	const [stories, unfilled] = await Promise.all([
 		readChunks(projectIds, ids =>
 			// Sorted below: ORDER BY number would make SQLite walk every story by number instead of using the id's index
-			prisma.story.findMany({ where: { projectId: { in: ids }, pivotalId }, select }),
+			prisma.story.findMany({ where: { projectId: { in: ids }, pivotalId: { in: [...pivotalIds] } }, select }),
 		),
 		readChunks(projectIds, ids =>
 			prisma.project.findMany({ where: { id: { in: ids }, pivotalIdsFrom: { not: null } }, select: { id: true } }),
@@ -81,23 +81,45 @@ async function withPivotalId(prisma: PrismaClient, projectIds: readonly string[]
 		unfilled.map(p => p.id),
 		ids =>
 			prisma.story.findMany({
-				where: { projectId: { in: ids }, pivotalId: null, description: { contains: `Pivotal #${pivotalId}` } },
+				where: {
+					projectId: { in: ids },
+					pivotalId: null,
+					OR: pivotalIds.map(id => ({ description: { contains: `Pivotal #${id}` } })),
+				},
 				select: { ...select, description: true },
 			}),
 	)
-	return [...stories, ...named.filter(s => importedPivotalId(s.description) === pivotalId)].sort((a, b) => a.number - b.number)
+	const imported = named
+		.map(({ description, ...story }) => ({ ...story, pivotalId: importedPivotalId(description) }))
+		.filter(s => s.pivotalId !== null && pivotalIds.includes(s.pivotalId))
+	return [...stories, ...imported].sort((a, b) => a.number - b.number)
 }
 
 /** The stories an id names in one project: the one with that number here first, then any with it as their Pivotal id. */
 export async function storyIdsFor(prisma: PrismaClient, projectId: string, id: string): Promise<string[]> {
-	const number = Number(id)
+	return (await storyIdsForEach(prisma, projectId, [id])).get(id) ?? []
+}
+
+/** The same for several ids at once, by id; at most about 40, for D1's bound values. */
+export async function storyIdsForEach(
+	prisma: PrismaClient,
+	projectId: string,
+	ids: readonly string[],
+): Promise<Map<string, string[]>> {
+	// Past the column's range there is nothing to find, and asking would throw
+	const numbers = ids.map(Number).filter(number => number <= 2 ** 31 - 1)
 	const [numbered, fromPivotal] = await Promise.all([
-		// Past the column's range there is nothing to find, and asking would throw
-		number > 2 ** 31 - 1 ? null : prisma.story.findFirst({ where: { projectId, number }, select: { id: true } }),
-		withPivotalId(prisma, [projectId], id),
+		numbers.length === 0
+			? []
+			: prisma.story.findMany({ where: { projectId, number: { in: numbers } }, select: { id: true, number: true } }),
+		withPivotalId(prisma, [projectId], ids),
 	])
-	const ids = [...(numbered ? [numbered] : []), ...fromPivotal].map(story => story.id)
-	return [...new Set(ids)].slice(0, MATCHES)
+	return new Map(
+		ids.map(id => {
+			const named = [...numbered.filter(s => s.number === Number(id)), ...fromPivotal.filter(s => s.pivotalId === id)]
+			return [id, [...new Set(named.map(s => s.id))].slice(0, MATCHES)]
+		}),
+	)
 }
 
 /** The story with this Pivotal id in this person's projects; in several, the project someone worked in last. */
@@ -110,7 +132,7 @@ export async function findPivotalStory(
 	const stories = await withPivotalId(
 		prisma,
 		memberships.map(m => m.projectId),
-		pivotalId,
+		[pivotalId],
 	)
 	const byProject = new Map<string, { projectId: string; number: number }>()
 	for (const { projectId, number } of stories) if (!byProject.has(projectId)) byProject.set(projectId, { projectId, number })

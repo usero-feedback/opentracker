@@ -139,17 +139,37 @@ describe('a query that is one id', () => {
 		[' #12 ', '12'],
 		['12 fix', null],
 		['id:12', null],
+		['"12"', null],
+		['includedone:true 12', '12'],
 	])('%s: %s', (query, id) => expect(parseSearch(query).id).toBe(id))
 })
 
 describe('nonsense', () => {
-	it.each(['', ' ', '-', '--', '- -', '"', '""', '-""', '()', '(((', ')))', '-(', '%', '_', '%_%', '*', 'OR', 'AND OR', 'label:', '\0\n'])(
-		'%j looks for nothing',
-		query => {
-			expect(read(query)).toBe('nothing')
-			expect(isSearch(query)).toBe(false)
-		},
-	)
+	it.each([
+		'',
+		' ',
+		'-',
+		'--',
+		'- -',
+		'"',
+		'""',
+		'-""',
+		'()',
+		'(((',
+		')))',
+		'-(',
+		'%',
+		'_',
+		'%_%',
+		'*',
+		'OR',
+		'AND OR',
+		'label:',
+		'\0\n',
+	])('%j looks for nothing', query => {
+		expect(read(query)).toBe('nothing')
+		expect(isSearch(query)).toBe(false)
+	})
 
 	it.each([
 		['"card payments', '[card payments]'],
@@ -176,7 +196,29 @@ describe('nonsense', () => {
 	})
 
 	it('reads anything without throwing', () => {
-		const parts = ['-', '"', '(', ')', ' ', 'OR ', 'AND ', 'label:', 'state:', 'id:', ',', '%', '_', '*', '#', 'é', '日本', '😀', '\ud800', 'a', '1']
+		const parts = [
+			'-',
+			'"',
+			'(',
+			')',
+			' ',
+			'OR ',
+			'AND ',
+			'label:',
+			'state:',
+			'id:',
+			',',
+			'%',
+			'_',
+			'*',
+			'#',
+			'é',
+			'日本',
+			'😀',
+			'\ud800',
+			'a',
+			'1',
+		]
 		let seed = 7
 		const pick = () => parts[(seed = (seed * 48271) % 2147483647) % parts.length]
 		for (let i = 0; i < 5000; i++) {

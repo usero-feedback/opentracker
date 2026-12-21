@@ -4,8 +4,10 @@ import { idInSearch } from '~/utils/pivotal-id'
 import { storyIdsFor } from '~/utils/pivotal-id.server'
 import { loadProjectedDates, projectedDay } from '~/utils/projected-dates.server'
 import { REJECTION_PREFIX } from '~/utils/rejection'
+import { SEARCH_MAX } from '~/utils/search-query'
 import { WORK_IN_PROGRESS_STATES } from '~/utils/story-position'
-import { LIST_INCLUDE, toListStories, type Comment } from '~/utils/tracker-db.server'
+import { holds, likePatterns, searchStories } from '~/utils/story-search.server'
+import { getListStories, LIST_INCLUDE, toListStories, type Comment, type Story } from '~/utils/tracker-db.server'
 import {
 	projectIdArg,
 	requireProjectAccess,
@@ -24,6 +26,15 @@ export const STORY_FILTERS = {
 	state: storyStateArg.optional().describe('Only stories in this state.'),
 	type: storyTypeArg.optional().describe('Only stories of this type.'),
 	label: z.string().trim().min(1).optional().describe('Only stories carrying this label name (exact).'),
+	query: z
+		.string()
+		.trim()
+		.min(1)
+		.max(SEARCH_MAX)
+		.optional()
+		.describe(
+			'A search in Pivotal Tracker syntax, the same as the board\'s search box: label:billing state:started,finished -type:chore "exact phrase". See the tool description. The other filters narrow it further.',
+		),
 	search: z
 		.string()
 		.trim()
@@ -78,6 +89,7 @@ export async function storyPage(ctx: McpContext, project: StoryProject, args: St
 		if (!owner.ok) return { error: owner.error }
 		where.owners = { some: { userId: owner.member.userId } }
 	}
+	if (args.query) return queryPage(ctx, project, args, args.query, where)
 
 	// Stories an id names lead the list, accepted ones too: old commits mostly cite finished work
 	const id = args.search ? idInSearch(args.search) : null
@@ -93,7 +105,7 @@ export async function storyPage(ctx: McpContext, project: StoryProject, args: St
 	const namedPage = named.slice(args.offset, args.offset + args.limit)
 
 	where.state = args.state ?? { not: 'accepted' }
-	if (args.search) where.OR = [{ title: { contains: args.search } }, { description: { contains: args.search } }]
+	if (args.search) where.OR = textIn(args.search)
 	if (named.length > 0) where.id = { notIn: named.map(s => s.id) }
 	const offset = Math.max(0, args.offset - named.length)
 	const limit = args.limit - namedPage.length
@@ -124,32 +136,73 @@ export async function storyPage(ctx: McpContext, project: StoryProject, args: St
 	})
 	const rows = [...namedPage, ...(await Promise.all(pages)).flat()]
 
-	const [stories, commentsByStory] = await Promise.all([toListStories(ctx.prisma, rows), rejectionComments(ctx.prisma, rows)])
+	return { ok: await pageJson(ctx, project, await toListStories(ctx.prisma, rows), args.offset, totalCount) }
+}
+
+const textIn = (text: string): Prisma.StoryWhereInput[] => {
+	const patterns = likePatterns(text)
+	return [
+		holds(patterns, (contains): Prisma.StoryWhereInput => ({ title: { contains } })),
+		holds(patterns, (contains): Prisma.StoryWhereInput => ({ description: { contains } })),
+	]
+}
+
+/** A page of what the board's search finds, narrowed by the other filters. */
+async function queryPage(
+	ctx: McpContext,
+	project: StoryProject,
+	{ search, state, limit, offset }: StoryPageArgs,
+	query: string,
+	filter: Prisma.StoryWhereInput,
+): Promise<McpToolResult> {
+	const id = search ? idInSearch(search) : null
+	const named = id === null ? [] : await storyIdsFor(ctx.prisma, project.id, id)
+	const text = search ? { OR: [...textIn(search), { id: { in: named } }] } : {}
+	const found = await searchStories(
+		ctx.prisma,
+		project.id,
+		query,
+		// Only people on the project get here, and all of them see names
+		{ access: 'viewer', userId: ctx.user.id },
+		{ filter: { AND: [filter, text] }, state, limit, offset },
+	)
+	if (!found.ok) return { error: found.error }
+	const byId = await getListStories(
+		ctx.prisma,
+		found.rows.map(r => r.id),
+	)
+	const stories = found.rows.flatMap(r => byId.get(r.id) ?? [])
+	return { ok: { ...(await pageJson(ctx, project, stories, offset, found.total)), acceptedNotShown: found.acceptedToo } }
+}
+
+async function pageJson(ctx: McpContext, project: StoryProject, rows: Story[], offset: number, totalCount: number) {
+	const commentsByStory = await rejectionComments(ctx.prisma, rows)
 
 	// The plan needs the whole backlog, so only read it for a page with a planned release
 	const hasRelease = rows.some(r => r.type === 'release' && r.state !== 'unscheduled' && r.state !== 'accepted')
 	const dates = hasRelease ? await loadProjectedDates(ctx.prisma, project.id) : new Map<string, Date>()
 
-	const nextOffset = args.offset + rows.length
+	const nextOffset = offset + rows.length
 	const hasMore = nextOffset < totalCount
 	return {
-		ok: {
-			stories: stories.map(s => ({
-				...serializeStory(ctx, project, { ...s, comments: commentsByStory.get(s.id) ?? [] }, false),
-				projectedDate: s.type === 'release' ? projectedDay(dates.get(s.id)) : null,
-			})),
-			totalCount,
-			returned: rows.length,
-			offset: args.offset,
-			hasMore,
-			nextOffset: hasMore ? nextOffset : null,
-		},
+		stories: rows.map(s => ({
+			...serializeStory(ctx, project, { ...s, comments: commentsByStory.get(s.id) ?? [] }, false),
+			projectedDate: s.type === 'release' ? projectedDay(dates.get(s.id)) : null,
+		})),
+		totalCount,
+		returned: rows.length,
+		offset,
+		hasMore,
+		nextOffset: hasMore ? nextOffset : null,
 	}
 }
 
 export const listStories = defineTool({
 	name: 'list_stories',
-	description: `List stories in a project in board order, without comments: the current iteration and backlog top to bottom (work in progress first, then unstarted), then the icebox top to bottom. Filter by state, type, label name, text or owner ("me" lists your own work); accepted stories are excluded unless you ask for state "accepted" or search for one by id. A story imported from Pivotal Tracker has its old id as pivotalId, so an id cited in an old commit or PR finds it: pass it as search. Pages of ${LIST_STORIES_DEFAULT_LIMIT} (max ${LIST_STORIES_MAX_LIMIT}); when hasMore is true call again with offset = nextOffset. A release in the current iteration or backlog has projectedDate (YYYY-MM-DD), the last day of the iteration it lands in at the current velocity; compare it with deadline. It is null on everything else. Use get_story for one story with its comments.`,
+	description: `List stories in a project in board order, without comments: the current iteration and backlog top to bottom (work in progress first, then unstarted), then the icebox top to bottom. Filter by state, type, label name, text or owner ("me" lists your own work); accepted stories are excluded unless you ask for state "accepted" or search for one by id.
+
+query takes a whole search in Pivotal Tracker syntax, the same one the board's search box takes. Words and "quoted phrases" look in titles, descriptions and comments, and every term must match. Keywords: name: (title only), label:, epic:, state: and type: (both take a list, state:started,finished), owner:, requester: (a name, initials or email, or me), mywork:me (their unfinished stories), id:12,187000109, is:blocked, has: and no: with label, epic, owner, requester, blocker or comment. - in front excludes (-label:later), OR and parentheses combine: (label:design OR label:ux) state:unstarted. Quote values with spaces: label:"needs design". includedone:true or state:accepted includes accepted stories, which come last, newest first; otherwise acceptedNotShown counts the accepted ones that match too. label: and epic: match the start of any word in the name, unlike the label filter, which is exact. An unknown keyword is searched as plain text.
+ A story imported from Pivotal Tracker has its old id as pivotalId, so an id cited in an old commit or PR finds it: pass it as search. Pages of ${LIST_STORIES_DEFAULT_LIMIT} (max ${LIST_STORIES_MAX_LIMIT}); when hasMore is true call again with offset = nextOffset. A release in the current iteration or backlog has projectedDate (YYYY-MM-DD), the last day of the iteration it lands in at the current velocity; compare it with deadline. It is null on everything else. Use get_story for one story with its comments.`,
 	inputSchema: { projectId: projectIdArg, ...STORY_FILTERS, ...PAGE_ARGS },
 	readOnly: true,
 	handler: async (args, ctx) => {

@@ -1,0 +1,469 @@
+import type { PrismaClient } from '@prisma/client'
+import type { AppLoadContext } from 'react-router'
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
+import { z } from 'zod'
+import { resetToolCallRateLimit } from '~/mcp/rateLimit'
+import { listStories } from '~/mcp/tools/listStories'
+import type { McpContext } from '~/mcp/types'
+import { loader as restStories } from '~/routes/api.projects.$projectId.stories'
+import { loader as searchLoader, shouldRevalidate } from '~/routes/tracker.$projectId_.search'
+import { apiKeyStorageFields } from '~/utils/api-auth.server'
+import { likePatterns, searchStories, startsWord, TOO_MUCH } from '~/utils/story-search.server'
+import { createTrackerDb } from '~/utils/tracker-db.server'
+import { sessionCookie, testContext } from './context'
+import { countingClient, createTestDb } from './d1'
+import { errorOf, mcpContext, okOf, runTool } from './mcp'
+
+// The AWS SDK doesn't load under vitest; email is unconfigured here anyway
+vi.mock('@aws-sdk/client-ses', () => ({ SESClient: class {}, SendEmailCommand: class {} }))
+
+type User = { id: string; email: string }
+
+let prisma: PrismaClient
+let test: Awaited<ReturnType<typeof createTestDb>>
+let context: AppLoadContext
+let agent: McpContext
+let apiKey = ''
+let projectId = ''
+const users: Record<'ana' | 'rob' | 'gone' | 'stranger', User> = {
+	ana: { id: '', email: 'ana.lopez@example.com' },
+	rob: { id: '', email: 'rob@example.com' },
+	gone: { id: '', email: 'susan.gone@secretcorp.com' },
+	stranger: { id: '', email: 'stranger@example.com' },
+}
+const LONG_PHRASE = 'the customer sees an empty page after paying twice with the same cheque'
+
+const day = (n: number) => new Date(Date.UTC(2026, 0, n))
+
+beforeAll(async () => {
+	test = await createTestDb()
+	prisma = test.prisma
+	context = testContext(test.db)
+	for (const user of Object.values(users)) {
+		user.id = (await prisma.user.create({ data: { email: user.email, password: 'x' } })).id
+	}
+	const { ana, rob, gone } = users
+	agent = await mcpContext(prisma, ana)
+	apiKey = `lt_${crypto.randomUUID()}`
+	await prisma.apiKey.create({ data: { userId: ana.id, name: 'rest', ...(await apiKeyStorageFields(apiKey)) } })
+
+	const project = await prisma.project.create({
+		data: {
+			name: 'Searched',
+			userId: ana.id,
+			isPublic: true,
+			pivotalIdsFrom: null,
+			members: {
+				create: [
+					{ userId: ana.id, role: 'owner' },
+					{ userId: rob.id, role: 'member' },
+				],
+			},
+		},
+	})
+	projectId = project.id
+	const label = async (name: string, into = projectId) => (await prisma.label.create({ data: { projectId: into, name } })).id
+	const [billing, ui, build, later] = [
+		await label('billing v2'),
+		await label('UI kit'),
+		await label('build'),
+		await label('later'),
+	]
+	await prisma.epic.create({ data: { projectId, labelId: billing, position: 1 } })
+
+	const story = (number: number, title: string, state: string, more: Record<string, unknown> = {}, labels: string[] = []) =>
+		prisma.story.create({
+			data: {
+				projectId,
+				number,
+				title,
+				state,
+				type: 'feature',
+				position: number,
+				acceptedAt: state === 'accepted' ? day(number) : null,
+				...more,
+				labels: { create: labels.map(labelId => ({ labelId })) },
+			},
+		})
+	const owned = (...people: User[]) => ({ owners: { create: people.map(p => ({ userId: p.id })) } })
+	const said = (content: string, by = rob) => ({ comments: { create: [{ content, authorId: by.id }] } })
+
+	await story(1, 'Take card payments', 'unscheduled', { description: 'With Stripe' }, [billing, later])
+	await story(2, 'Send invoices', 'unstarted', { type: 'chore', ...said('Needs card payments first') }, [billing])
+	await story(3, 'Fix rounding', 'started', { type: 'bug', requestedById: rob.id, ...owned(ana) }, [ui])
+	await story(4, 'Card design', 'rejected', { position: 1, blockedReason: 'No logo', ...owned(rob, ana) }, [ui, build])
+	await story(5, 'Old card form', 'accepted', { pivotalId: '187000101', requestedById: gone.id, ...owned(gone) }, [billing])
+	await story(6, 'Card reader', 'accepted', { ...owned(rob) })
+	await story(7, '50% off snake_case', 'unscheduled', { description: LONG_PHRASE })
+	await story(8, '500 users', 'unscheduled', { description: 'Привет, мир. École. 日本語の請求書' })
+
+	// Another project's, which nothing here may ever show
+	const other = await prisma.project.create({ data: { name: 'Other', userId: users.stranger.id } })
+	await prisma.story.create({
+		data: {
+			projectId: other.id,
+			number: 1,
+			title: 'Card elsewhere',
+			type: 'feature',
+			state: 'started',
+			pivotalId: '187000101',
+			comments: { create: [{ content: 'zebra' }] },
+			labels: { create: [{ labelId: await label('billing', other.id) }] },
+		},
+	})
+
+	// An old title, which only the story's history has
+	const db = createTrackerDb(prisma, projectId, { actor: { userId: ana.id, keyId: null, label: 'ana' } })
+	const renamed = await prisma.story.findFirstOrThrow({ where: { projectId, number: 8 } })
+	await db.updateStory(renamed.id, { title: 'Codename platypus' })
+	await db.updateStory(renamed.id, { title: '500 users' })
+})
+
+afterAll(async () => {
+	await prisma.$disconnect()
+	await test.dispose()
+})
+
+beforeEach(() => resetToolCallRateLimit())
+
+const Found = z.object({
+	query: z.string(),
+	rows: z.array(z.object({ id: z.string(), number: z.number(), title: z.string(), state: z.string() })),
+	total: z.number(),
+	named: z.array(z.string()),
+	acceptedToo: z.number(),
+})
+
+/** What the board's search box gets back. */
+async function ask(query: string, user: User | null = users.ana, project = projectId) {
+	const headers = user ? { Cookie: await sessionCookie(context, user) } : undefined
+	const request = new Request(`http://localhost/tracker/${project}/search?${new URLSearchParams({ q: query })}`, { headers })
+	return searchLoader({ request, params: { projectId: project }, context })
+}
+const board = async (query: string, user: User | null = users.ana) => Found.parse(await ask(query, user))
+const numbers = async (query: string, user: User | null = users.ana) => (await board(query, user)).rows.map(r => r.number)
+
+describe('what a search finds', () => {
+	it.each<[string, number[]]>([
+		// Titles, descriptions and comments, in board order: work under way, the backlog, the Icebox
+		['card', [4, 2, 1]],
+		['CARD', [4, 2, 1]],
+		['card payments', [2, 1]],
+		['"card payments"', [2, 1]],
+		['"payments card"', []],
+		['card -payments', [4]],
+		['card -"payments first"', [4, 1]],
+		['stripe', [1]],
+		['name:card', [4, 1]],
+		['label:billing', [2, 1]],
+		// The start of a word: not "build", and any case
+		['label:ui', [4, 3]],
+		['label:kit', [4, 3]],
+		['label:"billing v2" -label:later', [2]],
+		['label:nothing', []],
+		['epic:billing', [2, 1]],
+		['epic:ui', []],
+		['has:epic', [2, 1]],
+		['no:label', [7, 8]],
+		['label:""', [7, 8]],
+		['-has:labels type:feature', [7, 8]],
+		['state:started', [3]],
+		['state:started,rejected', [4, 3]],
+		['-state:unscheduled', [4, 3, 2]],
+		['type:bug,chore', [3, 2]],
+		['is:blocked', [4]],
+		['no:blockers state:rejected,started', [3]],
+		['has:comments', [2]],
+		['owner:rob', [4]],
+		['owner:lopez', [4, 3]],
+		['owner:AL', [4, 3]],
+		['owned_by:"Ana Lopez"', [4, 3]],
+		['owner:ana.lopez@example.com', [4, 3]],
+		['owner:nobody', []],
+		['owner:example', []],
+		['owner:me', [4, 3]],
+		['owner:me -owner:rob', [3]],
+		['no:owner state:unstarted', [2]],
+		['requester:rob', [3]],
+		// Stories nobody asked for stay in
+		['-requester:rob state:started,rejected', [4]],
+		['requester:""  state:rejected', [4]],
+		['mywork:', [4, 3]],
+		['mywork:me', [4, 3]],
+		['MyWork:rob', [4]],
+		['id:3,1', [3, 1]],
+		['type:bug OR label:later', [3, 1]],
+		['(type:bug OR type:chore) -label:ui', [2]],
+		['-(label:ui OR label:billing)', [7, 8]],
+		['sprint:4', []],
+	])('%s', async (query, found) => expect(await numbers(query)).toEqual(found))
+
+	it('answers for this project only', async () => {
+		expect(await numbers('zebra')).toEqual([])
+		expect(await numbers('elsewhere includedone:true')).toEqual([])
+	})
+})
+
+describe('accepted stories', () => {
+	it('come only when asked for, newest first after the rest, and are counted when not', async () => {
+		expect(await board('card')).toMatchObject({ total: 3, acceptedToo: 2 })
+		expect(await numbers('card includedone:true')).toEqual([4, 2, 1, 6, 5])
+		expect(await board('card includedone:true')).toMatchObject({ total: 5, acceptedToo: 0 })
+		expect(await numbers('card state:accepted')).toEqual([6, 5])
+		expect(await numbers('includedone:true')).toEqual([4, 3, 2, 1, 7, 8, 6, 5])
+		// Nothing accepted could match these
+		expect((await board('state:started')).acceptedToo).toBe(0)
+		expect((await board('mywork:rob')).acceptedToo).toBe(0)
+		expect((await board('owner:rob')).acceptedToo).toBe(1)
+	})
+
+	it('finds what someone who left the project owned and asked for', async () => {
+		expect(await numbers('owner:susan includedone:true')).toEqual([5])
+		expect(await numbers('requester:SG state:accepted')).toEqual([5])
+	})
+})
+
+describe('a search by id', () => {
+	it('leads with the board number, then the Pivotal id, accepted or not, then text', async () => {
+		const found = await board('187000101')
+		expect(found.rows.map(r => r.number)).toEqual([5])
+		expect(found.named).toEqual([found.rows[0].id])
+		expect(await numbers('#5')).toEqual([5])
+		// #5 is accepted; "50%" and "500 users" hold a 5
+		expect(await numbers('5')).toEqual([5, 7, 8])
+		expect(await numbers('id:187000101')).toEqual([5])
+		expect(await board('id:187000101,1')).toMatchObject({ total: 2, acceptedToo: 0 })
+		expect(await numbers('id:187000101 OR label:billing')).toEqual([2, 1, 5])
+		expect(await numbers('-id:3 state:started,rejected')).toEqual([4])
+		expect(await numbers('id:99999999999999999999')).toEqual([])
+	})
+})
+
+describe('odd input', () => {
+	it.each<[string, number[]]>([
+		// Alone these would match every story
+		['%', []],
+		['_', []],
+		['"%"', []],
+		['-', []],
+		['"', []],
+		['50%', [7, 8]],
+		['50% off', [7]],
+		['snake_case', [7]],
+		['"card pay', [2, 1]],
+		// D1 refuses a LIKE pattern this long
+		[`"${LONG_PHRASE}"`, [7]],
+		[`"${LONG_PHRASE.replace('empty', 'blank')}"`, []],
+		[`"${LONG_PHRASE}s"`, []],
+		// LIKE ignores case in ASCII only
+		['привет', [8]],
+		['ПРИВЕТ', [8]],
+		['école', [8]],
+		['日本語の請求', [8]],
+		['😀', []],
+		["'; DROP TABLE Story; --", []],
+	])('%s', async (query, found) => expect(await numbers(query)).toEqual(found))
+
+	it('says a search for too much is too much, however it is written', async () => {
+		const tooMuch = [
+			'a b c d e f g h i j k l m n o p q r s t u v w x y z a1 b1 c1',
+			`id:${Array.from({ length: 60 }, (_, i) => i).join(',')}`,
+			Array.from({ length: 40 }, () => 'x').join(' OR '),
+			`${'('.repeat(40)}${'a OR (b '.repeat(40)}`.trim(),
+		]
+		for (const query of tooMuch) expect(await ask(query), query.slice(0, 40)).toEqual({ query, error: TOO_MUCH })
+		// The most one search can hold still runs
+		expect(await numbers('card '.repeat(24).trim())).toEqual([4, 2, 1])
+		expect((await board('x'.repeat(5000))).rows).toEqual([])
+	})
+
+	it('cuts patterns to 48 bytes, never through a character', () => {
+		for (const text of [LONG_PHRASE, 'я'.repeat(100), '😀'.repeat(50), 'a'.repeat(500)]) {
+			for (const piece of likePatterns(text).flat()) {
+				expect(new TextEncoder().encode(piece).length).toBeLessThanOrEqual(48)
+				expect(text.toLowerCase()).toContain(piece.toLowerCase())
+			}
+		}
+	})
+
+	it('matches the start of a word in names, or anywhere in scripts without spaces', () => {
+		expect(startsWord('UI kit', 'ui')).toBe(true)
+		expect(startsWord('build', 'ui')).toBe(false)
+		expect(startsWord('needs-design', 'design')).toBe(true)
+		expect(startsWord('日本語請求', '請求')).toBe(true)
+		expect(startsWord('ребилд', 'билд')).toBe(false)
+	})
+})
+
+describe('visitors to a public board', () => {
+	it('search what they can read', async () => {
+		for (const visitor of [null, users.stranger]) {
+			expect(await numbers('card', visitor)).toEqual([4, 2, 1])
+			expect(await numbers('"needs card"', visitor)).toEqual([2])
+			expect(await numbers('label:ui is:blocked', visitor)).toEqual([4])
+			expect(await numbers('187000101', visitor)).toEqual([5])
+		}
+	})
+
+	it('find owners by the initials on the cards, and nothing by who they are', async () => {
+		for (const visitor of [null, users.stranger]) {
+			expect(await numbers('owner:AL', visitor)).toEqual([4, 3])
+			expect(await numbers('owner:SG includedone:true', visitor)).toEqual([5])
+			for (const name of ['ana', 'lopez', '"ana lopez"', users.ana.email, users.ana.id, 'rob', 'susan', 'me']) {
+				expect(await numbers(`owner:${name} includedone:true`, visitor), name).toEqual([])
+				expect(await numbers(`mywork:${name}`, visitor), name).toEqual([])
+			}
+		}
+	})
+
+	it('get one answer about who asked for a story, whatever the truth is', async () => {
+		const everything = await numbers('includedone:true', null)
+		for (const name of ['rob', 'RO', users.rob.email, users.rob.id, 'nobody', 'me', '""']) {
+			expect(await numbers(`requester:${name} includedone:true`, null), name).toEqual(name === '""' ? everything : [])
+			expect(await numbers(`-requester:${name} includedone:true`, null), name).toEqual(name === '""' ? [] : everything)
+		}
+		expect(await numbers('has:requester includedone:true', null)).toEqual([])
+	})
+
+	it('never match an email, a comment’s author or an old title', async () => {
+		for (const who of [null, users.stranger, users.ana]) {
+			for (const query of ['example.com', 'secretcorp', 'lopez', 'susan', 'platypus', users.rob.id]) {
+				expect(await board(`${query} includedone:true`, who), query).toMatchObject({ rows: [], total: 0 })
+				expect(await board(query, who), query).toMatchObject({ rows: [], total: 0, acceptedToo: 0 })
+			}
+		}
+	})
+
+	it('get rows with nothing the board hides', async () => {
+		const answer = JSON.stringify(await board('includedone:true', null))
+		for (const secret of ['example.com', 'secretcorp', users.ana.id, users.rob.id, users.gone.id])
+			expect(answer).not.toContain(secret)
+	})
+})
+
+describe('who may search', () => {
+	const status = async (user: User | null, project: string) =>
+		ask('card', user, project).then(
+			() => 200,
+			(thrown: unknown) => (thrown instanceof Response ? thrown.status : 500),
+		)
+
+	it('needs the board to be public or yours, and a missing one looks the same', async () => {
+		const secret = await prisma.project.create({ data: { name: 'Secret', userId: users.ana.id } })
+		await prisma.projectMember.create({ data: { projectId: secret.id, userId: users.ana.id, role: 'viewer' } })
+		expect(await status(users.ana, secret.id)).toBe(200)
+		for (const user of [users.stranger, null]) {
+			expect(await status(user, secret.id)).toBe(404)
+			expect(await status(user, 'missing')).toBe(404)
+		}
+	})
+
+	it('is limited per person, since one search can read the whole project', async () => {
+		for (let i = 0; i < 60; i++) await ask('card', null)
+		expect(await ask('card', null)).toMatchObject({ query: 'card', error: expect.stringMatching(/^Too many searches/) })
+		expect(await numbers('card')).toEqual([4, 2, 1])
+	})
+
+	it('is not repeated by every board reload', () => expect(shouldRevalidate()).toBe(false))
+})
+
+describe('MCP and REST', () => {
+	const Listed = z.object({
+		stories: z.array(z.object({ number: z.number() })),
+		totalCount: z.number(),
+		hasMore: z.boolean(),
+		nextOffset: z.number().nullable(),
+		acceptedNotShown: z.number().optional(),
+	})
+	const mcp = async (args: Record<string, unknown>) =>
+		Listed.parse(okOf(await runTool(listStories, { projectId, ...args }, agent)))
+	const rest = async (params: Record<string, string>) => {
+		const headers = { Authorization: `Bearer ${apiKey}` }
+		const request = new Request(`http://localhost/api/x?${new URLSearchParams(params)}`, { headers })
+		return z.object({ data: Listed }).parse(await restStories({ request, params: { projectId }, context })).data
+	}
+	const listed = (page: z.infer<typeof Listed>) => page.stories.map(s => s.number)
+
+	it.each([
+		'card',
+		'card includedone:true',
+		'label:billing -state:started',
+		'owner:me',
+		'mywork:rob',
+		'requester:rob',
+		'187000101',
+		'5',
+		'(type:bug OR type:chore) no:epic',
+		'includedone:true',
+		'-',
+		'%',
+		'sprint:4',
+	])('find what the board finds: %s', async query => {
+		const { rows, total, acceptedToo } = await board(query)
+		for (const page of [await mcp({ query }), await rest({ query })]) {
+			expect(listed(page)).toEqual(rows.map(r => r.number))
+			expect(page).toMatchObject({ totalCount: total, acceptedNotShown: acceptedToo, hasMore: false })
+		}
+	})
+
+	it('combine a query with the other filters', async () => {
+		expect(listed(await mcp({ query: 'card', type: 'chore' }))).toEqual([2])
+		expect(listed(await mcp({ query: 'card', label: 'billing v2' }))).toEqual([2, 1])
+		expect(listed(await mcp({ query: 'card', owner: 'rob@example.com' }))).toEqual([4])
+		expect(listed(await mcp({ query: 'card', search: 'invoices' }))).toEqual([2])
+		expect(listed(await mcp({ query: 'label:billing', search: '#1' }))).toEqual([1])
+		expect(listed(await mcp({ query: 'card', state: 'rejected' }))).toEqual([4])
+		expect(await mcp({ query: 'card', state: 'accepted' })).toMatchObject({ totalCount: 2, acceptedNotShown: 0 })
+		expect(listed(await rest({ query: 'card', state: 'accepted' }))).toEqual([6, 5])
+	})
+
+	it('page through open and accepted stories without a gap or a repeat', async () => {
+		for (const query of ['includedone:true', '5 includedone:true']) {
+			const all = listed(await mcp({ query }))
+			for (const limit of [1, 2, 3, 5, 7]) {
+				const paged: number[] = []
+				for (let offset: number | null = 0; offset !== null; ) {
+					const page = await mcp({ query, limit, offset })
+					paged.push(...listed(page))
+					expect(page.totalCount).toBe(all.length)
+					offset = page.nextOffset
+				}
+				expect(paged, `${query} by ${limit}`).toEqual(all)
+			}
+		}
+	})
+
+	it('refuse too much with a reason, and leave a plain list as it was', async () => {
+		const query = 'a '.repeat(40).trim()
+		expect(errorOf(await runTool(listStories, { projectId, query }, agent))).toBe(TOO_MUCH)
+		expect((await mcp({})).acceptedNotShown).toBeUndefined()
+	})
+
+	it('no longer fail on a search longer than D1 takes in one pattern', async () => {
+		expect(listed(await mcp({ search: LONG_PHRASE }))).toEqual([7])
+	})
+})
+
+describe('the statements it sends', () => {
+	it('never read another project’s stories or comments', async () => {
+		const { client, sent } = countingClient(test.db)
+		try {
+			const who = { access: 'owner', userId: users.ana.id } as const
+			const query = 'card has:epic owner:rob owner:susan requester:rob label:ui id:1 includedone:true'
+			await searchStories(client, projectId, query, who, { limit: 50 })
+			await searchStories(client, projectId, 'card', who, { limit: 50 })
+			expect(sent().length).toBeGreaterThan(5)
+			for (const sql of sent()) {
+				const binds = Array.from({ length: sql.split('?').length - 1 }, () => 'x')
+				const plan = await test.db
+					.prepare(`EXPLAIN QUERY PLAN ${sql}`)
+					.bind(...binds)
+					.all<{ detail: string }>()
+				const scans = plan.results.map(r => r.detail).filter(d => /^SCAN (?!sub)/.test(d))
+				expect(scans, sql).toEqual([])
+			}
+		} finally {
+			await client.$disconnect()
+		}
+	})
+})

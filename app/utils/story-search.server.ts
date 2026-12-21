@@ -1,0 +1,336 @@
+import type { Prisma, PrismaClient } from '@prisma/client'
+import { displayName, seesNames, type BoardAccess } from './board-access'
+import { readChunks } from './id-chunks'
+import { MY_WORK_STATES } from './my-work'
+import { initialsOf, matchesMember } from './owners'
+import { storyIdsForEach } from './pivotal-id.server'
+import { parseSearch, searchTerms, type SearchNode, type SearchQuery, type SearchTerm } from './search-query'
+import { compareCurrentOrder, comparePosition, CURRENT_COLUMN_STATES } from './story-position'
+import type { StoryState } from './tracker-db.server'
+
+type Where = Prisma.StoryWhereInput
+
+export interface SearchRow {
+	id: string
+	number: number
+	title: string
+	state: StoryState
+}
+
+export interface SearchPage {
+	/** In board order: Current, Backlog, Icebox, then Done newest first */
+	rows: SearchRow[]
+	total: number
+	/** Stories the whole query names by id; they come first */
+	named: string[]
+	/** Accepted stories that match too, but were not asked for */
+	acceptedToo: number
+}
+
+export type SearchAnswer = ({ ok: true } & SearchPage) | { ok: false; error: string }
+
+export const TOO_MUCH = 'That is too much to search for at once. Use fewer words.'
+
+// D1 fails a statement with about 97 conditions in a row or 100 bound values
+const MAX_VALUES = 80
+const MAX_IDS = 40
+// D1 fails a LIKE pattern over 50 bytes, and Prisma puts a % at each end
+const LIKE_BYTES = 48
+
+const NOTHING: Where = { id: { in: [] } }
+const ROW = { id: true, number: true, title: true, state: true, position: true } as const
+
+const bytes = new TextEncoder()
+
+/** Cuts a long phrase into pieces LIKE takes, each starting inside the last, so text with every piece all but surely has the phrase. */
+function likePieces(text: string): string[] {
+	const chars = [...text]
+	const pieces: string[] = []
+	for (let start = 0; ; ) {
+		let end = start
+		let size = 0
+		for (; end < chars.length; end++) {
+			size += bytes.encode(chars[end]).length
+			if (size > LIKE_BYTES) break
+		}
+		pieces.push(chars.slice(start, end).join(''))
+		if (end >= chars.length) return pieces
+		start = Math.max(start + 1, Math.floor((start + end) / 2))
+	}
+}
+
+/** Text to look for as LIKE patterns: any of the lists, all of its pieces. Exported for list_stories' own text filter. */
+export function likePatterns(text: string): string[][] {
+	// LIKE reads % as any text and has no escape here, so it stands for one character, as _ does
+	const literal = text.replaceAll('%', '_')
+	// LIKE ignores case in ASCII only
+	const spellings = /[^\p{ASCII}]/u.test(literal)
+		? [literal, literal.toLowerCase(), literal.toUpperCase(), literal.charAt(0).toUpperCase() + literal.slice(1).toLowerCase()]
+		: [literal]
+	return [...new Set(spellings)].map(likePieces)
+}
+
+/** One field holds the text, whatever its case. */
+export function holds<W>(patterns: string[][], piece: (contains: string) => W): { OR: Array<{ AND: W[] }> } {
+	return { OR: patterns.map(pieces => ({ AND: pieces.map(piece) })) }
+}
+
+const LETTER = /[\p{L}\p{N}]/u
+// Written without spaces, so a word can start anywhere
+const UNSPACED = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Thai}]/u
+
+/** Whether a word in the name starts with this: "ui" is in "UI kit" and not in "build". */
+export function startsWord(name: string, text: string): boolean {
+	const within = name.toLowerCase()
+	const wanted = text.toLowerCase()
+	for (let at = within.indexOf(wanted); at !== -1; at = within.indexOf(wanted, at + 1)) {
+		if (at === 0 || !LETTER.test(within[at - 1]) || !LETTER.test(wanted[0]) || UNSPACED.test(wanted[0])) return true
+	}
+	return false
+}
+
+export interface Searcher {
+	access: BoardAccess
+	/** null when signed out */
+	userId: string | null
+}
+
+interface Person {
+	id: string
+	email: string
+}
+
+/** Everyone who owns or asked for a story here. Reads every story, so only when a search needs it. */
+async function peopleOnStories(prisma: PrismaClient, projectId: string): Promise<Person[]> {
+	const [owners, requesters] = await Promise.all([
+		prisma.storyOwner.groupBy({ by: ['userId'], where: { story: { projectId } } }),
+		prisma.story.groupBy({ by: ['requestedById'], where: { projectId } }),
+	])
+	const ids = new Set([...owners.map(o => o.userId), ...requesters.flatMap(r => r.requestedById ?? [])])
+	return readChunks([...ids], chunk => prisma.user.findMany({ where: { id: { in: chunk } }, select: { id: true, email: true } }))
+}
+
+/** The user ids a name in a search stands for. The public sees only owners' initials, so only those find anyone. */
+async function findPeople(
+	prisma: PrismaClient,
+	projectId: string,
+	{ access, userId }: Searcher,
+	names: readonly string[],
+): Promise<Map<string, string[]>> {
+	const idsOf = (people: Person[], matches: (person: Person) => boolean) => people.filter(matches).map(p => p.id)
+	const others = names.filter(name => !isMe(name))
+	const mine = names.filter(isMe).map((name): [string, string[]] => [name, seesNames(access) && userId !== null ? [userId] : []])
+	if (others.length === 0) return new Map(mine)
+
+	if (!seesNames(access)) {
+		const people = await peopleOnStories(prisma, projectId)
+		return new Map([
+			...mine,
+			...others.map((name): [string, string[]] => [name, idsOf(people, p => initialsOf(p.email) === name.toUpperCase())]),
+		])
+	}
+	const isNamed = (name: string) => (person: Person) =>
+		person.id === name ||
+		initialsOf(person.email) === name.toUpperCase() ||
+		matchesMember(name, person.email) ||
+		startsWord(displayName(person.email), name)
+	const members = await prisma.projectMember.findMany({
+		where: { projectId },
+		select: { user: { select: { id: true, email: true } } },
+	})
+	const team = members.map(m => m.user)
+	// Someone who left still owns what they finished
+	const former = others.every(name => team.some(isNamed(name))) ? [] : await peopleOnStories(prisma, projectId)
+	return new Map([
+		...mine,
+		...others.map((name): [string, string[]] => {
+			const current = idsOf(team, isNamed(name))
+			return [name, current.length > 0 ? current : idsOf(former, isNamed(name))]
+		}),
+	])
+}
+
+const isMe = (name: string) => name === '' || name.toLowerCase() === 'me'
+
+/** What the terms' names stand for in this project. */
+interface Names {
+	labels: Array<{ id: string; name: string; isEpic: boolean }>
+	people: Map<string, string[]>
+	/** Story ids by the id searched for */
+	stories: Map<string, string[]>
+}
+
+async function lookUpNames(prisma: PrismaClient, projectId: string, who: Searcher, query: SearchQuery): Promise<Names> {
+	const terms = searchTerms(query.root).map(({ term }) => term)
+	const people = terms.flatMap(t => (t.kind === 'owner' || t.kind === 'requester' || t.kind === 'mywork' ? [t.value] : []))
+	const ids = idsIn(query)
+	const [labels, epics, found, stories] = await Promise.all([
+		terms.some(t => t.kind === 'label' || t.kind === 'epic')
+			? prisma.label.findMany({ where: { projectId }, select: { id: true, name: true } })
+			: [],
+		terms.some(t => t.kind === 'epic') ? prisma.epic.findMany({ where: { projectId }, select: { labelId: true } }) : [],
+		findPeople(prisma, projectId, who, [...new Set(people)]),
+		ids.length === 0 ? new Map<string, string[]>() : storyIdsForEach(prisma, projectId, ids),
+	])
+	const epicLabels = new Set(epics.map(e => e.labelId))
+	return { labels: labels.map(l => ({ ...l, isEpic: epicLabels.has(l.id) })), people: found, stories }
+}
+
+const idsIn = (query: SearchQuery): string[] => [
+	...new Set([
+		...(query.id === null ? [] : [query.id]),
+		...searchTerms(query.root).flatMap(({ term }) => (term.kind === 'id' ? term.ids : [])),
+	]),
+]
+
+function whereTerm(term: SearchTerm, names: Names, projectId: string, access: BoardAccess): Where {
+	switch (term.kind) {
+		case 'text': {
+			const patterns = likePatterns(term.text)
+			const title = holds(patterns, (contains): Where => ({ title: { contains } }))
+			if (term.in === 'title') return title
+			return {
+				OR: [
+					title,
+					holds(patterns, (contains): Where => ({ description: { contains } })),
+					{
+						comments: { some: holds(patterns, (contains): Prisma.CommentWhereInput => ({ content: { contains } })) },
+					},
+				],
+			}
+		}
+		case 'label':
+		case 'epic': {
+			const ids = names.labels.filter(l => (l.isEpic || term.kind === 'label') && startsWord(l.name, term.value)).map(l => l.id)
+			return ids.length === 0 ? NOTHING : { labels: { some: { labelId: { in: ids } } } }
+		}
+		case 'owner':
+		case 'mywork': {
+			const owned: Where = { owners: { some: { userId: { in: names.people.get(term.value) ?? [] } } } }
+			return term.kind === 'owner' ? owned : { AND: [owned, { state: { in: [...MY_WORK_STATES] } }] }
+		}
+		case 'requester':
+			// The public is never told who asked. Not null too, or excluding someone would drop stories nobody asked for
+			return seesNames(access)
+				? { AND: [{ requestedById: { not: null } }, { requestedById: { in: names.people.get(term.value) ?? [] } }] }
+				: NOTHING
+		case 'state':
+			return { state: { in: term.states } }
+		case 'type':
+			return { type: { in: term.types } }
+		case 'id':
+			return { id: { in: term.ids.flatMap(id => names.stories.get(id) ?? []) } }
+		case 'has':
+			switch (term.what) {
+				case 'label':
+					return { labels: { some: {} } }
+				case 'epic':
+					return { labels: { some: { label: { projectId, epic: { isNot: null } } } } }
+				case 'owner':
+					return { owners: { some: {} } }
+				case 'requester':
+					return seesNames(access) ? { requestedById: { not: null } } : NOTHING
+				case 'blocker':
+					return { blockedReason: { not: null } }
+				case 'comment':
+					return { comments: { some: {} } }
+			}
+	}
+}
+
+function whereNode(node: SearchNode, term: (term: SearchTerm) => Where): Where {
+	switch (node.kind) {
+		case 'and':
+			return { AND: node.nodes.map(n => whereNode(n, term)) }
+		case 'or':
+			return { OR: node.nodes.map(n => whereNode(n, term)) }
+		case 'not':
+			return { NOT: whereNode(node.node, term) }
+		default:
+			return term(node)
+	}
+}
+
+/** How many values a filter binds, near enough. */
+function valuesIn(where: unknown): number {
+	if (Array.isArray(where)) return where.reduce((sum: number, item: unknown) => sum + valuesIn(item), 0)
+	return typeof where === 'object' && where !== null ? valuesIn(Object.values(where)) : 1
+}
+
+/** Every term must match and one of them rules accepted stories out, so there are none to count. */
+const onlyOpen = (root: SearchNode | null): boolean =>
+	(root?.kind === 'and' ? root.nodes : [root]).some(
+		term => term?.kind === 'mywork' || (term?.kind === 'state' && !term.states.includes('accepted')),
+	)
+
+/** One page of the stories in a project that match a search, for the board, MCP and REST; the caller has checked access. */
+export async function searchStories(
+	prisma: PrismaClient,
+	projectId: string,
+	text: string,
+	who: Searcher,
+	{ filter = {}, state, limit, offset = 0 }: { filter?: Where; state?: StoryState; limit: number; offset?: number },
+): Promise<SearchAnswer> {
+	const query = parseSearch(text)
+	if (query.root === null && !query.includeDone) return { ok: true, rows: [], total: 0, named: [], acceptedToo: 0 }
+	if (idsIn(query).length > MAX_IDS) return { ok: false, error: TOO_MUCH }
+	const names = await lookUpNames(prisma, projectId, who, query)
+
+	const base: Where[] = [{ projectId }, filter, { state }]
+	const lead = query.id === null ? [] : (names.stories.get(query.id) ?? [])
+	const matches: Where[] = [
+		...base,
+		{ id: { notIn: lead } },
+		query.root === null ? {} : whereNode(query.root, term => whereTerm(term, names, projectId, who.access)),
+	]
+	if (valuesIn(matches) > MAX_VALUES) return { ok: false, error: TOO_MUCH }
+
+	// An id finds its story accepted or not; other accepted stories only when asked for
+	const includeDone = query.includeDone || state === 'accepted'
+	const byId = searchTerms(query.root).flatMap(({ term, negated }) =>
+		term.kind === 'id' && !negated ? term.ids.flatMap(id => names.stories.get(id) ?? []) : [],
+	)
+	const accepted: Where = { state: 'accepted' }
+	const shownDone: Where | null = includeDone
+		? { AND: [...matches, accepted] }
+		: byId.length > 0
+			? { AND: [...matches, accepted, { id: { in: byId } }] }
+			: null
+	const countsDone = !includeDone && state === undefined && !onlyOpen(query.root)
+
+	const count = (where: Where) => prisma.story.count({ where })
+	const [leadRows, open, doneTotal, acceptedToo] = await Promise.all([
+		lead.length === 0 ? [] : prisma.story.findMany({ where: { AND: [...base, { id: { in: lead } }] }, select: ROW }),
+		prisma.story.findMany({
+			where: { AND: [...matches, { state: { in: [...CURRENT_COLUMN_STATES, 'unscheduled'] } }] },
+			select: ROW,
+		}),
+		shownDone ? count(shownDone) : 0,
+		countsDone ? count({ AND: [...matches, accepted, { id: { notIn: byId } }] }) : 0,
+	])
+	const rowsOf = (stories: typeof open) => stories.map(s => ({ ...s, state: s.state as StoryState }))
+	const openRows = rowsOf(open)
+	const head = [
+		...rowsOf(leadRows).sort((a, b) => lead.indexOf(a.id) - lead.indexOf(b.id)),
+		...openRows.filter(s => s.state !== 'unscheduled').sort(compareCurrentOrder),
+		...openRows.filter(s => s.state === 'unscheduled').sort(comparePosition),
+	]
+	const page = head.slice(offset, offset + limit)
+	const donePage =
+		shownDone && doneTotal > 0 && page.length < limit
+			? await prisma.story.findMany({
+					where: shownDone,
+					select: ROW,
+					orderBy: [{ acceptedAt: 'desc' }, { number: 'desc' }],
+					skip: Math.max(0, offset - head.length),
+					take: limit - page.length,
+				})
+			: []
+	return {
+		ok: true,
+		rows: [...page, ...rowsOf(donePage)].map(({ id, number, title, state }) => ({ id, number, title, state })),
+		total: head.length + doneTotal,
+		named: leadRows.map(s => s.id),
+		acceptedToo,
+	}
+}

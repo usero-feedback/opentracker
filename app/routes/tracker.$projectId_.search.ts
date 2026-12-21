@@ -1,0 +1,51 @@
+import type { ClientLoaderFunctionArgs, LoaderFunctionArgs } from 'react-router'
+import { checkRateLimit } from '~/mcp/rateLimit'
+import { boardAccess, membershipOf } from '~/utils/board-access'
+import { getPrisma } from '~/utils/db.server'
+import { clientIp } from '~/utils/rateLimit.server'
+import { getUser } from '~/utils/session.server'
+import { searchStories, type SearchPage } from '~/utils/story-search.server'
+
+/** The most rows the board draws; Pivotal stopped at 500. */
+const ROWS = 200
+// A search can read the whole project, and anyone can search a public board
+const SEARCHES_PER_MINUTE = 60
+
+/** The query comes back with the answer, so an old answer is never shown for a newer search. */
+export type FoundStories = { query: string } & (SearchPage | { error: string })
+
+const queryIn = (request: Request) => new URL(request.url).searchParams.get('q')?.trim() ?? ''
+
+// A failed search keeps the board: thrown, it would replace the whole page with the error page
+export const clientLoader = async ({ request, serverLoader }: ClientLoaderFunctionArgs): Promise<FoundStories> => {
+	try {
+		return await serverLoader<typeof loader>()
+	} catch (error) {
+		if (request.signal.aborted) throw error
+		return { query: queryIn(request), error: 'The search did not work. Try again.' }
+	}
+}
+
+export const loader = async ({ params, request, context }: LoaderFunctionArgs): Promise<FoundStories> => {
+	const projectId = params.projectId
+	const query = queryIn(request)
+	if (!projectId || query === '') throw new Response('Bad request', { status: 400 })
+
+	const prisma = getPrisma({ context })
+	const user = await getUser(request, context)
+	const project = await prisma.project.findUnique({
+		where: { id: projectId },
+		select: { isPublic: true, members: membershipOf(user?.id ?? null) },
+	})
+	const access = boardAccess(project)
+	if (!access) throw new Response('Project not found', { status: 404 })
+
+	const limit = checkRateLimit(`search:${user?.id ?? clientIp(request)}`, SEARCHES_PER_MINUTE)
+	if (!limit.allowed) return { query, error: `Too many searches. Try again in ${limit.retryAfterSeconds}s.` }
+
+	const { ok, ...answer } = await searchStories(prisma, projectId, query, { access, userId: user?.id ?? null }, { limit: ROWS })
+	return { query, ...answer }
+}
+
+// Asked once per search: a board reload would repeat it, even after the search is cleared
+export const shouldRevalidate = () => false
