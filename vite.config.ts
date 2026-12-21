@@ -1,3 +1,4 @@
+/// <reference types="vitest/config" />
 import { cloudflare } from '@cloudflare/vite-plugin'
 import { reactRouter } from '@react-router/dev/vite'
 import tailwindcss from '@tailwindcss/vite'
@@ -51,6 +52,8 @@ export default defineConfig(({ command, isSsrBuild, isPreview }) => {
 				brotliSize: true, // Show Brotli size
 			}),
 		],
+		// Many tests run real queries in workerd, which takes longer than the 5 s default on a busy machine
+		test: { testTimeout: 30_000, hookTimeout: 60_000 },
 		server: {
 			allowedHosts: ['.ngrok-free.app'],
 			port: Number(process.env.PORT ?? 5173),

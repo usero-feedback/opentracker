@@ -27,7 +27,9 @@ type D1 = Awaited<ReturnType<Miniflare['getD1Database']>>
 export async function applyMigrations(db: D1, files: readonly string[]): Promise<void> {
 	for (const file of files) {
 		const sql = readFileSync(join(MIGRATIONS_DIR, file), 'utf8')
-		for (const statement of statements(sql)) await db.prepare(statement).run()
+		// One round trip per file: one per statement made setup outlast the hook timeout on a busy machine
+		const batch = statements(sql).map(statement => db.prepare(statement))
+		if (batch.length > 0) await db.batch(batch)
 	}
 }
 
