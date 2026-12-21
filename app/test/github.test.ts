@@ -7,7 +7,7 @@ import { z } from 'zod'
 import { applyPush, MAX_STORIES } from '~/github/apply.server'
 import { ABANDONED_MS, oncePerRef } from '~/github/claims.server'
 import { MAX_LISTED } from '~/github/comment'
-import { recordDelivery } from '~/github/connection.server'
+import { finishDelivery, NOT_FINISHED, NOT_FINISHED_MS, recordDelivery } from '~/github/connection.server'
 import { MAX_BODY_BYTES, SMALL_BODY_BYTES } from '~/github/delivery.server'
 import { PushPayload } from '~/github/payload'
 import { isSigned, readSignature } from '~/github/signature.server'
@@ -285,12 +285,65 @@ describe('settings', () => {
 		expect(secretSalt).not.toBe(secret)
 		const page = await settingsPage()
 		expect(page.githubPayloadUrl).toBe(`http://localhost/api/github/${projectId}`)
-		expect(page.github).toEqual({ lastAt: null, lastEvent: null, lastError: null })
+		expect(page.github).toEqual({ lastAt: null, lastEvent: null, lastError: null, isRunning: false })
 		expect(JSON.stringify(page)).not.toContain(secret)
 		expect(JSON.stringify(page)).not.toContain(secretSalt)
 
 		await deliver('ping', pingPayload())
-		expect((await settingsPage()).github).toEqual({ lastAt: expect.any(Date), lastEvent: 'ping', lastError: null })
+		expect((await settingsPage()).github).toEqual({
+			lastAt: expect.any(Date),
+			lastEvent: 'ping',
+			lastError: null,
+			isRunning: false,
+		})
+	})
+
+	it('says a delivery arrived while its stories move, and only calls it unfinished once it can’t finish any more', async () => {
+		const story = await addStory()
+		const db = context.cloudflare.env.DB
+		// The work stops at its first write to the story, as when Cloudflare cuts it off
+		const cutOff = new Proxy(db, {
+			get(target, prop) {
+				if (prop !== 'prepare') return Reflect.get(target, prop)
+				return (sql: string) => (sql.includes('StoryGitHubRef') ? { bind: () => hangs } : target.prepare(sql))
+			},
+		})
+		const hangs = { all: () => new Promise(() => {}), raw: () => new Promise(() => {}), run: () => new Promise(() => {}) }
+		context.cloudflare.env.DB = cutOff
+		const answer = await post(JSON.stringify(pushPayload([`[Finishes #${story.number}]`]))).finally(() => {
+			context.cloudflare.env.DB = db
+		})
+		expect(answer.status).toBe(202)
+		later.length = 0
+
+		const running = { lastEvent: 'push', lastError: null, isRunning: true }
+		expect((await settingsPage()).github).toMatchObject(running)
+		const arrived = async (ago: number) =>
+			prisma.gitHubConnection.update({ where: { projectId }, data: { lastAt: new Date(Date.now() - ago) } })
+		await arrived(NOT_FINISHED_MS - 5_000)
+		expect((await settingsPage()).github).toMatchObject(running)
+		await arrived(NOT_FINISHED_MS)
+		expect((await settingsPage()).github).toMatchObject({
+			lastEvent: 'push',
+			lastError: 'Not finished. Redeliver it from GitHub.',
+			isRunning: false,
+		})
+		// By then whatever it had claimed, up to its last second, is free again
+		expect(NOT_FINISHED_MS).toBeGreaterThanOrEqual(30_000 + ABANDONED_MS)
+
+		await push([`[Finishes #${story.number}]`])
+		expect((await settingsPage()).github).toMatchObject({ lastError: null, isRunning: false })
+	})
+
+	it('keeps showing the last delivery when the one before it ends later', async () => {
+		const { secretSalt } = await lastDelivery()
+		const [first, second] = [new Date(1_000), new Date(2_000)]
+		await recordDelivery(prisma, projectId, secretSalt, { event: 'push', error: NOT_FINISHED, at: first })
+		await recordDelivery(prisma, projectId, secretSalt, { event: 'pull_request', error: NOT_FINISHED, at: second })
+		await finishDelivery(prisma, projectId, secretSalt, { error: null, at: first })
+		expect(await lastDelivery()).toMatchObject({ lastEvent: 'pull_request', lastError: NOT_FINISHED })
+		await finishDelivery(prisma, projectId, secretSalt, { error: null, at: second })
+		expect(await lastDelivery()).toMatchObject({ lastEvent: 'pull_request', lastError: null, lastAt: second })
 	})
 
 	it('says what is wrong with a delivery it can’t read', async () => {
@@ -332,7 +385,7 @@ describe('settings', () => {
 	it('doesn’t credit a new secret with a delivery the old one signed', async () => {
 		const { secretSalt } = await lastDelivery()
 		await settings('renewGitHubSecret')
-		await recordDelivery(prisma, projectId, secretSalt, { event: 'push', error: null })
+		await recordDelivery(prisma, projectId, secretSalt, { event: 'push', error: null, at: new Date() })
 		expect(await lastDelivery()).toMatchObject({ lastAt: null, lastEvent: null })
 	})
 

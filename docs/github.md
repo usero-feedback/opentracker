@@ -82,7 +82,8 @@ into a repository GitHub calls private is hidden from them too. Everyone on the 
 - **Settings says to set the content type:** GitHub's form offers another one first. Choose `application/json`.
 - **Settings says stories were not updated:** press Redeliver on that delivery in GitHub. What already worked isn't repeated.
 - **It worked, but the story is where it was:** check the branch, the brackets, and that the story isn't further along already.
-- **GitHub says 202, but Settings never shows it:** the work was cut off halfway. Wait a minute, then press Redeliver.
+- **Settings says "Not finished":** the work was cut off halfway. Press Redeliver. For the first minute and a half after a delivery
+  Settings says "arrived" instead, since it may still be moving stories.
 - **GitHub says 429:** the project had more than 120 deliveries in a minute, or a body over 256 KB came from an address that had just
   sent 60 bad signatures. Press Redeliver a minute later.
 

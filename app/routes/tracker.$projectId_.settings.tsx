@@ -98,7 +98,7 @@ export const loader = async ({ params, request, context }: LoaderFunctionArgs) =
 		prisma.story.count({ where: { projectId: project.id } }),
 		listWebhooks(prisma, project.id),
 		deliveriesPaused(prisma, project.id, now),
-		githubStatus(prisma, project.id),
+		githubStatus(prisma, project.id, now),
 	])
 	return {
 		now,

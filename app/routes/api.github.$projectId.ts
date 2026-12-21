@@ -1,5 +1,5 @@
 import type { ActionFunctionArgs, AppLoadContext } from 'react-router'
-import { recordDelivery } from '~/github/connection.server'
+import { finishDelivery, NOT_FINISHED, recordDelivery } from '~/github/connection.server'
 import { MAX_BODY_BYTES, readBody, readDelivery, SMALL_BODY_BYTES, type Delivery } from '~/github/delivery.server'
 import { rememberRepo } from '~/github/repos.server'
 import { githubSecret, isSigned, readSignature } from '~/github/signature.server'
@@ -46,8 +46,10 @@ export async function action({ request, params, context }: ActionFunctionArgs) {
 
 	const { secretSalt } = connection
 	const event = (request.headers.get('X-GitHub-Event') ?? 'unknown').slice(0, 50)
+	const at = new Date()
+	const record = (error: string) => recordDelivery(getPrisma({ context }), projectId, secretSalt, { event, error, at })
 	const refuse = async (status: number, error: string) => {
-		await recordDelivery(getPrisma({ context }), projectId, secretSalt, { event, error })
+		await record(error)
 		return answer(status, error)
 	}
 	const isJson = request.headers.get('Content-Type')?.includes('application/json') ?? false
@@ -55,8 +57,9 @@ export async function action({ request, params, context }: ActionFunctionArgs) {
 	const delivery = readDelivery(event, body)
 	if (!delivery) return refuse(400, 'Not a payload GitHub sends.')
 
+	await record(NOT_FINISHED)
 	// GitHub gives up after 10 seconds, so the stories move after the answer
-	context.cloudflare.ctx.waitUntil(run(request, context, delivery, { projectId, secretSalt, event }))
+	context.cloudflare.ctx.waitUntil(run(request, context, delivery, { projectId, secretSalt, event, at }))
 	return answer(202, 'Received.')
 }
 
@@ -64,7 +67,7 @@ async function run(
 	request: Request,
 	{ cloudflare }: AppLoadContext,
 	delivery: Delivery,
-	{ projectId, secretSalt, event }: { projectId: string; secretSalt: string; event: string },
+	{ projectId, secretSalt, event, at }: { projectId: string; secretSalt: string; event: string; at: Date },
 ): Promise<void> {
 	// The Worker flushes the request's own context when it answers, too early for these changes
 	const context: AppLoadContext = { cloudflare, liveChanges: new Set(), webhookEvents: [] }
@@ -79,7 +82,7 @@ async function run(
 	}
 	flushProjectChanges(cloudflare.env, cloudflare.ctx, context.liveChanges)
 	flushWebhooks(request, context)
-	await recordDelivery(prisma, projectId, secretSalt, { event, error }).catch(failure =>
-		console.error(`recordDelivery failed (projectId=${projectId}):`, failure),
+	await finishDelivery(prisma, projectId, secretSalt, { error, at }).catch(failure =>
+		console.error(`finishDelivery failed (projectId=${projectId}):`, failure),
 	)
 }

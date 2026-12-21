@@ -106,8 +106,8 @@ function FillIn({ payloadUrl, secret, replacing }: { payloadUrl: string; secret:
 
 const EVENT: Record<string, string> = { ping: 'Ping', push: 'Push', pull_request: 'Pull request' }
 
-function Status({ status, now, hint }: { status: NonNullable<GitHubStatus>; now: Date; hint: boolean }) {
-	const { lastAt, lastEvent, lastError } = status
+function Status({ status, now, hint }: { status: GitHubStatus; now: Date; hint: boolean }) {
+	const { lastAt, lastEvent, lastError, isRunning } = status
 	const ago = lastAt === null ? '' : startedAgoLong(lastAt, now)
 	const event = EVENT[lastEvent ?? ''] ?? `"${lastEvent}"`
 	const line =
@@ -115,16 +115,18 @@ function Status({ status, now, hint }: { status: NonNullable<GitHubStatus>; now:
 			? 'Nothing received yet'
 			: lastError !== null
 				? `${event}, ${ago}: ${lastError}`
-				: lastEvent === 'ping'
-					? `Connected, ${ago}`
-					: `${event} worked, ${ago}`
+				: isRunning
+					? `${event} arrived, ${ago}`
+					: lastEvent === 'ping'
+						? `Connected, ${ago}`
+						: `${event} worked, ${ago}`
 	return (
 		<div className={cn('flex items-start gap-2 text-xs leading-5', lastError === null ? 'text-slate-400' : 'text-rose-300')}>
 			<span
 				aria-hidden
 				className={cn(
 					'mt-[7px] h-1.5 w-1.5 shrink-0 rounded-full',
-					lastAt === null ? 'border border-slate-600' : lastError === null ? 'bg-emerald-400' : 'bg-rose-400',
+					lastAt === null || isRunning ? 'border border-slate-600' : lastError === null ? 'bg-emerald-400' : 'bg-rose-400',
 				)}
 			/>
 			<p>
@@ -136,7 +138,7 @@ function Status({ status, now, hint }: { status: NonNullable<GitHubStatus>; now:
 }
 
 /** Commits and pull requests that move stories: what to paste into GitHub, and how its last delivery went. */
-export function GitHubSection({ status, payloadUrl, now }: { status: GitHubStatus; payloadUrl: string; now: Date }) {
+export function GitHubSection({ status, payloadUrl, now }: { status: GitHubStatus | null; payloadUrl: string; now: Date }) {
 	const fetcher = useFetcher<SettingsActionData>({ key: 'github' })
 	const { revalidate } = useRevalidator()
 	const [confirming, setConfirming] = useState<Breaking | null>(null)
@@ -151,8 +153,8 @@ export function GitHubSection({ status, payloadUrl, now }: { status: GitHubStatu
 		void fetcher.submit(jsonToFormData({ type }), { method: 'POST' })
 	}
 
-	// Back from GitHub's tab, its first delivery is probably in
-	const waiting = status !== null && status.lastAt === null
+	// Back from GitHub's tab, its first delivery is probably in, or the last one done
+	const waiting = status !== null && (status.lastAt === null || status.isRunning)
 	useEffect(() => {
 		if (!waiting) return
 		const onVisible = () => document.visibilityState === 'visible' && void revalidate()
