@@ -5,15 +5,17 @@ import { useFetcher, useLoaderData, type ActionFunctionArgs, type LoaderFunction
 import { z } from 'zod'
 import { passwordService } from '~/backend/passwordService'
 import { RHFError } from '~/components/ErrorText'
+import { ForgotPasswordLink } from '~/components/ForgotPasswordLink'
 import { GeneralErrorBoundary } from '~/components/GeneralErrorBoundary'
 import { PasswordInput } from '~/components/PasswordInput'
 import { StatusButton } from '~/components/StatusButton'
-import { revokeUserLater } from '~/live/notify.server'
+import { closeOpenBoards } from '~/utils/accountAccess.server'
 import { getPrisma } from '~/utils/db.server'
 import { deserialise, jsonToFormData } from '~/utils/deserialise'
 import { requireGoogleConfig } from '~/utils/google.server'
 import { linkGoogle, matchGoogleAccount, resetAndLinkGoogle } from '~/utils/googleAccount.server'
 import { backToLogin, finishGoogleSignIn, readPending } from '~/utils/googleSignIn.server'
+import { canResetPassword } from '~/utils/passwordReset.server'
 import { authRateLimitResponse } from '~/utils/rateLimit.server'
 import { showToastOnError } from '~/utils/showToastOnError'
 
@@ -35,7 +37,8 @@ export const loader = async ({ request, context }: LoaderFunctionArgs) => {
 	if (!pending || pending.expiresAt <= Date.now()) {
 		throw await backToLogin(request, context, pending?.redirectTo ?? null, TIMED_OUT)
 	}
-	return { email: pending.email, authoritative: pending.authoritative }
+	const { email, authoritative, redirectTo } = pending
+	return { email, authoritative, redirectTo, canReset: canResetPassword(context) }
 }
 
 export const action = async ({ request, context }: ActionFunctionArgs) => {
@@ -65,10 +68,7 @@ export const action = async ({ request, context }: ActionFunctionArgs) => {
 			const user =
 				input.type === 'password' ? await linkGoogle(prisma, userId, google) : await resetAndLinkGoogle(prisma, userId, google)
 			if (!user) throw new Error('Something changed while connecting. Try again.')
-			if (input.type === 'reset') {
-				const boards = await prisma.projectMember.findMany({ where: { userId }, select: { projectId: true } })
-				for (const { projectId } of boards) revokeUserLater(context, projectId, userId)
-			}
+			if (input.type === 'reset') await closeOpenBoards(prisma, context, userId)
 			return finishGoogleSignIn({ status: 'signIn', user, created: false }, google, google.redirectTo, request, context)
 		},
 		request,
@@ -77,7 +77,7 @@ export const action = async ({ request, context }: ActionFunctionArgs) => {
 }
 
 export default function ConnectGoogle() {
-	const { email, authoritative } = useLoaderData<typeof loader>()
+	const { email, authoritative, redirectTo, canReset } = useLoaderData<typeof loader>()
 	const passwordFetcher = useFetcher()
 	const resetFetcher = useFetcher()
 	const busy = passwordFetcher.state !== 'idle' || resetFetcher.state !== 'idle'
@@ -116,6 +116,7 @@ export default function ConnectGoogle() {
 						Connect Google
 					</StatusButton>
 				</form>
+				{canReset && <ForgotPasswordLink redirectTo={redirectTo} />}
 				{authoritative && (
 					<details className='group mt-4 text-sm'>
 						<summary className='mx-auto flex w-fit cursor-pointer list-none items-center gap-1 py-2 text-slate-300 hover:text-slate-50 [&::-webkit-details-marker]:hidden'>

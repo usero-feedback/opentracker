@@ -12,6 +12,7 @@ import {
 import { z } from 'zod'
 import { passwordService } from '~/backend/passwordService'
 import { RHFError } from '~/components/ErrorText'
+import { ForgotPasswordLink } from '~/components/ForgotPasswordLink'
 import { GeneralErrorBoundary } from '~/components/GeneralErrorBoundary'
 import { GoogleSignInLink } from '~/components/GoogleSignInLink'
 import { PasswordInput } from '~/components/PasswordInput'
@@ -23,6 +24,7 @@ import { getPrisma } from '~/utils/db.server'
 import { deserialise, jsonToFormData } from '~/utils/deserialise'
 import { googleConfig } from '~/utils/google.server'
 import { inviteForRedirect, normaliseEmail } from '~/utils/members.server'
+import { canResetPassword } from '~/utils/passwordReset.server'
 import { authRateLimitResponse } from '~/utils/rateLimit.server'
 import { pageMeta } from '~/utils/seo'
 import { routes } from '~/utils/routes'
@@ -42,6 +44,7 @@ export const meta: MetaFunction = () =>
 export const loader = async ({ request, context }: LoaderFunctionArgs) => ({
 	invite: await inviteForRedirect(getPrisma({ context }), getRedirectToFromSearchParams(new URL(request.url).searchParams)),
 	google: googleConfig(context) !== null,
+	canReset: canResetPassword(context),
 })
 
 export const action = async ({ request, context }: ActionFunctionArgs) => {
@@ -77,7 +80,7 @@ export const action = async ({ request, context }: ActionFunctionArgs) => {
 export default function Component() {
 	const fetcher = useFetcher()
 	const [searchParams] = useSearchParams()
-	const { invite, google } = useLoaderData<typeof loader>()
+	const { invite, google, canReset } = useLoaderData<typeof loader>()
 	const prefillEmail = invite?.email ?? ''
 	const prefilled = prefillEmail !== ''
 
@@ -126,6 +129,7 @@ export default function Component() {
 						Log In
 					</StatusButton>
 				</form>
+				{canReset && <ForgotPasswordLink redirectTo={getRedirectToFromSearchParams(searchParams)} />}
 				<p className='mt-4 text-center text-sm'>
 					Don't have an account?{' '}
 					<Link to={`${routes.signup}?${searchParams.toString()}`} className='underline'>

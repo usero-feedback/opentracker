@@ -1,0 +1,115 @@
+import { zodResolver } from '@hookform/resolvers/zod'
+import { useForm } from 'react-hook-form'
+import {
+	data,
+	Link,
+	useFetcher,
+	useSearchParams,
+	type ActionFunctionArgs,
+	type LoaderFunctionArgs,
+	type MetaFunction,
+} from 'react-router'
+import { z } from 'zod'
+import { RHFError } from '~/components/ErrorText'
+import { GeneralErrorBoundary } from '~/components/GeneralErrorBoundary'
+import { StatusButton } from '~/components/StatusButton'
+import { Input } from '~/components/ui/input'
+import { EmailSchema, getRedirectToFromSearchParams } from '~/types'
+import { contextToBackendConfig } from '~/utils/backendConfig'
+import { getPrisma } from '~/utils/db.server'
+import { deserialise, jsonToFormData } from '~/utils/deserialise'
+import { normaliseEmail } from '~/utils/members.server'
+import {
+	claimResetEmail,
+	privatePageHeaders,
+	rememberDestination,
+	requirePasswordReset,
+	sendResetEmail,
+} from '~/utils/passwordReset.server'
+import { authRateLimitResponse, clientIp } from '~/utils/rateLimit.server'
+import { routes } from '~/utils/routes'
+import { showToastOnError } from '~/utils/showToastOnError'
+
+const AskRequest = z.object({ email: EmailSchema })
+type AskRequest = z.infer<typeof AskRequest>
+
+export const meta: MetaFunction = () => [{ title: 'Forgot password · opentracker' }, { name: 'robots', content: 'noindex' }]
+
+export const headers = () => privatePageHeaders
+
+export const loader = ({ context }: LoaderFunctionArgs) => {
+	requirePasswordReset(context)
+	return null
+}
+
+export const action = async ({ request, context }: ActionFunctionArgs) => {
+	requirePasswordReset(context)
+	const limited = await authRateLimitResponse(request, context, 'reset')
+	if (limited) return limited
+	return showToastOnError(
+		async () => {
+			const email = normaliseEmail((await deserialise(request, AskRequest)).email)
+			const verdict = await claimResetEmail(getPrisma({ context }), {
+				email,
+				ip: clientIp(request),
+				secret: contextToBackendConfig(context).sessionSecret,
+			})
+			if (verdict === 'limited') throw new Error('Too many reset requests. Use the newest email, or try again later.')
+			if (verdict === 'send') context.cloudflare.ctx.waitUntil(sendResetEmail(email, request, context))
+			const redirectTo = getRedirectToFromSearchParams(new URL(request.url).searchParams)
+			return data({ asked: true }, { headers: { 'Set-Cookie': await rememberDestination(redirectTo, context) } })
+		},
+		request,
+		context,
+	)
+}
+
+export default function ForgotPassword() {
+	const fetcher = useFetcher<{ asked?: boolean }>()
+	const [searchParams] = useSearchParams()
+	const {
+		getValues,
+		handleSubmit,
+		register,
+		formState: { errors },
+	} = useForm<AskRequest>({ resolver: zodResolver(AskRequest), defaultValues: { email: '' } })
+
+	return (
+		<div className='container mx-auto flex flex-col justify-center px-4 pb-32 pt-20'>
+			<div className='mx-auto w-full max-w-sm'>
+				{fetcher.data?.asked ? (
+					<div className='text-center' role='status'>
+						<h1 className='text-3xl font-semibold tracking-tight text-slate-50'>Check your email</h1>
+						<p className='mt-3 text-balance text-sm leading-relaxed text-slate-300'>
+							If <span className='font-medium text-slate-50 [overflow-wrap:anywhere]'>{getValues('email')}</span> has an account,
+							a link to set a new password is on its way. It works for 1 hour.
+						</p>
+					</div>
+				) : (
+					<>
+						<h1 className='text-center text-3xl font-semibold tracking-tight text-slate-50'>Forgot password</h1>
+						<form className='mt-8' onSubmit={handleSubmit(values => fetcher.submit(jsonToFormData(values), { method: 'post' }))}>
+							<Input {...register('email')} placeholder='Email' type='email' autoComplete='username' autoFocus />
+							<RHFError errors={errors} name='email' />
+							<StatusButton
+								className='w-full bg-blue-600 text-white hover:bg-blue-500'
+								status={fetcher.state}
+								disabled={fetcher.state !== 'idle'}
+								type='submit'
+							>
+								Email me a link
+							</StatusButton>
+						</form>
+					</>
+				)}
+				<p className='mt-4 text-center text-sm'>
+					<Link to={`${routes.login}?${searchParams.toString()}`} className='underline'>
+						Back to log in
+					</Link>
+				</p>
+			</div>
+		</div>
+	)
+}
+
+export const ErrorBoundary = GeneralErrorBoundary

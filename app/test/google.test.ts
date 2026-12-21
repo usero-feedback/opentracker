@@ -500,7 +500,7 @@ describe('an account that already has a password', () => {
 		vi.spyOn(console, 'error').mockImplementation(() => {})
 		const { user, b } = await reachConnect(false)
 		const page = await connectLoader({ request: b.request('/auth/google/connect'), params: {}, context: fresh() })
-		expect(page).toEqual({ email: user.email, authoritative: false })
+		expect(page).toMatchObject({ email: user.email, authoritative: false })
 		expect(await connect(b, { type: 'reset' })).not.toBeInstanceOf(Response)
 		expect(await prisma.user.findUnique({ where: { id: user.id } })).toEqual(user)
 		expect(await connect(b, { type: 'password', password: PASSWORD })).toBeInstanceOf(Response)

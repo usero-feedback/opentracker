@@ -29,6 +29,8 @@ import './app.css'
 // Records Usero user test sessions; idle unless the page was opened from a test link
 const useroPlugins = [userTest()]
 
+const PRIVATE_ROUTES = ['routes/_.forgot-password', 'routes/_.reset-password']
+
 export async function loader({ context, request }: Route.LoaderArgs) {
 	const frontendConfig = buildFrontendConfig(context.cloudflare.env)
 	const user = await getUser(request, context)
@@ -54,6 +56,8 @@ export function Layout({ children }: { children: ReactNode }) {
 	const data = useRouteLoaderData<typeof loader>('root')
 	// The home page is a static file, so the signed-in redirect has to happen in the browser.
 	const isHome = useMatches().some(match => match.id === 'routes/_._index')
+	// Nothing that reports the address of these pages runs on them
+	const isPrivate = useMatches().some(match => PRIVATE_ROUTES.includes(match.id))
 	const frontendConfig = data?.frontendConfig
 
 	// Lets e2e tests wait for React to attach handlers instead of sleeping
@@ -74,15 +78,17 @@ export function Layout({ children }: { children: ReactNode }) {
 				<link rel='icon' href='/icons/favicon.svg?v=2' type='image/svg+xml' />
 				<link rel='icon' href='/icons/favicon-96x96.png?v=2' sizes='96x96' type='image/png' />
 				<link rel='apple-touch-icon' href='/icons/apple-touch-icon.png?v=2' sizes='180x180' />
-				{frontendConfig?.gaId && <GoogleAnalytics gaId={frontendConfig.gaId} />}
-				{frontendConfig?.cfWebAnalyticsToken && <CloudflareWebAnalytics token={frontendConfig.cfWebAnalyticsToken} />}
+				{!isPrivate && frontendConfig?.gaId && <GoogleAnalytics gaId={frontendConfig.gaId} />}
+				{!isPrivate && frontendConfig?.cfWebAnalyticsToken && (
+					<CloudflareWebAnalytics token={frontendConfig.cfWebAnalyticsToken} />
+				)}
 			</head>
 			<body className='min-h-screen bg-gradient-to-br from-slate-900 via-blue-900 to-slate-900'>
 				{children}
 				<ScrollRestoration />
 				<Toaster />
 				<Scripts />
-				{frontendConfig?.useroClientId && (
+				{!isPrivate && frontendConfig?.useroClientId && (
 					<UseroFeedbackWidget
 						clientId={frontendConfig.useroClientId}
 						environment={frontendConfig.environment}
