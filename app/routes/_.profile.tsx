@@ -150,10 +150,12 @@ export const action = ({ request, context }: ActionFunctionArgs) =>
 				// Only a Google-only account has none, and a session ended while this ran can't give it one
 				const { count } = await prisma.user.updateMany({
 					where: { id: user.id, password: '', sessionVersion },
-					data: { password },
+					// Logs out every other browser; this one gets a new session below
+					data: { password, sessionVersion: { increment: 1 } },
 				})
 				if (count === 0) throw new Error('This account already has a password')
-				return redirect('/profile?updated=true')
+				const renewed = { ...user, sessionVersion: sessionVersion + 1 }
+				return createUserSessionAndRedirect(renewed, context, '/profile?updated=true', request)
 			} else if (parsed.type === 'updateProfile') {
 				const existingUser = await prisma.user.findUnique({
 					where: { id: user.id },
@@ -178,10 +180,10 @@ export const action = ({ request, context }: ActionFunctionArgs) =>
 				const updated = await prisma.user.update({
 					// Fails if the account was reset or linked meanwhile, so neither check above can be outrun
 					where: { id: user.id, sessionVersion: existingUser.sessionVersion, AND: { googleId: existingUser.googleId } },
-					data: { email, password },
+					data: { email, password, sessionVersion: password ? { increment: 1 } : undefined },
 				})
 
-				// The session cookie carries the email, so refresh it after a change.
+				// The session carries the email and version, so refresh it after a change.
 				return createUserSessionAndRedirect(updated, context, '/profile?updated=true', request)
 			}
 

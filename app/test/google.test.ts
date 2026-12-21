@@ -525,7 +525,7 @@ describe('an account that already has a password', () => {
 })
 
 describe('a Google-only account', () => {
-	const post = async (user: { id: string; email: string }, body: Record<string, unknown>) => {
+	const post = async (user: { id: string; email: string; sessionVersion?: number }, body: Record<string, unknown>) => {
 		const headers = { Cookie: await sessionCookie(fresh(), user) }
 		const request = new Request(`${ORIGIN}/profile`, { method: 'POST', body: jsonToFormData(body), headers })
 		return profileAction({ request, params: {}, context: fresh() })
@@ -570,14 +570,41 @@ describe('a Google-only account', () => {
 		expect(location(asResponse(result))).toBe('/login?redirectTo=%2Fprofile')
 	})
 
+	it('logs out every other browser on a new password, first or changed, but not on a new address', async () => {
+		const person = newPerson()
+		const user = await prisma.user.create({ data: { googleId: person.googleId, email: person.email, password: '' } })
+		const stored = () => prisma.user.findUniqueOrThrow({ where: { id: user.id } })
+		const signedIn = async (cookie: string) =>
+			(await getUser(new Request(ORIGIN, { headers: { Cookie: cookie } }), fresh())) !== null
+		const change = { type: 'updateProfile', email: person.email, currentPassword: PASSWORD }
+
+		for (const body of [
+			{ type: 'setPassword', newPassword: PASSWORD },
+			{ ...change, newPassword: 'another one' },
+		]) {
+			const elsewhere = await sessionCookie(fresh(), await stored())
+			const b = browser()
+			b.take(asResponse(await post(await stored(), body)).headers)
+			expect(await signedIn(elsewhere)).toBe(false)
+			expect(await signedInAs(b)).toBe(person.email)
+		}
+
+		const other = await passwordUser(newPerson().email)
+		const elsewhere = await sessionCookie(fresh(), other)
+		expect(await post(other, { ...change, email: `moved-${other.email}` })).toBeInstanceOf(Response)
+		expect(await signedIn(elsewhere)).toBe(true)
+	})
+
 	it('sets a first password once, and never changes its address, with a password or without', async () => {
 		vi.spyOn(console, 'error').mockImplementation(() => {})
 		const person = newPerson()
 		const user = await prisma.user.create({ data: { googleId: person.googleId, email: person.email, password: '' } })
-		const headers = { Cookie: await sessionCookie(fresh(), user) }
-		const load = () => profileLoader({ request: new Request(`${ORIGIN}/profile`, { headers }), params: {}, context: fresh() })
-		const change = { type: 'updateProfile', email: `new-${person.email}` }
 		const stored = () => prisma.user.findUniqueOrThrow({ where: { id: user.id } })
+		const load = async () => {
+			const headers = { Cookie: await sessionCookie(fresh(), await stored()) }
+			return profileLoader({ request: new Request(`${ORIGIN}/profile`, { headers }), params: {}, context: fresh() })
+		}
+		const change = { type: 'updateProfile', email: `new-${person.email}` }
 
 		expect((await load()).user).toMatchObject({ hasPassword: false, googleConnected: true })
 		await post(user, { ...change, currentPassword: 'anything' })
@@ -588,12 +615,12 @@ describe('a Google-only account', () => {
 		const { password } = await stored()
 		expect(await passwordService.verifyPassword(password, PASSWORD)).toBe(true)
 
-		await post(user, { type: 'setPassword', newPassword: 'taken over' })
+		await post(await stored(), { type: 'setPassword', newPassword: 'taken over' })
 		expect((await stored()).password).toBe(password)
-		expect(await post(user, { ...change, currentPassword: PASSWORD })).not.toBeInstanceOf(Response)
+		expect(await post(await stored(), { ...change, currentPassword: PASSWORD })).not.toBeInstanceOf(Response)
 		expect((await stored()).email).toBe(person.email)
 		const newPassword = { type: 'updateProfile', email: person.email, currentPassword: PASSWORD, newPassword: 'another one' }
-		expect(await post(user, newPassword)).toBeInstanceOf(Response)
+		expect(await post(await stored(), newPassword)).toBeInstanceOf(Response)
 	})
 
 	it('still lets an account without Google change its address, unless Google is linked while the request runs', async () => {
