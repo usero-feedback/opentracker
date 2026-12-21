@@ -1,6 +1,7 @@
 import type { Story, StoryState } from './tracker-db.server'
 import {
 	acceptedPointsByIteration,
+	isOwnAccept,
 	iterationEndDate,
 	iterationNumberAt,
 	iterationStartDate,
@@ -81,14 +82,27 @@ export function groupStoriesIntoIterations<T extends PlannedStory>(
 	return iterations
 }
 
-/** The plan as the board shows it, given its accepted stories; one with no accept date is being accepted now. */
+/** The stories accepted in the current iteration, newest first; one with no accept date counts from its last change, as in Done. */
+export function acceptedThisIteration<T extends { state: StoryState; acceptedAt: Date | null; updatedAt: Date }>(
+	stories: readonly T[],
+	calendar: IterationCalendar,
+	now = new Date(),
+): Array<T & { acceptedAt: Date }> {
+	const current = iterationNumberAt(calendar, now)
+	return stories
+		.filter(s => s.state === 'accepted')
+		.map(s => ({ ...s, acceptedAt: new Date(s.acceptedAt ?? s.updatedAt) }))
+		.filter(s => isOwnAccept(s.acceptedAt, calendar) && iterationNumberAt(calendar, s.acceptedAt) === current)
+		.sort((a, b) => b.acceptedAt.getTime() - a.acceptedAt.getTime())
+}
+
+/** The plan as the board shows it, given its accepted stories. */
 export function planIterations<T extends PlannedStory>(
 	stories: readonly T[],
-	accepted: ReadonlyArray<{ points: number | null; acceptedAt: Date | null }>,
+	accepted: ReadonlyArray<{ points: number | null; acceptedAt: Date }>,
 	{ velocity, calendar, now = new Date() }: Omit<IterationPlanningOptions, 'acceptedPoints'>,
 ): IterationGroup<T>[] {
-	const dated = accepted.map(({ points, acceptedAt }) => ({ points, acceptedAt: acceptedAt ?? now }))
-	const acceptedPoints = acceptedPointsByIteration(dated, calendar).get(iterationNumberAt(calendar, now)) ?? 0
+	const acceptedPoints = acceptedPointsByIteration(accepted, calendar).get(iterationNumberAt(calendar, now)) ?? 0
 	return groupStoriesIntoIterations(stories, { velocity, calendar, now, acceptedPoints })
 }
 

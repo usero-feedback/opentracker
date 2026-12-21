@@ -41,8 +41,7 @@ function Burndown({ currentIteration, acceptedStories, calendar }: Omit<BurnChar
 		const stories = [...(currentIteration?.stories ?? []), ...acceptedStories].map(story => ({
 			points: story.points,
 			createdAt: story.createdAt,
-			// Accepted on this device and not yet saved has no date yet
-			acceptedAt: story.state === 'accepted' ? (story.acceptedAt ?? now) : null,
+			acceptedAt: story.state === 'accepted' ? story.acceptedAt : null,
 		}))
 		return burndownSeries(stories, { calendar, now })
 	}, [currentIteration, acceptedStories, calendar])

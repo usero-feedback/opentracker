@@ -92,12 +92,11 @@ import { LIST_WINDOW, windowIterations, windowList } from '~/utils/list-window'
 import { AddStoryRow } from '~/components/tracker/AddStoryRow'
 import { screenReaderInstructions, storyAnnouncements } from '~/components/tracker/dnd-announcements'
 import type { AddStoryDestination, Story, StoryState, TrackerLoaderData } from '~/components/tracker'
-import { epicProjections, planIterations, projectedDates } from '~/utils/iteration-planning'
+import { acceptedThisIteration, epicProjections, planIterations, projectedDates } from '~/utils/iteration-planning'
 import {
 	acceptedPointsByIteration,
 	currentLength,
 	iterationEndDate,
-	isOwnAccept,
 	iterationNumberAt,
 	iterationStartDate,
 	reportedIterations,
@@ -978,6 +977,7 @@ export default function Tracker() {
 					state: newState,
 					startedAt: newState === 'started' ? new Date() : story.startedAt,
 					startedBy: newState === 'started' ? null : story.startedBy,
+					acceptedAt: newState === 'accepted' ? (story.acceptedAt ?? new Date()) : null,
 					// Starting a story nobody owns makes it yours, as the server will
 					owners: newState === 'started' && story.owners.length === 0 && me ? [me] : story.owners,
 				})
@@ -988,26 +988,13 @@ export default function Tracker() {
 
 		const currentSorted = updated.filter(s => isCurrentColumnState(s.state)).sort(compareCurrentOrder)
 
-		// Accepted in the current iteration: shown via the toggle and counted in its points; a pending accept counts as now
-		const now = new Date()
-		const acceptedAt = (s: Story) => new Date(s.acceptedAt ?? now)
-		const currentIteration = iterationNumberAt(project.calendar, now)
-		const acceptedSorted = updated
-			.filter(
-				s =>
-					s.state === 'accepted' &&
-					isOwnAccept(acceptedAt(s), project.calendar) &&
-					iterationNumberAt(project.calendar, acceptedAt(s)) === currentIteration,
-			)
-			.sort((a, b) => acceptedAt(b).getTime() - acceptedAt(a).getTime())
-
 		return {
 			// Current: work in progress first, then position
 			optimisticCurrentStories: currentSorted,
 			// Icebox: unscheduled only, in position order
 			optimisticIceboxStories: updated.filter(s => s.state === 'unscheduled').sort(comparePosition),
-			// Accepted: for the "Show X accepted stories" toggle
-			optimisticAcceptedStories: acceptedSorted,
+			// Shown via the "Show X accepted stories" toggle and counted in the current iteration's points
+			optimisticAcceptedStories: acceptedThisIteration(updated, project.calendar),
 		}
 	}, [
 		currentStories,

@@ -6,7 +6,7 @@ import { loader } from '~/routes/tracker.$projectId'
 import { sessionCookie, testContext } from '~/test/context'
 import { createTestDb } from '~/test/d1'
 import { errorOf, mcpContext, okOf, runTool } from '~/test/mcp'
-import { planIterations, projectedDates } from '~/utils/iteration-planning'
+import { acceptedThisIteration, planIterations, projectedDates } from '~/utils/iteration-planning'
 import type { McpContext } from '../types'
 import { getPlan } from './getPlan'
 import { getStory } from './getStory'
@@ -242,6 +242,7 @@ describe('get_plan and the board', () => {
 		})),
 		// Rows from before accepts were dated count from their last change
 		{ state: 'accepted', points: 2 },
+		{ state: 'accepted', points: 8, updatedAt: new Date(Date.now() - 40 * DAY_MS) },
 	]
 
 	const settings: Array<[string, Partial<Prisma.ProjectUncheckedCreateInput>]> = [
@@ -255,11 +256,18 @@ describe('get_plan and the board', () => {
 		const projectId = await project({ createdAt, ...fields }, stories)
 		const context = testContext(db.db)
 		const headers = { Cookie: await sessionCookie(context, me.user) }
-		const request = new Request(`http://localhost/tracker/${projectId}`, { headers })
-		const { data: board } = await loader({ request, params: { projectId }, context })
-		// The call the board component makes with what it loaded
+		const load = async (search: string) => {
+			const request = new Request(`http://localhost/tracker/${projectId}${search}`, { headers })
+			return (await loader({ request, params: { projectId }, context })).data
+		}
+		const [board, withDone] = await Promise.all([load(''), load('?view=done')])
+		// The calls the board component makes with what it loaded
 		const { velocity, calendar, iterationLength } = board.project
-		const iterations = planIterations(board.currentStories, board.acceptedStories, { velocity, calendar })
+		const planOf = ({ currentStories, acceptedStories, doneStories }: typeof board) =>
+			planIterations(currentStories, acceptedThisIteration(doneStories ?? acceptedStories, calendar), { velocity, calendar })
+		const iterations = planOf(board)
+		expect(withDone.doneStories?.length).toBeGreaterThan(board.acceptedStories.length)
+		expect(planOf(withDone)).toEqual(iterations)
 		const dates = projectedDates(iterations)
 		const day = (date: Date | undefined) => date?.toISOString().slice(0, 10) ?? null
 
