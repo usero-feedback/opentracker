@@ -99,7 +99,7 @@ export default function Privacy() {
 							<Row name='Invites'>
 								<p>
 									The email address of each person invited and who invited them, plus a log of the invite emails sent. The log
-									stays after an invite is revoked.
+									stays after an invite is revoked or its board is deleted.
 								</p>
 							</Row>
 							<Row name='API keys'>
@@ -108,15 +108,26 @@ export default function Privacy() {
 									only as a hash.
 								</p>
 							</Row>
+							<Row name='GitHub'>
+								<p>
+									If an owner connects GitHub, commits and pull requests that name a story add a comment with a link, the first
+									line of the message or the title, and the author's name. GitHub usernames, repository addresses and commit ids
+									are kept too.
+								</p>
+								<p>
+									People on the board see all of the comment. Visitors to a public board see only that GitHub mentioned the story,
+									and the pull request link if the repository isn't private.
+								</p>
+							</Row>
 							<Row name='Webhooks'>
 								<p>The URL, its signing secret and the results of the last 20 deliveries.</p>
 							</Row>
 						</Rows>
 						<p>
-							This is all kept in a Cloudflare database. Your IP address is used to limit login and signup attempts. That count is
-							held in memory, not in the database. If you ask for a password reset, scrambled versions of your IP address and
-							email address are also stored, to limit how many are sent. They are deleted once they are a day old and someone asks
-							again.
+							This is all kept in a Cloudflare database. Your IP address is used to limit logins, signups, searches and other
+							requests. That count is held in memory, not in the database. If you ask for a password reset, scrambled versions of
+							your IP address and email address are also stored, to limit how many are sent. They are deleted once they are a day
+							old and someone asks again.
 						</p>
 					</Section>
 
@@ -172,10 +183,7 @@ export default function Privacy() {
 					<Section id='services' title='Services that receive data'>
 						<Rows>
 							<Row name='Cloudflare'>
-								<p>
-									Hosts the site and the database, so everything above passes through it. It also keeps server logs, which include
-									the address each invite email was sent to.
-								</p>
+								<p>Hosts the site and the database, so everything above passes through it. It also keeps server logs.</p>
 								<p>Cloudflare Web Analytics counts page views and measures how fast pages load. It sets no cookies.</p>
 							</Row>
 							<Row name='Amazon SES'>
@@ -210,7 +218,8 @@ export default function Privacy() {
 								</p>
 								<p>
 									If you open opentracker from a Usero user test link, it records your microphone during the test if you allow it
-									in your browser, and receives the notes and answers you type into the test.
+									in your browser, and receives the notes and answers you type into the test, and your email address if you give
+									one to be paid.
 								</p>
 							</Row>
 						</Rows>
@@ -220,7 +229,10 @@ export default function Privacy() {
 					<Section id='cookies' title='Cookies and browser storage'>
 						<Rows>
 							<Row name='__sessionTracker'>
-								<p>Keeps you logged in. It holds your user id and email address and lasts 360 days, or until you log out.</p>
+								<p>
+									Keeps you logged in. It holds your user id and email address and lasts 360 days, or until you log out or your
+									password changes.
+								</p>
 							</Row>
 							<Row name='ot_signed_in'>
 								<p>
@@ -243,7 +255,8 @@ export default function Privacy() {
 							<Row name='Local storage'>
 								<p>
 									Text you've typed into a story that isn't saved yet, so you don't lose it. If you're logged in, a random id from
-									Usero. If you share your email address in the feedback form, that too.
+									Usero. If you share your email address in the feedback form, that too. During a user test, its progress and any
+									audio not sent yet.
 								</p>
 							</Row>
 							<Row name='Session storage'>
@@ -266,7 +279,8 @@ export default function Privacy() {
 						</p>
 						<p>
 							You can't delete your account or a single comment in opentracker yet. Email <Email /> and I'll delete it for you.
-							Use the same address to ask what is stored about you, here or with the services above.
+							Tell me if you also want your address removed from the history of boards you shared. Use the same address to ask
+							what is stored about you, here or with the services above.
 						</p>
 						<p>Accounts and boards are never deleted on a schedule. They stay until you delete them or ask me to.</p>
 					</Section>
