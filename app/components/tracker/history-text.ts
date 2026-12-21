@@ -1,4 +1,5 @@
 import { displayName } from '~/utils/board-access'
+import { isRealDate } from '~/utils/deadline'
 import type { HistoryEntry } from '~/utils/story-events.server'
 
 export type ChangeDetail = 'lines' | 'text' | null
@@ -15,10 +16,8 @@ const STATE_VERBS: Record<string, string> = {
 const quote = (value: string) => `“${value.length > 80 ? `${value.slice(0, 79)}…` : value}”`
 
 function formatDate(iso: string): string {
-	const date = new Date(`${iso}T00:00:00`)
-	return Number.isNaN(date.getTime())
-		? iso
-		: date.toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' })
+	if (!isRealDate(iso)) return iso
+	return new Date(`${iso}T00:00:00`).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' })
 }
 
 function stateText(from: string | null, to: string | null): string {

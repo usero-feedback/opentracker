@@ -5,7 +5,6 @@ import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react
 import { Link, useFetcher, useNavigate } from 'react-router'
 import { cn } from '~/lib/utils'
 import { jsonToFormData } from '~/utils/deserialise'
-import { daysLate, formatIterationDate, formatProjectedDate } from '~/utils/iteration-planning'
 import { taskProgress } from '~/utils/tasks'
 import { useBoardPeople, useBoardViewer } from './BoardAccess'
 import { OwnerStack, useShownOwners } from './OwnerStack'
@@ -17,6 +16,7 @@ import { ExpandedStoryDetails } from './ExpandedStoryCard'
 import { ProofLink } from './ProofLink'
 import { ReadOnlyStoryDetails } from './ReadOnlyStoryDetails'
 import { RejectReason } from './RejectReason'
+import { ReleaseDates } from './ReleaseDates'
 import { SaveMark } from './SaveMark'
 import { DraftNote } from './DraftNote'
 import { usedPointerLast } from './keyboard-drag'
@@ -102,23 +102,6 @@ function TitleField({ story, className }: { story: Story; className: string }) {
 					{title.saved}
 				</DraftNote>
 			)}
-		</div>
-	)
-}
-
-/** "24 Jan", red with ", 5 days late" past the deadline, then "due 19 Jan". */
-function ReleaseDates({ projected, deadline }: { projected: Date | undefined; deadline: string | null }) {
-	if (!projected && !deadline) return null
-	const late = projected && deadline ? daysLate(projected, deadline) : 0
-	return (
-		<div data-testid='release-dates' className='mt-1 flex flex-wrap gap-x-3 px-1 text-xs text-blue-100'>
-			{projected && (
-				<span title='Projected finish' className={cn(late > 0 && 'font-semibold text-red-300')}>
-					{formatProjectedDate(projected)}
-					{late > 0 && `, ${late} ${late === 1 ? 'day' : 'days'} late`}
-				</span>
-			)}
-			{deadline && <span className='text-blue-200'>due {formatIterationDate(new Date(deadline))}</span>}
 		</div>
 	)
 }

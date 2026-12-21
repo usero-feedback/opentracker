@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react'
 import { Check, Link2, X } from 'lucide-react'
 import { cn } from '~/lib/utils'
 import { Markdown } from '~/components/ui/markdown'
+import { isRealDate } from '~/utils/deadline'
 import { proofUrlLabel } from '~/utils/proof-url'
 import { storyLink } from '~/utils/story-link'
 import { storyStateConfig, storyTypeConfig } from './constants'
@@ -84,11 +85,13 @@ export function ReadOnlyStoryDetails({ story, onClose }: { story: Story; onClose
 					<div className='flex items-center px-3 py-2 border-b border-slate-700'>
 						<dt className={rowLabel}>Deadline</dt>
 						<dd className='text-xs'>
-							{new Date(story.deadline + 'T00:00:00').toLocaleDateString('en-GB', {
-								day: 'numeric',
-								month: 'short',
-								year: 'numeric',
-							})}
+							{isRealDate(story.deadline)
+								? new Date(story.deadline + 'T00:00:00').toLocaleDateString('en-GB', {
+										day: 'numeric',
+										month: 'short',
+										year: 'numeric',
+									})
+								: `${story.deadline}, not a real date`}
 						</dd>
 					</div>
 				)}
