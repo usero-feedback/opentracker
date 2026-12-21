@@ -56,7 +56,7 @@ export const action = async ({ request, context }: ActionFunctionArgs) => {
 				secret: contextToBackendConfig(context).sessionSecret,
 			})
 			if (claimed.verdict === 'limited') throw new Error('Too many reset requests. Use the newest email, or try again later.')
-			if (claimed.verdict === 'send') context.cloudflare.ctx.waitUntil(sendResetEmail(email, claimed.askId, request, context))
+			if (claimed.verdict === 'send') context.cloudflare.ctx.waitUntil(sendResetEmail(email, claimed, request, context))
 			const redirectTo = getRedirectToFromSearchParams(new URL(request.url).searchParams)
 			return data({ asked: true }, { headers: { 'Set-Cookie': await rememberDestination(redirectTo, context) } })
 		},

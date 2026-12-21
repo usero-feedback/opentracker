@@ -18,6 +18,7 @@ const MINUTE_MS = 60 * 1000
 const HOUR_MS = 60 * MINUTE_MS
 const DAY_MS = 24 * HOUR_MS
 export const RESET_LINK_MS = HOUR_MS
+const LAST_LINK_MS = DAY_MS
 
 /** Needs working email; the dev server has none and logs the link instead. */
 export function canResetPassword(context: AppLoadContext): boolean {
@@ -34,7 +35,7 @@ export const privatePageHeaders = { 'Referrer-Policy': 'no-referrer', 'Cache-Con
 export const RESET_EMAIL_LIMITS = { address: { perHour: 5, perDay: 10 }, ip: { perTenMinutes: 10, perDay: 50 } } as const
 
 /** recent: this address got one in the last minute, and its link still works. */
-export type ResetEmailVerdict = { verdict: 'send'; askId: string } | { verdict: 'recent' | 'limited' }
+export type ResetEmailVerdict = { verdict: 'send'; askId: string; linkMs: number } | { verdict: 'recent' | 'limited' }
 
 /** Counts the same for an address without an account, so the limits don't tell which have one. */
 export async function claimResetEmail(
@@ -64,7 +65,11 @@ export async function claimResetEmail(
 	const { address, ip: perIp } = RESET_EMAIL_LIMITS
 	const limited =
 		addressHour > address.perHour || addressDay > address.perDay || ipTen > perIp.perTenMinutes || ipDay > perIp.perDay
-	if (!limited && lastMinute === 1) return { verdict: 'send', askId: asked.id }
+	if (!limited && lastMinute === 1) {
+		// Works until this address may ask again, so using up its limit can't lock the owner out
+		const linkMs = addressDay === address.perDay ? LAST_LINK_MS : RESET_LINK_MS
+		return { verdict: 'send', askId: asked.id, linkMs }
+	}
 	await prisma.passwordResetAsk.deleteMany({ where: { id: asked.id } })
 	return { verdict: limited ? 'limited' : 'recent' }
 }
@@ -74,17 +79,23 @@ export async function saveReset(
 	prisma: PrismaClient,
 	account: { id: string; email: string; sessionVersion: number },
 	token: string,
+	linkMs: number,
 	now = new Date(),
 ): Promise<void> {
 	const { id, email, sessionVersion } = account
 	await prisma.user.updateMany({
 		where: { id, email, sessionVersion },
-		data: { resetTokenHash: await sha256(token), resetExpiresAt: new Date(now.getTime() + RESET_LINK_MS) },
+		data: { resetTokenHash: await sha256(token), resetExpiresAt: new Date(now.getTime() + linkMs) },
 	})
 }
 
 /** Run after the response, whose timing then says nothing about the account. Never throws. */
-export async function sendResetEmail(email: string, askId: string, request: Request, context: AppLoadContext): Promise<void> {
+export async function sendResetEmail(
+	email: string,
+	{ askId, linkMs }: { askId: string; linkMs: number },
+	request: Request,
+	context: AppLoadContext,
+): Promise<void> {
 	const prisma = getPrisma({ context })
 	try {
 		const account = await prisma.user.findUnique({ where: { email }, select: { id: true, email: true, sessionVersion: true } })
@@ -93,10 +104,13 @@ export async function sendResetEmail(email: string, askId: string, request: Requ
 		// Browsers never send the part after #, so the token stays out of request logs and referrers
 		const url = new URL(`${routes.resetPassword}#${token}`, request.url)
 		if (!import.meta.env.DEV) url.protocol = 'https:'
-		const accepted = await sendEmailViaSES({ to: email, ...passwordResetEmail(url.href) }, context)
+		const accepted = await sendEmailViaSES(
+			{ to: email, ...passwordResetEmail(url.href, linkMs === LAST_LINK_MS ? '24 hours' : '1 hour') },
+			context,
+		)
 		if (!accepted && !import.meta.env.DEV) throw new Error('SES did not accept it')
 		// Saved last, so when sending fails the link before this one keeps working
-		await saveReset(prisma, account, token)
+		await saveReset(prisma, account, token, linkMs)
 		if (import.meta.env.DEV) console.log(`Password reset link for ${email}: ${url.href}`)
 	} catch (error) {
 		const message = `Password reset email failed: ${errorToString(error)}`.replaceAll(email, '[address]')

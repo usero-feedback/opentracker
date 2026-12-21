@@ -16,7 +16,14 @@ import { randomToken } from '~/utils/google.server'
 import { linkGoogle, matchGoogleAccount, resetAndLinkGoogle } from '~/utils/googleAccount.server'
 import { pendingCookie } from '~/utils/googleSignIn.server'
 import { createInvite, ownerMembership } from '~/utils/members.server'
-import { claimResetEmail, findReset, RESET_EMAIL_LIMITS, resetPassword, saveReset } from '~/utils/passwordReset.server'
+import {
+	claimResetEmail,
+	findReset,
+	RESET_EMAIL_LIMITS,
+	resetPassword,
+	RESET_LINK_MS,
+	saveReset,
+} from '~/utils/passwordReset.server'
 import { AUTH_ATTEMPTS_PER_MINUTE, clientIp } from '~/utils/rateLimit.server'
 import { getUser, getUserSession } from '~/utils/session.server'
 import { sessionCookie, testContext } from './context'
@@ -90,7 +97,7 @@ const passwordUser = async (email = newEmail()) =>
 /** A working link's token, without the email. */
 async function createReset(client: PrismaClient, email: string, now?: Date): Promise<string> {
 	const token = randomToken()
-	await saveReset(client, await client.user.findUniqueOrThrow({ where: { email } }), token, now)
+	await saveReset(client, await client.user.findUniqueOrThrow({ where: { email } }), token, RESET_LINK_MS, now)
 	return token
 }
 const stored = (id: string) => prisma.user.findUniqueOrThrow({ where: { id } })
@@ -372,6 +379,34 @@ describe('limits', () => {
 		for (let i = perHour; i < perDay; i++) expect(await claim(email, newIp(), at(i * 61))).toBe('send')
 		expect(await claim(email, newIp(), at(perDay * 61))).toBe('limited')
 		expect(await claim(email, newIp(), at(24 * 60 + 1))).toBe('send')
+	})
+
+	it('leaves the owner a working link for as long as someone else has used up the limit', async () => {
+		const user = await passwordUser()
+		const { SESSION_SECRET: secret } = z.object({ SESSION_SECRET: z.string() }).parse(fresh().context.cloudflare.env)
+		const { perDay } = RESET_EMAIL_LIMITS.address
+		const minutesAgo = (minutes: number) => new Date(Date.now() - minutes * MINUTE)
+		const askEarlier = (minutes: number) =>
+			claimResetEmail(prisma, { email: user.email, ip: newIp(), secret }, minutesAgo(minutes))
+		for (let i = perDay - 2; i > 0; i--) expect((await askEarlier(i * 61)).verdict).toBe('send')
+		const lifeOf = async () => {
+			const { resetExpiresAt } = await stored(user.id)
+			return Math.round(((resetExpiresAt?.getTime() ?? 0) - Date.now()) / MINUTE)
+		}
+		const textOf = () => SentEmail.parse(ses.send.mock.calls.at(-1)?.[0].input).Message.Body.Text.Data
+
+		await ask(browser(), user.email)
+		expect(await lifeOf()).toBe(60)
+		expect(textOf()).toContain('for 1 hour')
+		await prisma.passwordResetAsk.updateMany({ where: { createdAt: { gt: minutesAgo(2) } }, data: { createdAt: minutesAgo(3) } })
+		const last = await ask(browser(), user.email)
+		expect(last.body).toEqual({ asked: true })
+		expect(await lifeOf()).toBe(24 * 60)
+		expect(textOf()).toContain('for 24 hours')
+
+		const refused = await ask(browser(), user.email)
+		expect(refused.body).toEqual({})
+		expect(await check(lastToken(user.email))).toMatchObject({ status: 'open' })
 	})
 
 	it('sends a few per IP in ten minutes and a day, to any address', async () => {

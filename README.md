@@ -101,9 +101,10 @@ work through the link the Members page shows. `EMAIL_FROM` takes a bare address 
 (`opentracker <notifications@usero.io>`), and local dev (`ENVIRONMENT` dev or local) never sends.
 
 "Forgot password?" on the login page needs that email setup and is hidden without it; `npm run dev` shows it and logs the link. A
-link works once, for an hour, and asking again replaces it. Setting the password logs out every other browser, deletes the
-account's API keys, cancels its unaccepted invites and disconnects Google, because someone else may have had the address before.
-To use Google again, continue with Google and enter the new password once. Projects stay.
+link works once, for an hour, and asking again replaces it. The last one an address can get in a day works for 24 hours. Setting
+the password logs out every other browser, deletes the account's API keys, cancels its unaccepted invites and disconnects Google,
+because someone else may have had the address before. To use Google again, continue with Google and enter the new password once.
+Projects stay.
 
 ## Sign in with Google (optional)
 
