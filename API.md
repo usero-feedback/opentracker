@@ -99,12 +99,16 @@ curl "https://tracker.usero.io/api/projects/clxyz123abc/stories?state=started&la
 | `state`   | -       | `unscheduled`, `unstarted`, `started`, `finished`, `delivered`, `accepted` or `rejected` |
 | `type`    | -       | `feature`, `bug`, `chore` or `release`                                                   |
 | `label`   | -       | Exact label name                                                                         |
-| `search`  | -       | Text in the title or description, any case                                               |
+| `search`  | -       | Text in the title or description, any case, or an id (below)                             |
 | `owner`   | -       | Email of someone on the project, or `me` for the key's user                              |
 | `limit`   | `50`    | 1 to 200                                                                                 |
 | `offset`  | `0`     | Stories to skip                                                                          |
 
 Accepted stories are left out unless you ask for `state=accepted`.
+
+`pivotalId` is the story's id in Pivotal Tracker, or null when it didn't come from there. A `search` that is only an id, such as
+`187000109` or `#187000109` (`%23187000109` in a URL), puts the story with that number first, then any with that Pivotal id,
+accepted or not, then stories with it in their text. The other filters still apply.
 
 ```json
 {
@@ -112,6 +116,7 @@ Accepted stories are left out unless you ask for `state=accepted`.
 		{
 			"id": "0b6f3c1e-7d0a-4c55-9b39-2f6f0f4f9a11",
 			"number": 42,
+			"pivotalId": "187000109",
 			"title": "Add user authentication",
 			"description": "Implement OAuth2 login flow",
 			"type": "feature",

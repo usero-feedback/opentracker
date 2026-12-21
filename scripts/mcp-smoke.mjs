@@ -116,6 +116,14 @@ check(
 const unknown = await call('create_story', { projectId, title: 'x', labels: ['nope'] })
 check('unknown label is a readable error', typeof unknown.error === 'string' && unknown.error.includes('create_label'), unknown)
 
+// An id finds its story first, accepted or not, above stories that only mention it
+const idBoard = await call('create_project', { name: `smoke ids ${Date.now()}` })
+const cited = await call('create_story', { projectId: idBoard.id, title: 'Shipped long ago', state: 'accepted' })
+await call('create_story', { projectId: idBoard.id, title: `Follow up on #${cited.number}`, state: 'started' })
+const byId = await call('list_stories', { projectId: idBoard.id, search: `#${cited.number}` })
+check('list_stories search by id leads with that story', byId.totalCount === 2 && byId.stories[0].id === cited.id, byId)
+check('a story made here has no pivotalId', cited.pivotalId === null, cited)
+
 // Epics: on a scratch project, so ranks are known
 const epicBoard = await call('create_project', { name: `smoke epics ${Date.now()}` })
 const billing = await call('create_epic', { projectId: epicBoard.id, name: 'billing', description: 'Money' })

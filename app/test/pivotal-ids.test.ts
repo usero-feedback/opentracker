@@ -336,6 +336,8 @@ describe('stories imported before ids were kept', () => {
 			}
 			// Two reads and the cursor, plus one write a story
 			expect(batches).toEqual([3, FILL_BATCH + 3, 13])
+			// D1 allows 1000 in one invocation, and the board's own reads share it
+			expect(Math.max(...batches)).toBeLessThan(900)
 			const ids = await idsOf(projectId)
 			expect(imported.every((s, i) => ids[s.number] === String(187000000 + i))).toBe(true)
 			expect(unclear.every(s => ids[s.number] === null)).toBe(true)

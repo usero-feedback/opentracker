@@ -7,11 +7,13 @@ points on the scale you pick (linear, powers of 2 or Fibonacci), iterations of 1
 goes started, finished, delivered, then accepted or rejected.
 
 Have a Pivotal Tracker CSV export? Pick it on the new project page and the stories, epics, labels and comments land on a new
-board.
+board. Old ids keep working: search the board for `187000109` or `#187000109`, or open `/pivotal/187000109`, and you get the
+story, accepted ones included. Links to Pivotal stories inside descriptions and comments point at the imported ones, unless you
+untick that before importing.
 
-Your data comes back out too. The board sidebar has Export CSV (Pivotal's columns) and Export everything (JSON): every story with
-its id, comments and full history, which imports back into an identical project. The format is in
-[docs/export-format.md](docs/export-format.md).
+Your data comes back out too. The board sidebar has Export CSV (Pivotal's columns, plus Pivotal Id when stories came from there)
+and Export everything (JSON): every story with its id, comments and full history, which imports back into an identical project.
+The format is in [docs/export-format.md](docs/export-format.md).
 
 Runs on Cloudflare Workers with a D1 database, free tier is enough. Hosted version at
 [tracker.usero.io](https://tracker.usero.io).
