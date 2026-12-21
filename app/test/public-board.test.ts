@@ -276,6 +276,41 @@ describe('public board action', () => {
 		expect(await saved()).toEqual({ title: 'Mine', description: '- [x] Ship it\nNotes' })
 	})
 
+	it.each([
+		{ field: 'title', base: 'baseTitle', number: 41 },
+		{ field: 'description', base: 'baseDescription', number: 42 },
+	] as const)(
+		'lets one of two $field edits saved at the same moment win, and refuses the other',
+		async ({ field, base, number }) => {
+			const projectId = ids.privateProject
+			const { id: storyId } = await prisma.story.create({
+				data: { projectId, number, title: 'Agreed', type: 'feature', description: 'Agreed' },
+			})
+			const texts = ['Mine', 'Theirs']
+			const results = await Promise.all(
+				texts.map(text => act(projectId, ownerCookie, { type: 'update', storyId, [field]: text, [base]: 'Agreed', sent: [] })),
+			)
+			expect(results.map(r => r.status).sort()).toEqual([200, 409])
+			const winner = texts[results.findIndex(r => r.status === 200)]
+			expect((await prisma.story.findUniqueOrThrow({ where: { id: storyId } }))[field]).toBe(winner)
+			const events = await prisma.storyEvent.findMany({ where: { storyId, field }, select: { oldValue: true, newValue: true } })
+			expect(events).toEqual([{ oldValue: 'Agreed', newValue: winner }])
+		},
+	)
+
+	it('saves neither text when one of the two is refused', async () => {
+		const projectId = ids.privateProject
+		const { id: storyId } = await prisma.story.create({
+			data: { projectId, number: 43, title: 'Agreed', type: 'feature', description: 'Theirs' },
+		})
+		const edit = { title: 'Mine', baseTitle: 'Agreed', description: 'Mine', baseDescription: 'Old', sent: [] }
+		expect((await act(projectId, ownerCookie, { type: 'update', storyId, ...edit })).status).toBe(409)
+		expect(await prisma.story.findUniqueOrThrow({ where: { id: storyId } })).toMatchObject({
+			title: 'Agreed',
+			description: 'Theirs',
+		})
+	})
+
 	it('records board edits as the owner, and reverts one from history', async () => {
 		const projectId = ids.privateProject
 		const { id: storyId } = await prisma.story.create({

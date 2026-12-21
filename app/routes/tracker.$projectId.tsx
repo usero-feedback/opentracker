@@ -27,7 +27,7 @@ import { sortableKeyboardCoordinates } from '@dnd-kit/sortable'
 import { Search, Menu } from 'lucide-react'
 import { z } from 'zod'
 import { Button } from '~/components/ui/button'
-import { createTrackerDb, type NewStory } from '~/utils/tracker-db.server'
+import { createTrackerDb, type NewStory, type TextEdits } from '~/utils/tracker-db.server'
 import { BLOCKED_REASON_MAX } from '~/utils/blocked'
 import { deadlineArg } from '~/utils/deadline'
 import { normaliseLabelName } from '~/utils/label-colors'
@@ -56,7 +56,6 @@ import { runBoardAction } from '~/utils/board-action'
 import { deserialise, jsonToFormData, formDataToJson } from '~/utils/deserialise'
 import { epicDescriptionArg, epicNameArg, epicRankArg } from '~/utils/epics'
 import { createEpic, deleteEpic, listEpics, updateEpic } from '~/utils/epics.server'
-import { savedVersion } from '~/utils/story-drafts'
 import { namesStory, parseStoryParam } from '~/utils/story-link'
 import { needsBoardLoad } from '~/utils/board-url'
 import { useBoardUrl } from '~/hooks/use-board-url'
@@ -537,9 +536,13 @@ export const action = async ({ params, request, context }: ActionFunctionArgs) =
 			}
 			case 'update': {
 				const updates: Parameters<typeof trackerDb.updateStory>[1] = {}
-				if (actionData.title) updates.title = actionData.title
-				const { description, baseDescription } = actionData
-				if (description !== undefined && baseDescription === undefined) updates.description = description
+				const { title, baseTitle, description, baseDescription, sent = [] } = actionData
+				const edits: TextEdits = {}
+				if (title && baseTitle !== undefined) edits.title = { text: title, versions: [baseTitle, ...sent] }
+				else if (title) updates.title = title
+				if (description !== undefined && baseDescription !== undefined) {
+					edits.description = { text: description, versions: [baseDescription, ...sent] }
+				} else if (description !== undefined) updates.description = description
 				if (actionData.storyType) updates.type = actionData.storyType
 				const rules = await loadEstimateRules(prisma, projectId)
 				// A type that takes no points (releases, and bugs and chores unless estimated) drops them
@@ -560,19 +563,13 @@ export const action = async ({ params, request, context }: ActionFunctionArgs) =
 				// Only releases have a deadline
 				if (actionData.storyType !== undefined && actionData.storyType !== 'release') updates.deadline = null
 				if (actionData.proofUrl !== undefined) updates.proofUrl = actionData.proofUrl === '' ? null : actionData.proofUrl
-				const ownVersions = (base: string) => [base, ...(actionData.sent ?? [])]
-				const conflict = () => data({ error: 'Someone else changed this. Yours is kept as a draft.' }, { status: 409 })
-				if (actionData.title !== undefined && actionData.baseTitle !== undefined) {
-					const stored = await prisma.story.findFirst({ where: { id: actionData.storyId, projectId }, select: { title: true } })
-					if (!stored) return data({ error: 'Story not found' }, { status: 404 })
-					const versions = [actionData.title, ...ownVersions(actionData.baseTitle)]
-					if (savedVersion('title', versions, stored.title) === undefined) return conflict()
-				}
 				// After the checks above, so a refused edit saves nothing
-				if (description !== undefined && baseDescription !== undefined) {
-					const result = await trackerDb.editDescription(actionData.storyId, ownVersions(baseDescription), description)
+				if (edits.title || edits.description) {
+					const result = await trackerDb.editText(actionData.storyId, edits)
 					if (result === 'notFound') return data({ error: 'Story not found' }, { status: 404 })
-					if (result === 'conflict') return conflict()
+					if (result === 'conflict') {
+						return data({ error: 'Someone else changed this. Yours is kept as a draft.' }, { status: 409 })
+					}
 				}
 				const updated = await trackerDb.updateStory(actionData.storyId, updates)
 				if (!updated) return data({ error: 'Story not found' }, { status: 404 })

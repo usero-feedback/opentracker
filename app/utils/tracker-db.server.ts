@@ -178,6 +178,9 @@ export type StoryEdits = Partial<
 	Pick<Story, 'title' | 'description' | 'type' | 'points' | 'priority' | 'deadline' | 'labels' | 'blockedReason' | 'proofUrl'>
 >
 
+/** New text per field, with the versions it may replace. */
+export type TextEdits = Partial<Record<'title' | 'description', { text: string; versions: readonly string[] }>>
+
 // Convert Prisma story record to Story interface
 function mapStory(record: {
 	id: string
@@ -641,23 +644,34 @@ export function createTrackerDb(
 			return { status: 'conflict' }
 		},
 
-		// Saves an edit of one of `versions`, keeping task ticks saved meanwhile; refused over anyone else's edit
-		async editDescription(id: string, versions: readonly string[], description: string): Promise<'ok' | 'notFound' | 'conflict'> {
+		// Saves edits of the title, description or both in one write, keeping ticks saved meanwhile; refused over anyone else's edit
+		async editText(id: string, edits: TextEdits): Promise<'ok' | 'notFound' | 'conflict'> {
 			for (let attempt = 0; attempt < 3; attempt++) {
-				const story = await prisma.story.findFirst({ where: { id, projectId }, select: { description: true } })
+				const story = await prisma.story.findFirst({ where: { id, projectId }, select: { title: true, description: true } })
 				if (!story) return 'notFound'
-				if (story.description === description) return 'ok'
-				const base = savedVersion('description', versions, story.description)
-				if (base === undefined) return 'conflict'
-				const merged = keepTheirTicks(base, story.description, description)
-				if (merged === story.description) return 'ok'
+				const from: Partial<typeof story> = {}
+				const to: Partial<typeof story> = {}
+				const changes: StoryChange[] = []
+				for (const field of ['title', 'description'] as const) {
+					const edit = edits[field]
+					const stored = story[field]
+					if (!edit || edit.text === stored) continue
+					const base = savedVersion(field, [edit.text, ...edit.versions], stored)
+					if (base === undefined) return 'conflict'
+					const next = field === 'description' ? keepTheirTicks(base, stored, edit.text) : edit.text
+					if (next === stored) continue
+					from[field] = stored
+					to[field] = next
+					changes.push({ field, oldValue: stored, newValue: next })
+				}
+				if (changes.length === 0) return 'ok'
 				const result = await prisma.story.updateMany({
-					where: { id, projectId, description: story.description },
-					data: { description: merged, updatedAt: new Date() },
+					where: { id, projectId, ...from },
+					data: { ...to, updatedAt: new Date() },
 				})
 				if (result.count > 0) {
 					changed()
-					await recordChanges(id, [{ field: 'description', oldValue: story.description, newValue: merged }])
+					await recordChanges(id, changes)
 					return 'ok'
 				}
 			}
