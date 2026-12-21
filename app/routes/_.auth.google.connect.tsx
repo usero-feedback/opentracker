@@ -1,12 +1,13 @@
 import { zodResolver } from '@hookform/resolvers/zod'
+import { ChevronDown } from 'lucide-react'
 import { useForm } from 'react-hook-form'
 import { useFetcher, useLoaderData, type ActionFunctionArgs, type LoaderFunctionArgs, type MetaFunction } from 'react-router'
 import { z } from 'zod'
 import { passwordService } from '~/backend/passwordService'
 import { RHFError } from '~/components/ErrorText'
 import { GeneralErrorBoundary } from '~/components/GeneralErrorBoundary'
+import { PasswordInput } from '~/components/PasswordInput'
 import { StatusButton } from '~/components/StatusButton'
-import { Input } from '~/components/ui/input'
 import { revokeUserLater } from '~/live/notify.server'
 import { getPrisma } from '~/utils/db.server'
 import { deserialise, jsonToFormData } from '~/utils/deserialise'
@@ -80,6 +81,7 @@ export default function ConnectGoogle() {
 	const { email } = useLoaderData<typeof loader>()
 	const passwordFetcher = useFetcher()
 	const resetFetcher = useFetcher()
+	const busy = passwordFetcher.state !== 'idle' || resetFetcher.state !== 'idle'
 	const {
 		handleSubmit,
 		register,
@@ -89,34 +91,60 @@ export default function ConnectGoogle() {
 	return (
 		<div className='container mx-auto flex flex-col justify-center px-4 pb-32 pt-20'>
 			<div className='mx-auto w-full max-w-sm'>
-				<h1 className='text-3xl font-semibold tracking-tight text-slate-50'>Connect Google</h1>
-				<p className='mt-3 text-sm text-slate-300'>{email} already has an account. Enter its password once to connect Google.</p>
+				<div className='text-center'>
+					<h1 className='text-3xl font-semibold tracking-tight text-slate-50'>Connect Google</h1>
+					<p className='mt-3 text-balance text-sm leading-relaxed text-slate-300'>
+						<span className='font-medium text-slate-50 [overflow-wrap:anywhere]'>{email}</span> already has an account. Enter its
+						password once to connect Google.
+					</p>
+				</div>
 				<form
 					className='mt-8'
 					onSubmit={handleSubmit(({ password }) =>
 						passwordFetcher.submit(jsonToFormData({ type: 'password', password }), { method: 'post' }),
 					)}
 				>
-					<Input {...register('password')} placeholder='Password' type='password' autoComplete='current-password' autoFocus />
+					{/* Tells a password manager which account to fill */}
+					<input type='email' value={email} autoComplete='username' readOnly hidden />
+					<PasswordInput {...register('password')} placeholder='Password' autoComplete='current-password' autoFocus />
 					<RHFError errors={errors} name='password' />
-					<StatusButton className='w-full bg-blue-600 text-white hover:bg-blue-500' status={passwordFetcher.state} type='submit'>
+					<StatusButton
+						className='w-full bg-blue-600 text-white hover:bg-blue-500'
+						status={passwordFetcher.state}
+						disabled={busy}
+						type='submit'
+					>
 						Connect Google
 					</StatusButton>
 				</form>
-				<details className='mt-8 rounded-lg border p-4 text-sm'>
-					<summary className='cursor-pointer font-medium'>I don't know the password</summary>
-					<p className='mt-3 text-slate-300'>
-						You can connect Google without it. The password and all API keys on this account stop working, and everyone logged in
-						to it is logged out. Projects are kept.
-					</p>
+				<details className='group mt-4 text-sm'>
+					<summary className='mx-auto flex w-fit cursor-pointer list-none items-center gap-1 py-2 text-slate-300 hover:text-slate-50 [&::-webkit-details-marker]:hidden'>
+						I don't know the password
+						<ChevronDown
+							className='size-4 transition-transform group-open:rotate-180 motion-reduce:transition-none'
+							aria-hidden
+						/>
+					</summary>
 					<form
-						className='mt-4'
+						className='mt-4 border-t border-slate-800 pt-6'
 						onSubmit={event => {
 							event.preventDefault()
 							resetFetcher.submit(jsonToFormData({ type: 'reset' }), { method: 'post' })
 						}}
 					>
-						<StatusButton className='w-full' status={resetFetcher.state} type='submit'>
+						<p className='text-slate-50'>You can connect without it:</p>
+						<ul className='mt-2 list-disc space-y-1.5 pl-5 text-slate-300 marker:text-slate-500'>
+							<li>The password and all API keys stop working</li>
+							<li>Everyone logged in is logged out</li>
+							<li>Projects are kept</li>
+						</ul>
+						<StatusButton
+							variant='outline'
+							className='mt-5 w-full border-red-400/50 bg-transparent text-red-300 hover:bg-red-500/10 hover:text-red-200'
+							status={resetFetcher.state}
+							disabled={busy}
+							type='submit'
+						>
 							Remove password and connect
 						</StatusButton>
 					</form>
