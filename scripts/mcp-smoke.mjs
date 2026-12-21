@@ -171,6 +171,39 @@ check(
 	dated,
 )
 
+// The plan: the same dates, by iteration, with Launch due when Beta lands
+await call('update_story', { projectId: plan.id, storyId: later.id, deadline: soonDate })
+await call('create_story', { ...planned, title: 'No points yet' })
+const wholePlan = await call('get_plan', { projectId: plan.id })
+const planTitles = [wholePlan.currentIteration, ...(wholePlan.futureIterations ?? [])].map(i => i?.stories.map(s => s.title).join())
+check(
+	'get_plan fills the current and next iteration in board order',
+	JSON.stringify(planTitles) === '["This week,Beta","Next week,Launch,No points yet"]' &&
+		wholePlan.velocity === 10 &&
+		wholePlan.currentIteration.points === 8 &&
+		wholePlan.currentIteration.capacity === 10 &&
+		wholePlan.currentIteration.endDate === soonDate &&
+		wholePlan.futureIterations[0].endDate === laterDate,
+	wholePlan,
+)
+check(
+	'get_plan gives each release the same date and says which is late',
+	wholePlan.releases?.length === 2 &&
+		wholePlan.releases[0].projectedDate === soonDate &&
+		wholePlan.releases[0].late === null &&
+		wholePlan.releases[1].projectedDate === laterDate &&
+		wholePlan.releases[1].late === true &&
+		wholePlan.releases[1].daysLate === 7,
+	wholePlan.releases,
+)
+check('get_plan counts unestimated stories', wholePlan.unestimated?.count === 1 && wholePlan.notShown?.length === 0, wholePlan)
+const shortPlan = await call('get_plan', { projectId: plan.id, futureIterations: 0 })
+check(
+	'get_plan says what a limit left out',
+	shortPlan.futureIterations?.length === 0 && shortPlan.releases.length === 2 && shortPlan.notShown.length === 2,
+	shortPlan,
+)
+
 // Projects and moves: a scratch project per run, so the board under test only loses the stories moved out of it
 const scratch = await call('create_project', { name: `smoke ${Date.now()}`, iterationLengthDays: 14 })
 check(

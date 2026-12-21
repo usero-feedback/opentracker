@@ -1,12 +1,28 @@
 import type { PrismaClient } from '@prisma/client'
-import { epicProjections, groupStoriesIntoIterations, projectedDates, type EpicProjection } from './iteration-planning'
-import { acceptedPointsByIteration, computeVelocity, iterationNumberAt } from './iterations'
+import { epicProjections, planIterations, projectedDates, type EpicProjection } from './iteration-planning'
+import { computeVelocity, type IterationCalendar } from './iterations'
 import { CALENDAR_SELECT, countedPoints, projectCalendar } from './project-settings'
 import { CURRENT_COLUMN_STATES } from './story-position'
-import { createTrackerDb, type StoryState } from './tracker-db.server'
+import { createTrackerDb, type StoryState, type StoryType } from './tracker-db.server'
 
-/** Current and Backlog split into iterations as the board shows them. */
-async function loadPlan(prisma: PrismaClient, projectId: string) {
+/** The velocity the board plans with: set by hand, else computed from the points accepted. */
+export function boardVelocity(
+	project: { velocity: number; velocityOverride: number | null; velocityWindow: number },
+	accepted: ReadonlyArray<{ points: number | null; acceptedAt: Date }>,
+	calendar: IterationCalendar,
+	now: Date,
+): { computed: number; velocity: number } {
+	const computed = computeVelocity(accepted, {
+		calendar,
+		now,
+		initialVelocity: project.velocity,
+		window: project.velocityWindow,
+	})
+	return { computed, velocity: project.velocityOverride ?? computed }
+}
+
+/** What planIterations needs to split Current and Backlog as the board does. */
+export async function loadPlan(prisma: PrismaClient, projectId: string) {
 	const [project, rows, acceptedRows] = await Promise.all([
 		prisma.project.findUniqueOrThrow({
 			where: { id: projectId },
@@ -27,39 +43,26 @@ async function loadPlan(prisma: PrismaClient, projectId: string) {
 	const now = new Date()
 	const calendar = projectCalendar(project)
 	const accepted = acceptedRows.map(row => ({ ...row, points: countedPoints(row, project) }))
-	const computed = computeVelocity(accepted, {
-		calendar,
-		now,
-		initialVelocity: project.velocity,
-		window: project.velocityWindow,
-	})
 	const stories = rows.map(row => ({
 		id: row.id,
 		number: row.number,
 		position: row.position,
+		type: row.type as StoryType,
 		state: row.state as StoryState,
 		points: countedPoints(row, project),
 	}))
-	return {
-		stories,
-		options: {
-			velocity: project.velocityOverride ?? computed,
-			calendar,
-			now,
-			acceptedPoints: acceptedPointsByIteration(accepted, calendar).get(iterationNumberAt(calendar, now)) ?? 0,
-		},
-	}
+	return { stories, accepted, options: { velocity: boardVelocity(project, accepted, calendar, now).velocity, calendar, now } }
 }
 
 /** The projected date of every story in Current and Backlog, by id. */
 export async function loadProjectedDates(prisma: PrismaClient, projectId: string): Promise<Map<string, Date>> {
-	const { stories, options } = await loadPlan(prisma, projectId)
-	return projectedDates(groupStoriesIntoIterations(stories, options))
+	const { stories, accepted, options } = await loadPlan(prisma, projectId)
+	return projectedDates(planIterations(stories, accepted, options))
 }
 
 /** The projections of the project's epics, by label id. */
 export async function loadEpicProjections(prisma: PrismaClient, projectId: string): Promise<Map<string, EpicProjection>> {
-	const [{ stories, options }, links] = await Promise.all([
+	const [{ stories, accepted, options }, links] = await Promise.all([
 		loadPlan(prisma, projectId),
 		prisma.storyLabel.findMany({
 			where: { label: { projectId, epic: { isNot: null } }, story: { state: { not: 'accepted' } } },
@@ -76,7 +79,7 @@ export async function loadEpicProjections(prisma: PrismaClient, projectId: strin
 	// What isn't planned or accepted is in the icebox
 	for (const { id } of stories) labelsByStory.delete(id)
 	const icebox = [...labelsByStory.values()].map(labels => ({ labels }))
-	return epicProjections(groupStoriesIntoIterations(planned, options), icebox)
+	return epicProjections(planIterations(planned, accepted, options), icebox)
 }
 
 /** YYYY-MM-DD, like a deadline. */

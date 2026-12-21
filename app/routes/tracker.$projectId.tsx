@@ -92,10 +92,9 @@ import { LIST_WINDOW, windowIterations, windowList } from '~/utils/list-window'
 import { AddStoryRow } from '~/components/tracker/AddStoryRow'
 import { screenReaderInstructions, storyAnnouncements } from '~/components/tracker/dnd-announcements'
 import type { AddStoryDestination, Story, StoryState, TrackerLoaderData } from '~/components/tracker'
-import { epicProjections, groupStoriesIntoIterations, projectedDates } from '~/utils/iteration-planning'
+import { epicProjections, planIterations, projectedDates } from '~/utils/iteration-planning'
 import {
 	acceptedPointsByIteration,
-	computeVelocity,
 	currentLength,
 	iterationEndDate,
 	isOwnAccept,
@@ -114,6 +113,7 @@ import {
 	scaleValues,
 } from '~/utils/project-settings'
 import { checkPoints, loadEstimateRules } from '~/utils/project-settings.server'
+import { boardVelocity } from '~/utils/projected-dates.server'
 
 export const meta: MetaFunction<typeof loader> = ({ data }) => {
 	const projectName = data?.project?.name ?? 'Project'
@@ -212,12 +212,7 @@ export const loader = async ({ params, request, context }: LoaderFunctionArgs) =
 		const missingNumber = storyParam && 'number' in storyParam ? storyParam.number : null
 
 		const accepted = counted(acceptedRows)
-		const computedVelocity = computeVelocity(accepted, {
-			calendar,
-			now,
-			initialVelocity: project.velocity,
-			window: project.velocityWindow,
-		})
+		const { computed: computedVelocity, velocity } = boardVelocity(project, accepted, calendar, now)
 
 		// One bar per iteration from the first accept to the current one, empty iterations included
 		const byIteration = acceptedPointsByIteration(accepted, calendar)
@@ -241,7 +236,7 @@ export const loader = async ({ params, request, context }: LoaderFunctionArgs) =
 			stats,
 			project: {
 				name: project.name,
-				velocity: project.velocityOverride ?? computedVelocity,
+				velocity,
 				velocityOverride: project.velocityOverride,
 				computedVelocity,
 				velocityWindow: project.velocityWindow,
@@ -1092,11 +1087,7 @@ export default function Tracker() {
 
 	// Group current stories into iterations based on velocity
 	const iterations = useMemo(() => {
-		return groupStoriesIntoIterations(optimisticCurrentStories, {
-			velocity,
-			calendar: project.calendar,
-			acceptedPoints: optimisticAcceptedStories.reduce((sum, s) => sum + (s.points ?? 0), 0),
-		})
+		return planIterations(optimisticCurrentStories, optimisticAcceptedStories, { velocity, calendar: project.calendar })
 	}, [optimisticCurrentStories, optimisticAcceptedStories, velocity, project.calendar])
 
 	const [backlogLimit, setBacklogLimit] = useState(LIST_WINDOW)

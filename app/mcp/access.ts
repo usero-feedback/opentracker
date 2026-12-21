@@ -144,6 +144,11 @@ export function serializeProject(
 	}
 }
 
+/** Long text cut to its start, ending in "…". */
+export function clip<T extends string | null>(value: T, max: number): T | string {
+	return value !== null && value.length > max ? `${value.slice(0, max)}…` : value
+}
+
 export function storyUrl(ctx: McpContext, projectId: string, number: number): string {
 	return `${ctx.dashboardUrl}/tracker/${projectId}?story=${number}`
 }

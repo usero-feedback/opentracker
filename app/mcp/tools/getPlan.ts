@@ -1,0 +1,165 @@
+import { z } from 'zod'
+import { readChunks } from '~/utils/id-chunks'
+import { daysLate, planIterations, projectedDates, type IterationGroup } from '~/utils/iteration-planning'
+import { currentLength, iterationEndDate, iterationNumberAt, iterationStartDate } from '~/utils/iterations'
+import { OWNERS_INCLUDE } from '~/utils/owners.server'
+import { isEstimable } from '~/utils/project-settings'
+import { loadPlan, projectedDay } from '~/utils/projected-dates.server'
+import { clip, projectIdArg, requireProjectAccess } from '../access'
+import { defineTool, type McpContext } from '../types'
+import { LIST_STORIES_MAX_LIMIT } from './listStories'
+
+const DEFAULT_FUTURE_ITERATIONS = 4
+const MAX_FUTURE_ITERATIONS = 26
+// Caps for the whole answer, so a big project still fits in an agent's context
+const MAX_STORIES = 100
+const MAX_RELEASES = 25
+const MAX_UNESTIMATED = 10
+const TEXT_MAX = 120
+
+type PlanStory = Awaited<ReturnType<typeof loadPlan>>['stories'][number]
+type Iteration = IterationGroup<PlanStory>
+
+/** What the plan shows of a story but doesn't need to compute, for the few it lists. */
+async function storyDetails(ctx: McpContext, ids: string[]) {
+	const rows = await readChunks([...new Set(ids)], chunk =>
+		ctx.prisma.story.findMany({
+			where: { id: { in: chunk } },
+			select: { id: true, title: true, blockedReason: true, deadline: true, owners: OWNERS_INCLUDE },
+		}),
+	)
+	return new Map(rows.map(row => [row.id, { ...row, title: clip(row.title, TEXT_MAX) }]))
+}
+
+export const getPlan = defineTool({
+	name: 'get_plan',
+	description: `The plan the board shows: the current iteration and the ones after it, filled from the backlog in board order at the current velocity, with every open release against its deadline. Use it for "will this release make its deadline, and what should move?". velocity is the one the board plans with (set by hand, or the average of recent iterations). Each iteration has startDate and endDate (YYYY-MM-DD, both included), capacity (the velocity), points planned, storyCount and its stories in board order; points include acceptedPoints, already accepted in the current iteration, whose stories are not listed. points can pass capacity: work in progress always stays in the current iteration, and a story bigger than the velocity gets an iteration of its own. Blocked stories are planned like any other; blockedReason says why. releases are in board order, however far out: projectedDate is the same as in list_stories, late and daysLate compare it with deadline and are null without one of the two; a release in the icebox (state unscheduled) has no projectedDate until it is scheduled, and accepted ones are left out. unestimated counts the stories in the plan that still need points; the plan gives them no room, so dates after them are optimistic. To save room the answer lists at most ${MAX_STORIES} stories, ${MAX_RELEASES} releases and ${MAX_UNESTIMATED} unestimated stories and cuts titles and reasons at ${TEXT_MAX} characters. notShown says what was left out and how to read it; it is empty when nothing was.`,
+	inputSchema: {
+		projectId: projectIdArg,
+		futureIterations: z
+			.number()
+			.int()
+			.min(0)
+			.max(MAX_FUTURE_ITERATIONS)
+			.default(DEFAULT_FUTURE_ITERATIONS)
+			.describe('How many iterations after the current one to return.'),
+	},
+	readOnly: true,
+	handler: async ({ projectId, futureIterations }, ctx) => {
+		const access = await requireProjectAccess(ctx, projectId, 'read')
+		if (!access.ok) return { error: access.error }
+
+		const [{ stories, accepted, options }, iceboxReleases] = await Promise.all([
+			loadPlan(ctx.prisma, projectId),
+			ctx.prisma.story.findMany({
+				where: { projectId, state: 'unscheduled', type: 'release' },
+				orderBy: [{ position: 'asc' }, { number: 'asc' }],
+				select: { id: true, number: true, state: true },
+			}),
+		])
+		const { velocity, calendar, now } = options
+		const iterations = planIterations(stories, accepted, options)
+		const dates = projectedDates(iterations)
+		const planned = iterations.flatMap(iteration => iteration.stories)
+
+		// The board draws no iteration when there is nothing in it
+		const number = iterationNumberAt(calendar, now)
+		const current: Iteration = iterations[0] ?? {
+			index: number,
+			startDate: iterationStartDate(calendar, number),
+			endDate: iterationEndDate(calendar, number),
+			isCurrent: true,
+			stories: [],
+			totalPoints: 0,
+			acceptedPoints: 0,
+		}
+		const future = iterations.slice(1, 1 + futureIterations)
+		const hiddenIterations = Math.max(0, iterations.length - 1) - future.length
+
+		const inIterations = [current, ...future].flatMap(iteration => iteration.stories)
+		const listed = inIterations.slice(0, MAX_STORIES)
+		const releases = [...planned.filter(s => s.type === 'release'), ...iceboxReleases]
+		const listedReleases = releases.slice(0, MAX_RELEASES)
+		const unestimated = planned.filter(s => s.points === null && isEstimable(s.type, access.project))
+		const listedUnestimated = unestimated.slice(0, MAX_UNESTIMATED)
+		const details = await storyDetails(
+			ctx,
+			[...listed, ...listedReleases, ...listedUnestimated].map(s => s.id),
+		)
+
+		const listedIds = new Set(listed.map(s => s.id))
+		const serializeIteration = (iteration: Iteration) => ({
+			number: iteration.index,
+			startDate: projectedDay(iteration.startDate),
+			endDate: projectedDay(iteration.endDate),
+			capacity: velocity,
+			points: iteration.totalPoints,
+			acceptedPoints: iteration.acceptedPoints,
+			storyCount: iteration.stories.length,
+			stories: iteration.stories.flatMap(({ id, number, type, state, points }) => {
+				const story = listedIds.has(id) ? details.get(id) : undefined
+				if (!story) return []
+				const owners = story.owners.map(o => o.user.email)
+				return [{ id, number, title: story.title, type, state, points, owners, blockedReason: clip(story.blockedReason, TEXT_MAX) }]
+			}),
+		})
+
+		const notShown: string[] = []
+		if (hiddenIterations > 0) {
+			notShown.push(`Later iterations: ${hiddenIterations}. futureIterations takes up to ${MAX_FUTURE_ITERATIONS}.`)
+		}
+		if (listed.length < planned.length) {
+			// What is listed is the top of the board, so list_stories carries on from there
+			notShown.push(
+				`Stories in the plan: ${planned.length - listed.length} of ${planned.length}. Read on in the same order with list_stories, offset ${listed.length}, limit up to ${LIST_STORIES_MAX_LIMIT}.`,
+			)
+		}
+		if (listedReleases.length < releases.length) {
+			notShown.push(
+				`Releases: ${releases.length - listedReleases.length} of ${releases.length}. Read on with list_stories, type "release", offset ${listedReleases.length}.`,
+			)
+		}
+		if (listedUnestimated.length < unestimated.length) {
+			const types = access.project.estimateBugsAndChores ? 'features, bugs and chores' : 'features'
+			notShown.push(
+				`Unestimated stories: ${unestimated.length - listedUnestimated.length} of ${unestimated.length}. They are the ${types} with points null in list_stories.`,
+			)
+		}
+
+		return {
+			ok: {
+				velocity,
+				iterationLengthDays: currentLength(calendar),
+				currentIteration: serializeIteration(current),
+				futureIterations: future.map(serializeIteration),
+				releases: listedReleases.flatMap(({ id, number, state }) => {
+					const story = details.get(id)
+					if (!story) return []
+					const { title, deadline } = story
+					const projected = dates.get(id)
+					const days = projected && deadline !== null ? daysLate(projected, deadline) : null
+					return [
+						{
+							id,
+							number,
+							title,
+							state,
+							deadline,
+							projectedDate: projectedDay(projected),
+							late: days === null ? null : days > 0,
+							daysLate: days,
+						},
+					]
+				}),
+				unestimated: {
+					count: unestimated.length,
+					stories: listedUnestimated.flatMap(({ id, number, type }) => {
+						const story = details.get(id)
+						return story ? [{ id, number, title: story.title, type }] : []
+					}),
+				},
+				notShown,
+			},
+		}
+	},
+})

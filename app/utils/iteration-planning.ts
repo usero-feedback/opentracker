@@ -1,5 +1,11 @@
 import type { Story, StoryState } from './tracker-db.server'
-import { iterationEndDate, iterationNumberAt, iterationStartDate, type IterationCalendar } from './iterations'
+import {
+	acceptedPointsByIteration,
+	iterationEndDate,
+	iterationNumberAt,
+	iterationStartDate,
+	type IterationCalendar,
+} from './iterations'
 import { compareCurrentOrder, type Ordered } from './story-position'
 
 const DAY_MS = 24 * 60 * 60 * 1000
@@ -73,6 +79,17 @@ export function groupStoriesIntoIterations<T extends PlannedStory>(
 
 	if (group.length > 0 || (iterations.length === 0 && acceptedPoints > 0)) close()
 	return iterations
+}
+
+/** The plan as the board shows it, given its accepted stories; one with no accept date is being accepted now. */
+export function planIterations<T extends PlannedStory>(
+	stories: readonly T[],
+	accepted: ReadonlyArray<{ points: number | null; acceptedAt: Date | null }>,
+	{ velocity, calendar, now = new Date() }: Omit<IterationPlanningOptions, 'acceptedPoints'>,
+): IterationGroup<T>[] {
+	const dated = accepted.map(({ points, acceptedAt }) => ({ points, acceptedAt: acceptedAt ?? now }))
+	const acceptedPoints = acceptedPointsByIteration(dated, calendar).get(iterationNumberAt(calendar, now)) ?? 0
+	return groupStoriesIntoIterations(stories, { velocity, calendar, now, acceptedPoints })
 }
 
 /** When each planned story should be done, by id: the last day of the iteration it lands in. */

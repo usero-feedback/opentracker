@@ -2,16 +2,12 @@ import { keyDisplayName } from '~/utils/agent-presence'
 import { loadProjectedDates, projectedDay } from '~/utils/projected-dates.server'
 import type { StoredEvent } from '~/utils/story-events.server'
 import { createTrackerDb } from '~/utils/tracker-db.server'
-import { projectIdArg, requireProjectAccess, serializeStory, storyIdArg, type StoryProject } from '../access'
+import { clip, projectIdArg, requireProjectAccess, serializeStory, storyIdArg, type StoryProject } from '../access'
 import { defineTool, type McpContext } from '../types'
 
 const HISTORY_LIMIT = 20
 // Descriptions are stored whole; an agent rarely needs more than the start of each version
 const HISTORY_VALUE_MAX = 500
-
-function clip(value: string | null): string | null {
-	return value !== null && value.length > HISTORY_VALUE_MAX ? `${value.slice(0, HISTORY_VALUE_MAX)}…` : value
-}
 
 export function serializeHistory(events: StoredEvent[]) {
 	return events.map(event => ({
@@ -19,8 +15,8 @@ export function serializeHistory(events: StoredEvent[]) {
 		actor: event.actorUserId === null && event.actorKeyId === null ? event.actorLabel : keyDisplayName(event.actorLabel),
 		actorType: event.actorKeyId !== null ? 'apiKey' : event.actorUserId !== null ? 'person' : 'import',
 		field: event.field,
-		oldValue: clip(event.oldValue),
-		newValue: clip(event.newValue),
+		oldValue: clip(event.oldValue, HISTORY_VALUE_MAX),
+		newValue: clip(event.newValue, HISTORY_VALUE_MAX),
 	}))
 }
 

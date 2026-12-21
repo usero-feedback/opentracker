@@ -6,6 +6,7 @@ import { createEpic } from './tools/createEpic'
 import { createLabel } from './tools/createLabel'
 import { createProject } from './tools/createProject'
 import { createStory } from './tools/createStory'
+import { getPlan } from './tools/getPlan'
 import { getStory } from './tools/getStory'
 import { listEpics } from './tools/listEpics'
 import { listLabels } from './tools/listLabels'
@@ -21,7 +22,7 @@ import type { McpContext, McpToolDefinition, McpToolResult } from './types'
 
 export const MCP_SERVER_NAME = 'tracker'
 /** Bump on every tool change and add a changelog row to docs/mcp.md. */
-export const MCP_SERVER_VERSION = '1.13.1'
+export const MCP_SERVER_VERSION = '1.14.0'
 
 /** Sent in the initialize result; Claude Code shows the model only tool names until it loads one, so this routes the workflow. */
 export const MCP_SERVER_INSTRUCTIONS = `Tracker is a lightweight story board (icebox, backlog, current iteration, done). Auth is an API key from https://tracker.usero.io/profile sent as "Authorization: Bearer lt_...". If a call returns 401, ask the user for a key; there is no signup flow here.
@@ -30,7 +31,7 @@ Workflow: list_projects for the projectId and your role on it (owner, member or 
 
 Epics: an epic is a label with a priority and a progress bar; every story with that label is in it. list_epics gives them highest priority first with accepted, in progress and unstarted stories and points; list_stories with label = the epic name lists its open stories; create_epic makes one (and its label if missing); update_epic renames it (the label too), describes it or moves it. Put a story in an epic by giving it the label.
 
-Dates: to answer "when will it ship", read projectedDate on a release (list_stories type "release", or get_story) or on an epic (list_epics). It comes from the order of the backlog and the current velocity, so it moves when either does.
+Dates: to answer "when will it ship", read projectedDate on a release (list_stories type "release", or get_story) or on an epic (list_epics). It comes from the order of the backlog and the current velocity, so it moves when either does. For "will it make the deadline, and what should move?" call get_plan: the current and coming iterations with their dates, points against capacity and stories, every open release with how many days late it is, and the unestimated stories that make those dates less sure.
 
 Projects: create_project makes a new board you own (private unless isPublic); update_project (owners only) renames one or makes it public (anyone with the URL can view it read-only, only its owners and members can change it) or private again. Inviting people happens on the board's Members page; iteration length, point scale and velocity on its Settings page.
 
@@ -44,6 +45,7 @@ export const MCP_TOOLS: readonly McpToolDefinition[] = [
 	listStories,
 	myWork,
 	getStory,
+	getPlan,
 	nextStory,
 	createStory,
 	updateStory,
