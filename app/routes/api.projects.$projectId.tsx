@@ -2,6 +2,7 @@ import type { LoaderFunctionArgs } from 'react-router'
 import { PROJECT_SELECT, serializeProject } from '~/mcp/access'
 import { storiesByState } from '~/mcp/tools/listProjects'
 import { apiProjectRead } from '~/utils/api-read.server'
+import { projectVelocities } from '~/utils/overview.server'
 
 export const loader = (args: LoaderFunctionArgs) =>
 	apiProjectRead(args, 404, async (ctx, { project: { id }, role }) => {
@@ -10,5 +11,6 @@ export const loader = (args: LoaderFunctionArgs) =>
 			storiesByState(ctx.prisma, [id]),
 		])
 		if (!project) return { error: 'Project not found' }
-		return { ok: { ...serializeProject(ctx, project, role), storiesByState: counts.get(id) ?? {} } }
+		const velocities = await projectVelocities(ctx.prisma, [project])
+		return { ok: { ...serializeProject(ctx, project, role, velocities.get(id)), storiesByState: counts.get(id) ?? {} } }
 	})

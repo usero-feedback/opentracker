@@ -32,6 +32,6 @@ export const createProject = defineTool({
 			},
 			select: PROJECT_SELECT,
 		})
-		return { ok: serializeProject(ctx, project, 'owner') }
+		return { ok: serializeProject(ctx, project, 'owner', project.velocity) }
 	},
 })

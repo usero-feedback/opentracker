@@ -10,6 +10,7 @@ import { acceptedThisIteration, planIterations, projectedDates } from '~/utils/i
 import type { McpContext } from '../types'
 import { getPlan } from './getPlan'
 import { getStory } from './getStory'
+import { listProjects } from './listProjects'
 import { listStories } from './listStories'
 
 const PlanStory = z.object({
@@ -51,6 +52,9 @@ const Plan = z.strictObject({
 	),
 	unestimated: z.object({ count: z.number(), stories: z.array(z.object({ id: z.string(), title: z.string() })) }),
 	notShown: z.array(z.string()),
+})
+const Projects = z.object({
+	projects: z.array(z.object({ id: z.string(), velocity: z.number(), initialVelocity: z.number() })),
 })
 const Listed = z.object({ stories: z.array(z.object({ id: z.string(), projectedDate: z.string().nullable() })) })
 
@@ -275,6 +279,8 @@ describe('get_plan and the board', () => {
 		expect(result.notShown.filter(note => !note.startsWith('Unestimated'))).toEqual([])
 		expect(result).toMatchObject({ velocity, iterationLengthDays: iterationLength })
 		expect(iterations[0].acceptedPoints).toBeGreaterThan(0)
+		const { projects } = Projects.parse(okOf(await runTool(listProjects, {}, me)))
+		expect(projects.find(p => p.id === projectId)).toEqual({ id: projectId, velocity, initialVelocity: 10 })
 		expect(
 			[result.currentIteration, ...result.futureIterations].map(({ capacity, storyCount, stories: listed, ...rest }) => ({
 				...rest,

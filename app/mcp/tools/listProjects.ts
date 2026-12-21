@@ -1,6 +1,7 @@
 import type { PrismaClient } from '@prisma/client'
 import { isMemberRole } from '~/utils/board-access'
 import { readChunks } from '~/utils/id-chunks'
+import { projectVelocities } from '~/utils/overview.server'
 import { PROJECT_SELECT, serializeProject } from '../access'
 import { defineTool } from '../types'
 
@@ -21,7 +22,7 @@ export async function storiesByState(prisma: PrismaClient, projectIds: string[])
 export const listProjects = defineTool({
 	name: 'list_projects',
 	description:
-		"List the tracker projects this API key's user is a member of, newest first, with your role (owner, member or viewer), story counts per state, whether the board is public, and the board URL. Viewers can read but not change a project. Call this first to get a projectId for the other tools.",
+		"List the tracker projects this API key's user is a member of, newest first, with your role (owner, member or viewer), story counts per state, whether the board is public, and the board URL. velocity is the points per iteration the board plans with now, as in get_plan; initialVelocity is what it started with, used until accepted stories give an average. Viewers can read but not change a project. Call this first to get a projectId for the other tools.",
 	inputSchema: {},
 	readOnly: true,
 	handler: async (_args, ctx) => {
@@ -30,13 +31,19 @@ export const listProjects = defineTool({
 			select: { role: true, project: { select: PROJECT_SELECT } },
 			orderBy: { project: { createdAt: 'desc' } },
 		})
-		const counts = await storiesByState(
-			ctx.prisma,
-			memberships.map(m => m.project.id),
-		)
-		const projects = memberships.flatMap(m =>
-			isMemberRole(m.role)
-				? [{ ...serializeProject(ctx, m.project, m.role), storiesByState: counts.get(m.project.id) ?? {} }]
+		const [counts, velocities] = await Promise.all([
+			storiesByState(
+				ctx.prisma,
+				memberships.map(m => m.project.id),
+			),
+			projectVelocities(
+				ctx.prisma,
+				memberships.map(m => m.project),
+			),
+		])
+		const projects = memberships.flatMap(({ role, project }) =>
+			isMemberRole(role)
+				? [{ ...serializeProject(ctx, project, role, velocities.get(project.id)), storiesByState: counts.get(project.id) ?? {} }]
 				: [],
 		)
 		return { ok: { projects, totalCount: projects.length } }

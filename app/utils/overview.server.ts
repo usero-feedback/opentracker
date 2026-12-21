@@ -2,10 +2,11 @@ import type { PrismaClient } from '@prisma/client'
 import type { MemberRole } from './board-access'
 import { readChunks } from './id-chunks'
 import { groupStoriesIntoIterations } from './iteration-planning'
-import { calendarStart, computeVelocity, iterationNumberAt, iterationStartDate, type IterationCalendar } from './iterations'
+import { calendarStart, iterationNumberAt, iterationStartDate, type IterationCalendar } from './iterations'
 import { groupByWorkState, myWorkCount, sumPoints, windowMyWork } from './my-work'
 import { canOwnStories } from './owners'
 import { CALENDAR_SELECT, countedPoints, projectCalendar } from './project-settings'
+import { boardVelocity } from './projected-dates.server'
 import { CURRENT_COLUMN_STATES } from './story-position'
 import { taskProgress } from './tasks'
 import { getListStories, type StoryState } from './tracker-db.server'
@@ -52,13 +53,9 @@ interface Plan {
 	windowStart: Date
 }
 
-/** The projects page's numbers, by project id, in four or five queries however many projects; the caller has checked access. */
-export async function projectStats(
-	prisma: PrismaClient,
-	projects: readonly StatsProject[],
-	now = new Date(),
-): Promise<Map<string, ProjectStats>> {
-	if (projects.length === 0) return new Map()
+/** Each project's velocity as its board has it, with its accepts since the iterations that averages, in two or three queries. */
+async function recentAccepts(prisma: PrismaClient, projects: readonly StatsProject[], now: Date) {
+	if (projects.length === 0) return []
 	const plans = projects.map((project): Plan => {
 		const calendar = projectCalendar(project)
 		const windowFrom = Math.max(1, iterationNumberAt(calendar, now) - project.velocityWindow)
@@ -66,8 +63,50 @@ export async function projectStats(
 	})
 	const ids = projects.map(p => p.id)
 	const earliest = new Date(Math.min(...plans.map(p => p.windowStart.getTime())))
+	const [dated, undated] = await Promise.all([
+		readChunks(ids, chunk =>
+			prisma.story.findMany({
+				where: { projectId: { in: chunk }, state: 'accepted', acceptedAt: { gte: earliest } },
+				select: { projectId: true, type: true, points: true, acceptedAt: true, updatedAt: true },
+			}),
+		),
+		// Old rows with no accept date count from their last change, as on the board
+		readChunks(ids, chunk =>
+			prisma.story.findMany({
+				where: { projectId: { in: chunk }, state: 'accepted', acceptedAt: null },
+				select: { projectId: true, type: true, points: true, acceptedAt: true, updatedAt: true },
+			}),
+		),
+	])
 
-	const [counts, open, dated, undated] = await Promise.all([
+	const acceptsBy = byProject([...dated, ...undated].map(s => ({ ...s, acceptedAt: s.acceptedAt ?? s.updatedAt })))
+	const startedEarlier = await acceptedBeforeWindow(prisma, plans, acceptsBy)
+	return plans.map(({ project, calendar }) => {
+		const accepts = (acceptsBy.get(project.id) ?? []).map(s => ({ ...s, points: countedPoints(s, project) }))
+		// Stands in for the accepts not loaded: velocity only asks whether there were any
+		const earlier = startedEarlier.has(project.id) ? [{ points: 0, acceptedAt: calendarStart(calendar) }] : []
+		return { project, calendar, accepts, velocity: boardVelocity(project, [...accepts, ...earlier], calendar, now).velocity }
+	})
+}
+
+/** Each project's velocity as its board and get_plan have it, by project id. */
+export async function projectVelocities(
+	prisma: PrismaClient,
+	projects: readonly StatsProject[],
+	now = new Date(),
+): Promise<Map<string, number>> {
+	return new Map((await recentAccepts(prisma, projects, now)).map(({ project, velocity }) => [project.id, velocity]))
+}
+
+/** The projects page's numbers, by project id, in four or five queries however many projects; the caller has checked access. */
+export async function projectStats(
+	prisma: PrismaClient,
+	projects: readonly StatsProject[],
+	now = new Date(),
+): Promise<Map<string, ProjectStats>> {
+	const ids = projects.map(p => p.id)
+	const [recent, counts, open] = await Promise.all([
+		recentAccepts(prisma, projects, now),
 		// Not a _count on the project, which counts every project's stories in the database
 		readChunks(ids, chunk =>
 			prisma.story.groupBy({ by: ['projectId'], where: { projectId: { in: chunk } }, _count: { id: true } }),
@@ -87,39 +126,12 @@ export async function projectStats(
 				},
 			}),
 		),
-		readChunks(ids, chunk =>
-			prisma.story.findMany({
-				where: { projectId: { in: chunk }, state: 'accepted', acceptedAt: { gte: earliest } },
-				select: { projectId: true, type: true, points: true, acceptedAt: true, updatedAt: true },
-			}),
-		),
-		// Old rows with no accept date count from their last change, as on the board
-		readChunks(ids, chunk =>
-			prisma.story.findMany({
-				where: { projectId: { in: chunk }, state: 'accepted', acceptedAt: null },
-				select: { projectId: true, type: true, points: true, acceptedAt: true, updatedAt: true },
-			}),
-		),
 	])
 
 	const totals = new Map(counts.map(c => [c.projectId, c._count.id]))
 	const openBy = byProject(open)
-	const acceptsBy = byProject([...dated, ...undated].map(s => ({ ...s, acceptedAt: s.acceptedAt ?? s.updatedAt })))
-	const startedEarlier = await acceptedBeforeWindow(prisma, plans, acceptsBy)
-
 	return new Map(
-		plans.map(({ project, calendar }) => {
-			const accepts = (acceptsBy.get(project.id) ?? []).map(s => ({ ...s, points: countedPoints(s, project) }))
-			// Stands in for the accepts not loaded: velocity only asks whether there were any
-			const earlier = startedEarlier.has(project.id) ? [{ points: 0, acceptedAt: calendarStart(calendar) }] : []
-			const velocity =
-				project.velocityOverride ??
-				computeVelocity([...accepts, ...earlier], {
-					calendar,
-					now,
-					initialVelocity: project.velocity,
-					window: project.velocityWindow,
-				})
+		recent.map(({ project, calendar, accepts, velocity }) => {
 			const currentStart = iterationStartDate(calendar, iterationNumberAt(calendar, now))
 			const acceptedPoints = accepts.reduce((sum, s) => (s.acceptedAt >= currentStart ? sum + (s.points ?? 0) : sum), 0)
 			const stories = openBy.get(project.id) ?? []

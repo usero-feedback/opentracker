@@ -59,7 +59,8 @@ curl -X GET https://tracker.usero.io/api/projects \
 
 ### GET /api/projects/:projectId
 
-One project, with the key user's `role` and its story counts per state.
+One project, with the key user's `role` and its story counts per state. `velocity` is the points per iteration its board plans with
+now; `initialVelocity` is what it started with, used until accepted stories give an average.
 
 ```bash
 curl https://tracker.usero.io/api/projects/clxyz123abc \
@@ -72,7 +73,8 @@ curl https://tracker.usero.io/api/projects/clxyz123abc \
 	"name": "My Project",
 	"role": "owner",
 	"isPublic": false,
-	"velocity": 10,
+	"velocity": 14,
+	"initialVelocity": 10,
 	"iterationLengthDays": 7,
 	"pointScale": "powers",
 	"pointValues": [0, 1, 2, 4, 8],

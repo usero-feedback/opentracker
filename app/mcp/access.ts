@@ -1,6 +1,7 @@
 import { z } from 'zod'
 import { canEdit, canManage, isMemberRole, type MemberRole } from '~/utils/board-access'
 import { MAX_OWNERS } from '~/utils/owners'
+import { STATS_PROJECT_SELECT, type StatsProject } from '~/utils/overview.server'
 import { resolveMember, resolveOwners } from '~/utils/owners.server'
 import { ANY_SCALE_POINTS, countedPoints, pointScaleOf, scaleValues } from '~/utils/project-settings'
 import { latestRejectionReason } from '~/utils/rejection'
@@ -103,38 +104,21 @@ export const isPublicArg = z
 	.boolean()
 	.describe('true: anyone with the board URL can view it read-only. Only owners and members can change it.')
 
-export const PROJECT_SELECT = {
-	id: true,
-	name: true,
-	isPublic: true,
-	velocity: true,
-	iterationLength: true,
-	pointScale: true,
-	estimateBugsAndChores: true,
-	createdAt: true,
-} as const
+export const PROJECT_SELECT = { ...STATS_PROJECT_SELECT, name: true, isPublic: true, pointScale: true } as const
 
-export function serializeProject(
-	ctx: McpContext,
-	project: {
-		id: string
-		name: string
-		isPublic: boolean
-		velocity: number
-		iterationLength: number
-		pointScale: string
-		estimateBugsAndChores: boolean
-		createdAt: Date
-	},
-	role: MemberRole,
-) {
+type ProjectRow = StatsProject & { name: string; isPublic: boolean; pointScale: string }
+
+/** velocity is the one the board plans with, from projectVelocities. */
+export function serializeProject(ctx: McpContext, project: ProjectRow, role: MemberRole, velocity: number | undefined) {
 	const pointScale = pointScaleOf(project.pointScale)
 	return {
 		id: project.id,
 		name: project.name,
 		role,
 		isPublic: project.isPublic,
-		velocity: project.velocity,
+		velocity: velocity ?? project.velocity,
+		// What a project plans with until accepted stories give an average
+		initialVelocity: project.velocity,
 		iterationLengthDays: project.iterationLength,
 		pointScale,
 		pointValues: scaleValues(pointScale),
