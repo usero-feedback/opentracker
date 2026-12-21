@@ -41,7 +41,15 @@ export async function loader({ context, request }: Route.LoaderArgs) {
 }
 
 // A board reloading or saving never changes who is signed in, and a failure here would replace the board with the error page
-export const shouldRevalidate = ({ currentUrl, nextUrl, formAction, defaultShouldRevalidate }: ShouldRevalidateFunctionArgs) => {
+export const shouldRevalidate = ({
+	currentUrl,
+	nextUrl,
+	formAction,
+	actionStatus,
+	defaultShouldRevalidate,
+}: ShouldRevalidateFunctionArgs) => {
+	// Nothing was saved. React Router's own default says so too, but not to a route with this export
+	if (actionStatus !== undefined && actionStatus >= 400) return false
 	const onBoard = /^\/tracker\/[^/]+$/.test(currentUrl.pathname) && currentUrl.pathname === nextUrl.pathname
 	const bySelf = formAction === undefined || new URL(formAction, currentUrl).pathname === currentUrl.pathname
 	return onBoard && bySelf ? false : defaultShouldRevalidate

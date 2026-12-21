@@ -1,10 +1,11 @@
 import { ArrowLeft, Check } from 'lucide-react'
-import { useId, useMemo, useState, type ReactNode } from 'react'
-import type { ActionFunctionArgs, LoaderFunctionArgs, MetaFunction } from 'react-router'
-import { data, Link, redirect, useFetcher, useLoaderData } from 'react-router'
+import { useId, useLayoutEffect, useMemo, useState, type ReactNode } from 'react'
+import type { ActionFunctionArgs, ClientActionFunctionArgs, LoaderFunctionArgs, MetaFunction } from 'react-router'
+import { data, Form, Link, redirect, useFetcher, useLoaderData } from 'react-router'
 import { z } from 'zod'
 import { GeneralErrorBoundary } from '~/components/GeneralErrorBoundary'
 import { WebhooksSection } from '~/components/WebhooksSection'
+import { useLeaveGuard } from '~/hooks/use-leave-guard'
 import { cn } from '~/lib/utils'
 import { projectChanged } from '~/live/notify.server'
 import { boardAccess, canManage, membershipOf } from '~/utils/board-access'
@@ -21,17 +22,20 @@ import {
 import {
 	CALENDAR_SELECT,
 	changedSettings,
+	followSaved,
 	ITERATION_WEEKS,
+	overtakenMessage,
+	overtakenSettings,
 	POINT_SCALE_LABEL,
 	POINT_SCALE_NAMES,
 	pointScaleOf,
 	projectCalendar,
 	ProjectSettingsSchema,
 	scaleValues,
-	SETTING_KEYS,
 	VELOCITY_WINDOWS,
 	type PointScale,
 	type ProjectSettings,
+	type SettingsEdit,
 } from '~/utils/project-settings'
 import { saveProjectSettings } from '~/utils/project-settings.server'
 import { requireUser } from '~/utils/session.server'
@@ -59,7 +63,6 @@ async function requireOwner(request: Request, context: LoaderFunctionArgs['conte
 			estimateBugsAndChores: true,
 			velocity: true,
 			velocityWindow: true,
-			updatedAt: true,
 			...CALENDAR_SELECT,
 		},
 	})
@@ -67,10 +70,24 @@ async function requireOwner(request: Request, context: LoaderFunctionArgs['conte
 	return { prisma, project }
 }
 
+type SettingsRow = Awaited<ReturnType<typeof requireOwner>>['project']
+
+function savedSettings(project: SettingsRow, now: Date): ProjectSettings {
+	const calendar = projectCalendar(project)
+	return {
+		name: project.name,
+		iterationLength: currentLength(calendar),
+		startWeekday: startWeekday(calendar, now),
+		pointScale: pointScaleOf(project.pointScale),
+		initialVelocity: project.velocity,
+		velocityWindow: project.velocityWindow,
+		estimateBugsAndChores: project.estimateBugsAndChores,
+	}
+}
+
 export const loader = async ({ params, request, context }: LoaderFunctionArgs) => {
 	const { prisma, project } = await requireOwner(request, context, params.projectId ?? '')
 	const now = new Date()
-	const calendar = projectCalendar(project)
 	const [storyCount, webhooks, webhooksPaused] = await Promise.all([
 		prisma.story.count({ where: { projectId: project.id } }),
 		listWebhooks(prisma, project.id),
@@ -81,24 +98,15 @@ export const loader = async ({ params, request, context }: LoaderFunctionArgs) =
 		storyCount,
 		webhooks,
 		webhooksPaused,
-		version: project.updatedAt.toISOString(),
-		calendar,
+		calendar: projectCalendar(project),
 		project: { id: project.id, name: project.name },
-		settings: {
-			name: project.name,
-			iterationLength: currentLength(calendar),
-			startWeekday: startWeekday(calendar, now),
-			pointScale: pointScaleOf(project.pointScale),
-			initialVelocity: project.velocity,
-			velocityWindow: project.velocityWindow,
-			estimateBugsAndChores: project.estimateBugsAndChores,
-		} satisfies ProjectSettings,
+		settings: savedSettings(project, now),
 	}
 }
 
 const SettingsAction = z.discriminatedUnion('type', [
-	// Just the settings the owner changed
-	ProjectSettingsSchema.partial().extend({ type: z.literal('save') }),
+	// Just the settings the owner changed, and what each was when they began
+	ProjectSettingsSchema.partial().extend({ type: z.literal('save'), base: z.record(z.string(), z.unknown()) }),
 	z.object({ type: z.literal('delete'), confirmName: z.string() }),
 	z.object({ type: z.literal('addWebhook'), url: z.string().trim() }),
 	z.object({ type: z.literal('deleteWebhook'), id: z.string() }),
@@ -107,6 +115,8 @@ const SettingsAction = z.discriminatedUnion('type', [
 
 export type SettingsActionData =
 	| { type: 'saved' }
+	/** Someone else got there first; `now` is what they made it */
+	| { type: 'overtaken'; error: string; now: Partial<ProjectSettings> }
 	| { type: 'webhookAdded'; url: string; secret: string }
 	| { type: 'error'; error: string }
 
@@ -138,12 +148,27 @@ export const action = async ({ params, request, context }: ActionFunctionArgs) =
 		return data<SettingsActionData>({ type: 'saved' })
 	}
 
-	const { type: _type, ...settings } = input
+	const { type: _type, base, ...settings } = input
+	const overtaken = overtakenSettings(settings, base, savedSettings(project, new Date()))
+	if (Object.keys(overtaken).length > 0) {
+		// Not an error status, so the page reloads and shows what they changed
+		return data<SettingsActionData>({ type: 'overtaken', error: overtakenMessage(overtaken), now: overtaken })
+	}
 	const saved = await saveProjectSettings(prisma, project.id, settings)
 	if (!saved.ok) return data<SettingsActionData>({ type: 'error', error: saved.error }, { status: 400 })
 	// Open boards reload and re-plan
 	projectChanged(prisma, project.id)
 	return data<SettingsActionData>({ type: 'saved' })
+}
+
+// A failed request keeps the page and what was typed, instead of showing the error page
+export const clientAction = async ({ request, serverAction }: ClientActionFunctionArgs) => {
+	try {
+		return await serverAction<typeof action>()
+	} catch (error) {
+		if (error instanceof Response || request.signal.aborted) throw error
+		return data<SettingsActionData>({ type: 'error', error: 'Not saved. Try again.' }, { status: 503 })
+	}
 }
 
 const WEEKDAYS = [
@@ -293,28 +318,35 @@ function ScaleChips({ values }: { values: readonly number[] }) {
 	)
 }
 
-function SettingsForm({
-	fetcher,
-	initial,
-	calendar,
-	now,
-}: {
-	fetcher: ReturnType<typeof useFetcher<SettingsActionData>>
-	initial: ProjectSettings
-	calendar: IterationCalendar
-	now: Date
-}) {
-	const [settings, setSettings] = useState(initial)
+function SettingsForm({ saved, calendar, now }: { saved: ProjectSettings; calendar: IterationCalendar; now: Date }) {
+	const fetcher = useFetcher<SettingsActionData>()
+	const [edit, setEdit] = useState<SettingsEdit>({ settings: saved, base: saved })
+	const { settings, base } = edit
 	const set = <K extends keyof ProjectSettings>(key: K, value: ProjectSettings[K]) =>
-		setSettings(prev => ({ ...prev, [key]: value }))
+		setEdit(current => ({ ...current, settings: { ...current.settings, [key]: value } }))
 	const ids = useId()
 
-	const dirty = SETTING_KEYS.some(key => initial[key] !== settings[key])
-	const saving = fetcher.state !== 'idle'
-	const saved = !dirty && !saving && fetcher.data?.type === 'saved'
-	const error = !saving && fetcher.data?.type === 'error' ? fetcher.data.error : null
+	// `before` is the last answer when it was sent, so only a new one counts
+	const [sending, setSending] = useState<{ changes: Partial<ProjectSettings>; before: unknown } | null>(null)
+	const saving = sending !== null
+	const answer = fetcher.data
+	useLayoutEffect(() => {
+		if (fetcher.state !== 'idle' || (sending !== null && sending.before === answer)) return
+		let landed: Partial<ProjectSettings> = {}
+		if (sending !== null && answer?.type === 'saved') landed = sending.changes
+		if (sending !== null && answer?.type === 'overtaken') landed = answer.now
+		setSending(null)
+		// What was typed during the save stays an edit, of what was just saved
+		setEdit(current => followSaved({ ...current, base: { ...current.base, ...landed } }, saved))
+	}, [fetcher.state, answer, sending, saved])
 
-	const replans = settings.iterationLength !== initial.iterationLength || settings.startWeekday !== initial.startWeekday
+	const changes = changedSettings(base, { ...settings, name: settings.name.trim() })
+	const dirty = Object.keys(changes).length > 0
+	useLeaveGuard(dirty, saving)
+	const justSaved = !dirty && !saving && answer?.type === 'saved'
+	const error = !saving && answer && 'error' in answer ? answer.error : null
+
+	const replans = settings.iterationLength !== saved.iterationLength || settings.startWeekday !== saved.startWeekday
 	const planned = useMemo(
 		() => (replans ? replanCalendar(calendar, now, settings.iterationLength, settings.startWeekday) : calendar),
 		[replans, calendar, now, settings.iterationLength, settings.startWeekday],
@@ -323,18 +355,20 @@ function SettingsForm({
 
 	const lengths = ITERATION_WEEKS.map(weeks => ({ value: weeks * 7, label: `${weeks}w` }))
 	// A project made with a length in days keeps it on offer until it switches to weeks
-	if (!lengths.some(option => option.value === initial.iterationLength))
-		lengths.push({ value: initial.iterationLength, label: `${initial.iterationLength}d` })
+	if (!lengths.some(option => option.value === saved.iterationLength))
+		lengths.push({ value: saved.iterationLength, label: `${saved.iterationLength}d` })
 
 	const submit = (event: React.FormEvent) => {
 		event.preventDefault()
-		if (!dirty) return
-		const changes = changedSettings(initial, { ...settings, name: settings.name.trim() })
-		fetcher.submit(jsonToFormData({ type: 'save', ...changes }), { method: 'POST' })
+		if (!dirty || saving) return
+		set('name', settings.name.trim())
+		setSending({ changes, before: answer })
+		fetcher.submit(jsonToFormData({ type: 'save', ...changes, base }), { method: 'POST' })
 	}
 
 	return (
-		<form onSubmit={submit} className='mt-6 divide-y divide-slate-800/80 border-y border-slate-800/80'>
+		// Form, not form: the router then knows this route before the first save, which offline would show the error page
+		<Form method='post' onSubmit={submit} className='mt-6 divide-y divide-slate-800/80 border-y border-slate-800/80'>
 			<Row label='Name' htmlFor={`${ids}-name`}>
 				<input
 					id={`${ids}-name`}
@@ -444,7 +478,7 @@ function SettingsForm({
 					</p>
 				)}
 				<p aria-live='polite' className='text-xs text-emerald-300'>
-					{saved && (
+					{justSaved && (
 						<span className='inline-flex items-center gap-1.5 motion-safe:animate-in motion-safe:fade-in'>
 							<Check className='h-3.5 w-3.5' />
 							Saved
@@ -455,7 +489,7 @@ function SettingsForm({
 					{saving ? 'Saving...' : 'Save changes'}
 				</button>
 			</div>
-		</form>
+		</Form>
 	)
 }
 
@@ -536,9 +570,7 @@ function DeleteProject({ name, storyCount }: { name: string; storyCount: number 
 }
 
 export default function Settings() {
-	const { project, settings, calendar, now, storyCount, version, webhooks, webhooksPaused } = useLoaderData<typeof loader>()
-	// Held here so "Saved" outlives the form's remount
-	const saveFetcher = useFetcher<SettingsActionData>()
+	const { project, settings, calendar, now, storyCount, webhooks, webhooksPaused } = useLoaderData<typeof loader>()
 
 	return (
 		<div className="min-h-screen bg-slate-950 text-slate-200 font-['JetBrains_Mono',_'SF_Mono',_'Fira_Code',_monospace]">
@@ -552,8 +584,7 @@ export default function Settings() {
 				</Link>
 				<h1 className='mt-6 text-2xl font-semibold tracking-tight text-slate-50'>Settings</h1>
 
-				{/* A save reloads the loader; remounting starts the form from what was saved */}
-				<SettingsForm key={version} fetcher={saveFetcher} initial={settings} calendar={calendar} now={now} />
+				<SettingsForm saved={settings} calendar={calendar} now={now} />
 
 				<WebhooksSection webhooks={webhooks} paused={webhooksPaused} now={now} />
 

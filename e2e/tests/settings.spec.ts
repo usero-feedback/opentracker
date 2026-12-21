@@ -1,8 +1,10 @@
 import { test, expect, type Browser, type Page } from '@playwright/test'
 import {
 	boardActionSaved,
+	createApiKey,
 	createProject,
 	generateTestEmail,
+	mcp,
 	signupFreshUser,
 	TEST_USER_PASSWORD,
 	useFreshClientIp,
@@ -37,6 +39,25 @@ async function openSettings(page: Page, projectId: string) {
 	await page.getByRole('link', { name: 'Settings' }).first().click()
 	await page.waitForURL(`/tracker/${projectId}/settings`)
 	await waitForHydration(page)
+}
+
+const nameField = (page: Page) => page.getByLabel('Name', { exact: true })
+const saveButton = (page: Page) => page.getByRole('button', { name: /^Sav(e changes|ing)/ })
+
+async function reopenSettings(page: Page, projectId: string) {
+	await page.goto(`/tracker/${projectId}/settings`)
+	await waitForHydration(page)
+}
+
+// Keeps the next settings save from reaching the server until released
+async function holdSave(page: Page) {
+	const gate = Promise.withResolvers<void>()
+	const isSave = (url: URL) => url.pathname.endsWith('/settings.data')
+	await page.route(isSave, async route => {
+		if (route.request().method() === 'POST') await gate.promise
+		await route.continue()
+	})
+	return { release: gate.resolve }
 }
 
 // Signs up in a second browser through an invite link and lands on the board
@@ -149,5 +170,132 @@ test.describe('Project settings', () => {
 		await page.waitForURL(/\/tracker(\?list|\/new)/, { timeout: 15_000 })
 		const response = await page.goto(`/tracker/${projectId}`)
 		expect(response?.status()).toBe(404)
+	})
+
+	test('edits stay when a story is filed and a webhook added meanwhile', async ({ page }) => {
+		await signupFreshUser(page)
+		const projectId = await createProject(page, 'Busy board')
+		const key = await createApiKey(page)
+		await reopenSettings(page, projectId)
+		await nameField(page).fill('Busier board')
+		await page.getByRole('radio', { name: '2w' }).check({ force: true })
+
+		await mcp(page, key, 'create_story', { projectId, title: 'Filed by an agent' })
+		await page.getByLabel('Webhook URL').fill('https://example.com/hook')
+		await page.keyboard.press('Enter')
+		await expect(page.getByRole('listitem', { name: 'https://example.com/hook' })).toBeVisible()
+
+		await expect(nameField(page)).toHaveValue('Busier board')
+		await expect(page.getByRole('radio', { name: '2w' })).toBeChecked()
+		await nameField(page).press('Enter')
+		await expect(page.getByText('Saved', { exact: true })).toBeVisible()
+		await reopenSettings(page, projectId)
+		await expect(nameField(page)).toHaveValue('Busier board')
+		await expect(page.getByRole('radio', { name: '2w' })).toBeChecked()
+	})
+
+	test('what is typed while a save runs stays, also when it undoes that save', async ({ page }) => {
+		await signupFreshUser(page)
+		const projectId = await createProject(page, 'First')
+		await reopenSettings(page, projectId)
+		const save = await holdSave(page)
+		await nameField(page).fill('Second')
+		await page.getByRole('radio', { name: '2w' }).check({ force: true })
+		await nameField(page).press('Enter')
+		await expect(saveButton(page)).toHaveText('Saving...')
+		await nameField(page).fill('First')
+		await page.getByRole('radio', { name: '3w' }).check({ force: true })
+		save.release()
+
+		await expect(saveButton(page)).toHaveText('Save changes')
+		await expect(page.getByRole('link', { name: 'Second' })).toBeVisible()
+		await expect(nameField(page)).toHaveValue('First')
+		await expect(page.getByRole('radio', { name: '3w' })).toBeChecked()
+		await saveButton(page).click()
+		await expect(page.getByText('Saved', { exact: true })).toBeVisible()
+		await reopenSettings(page, projectId)
+		await expect(nameField(page)).toHaveValue('First')
+		await expect(page.getByRole('radio', { name: '3w' })).toBeChecked()
+	})
+
+	test('leaving with unsaved changes asks first, and never after a save', async ({ page }) => {
+		await signupFreshUser(page)
+		const projectId = await createProject(page, 'Stay here')
+		await waitForHydration(page)
+		await openSettings(page, projectId)
+		const asked: string[] = []
+		let answer: 'accept' | 'dismiss' = 'dismiss'
+		page.on('dialog', dialog => {
+			asked.push(dialog.type())
+			void dialog[answer]()
+		})
+		const back = page.getByRole('link', { name: 'Stay here' })
+
+		await nameField(page).fill('Changed')
+		await back.click()
+		await expect.poll(() => asked).toEqual(['confirm'])
+		await page.goBack()
+		await expect.poll(() => asked).toEqual(['confirm', 'confirm'])
+		await page.evaluate(() => void setTimeout(() => location.reload()))
+		await expect.poll(() => asked).toEqual(['confirm', 'confirm', 'beforeunload'])
+		await expect(page).toHaveURL(/\/settings$/)
+		await expect(nameField(page)).toHaveValue('Changed')
+
+		// Leaving during a save waits for it instead of asking
+		const save = await holdSave(page)
+		await saveButton(page).click()
+		await back.click()
+		await expect(page).toHaveURL(/\/settings$/)
+		save.release()
+		await page.waitForURL(new RegExp(`/tracker/${projectId}$`))
+		expect(asked).toHaveLength(3)
+
+		await openSettings(page, projectId)
+		await expect(nameField(page)).toHaveValue('Changed')
+		await nameField(page).fill('Thrown away')
+		answer = 'accept'
+		await page.getByRole('link', { name: 'Changed' }).click()
+		await page.waitForURL(new RegExp(`/tracker/${projectId}$`))
+		expect(asked).toHaveLength(4)
+	})
+
+	test("a save never overwrites another owner's change without asking", async ({ page }) => {
+		await signupFreshUser(page)
+		const projectId = await createProject(page, 'Original')
+		await reopenSettings(page, projectId)
+		await nameField(page).fill('Mine')
+
+		const other = await page.context().newPage()
+		await reopenSettings(other, projectId)
+		await nameField(other).fill('Theirs')
+		await other.getByRole('radio', { name: '2w' }).check({ force: true })
+		await nameField(other).press('Enter')
+		await expect(other.getByText('Saved', { exact: true })).toBeVisible()
+
+		await nameField(page).press('Enter')
+		await expect(page.getByRole('alert')).toHaveText('Someone else changed the name. Save again to use yours.')
+		await expect(page.getByRole('link', { name: 'Theirs' })).toBeVisible()
+		await expect(nameField(page)).toHaveValue('Mine')
+		await expect(page.getByRole('radio', { name: '2w' })).toBeChecked()
+
+		await nameField(page).press('Enter')
+		await expect(page.getByText('Saved', { exact: true })).toBeVisible()
+		await reopenSettings(other, projectId)
+		await expect(nameField(other)).toHaveValue('Mine')
+		await expect(other.getByRole('radio', { name: '2w' })).toBeChecked()
+	})
+
+	test('a save that never reaches the server keeps the edits', async ({ page }) => {
+		await signupFreshUser(page)
+		const projectId = await createProject(page, 'Offline')
+		await reopenSettings(page, projectId)
+		await nameField(page).fill('Typed offline')
+		await page.context().setOffline(true)
+		await nameField(page).press('Enter')
+		await expect(page.getByRole('alert')).toHaveText('Not saved. Try again.')
+		await expect(nameField(page)).toHaveValue('Typed offline')
+		await page.context().setOffline(false)
+		await nameField(page).press('Enter')
+		await expect(page.getByText('Saved', { exact: true })).toBeVisible()
 	})
 })

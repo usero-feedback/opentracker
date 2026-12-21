@@ -77,10 +77,10 @@ async function settle<T>(run: () => Promise<T>): Promise<T | Response> {
 	}
 }
 
-const save = (who: Who, changes: Partial<ProjectSettings>) =>
+const save = (who: Who, changes: Partial<ProjectSettings>, base: Partial<ProjectSettings> = {}) =>
 	settle(() =>
 		settingsAction({
-			request: request('/settings', who, { type: 'save', ...changes }),
+			request: request('/settings', who, { type: 'save', ...changes, base }),
 			params: { projectId },
 			context,
 		}),
@@ -187,6 +187,24 @@ describe('changing the iteration length', () => {
 		const after = (await board()).project
 		expect(after).toMatchObject({ name: 'Acme Ltd', iterationLength: 14, pointValues: [0, 1, 2, 3] })
 		expect(after.calendar).toEqual(planned)
+	})
+
+	it("asks before a save goes over another owner's change to the same setting", async () => {
+		const stale = defaults()
+		await save('owner', { name: 'Theirs', pointScale: 'linear' })
+
+		const refused = await save('owner', { name: 'Mine', velocityWindow: 4 }, stale)
+		expect(refused).toMatchObject({
+			data: { type: 'overtaken', now: { name: 'Theirs' }, error: 'Someone else changed the name. Save again to use yours.' },
+		})
+		// A status under 400, so the page reloads what they changed
+		expect(status(refused)).toBe(200)
+		expect((await board()).project.name).toBe('Theirs')
+
+		expect(await save('owner', { name: 'Mine', velocityWindow: 4 }, { ...stale, name: 'Theirs' })).toMatchObject({
+			data: { type: 'saved' },
+		})
+		expect((await board()).project).toMatchObject({ name: 'Mine', velocityWindow: 4 })
 	})
 
 	it('reports at most ten years of iterations, whatever schedule is stored', async () => {

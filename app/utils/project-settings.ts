@@ -111,6 +111,53 @@ export function changedSettings(initial: ProjectSettings, edited: ProjectSetting
 	return changed
 }
 
+/** Settings being edited; `base` is what each one was when its edit began. */
+export interface SettingsEdit {
+	settings: ProjectSettings
+	base: ProjectSettings
+}
+
+/** Settings nobody edited follow what is saved now; edited ones stay as typed. */
+export function followSaved({ settings, base }: SettingsEdit, saved: ProjectSettings): SettingsEdit {
+	const next = { settings: { ...settings }, base: { ...base } }
+	const follow = <K extends keyof ProjectSettings>(key: K) => {
+		if (settings[key] !== base[key]) return
+		next.settings[key] = saved[key]
+		next.base[key] = saved[key]
+	}
+	for (const key of SETTING_KEYS) follow(key)
+	return next
+}
+
+/** The settings in `edited` that someone else changed since the edit began, as they are now. */
+export function overtakenSettings(
+	edited: Partial<ProjectSettings>,
+	base: Readonly<Record<string, unknown>>,
+	now: ProjectSettings,
+): Partial<ProjectSettings> {
+	const overtaken: Partial<ProjectSettings> = {}
+	const pick = <K extends keyof ProjectSettings>(key: K) => {
+		if (key in edited && key in base && now[key] !== base[key] && now[key] !== edited[key]) overtaken[key] = now[key]
+	}
+	for (const key of SETTING_KEYS) pick(key)
+	return overtaken
+}
+
+const SETTING_NAME: Record<keyof ProjectSettings, string> = {
+	name: 'the name',
+	iterationLength: 'the iteration length',
+	startWeekday: 'the start day',
+	pointScale: 'the point scale',
+	initialVelocity: 'the starting velocity',
+	velocityWindow: 'the velocity average',
+	estimateBugsAndChores: 'points for bugs and chores',
+}
+
+export function overtakenMessage(overtaken: Partial<ProjectSettings>): string {
+	const names = SETTING_KEYS.filter(key => key in overtaken).map(key => SETTING_NAME[key])
+	return `Someone else changed ${new Intl.ListFormat('en-GB').format(names)}. Save again to use yours.`
+}
+
 const ScheduleSchema = z
 	.array(z.object({ from: z.number().int(), start: z.iso.datetime(), length: z.number().int().min(1).max(60) }))
 	.min(1)
