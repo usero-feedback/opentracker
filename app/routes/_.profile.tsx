@@ -350,7 +350,7 @@ export default function ProfilePage() {
 			{/* Success Message */}
 			{(updated === 'true' || updated === 'password') && (
 				<Card className='border-green-500'>
-					<CardContent className='pt-6'>
+					<CardContent className='p-4 md:p-4'>
 						<p className='text-sm text-green-600'>
 							{updated === 'password'
 								? 'Password saved, and your other browsers are logged out.'
