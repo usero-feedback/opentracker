@@ -209,6 +209,39 @@ describe('a lookup', () => {
 	})
 })
 
+describe('a lookup while old ids are being filled in', () => {
+	const lookups: Record<string, (client: PrismaClient, projectId: string) => Promise<number | undefined>> = {
+		'a commit': async (client, projectId) => (await storiesNamed(client, projectId, [Number(ID)])).get(Number(ID))?.number,
+		'the board search': async (client, projectId) => {
+			const [id, ...more] = await storyIdsFor(client, projectId, ID)
+			expect(more).toEqual([])
+			return (await prisma.story.findUnique({ where: { id: id ?? '' } }))?.number
+		},
+		'/pivotal/<id>': async client => (await findPivotalStory(client, me.id, ID))?.number,
+	}
+
+	it.each(Object.keys(lookups))('finds the story for %s, whichever of its reads the filling comes before', async name => {
+		let query = 0
+		for (let fillBefore = 1; ; fillBefore++) {
+			await prisma.project.deleteMany({})
+			const projectId = await project([{ number: 3, description: NOTE() }], { old: true })
+			query = 0
+			const { client } = countingClient(test.db, async () => {
+				if (++query === fillBefore) await fillPivotalIds(prisma, projectId)
+			})
+			try {
+				expect(await lookups[name](client, projectId), `filled before query ${fillBefore}`).toBe(3)
+			} finally {
+				await client.$disconnect()
+			}
+			if (query < fillBefore) break
+			// Filled in to the end, so the next lookup reads no descriptions
+			expect((await prisma.project.findUniqueOrThrow({ where: { id: projectId } })).pivotalIdsFrom).toBeNull()
+		}
+		expect(query).toBeGreaterThanOrEqual(3)
+	})
+})
+
 describe('the stories a push names', () => {
 	const numbersOf = async (projectId: string, ids: number[]) =>
 		Object.fromEntries([...(await storiesNamed(prisma, projectId, ids))].map(([id, story]) => [id, story.number]))
@@ -244,6 +277,11 @@ describe('the stories a push names', () => {
 			await client.$disconnect()
 		}
 		expect(await numbersOf(projectId, [777, 888, 999])).toEqual({ 777: 90 })
+	})
+
+	it('go by the id a story has, whatever its description says', async () => {
+		const projectId = await project([{ number: 1, pivotalId: '5', description: NOTE() }], { old: true })
+		expect(await numbersOf(projectId, [Number(ID), 5])).toEqual({ 5: 1 })
 	})
 
 	it('are not every unfilled story whose id starts with a short number', async () => {

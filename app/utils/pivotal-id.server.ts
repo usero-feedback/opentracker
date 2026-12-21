@@ -71,41 +71,40 @@ export const MAX_NAMED = 40
 // What an import note has right after the id, so #12 never matches every id that starts with 12
 const NOTE_ENDS = [']', '.', ',']
 
-/** Stories in these projects with any of these Pivotal ids, 40 at most, lowest number first, filled in yet or not. */
+/** Stories in these projects with any of these Pivotal ids, 40 at most, lowest number first, filled in yet or not. One can be in it twice. */
 async function withPivotalIds(prisma: PrismaClient, projectIds: readonly string[], pivotalIds: readonly string[]) {
-	const select = { id: true, projectId: true, number: true } as const
-	const [stories, unfilled] = await Promise.all([
+	const select = { id: true, projectId: true, number: true, pivotalId: true } as const
+	// First, since ids may be filled in while we read: a project already done here has every id the next read looks for
+	const unfilled = await readChunks(projectIds, ids =>
+		prisma.project.findMany({ where: { id: { in: ids }, pivotalIdsFrom: { not: null } }, select: { id: true } }),
+	)
+	const readNotes = async (projects: string[], ids: string[]) => {
+		const notes = ids.flatMap(id => NOTE_ENDS.map(end => ({ description: { contains: `Pivotal #${id}${end}` } })))
+		const found = await prisma.story.findMany({
+			// Those filled in meanwhile too, or they could be in neither read
+			where: { projectId: { in: projects }, OR: notes },
+			select: { ...select, description: true },
+		})
+		return found.flatMap(({ description, ...story }) => {
+			const pivotalId = story.pivotalId ?? importedPivotalId(description)
+			return pivotalId !== null && ids.includes(pivotalId) ? [{ ...story, pivotalId }] : []
+		})
+	}
+	const [stories, named] = await Promise.all([
 		readChunks(
 			projectIds,
 			ids =>
 				// Sorted below: ORDER BY number would make SQLite walk every story by number instead of using the id's index
-				prisma.story.findMany({
-					where: { projectId: { in: ids }, pivotalId: { in: [...pivotalIds] } },
-					select: { ...select, pivotalId: true },
-				}),
+				prisma.story.findMany({ where: { projectId: { in: ids }, pivotalId: { in: [...pivotalIds] } }, select }),
 			BINDS - pivotalIds.length,
 		),
-		readChunks(projectIds, ids =>
-			prisma.project.findMany({ where: { id: { in: ids }, pivotalIdsFrom: { not: null } }, select: { id: true } }),
+		// Half the bound values for the projects, half for three endings an id
+		readChunks(
+			unfilled.map(p => p.id),
+			projects => readChunks(pivotalIds, ids => readNotes(projects, ids), BINDS / 2 / NOTE_ENDS.length),
+			BINDS / 2,
 		),
 	])
-	const readNotes = async (projects: string[], ids: string[]) => {
-		const notes = ids.flatMap(id => NOTE_ENDS.map(end => ({ description: { contains: `Pivotal #${id}${end}` } })))
-		const found = await prisma.story.findMany({
-			where: { projectId: { in: projects }, pivotalId: null, OR: notes },
-			select: { ...select, description: true },
-		})
-		return found.flatMap(({ description, ...story }) => {
-			const pivotalId = importedPivotalId(description)
-			return pivotalId !== null && ids.includes(pivotalId) ? [{ ...story, pivotalId }] : []
-		})
-	}
-	// Half the bound values for the projects, half for three endings an id
-	const named = await readChunks(
-		unfilled.map(p => p.id),
-		projects => readChunks(pivotalIds, ids => readNotes(projects, ids), BINDS / 2 / NOTE_ENDS.length),
-		BINDS / 2,
-	)
 	return [...stories, ...named].sort((a, b) => a.number - b.number)
 }
 
