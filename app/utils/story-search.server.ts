@@ -1,4 +1,5 @@
 import type { Prisma, PrismaClient } from '@prisma/client'
+import { storedSpelling } from '~/github/comment'
 import { displayName, seesNames, type BoardAccess } from './board-access'
 import { readChunks } from './id-chunks'
 import { MY_WORK_STATES } from './my-work'
@@ -178,10 +179,18 @@ type TextTerm = Extract<SearchTerm, { kind: 'text' }>
 const contains = (within: string, text: string) => within.toLowerCase().includes(text.toLowerCase())
 
 /** Comments with the text that this searcher may read: the public isn't told what a commit or pull request said. */
-function whereComment(patterns: string[][], access: BoardAccess): Prisma.CommentWhereInput {
-	const said = holds(patterns, (contains): Prisma.CommentWhereInput => ({ content: { contains } }))
-	return seesNames(access) ? said : { ...said, githubLogin: null }
+function whereComment(text: string, access: BoardAccess): Prisma.CommentWhereInput {
+	const has = (spelling: string) =>
+		holds(likePatterns(spelling), (contains): Prisma.CommentWhereInput => ({ content: { contains } }))
+	if (!seesNames(access)) return { ...has(text), githubLogin: null }
+	const stored = storedSpelling(text)
+	// GitHub's comments keep code names like round_tax escaped, as round\_tax
+	return stored === text ? has(text) : { OR: [has(text), { AND: [{ githubLogin: { not: null } }, has(stored)] }] }
 }
+
+/** Whether the comment has the text, as typed or as GitHub's comments store it. */
+const commentHas = (comment: { content: string; githubLogin: string | null }, text: string) =>
+	contains(comment.content, text) || (comment.githubLogin !== null && contains(comment.content, storedSpelling(text)))
 
 /** The term in a story's own words, as far as LIKE can tell. */
 function whereWords(term: TextTerm, access: BoardAccess): Where[] {
@@ -191,14 +200,13 @@ function whereWords(term: TextTerm, access: BoardAccess): Where[] {
 	return [
 		title,
 		holds(patterns, (contains): Where => ({ description: { contains } })),
-		{ comments: { some: whereComment(patterns, access) } },
+		{ comments: { some: whereComment(term.text, access) } },
 	]
 }
 
 /** LIKE can't tell a % or _ from any other character, so this reads what it finds; null when that is too many stories. */
 async function whereLiteral(prisma: PrismaClient, projectId: string, term: TextTerm, access: BoardAccess): Promise<Where | null> {
 	const words = whereWords(term, access)
-	const patterns = likePatterns(term.text)
 	const anywhere = term.in === 'anywhere'
 	const take = MAX_LITERAL_READS + 1
 	// The whole search is then too much as well, and says so
@@ -213,16 +221,16 @@ async function whereLiteral(prisma: PrismaClient, projectId: string, term: TextT
 			? prisma.comment.findMany({
 					where: {
 						story: { projectId },
-						...whereComment(patterns, access),
+						...whereComment(term.text, access),
 					},
-					select: { storyId: true, content: true },
+					select: { storyId: true, content: true, githubLogin: true },
 					take,
 				})
 			: [],
 	])
 	if (stories.length === take || comments.length === take) return null
 	const inStory = stories.filter(s => contains(s.title, term.text) || (anywhere && contains(s.description, term.text)))
-	const real = new Set([...inStory.map(s => s.id), ...comments.filter(c => contains(c.content, term.text)).map(c => c.storyId)])
+	const real = new Set([...inStory.map(s => s.id), ...comments.filter(c => commentHas(c, term.text)).map(c => c.storyId)])
 	if (real.size <= MAX_LITERAL_IDS) return { id: { in: [...real] } }
 	const near = [...new Set([...stories.map(s => s.id), ...comments.map(c => c.storyId)])].filter(id => !real.has(id))
 	return near.length <= MAX_LITERAL_IDS ? { AND: [{ OR: words }, { id: { notIn: near } }] } : null

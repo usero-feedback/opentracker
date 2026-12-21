@@ -1,7 +1,7 @@
 import { renderToStaticMarkup } from 'react-dom/server'
 import { describe, expect, it } from 'vitest'
 import { Markdown } from '~/components/ui/markdown'
-import { commitsComment, plainText, pullRequestComment } from './comment'
+import { commitsComment, plainText, pullRequestComment, storedSpelling } from './comment'
 
 const REPO = 'https://github.com/acme/web'
 const SHA = '5f2e9c1b7a3d4e6f8091a2b3c4d5e6f708192a3b'
@@ -43,6 +43,13 @@ describe('the comment a commit leaves', () => {
 		expect(shown(text).words).toBe('5f2e9c1 Thanks @ana and <!channel>, says bob.smith, carol')
 		// Not addresses
 		expect(shown(one('Bump @types/node and react@19.1.0')).words).toContain('Bump @types/node and react@19.1.0')
+	})
+
+	it('stores text in the spelling search looks for', () => {
+		for (const text of ['round_tax', '*bold*', '[WIP]', '<b>', 'R&D', '@types/node', 'a\\b', '~x~ `y`']) {
+			expect(one(text, 'x'), text).toContain(`) ${storedSpelling(text)}, x`)
+		}
+		expect(storedSpelling('plain words 12')).toBe('plain words 12')
 	})
 
 	it('stays on one line, of a sensible length, reading left to right', () => {

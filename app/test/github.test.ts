@@ -13,12 +13,15 @@ import { PushPayload } from '~/github/payload'
 import { isSigned, readSignature } from '~/github/signature.server'
 import { resetToolCallRateLimit } from '~/mcp/rateLimit'
 import { getStory } from '~/mcp/tools/getStory'
+import { listStories } from '~/mcp/tools/listStories'
 import { action as githubAction } from '~/routes/api.github.$projectId'
+import { loader as restStories } from '~/routes/api.projects.$projectId.stories'
 import { loader as boardLoader } from '~/routes/tracker.$projectId'
 import { loader as commentsLoader } from '~/routes/tracker.$projectId_.comments'
 import { loader as historyLoader } from '~/routes/tracker.$projectId_.history'
 import { loader as searchLoader } from '~/routes/tracker.$projectId_.search'
 import { action as settingsAction, loader as settingsLoader } from '~/routes/tracker.$projectId_.settings'
+import { apiKeyStorageFields } from '~/utils/api-auth.server'
 import { jsonToFormData } from '~/utils/deserialise'
 import { moveStory } from '~/utils/move-story.server'
 import { GITHUB_DELIVERIES_PER_MINUTE, GITHUB_FAILURES_PER_MINUTE } from '~/utils/rateLimit.server'
@@ -29,7 +32,7 @@ import { createTrackerDb } from '~/utils/tracker-db.server'
 import { sessionCookie, testContext } from './context'
 import { createTestDb } from './d1'
 import { pingPayload, pullPayload, pushPayload, sha } from './github-payloads'
-import { mcpContext, okOf, runTool } from './mcp'
+import { errorOf, mcpContext, okOf, runTool } from './mcp'
 
 // The AWS SDK doesn't load under vitest; email is unconfigured here anyway
 vi.mock('@aws-sdk/client-ses', () => ({ SESClient: class {}, SendEmailCommand: class {} }))
@@ -959,6 +962,176 @@ describe('a public board’s visitors', () => {
 		for (const word of ['walrus', 'walrus_club'])
 			expect(await find(word, null)).toEqual({ ...nothing, numbers: [open.number], total: 1 })
 		expect(await find('has:comment includedone:true', null)).toEqual(both)
+	})
+
+	describe('and code names in commits', () => {
+		const COMMIT = 'Rename Round_Tax in app/tax_rules.server.ts to *cents* for [WIP] <b> R&D @types/node a_b_c 100%_off'
+		const NAMES = [
+			'round_tax',
+			'ROUND_TAX',
+			'"round_tax in"',
+			'app/tax_rules.server.ts',
+			'tax_rules.server',
+			'*cents*',
+			'[WIP]',
+			'<b>',
+			'R&D',
+			'@types/node',
+			'a_b_c',
+			'b_c',
+			'100%_off',
+			'%_off',
+			'__init__.py',
+			'feature/pull_name',
+			'round_tax -nosuchword',
+			'(round_tax OR nosuchword)',
+			'round_tax a_b_c __init__.py',
+		]
+		// Each is found only if a _ or % stands for some other character
+		const NEAR = ['round-tax', 'roundxtax', 'round_t_x', 'tax-rules.server', '100%%off', 'a_b%c']
+		const Listed = z.object({
+			stories: z.array(z.object({ number: z.number() })),
+			totalCount: z.number(),
+			acceptedNotShown: z.number().optional(),
+		})
+		const Found = z.object({ rows: z.array(z.object({ number: z.number() })), total: z.number(), acceptedToo: z.number() })
+		type Answer = { numbers: number[]; total: number; acceptedToo?: number }
+
+		const onBoard = async (query: string, cookie: string | null) => {
+			resetToolCallRateLimit()
+			const request = new Request(`http://localhost/tracker/${projectId}/search?${new URLSearchParams({ q: query })}`, {
+				headers: new Headers(cookie ? { Cookie: cookie } : {}),
+			})
+			return searchLoader({ request, params: { projectId }, context })
+		}
+		const board = async (query: string, cookie: string | null): Promise<Answer> => {
+			const { rows, total, acceptedToo } = Found.parse(await onBoard(query, cookie))
+			return { numbers: rows.map(r => r.number), total, acceptedToo }
+		}
+		const answerOf = (page: unknown): Answer => {
+			const { stories, totalCount, acceptedNotShown } = Listed.parse(page)
+			return { numbers: stories.map(s => s.number), total: totalCount, acceptedToo: acceptedNotShown }
+		}
+		async function keyFor(user: { id: string; email: string }) {
+			const key = `lt_${randomUUID()}`
+			await prisma.apiKey.create({ data: { userId: user.id, name: key, ...(await apiKeyStorageFields(key)) } })
+			const agent = await mcpContext(prisma, user, `${key} agent`)
+			return {
+				mcp: (args: Record<string, string>) => runTool(listStories, { projectId, ...args }, agent),
+				rest: (args: Record<string, string>) => {
+					resetToolCallRateLimit()
+					const request = new Request(`http://localhost/api/x?${new URLSearchParams(args)}`, {
+						headers: { Authorization: `Bearer ${key}` },
+					})
+					return restStories({ request, params: { projectId }, context })
+				},
+			}
+		}
+		const newStranger = async () => {
+			const user = await prisma.user.create({ data: { email: `${randomUUID()}@example.com`, password: 'x' } })
+			return { ...user, cookie: await sessionCookie(context, user) }
+		}
+
+		let open: { id: string; number: number }
+		let done: { id: string; number: number }
+		let written: { id: string; number: number }
+		beforeEach(async () => {
+			projectId = await newProject({ isPublic: true })
+			secret = await turnOn()
+			open = await addStory()
+			done = await addStory({ state: 'accepted' })
+			written = await addStory()
+			await push([`[#${open.number}] [#${done.number}] ${COMMIT}`])
+			await pull('opened', { title: `[#${open.number}] [#${done.number}] __init__.py from feature/pull_name` })
+			// Escaped by a person, so it says what they typed
+			await prisma.comment.create({ data: { storyId: written.id, content: 'Not round\\_tax', authorId: users.owner.id } })
+		})
+
+		it('find them for everyone on the project, on the board, MCP and REST', async () => {
+			const found: Answer = { numbers: [open.number], total: 1, acceptedToo: 1 }
+			const none: Answer = { numbers: [], total: 0, acceptedToo: 0 }
+			for (const name of NAMES) expect(await board(name, users.viewer.cookie), name).toEqual(found)
+			for (const name of NEAR) expect(await board(name, users.viewer.cookie), name).toEqual(none)
+			for (const who of WHO) {
+				const { mcp, rest } = await keyFor(users[who])
+				const everywhere = async (query: string) => [
+					await board(query, users[who].cookie),
+					answerOf(okOf(await mcp({ query }))),
+					z.object({ data: z.unknown().transform(answerOf) }).parse(await rest({ query })).data,
+				]
+				for (const name of ['Round_Tax', 'app/tax_rules.server.ts', 'feature/pull_name'])
+					for (const answer of await everywhere(name)) expect(answer, `${who} ${name}`).toEqual(found)
+				for (const answer of await everywhere('roundxtax')) expect(answer, who).toEqual(none)
+				for (const answer of await everywhere('tax -round_tax includedone:true'))
+					expect(answer, who).toEqual({ numbers: [written.number], total: 1, acceptedToo: 0 })
+			}
+			// Typed with its backslash, it is in both
+			expect((await board('round\\_tax', users.viewer.cookie)).numbers).toEqual([open.number, written.number])
+		}, 60_000)
+
+		it('answer visitors exactly as if the commits said something else', async () => {
+			// Near enough that a _ read as any character would find it
+			await prisma.story.update({ where: { id: written.id }, data: { title: 'Tax roundxtax' } })
+			// More than a search reads to tell a real _ from another character
+			await prisma.comment.createMany({
+				data: Array.from({ length: 201 }, () => ({
+					storyId: open.id,
+					content: 'a round_tax round\\_tax',
+					githubLogin: 'octocat',
+				})),
+			})
+			const names = ['round_tax', '"round_tax in"', 'app/tax_rules.server.ts', '"[WIP]"', 'R&D', '100%_off']
+			const queries = names.flatMap(name => [
+				name,
+				`${name} includedone:true`,
+				`-${name}`,
+				`-${name} includedone:true`,
+				`tax -(${name} OR nosuchword) includedone:true`,
+				`${name} state:accepted`,
+			])
+			// More of these than a search reads, or holds
+			queries.push(
+				'round_tax a_b_c __init__.py',
+				'-round_tax -a_b_c -b_c',
+				'round_tax '.repeat(30).trim(),
+				'[WIP] '.repeat(20).trim(),
+			)
+			const stranger = await newStranger()
+			const ask = async () => {
+				const answers: unknown[] = []
+				for (const query of queries) answers.push(await onBoard(query, null))
+				for (const query of queries.slice(0, 6)) answers.push(await onBoard(query, stranger.cookie))
+				return answers
+			}
+			const said = await ask()
+			for (const name of names) {
+				expect(await board(name, null), name).toEqual({ numbers: [], total: 0, acceptedToo: 0 })
+				expect(await board(`-${name}`, null), name).toEqual({ numbers: [open.number, written.number], total: 2, acceptedToo: 1 })
+			}
+			await prisma.comment.updateMany({ where: { story: { projectId }, githubLogin: { not: null } }, data: { content: 'x' } })
+			expect(await ask()).toEqual(said)
+		}, 120_000)
+
+		it('give a visitor’s API key one answer, whatever it looks for', async () => {
+			const { mcp, rest } = await keyFor(await newStranger())
+			const refusals = new Set<string>()
+			for (const text of ['round_tax', '-round_tax', 'nosuchword', '(round_tax OR nosuchword)', '"round_tax in"']) {
+				const ways: Record<string, string>[] = [{ query: text }, { search: text }, { query: 'tax', search: text }]
+				for (const args of ways) {
+					refusals.add(`mcp ${errorOf(await mcp(args))}`)
+					refusals.add(`rest ${JSON.stringify(await rest(args))}`)
+				}
+			}
+			expect([...refusals]).toEqual([
+				expect.stringMatching(/^mcp Project .* not found/),
+				expect.stringMatching(/^rest .*Project not found.*"status":404/),
+			])
+		})
+
+		it('are not in `search`, which looks at titles and descriptions only', async () => {
+			const { mcp } = await keyFor(users.member)
+			expect(answerOf(okOf(await mcp({ search: 'round_tax' }))).numbers).toEqual([])
+		})
 	})
 
 	it('can’t spell a commit out letter by letter', async () => {

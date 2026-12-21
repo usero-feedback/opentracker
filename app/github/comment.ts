@@ -18,7 +18,12 @@ export function plainText(text: string, max: number): string {
 	const line = text.slice(0, 1000).replace(CONTROLS, ' ').replace(EMAIL, '$1').trim()
 	const letters = [...line]
 	const cut = letters.length > max ? `${letters.slice(0, max - 1).join('')}…` : line
-	return cut
+	return storedSpelling(cut)
+}
+
+/** How text is stored in these comments, escaped so markdown shows it as typed; search looks for this too. */
+export function storedSpelling(text: string): string {
+	return text
 		.replace(/&/g, '&amp;')
 		.replace(/</g, '&lt;')
 		.replace(/@/g, '&#64;')
