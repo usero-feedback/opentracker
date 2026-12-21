@@ -63,8 +63,8 @@ test.describe('Old Pivotal ids', () => {
 		await page.goto(board)
 		await waitForHydration(page)
 		await expect(payments).toHaveCount(0)
-		await page.getByRole('textbox', { name: 'Search icebox' }).fill('#187000101')
-		const found = page.getByRole('list', { name: 'Found by id' }).getByRole('button')
+		await page.getByRole('textbox', { name: 'Search stories' }).fill('#187000101')
+		const found = page.getByRole('list', { name: 'Stories found' }).getByRole('button')
 		await expect(found).toHaveCount(1)
 		await expect(found).toContainText('Take card payments')
 		await expect(found).toContainText('Was Pivotal 187000101, now in Done')
@@ -73,12 +73,11 @@ test.describe('Old Pivotal ids', () => {
 		await expect(payments.getByLabel('Story title')).toHaveValue('Take card payments')
 		await expect(payments).toBeInViewport()
 
-		// One already in the column shows as its card alone
+		// The story it names leads the one whose comment held the old link
 		await page.goto(board)
 		await waitForHydration(page)
-		await page.getByRole('textbox', { name: 'Search icebox' }).fill('187000103')
-		await expect(story(page, 'Fix rounding')).toBeVisible()
-		await expect(page.getByRole('list', { name: 'Found by id' })).toHaveCount(0)
+		await page.getByRole('textbox', { name: 'Search stories' }).fill('187000103')
+		await expect(found.first()).toContainText('Was Pivotal 187000103, now in the Icebox')
 
 		await page.goto('/pivotal/187000101')
 		await expect(page).toHaveURL(`${board}?view=done&story=1`)

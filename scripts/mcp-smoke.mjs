@@ -123,6 +123,12 @@ await call('create_story', { projectId: idBoard.id, title: `Follow up on #${cite
 const byId = await call('list_stories', { projectId: idBoard.id, search: `#${cited.number}` })
 check('list_stories search by id leads with that story', byId.totalCount === 2 && byId.stories[0].id === cited.id, byId)
 check('a story made here has no pivotalId', cited.pivotalId === null, cited)
+const open = await call('list_stories', { projectId: idBoard.id, query: 'state:started OR "shipped long"' })
+check('list_stories query counts accepted matches it leaves out', open.totalCount === 1 && open.acceptedNotShown === 1, open)
+const whole = await call('list_stories', { projectId: idBoard.id, query: '"shipped long" includedone:true -type:bug' })
+check('list_stories query finds accepted work when asked', whole.totalCount === 1 && whole.stories[0].id === cited.id, whole)
+const tooMuch = await call('list_stories', { projectId: idBoard.id, query: 'word '.repeat(60) })
+check('a query for too much is a readable error', typeof tooMuch.error === 'string', tooMuch)
 
 // Epics: on a scratch project, so ranks are known
 const epicBoard = await call('create_project', { name: `smoke epics ${Date.now()}` })
@@ -146,9 +152,17 @@ check(
 	listedEpics,
 )
 const renamed = await call('update_epic', { projectId: epicBoard.id, epicId: billing.id, name: 'payments', position: 1 })
-check('update_epic renames and moves', renamed.name === 'payments' && renamed.position === 1 && renamed.description === 'Money', renamed)
+check(
+	'update_epic renames and moves',
+	renamed.name === 'payments' && renamed.position === 1 && renamed.description === 'Money',
+	renamed,
+)
 const payments = await call('list_stories', { projectId: epicBoard.id, label: 'payments' })
-check('renaming an epic renames its label on stories', payments.totalCount === 1 && payments.stories[0].labels[0] === 'payments', payments)
+check(
+	'renaming an epic renames its label on stories',
+	payments.totalCount === 1 && payments.stories[0].labels[0] === 'payments',
+	payments,
+)
 const twice = await call('create_epic', { projectId: epicBoard.id, name: 'Payments' })
 check('a second epic with the same name is a readable error', twice.error?.includes('update_epic'), twice)
 
@@ -184,7 +198,9 @@ check(
 // The plan: the same dates, by iteration
 await call('create_story', { ...planned, title: 'No points yet' })
 const wholePlan = await call('get_plan', { projectId: plan.id })
-const planTitles = [wholePlan.currentIteration, ...(wholePlan.futureIterations ?? [])].map(i => i?.stories.map(s => s.title).join())
+const planTitles = [wholePlan.currentIteration, ...(wholePlan.futureIterations ?? [])].map(i =>
+	i?.stories.map(s => s.title).join(),
+)
 check(
 	'get_plan fills the current and next iteration in board order',
 	JSON.stringify(planTitles) === '["This week,Beta","Next week,Launch,No points yet"]' &&
@@ -272,7 +288,8 @@ check(
 )
 check(
 	'list_projects shows your role',
-	listed.projects?.every(p => ['owner', 'member', 'viewer'].includes(p.role)) && listed.projects?.some(p => p.id === scratch.id && p.role === 'owner'),
+	listed.projects?.every(p => ['owner', 'member', 'viewer'].includes(p.role)) &&
+		listed.projects?.some(p => p.id === scratch.id && p.role === 'owner'),
 	listed,
 )
 const boardUrl = `${new URL(BASE).origin}/tracker/${scratch.id}`
@@ -309,7 +326,11 @@ check(
 const gone = await call('get_story', { projectId, storyId: finished.id })
 check('moved story is gone from the source', typeof gone.error === 'string', gone)
 const movedUnstarted = await call('move_story', { projectId, storyId: release.id, toProjectId: scratch.id })
-check('move_story sends unstarted work to the icebox', movedUnstarted.state === 'unscheduled' && movedUnstarted.number === 2, movedUnstarted)
+check(
+	'move_story sends unstarted work to the icebox',
+	movedUnstarted.state === 'unscheduled' && movedUnstarted.number === 2,
+	movedUnstarted,
+)
 const sameProject = await call('move_story', { projectId: scratch.id, storyId: moved.id, toProjectId: scratch.id })
 check('move_story into the same project is an error', typeof sameProject.error === 'string', sameProject)
 await call('update_project', { projectId: scratch.id, isPublic: false })
@@ -325,7 +346,10 @@ await call('create_story', { projectId: loop.id, title: 'Iced' })
 const peek = await call('next_story', { projectId: loop.id, start: false })
 check(
 	'next_story peeks the rejected story first, with its review note, without starting it',
-	peek.story?.id === bounced.id && peek.story.state === 'rejected' && peek.started === false && peek.story.comments[0]?.content === 'Review note',
+	peek.story?.id === bounced.id &&
+		peek.story.state === 'rejected' &&
+		peek.started === false &&
+		peek.story.comments[0]?.content === 'Review note',
 	peek,
 )
 const claims = await Promise.all([1, 2, 3].map(() => call('next_story', { projectId: loop.id })))
@@ -391,7 +415,12 @@ check(
 		rework.story.startedBy === agentStarted.startedBy,
 	rework,
 )
-const unstartedAgain = await call('update_story', { projectId: review.id, storyId: agentStarted.id, state: 'unstarted', proofUrl: null })
+const unstartedAgain = await call('update_story', {
+	projectId: review.id,
+	storyId: agentStarted.id,
+	state: 'unstarted',
+	proofUrl: null,
+})
 check(
 	'back to unstarted clears who started it, and proofUrl null clears the link',
 	unstartedAgain.startedBy === null && unstartedAgain.startedAt === null && unstartedAgain.proofUrl === null,
@@ -429,7 +458,11 @@ check('update_story owners "me" sets the owner', assigned.owners?.[0] === myEmai
 const cleared = await call('update_story', { projectId: people.id, storyId: unowned.id, owners: [] })
 check('owners [] clears them', cleared.owners?.length === 0, cleared)
 const stranger = await call('update_story', { projectId: people.id, storyId: unowned.id, owners: ['nobody@example.invalid'] })
-check('an owner who is not on the project is a readable error', typeof stranger.error === 'string' && stranger.error.includes(myEmail), stranger)
+check(
+	'an owner who is not on the project is a readable error',
+	typeof stranger.error === 'string' && stranger.error.includes(myEmail),
+	stranger,
+)
 const ownerHistory = await call('get_story', { projectId: people.id, storyId: unowned.id })
 check(
 	'owner changes show in history',

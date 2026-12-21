@@ -268,7 +268,7 @@ test.describe('Tracker board', () => {
 	})
 
 	test.describe('search', () => {
-		test('filters stories by title', async ({ page }) => {
+		test('finds stories by title, and clearing it shows the board again', async ({ page }) => {
 			const term = `Needle${Date.now()}`
 			const first = `${term} first`
 			const second = `${term} second`
@@ -277,10 +277,10 @@ test.describe('Tracker board', () => {
 			await addStory(page, second)
 			await addStory(page, other)
 
-			const search = page.getByRole('textbox', { name: 'Search icebox' }).first()
+			const search = page.getByRole('textbox', { name: 'Search stories' })
 			await search.fill(term)
-			await expect(story(page, first)).toBeVisible()
-			await expect(story(page, second)).toBeVisible()
+			const found = page.getByRole('list', { name: 'Stories found' }).getByRole('listitem')
+			await expect(found).toHaveText([new RegExp(first), new RegExp(second)])
 			await expect(story(page, other)).toBeHidden()
 
 			await search.fill('')

@@ -96,6 +96,7 @@ curl "https://tracker.usero.io/api/projects/clxyz123abc/stories?state=started&la
 
 | Parameter | Default | Description                                                                              |
 | --------- | ------- | ---------------------------------------------------------------------------------------- |
+| `query`   | -       | A whole search, as on the board: `label:billing state:started` ([docs/search.md](docs/search.md)) |
 | `state`   | -       | `unscheduled`, `unstarted`, `started`, `finished`, `delivered`, `accepted` or `rejected` |
 | `type`    | -       | `feature`, `bug`, `chore` or `release`                                                   |
 | `label`   | -       | Exact label name                                                                         |
@@ -105,6 +106,16 @@ curl "https://tracker.usero.io/api/projects/clxyz123abc/stories?state=started&la
 | `offset`  | `0`     | Stories to skip                                                                          |
 
 Accepted stories are left out unless you ask for `state=accepted`.
+
+`query` takes the board's search syntax, up to 500 characters, and the other parameters narrow it further. Accepted stories it asks
+for (`includedone:true`, `state:accepted` or an id) come last, newest first; otherwise the answer has `acceptedNotShown`, how many
+more match. A query for too much at once is a 400.
+
+```bash
+curl -G https://tracker.usero.io/api/projects/clxyz123abc/stories \
+  --data-urlencode 'query=label:billing state:started,finished -type:chore "card payments"' \
+  -H "Authorization: Bearer YOUR_API_KEY"
+```
 
 `pivotalId` is the story's id in Pivotal Tracker, or null when it didn't come from there. A `search` that is only an id, such as
 `187000109` or `#187000109` (`%23187000109` in a URL), puts the story with that number first, then any with that Pivotal id,

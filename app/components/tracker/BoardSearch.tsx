@@ -199,7 +199,7 @@ export function SearchResults({
 						onClick={onIncludeDone}
 						className='text-green-400 underline decoration-green-800 underline-offset-4 hover:decoration-green-400'
 					>
-						{found.acceptedToo.toLocaleString('en')} finished {found.acceptedToo === 1 ? 'story matches' : 'stories match'} too
+						{found.acceptedToo.toLocaleString('en')} accepted {found.acceptedToo === 1 ? 'story matches' : 'stories match'} too
 					</button>
 				)}
 			</div>

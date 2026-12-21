@@ -1,0 +1,39 @@
+# Search
+
+The board's search box, `query` in the MCP tool `list_stories` and `query` in `GET /api/projects/:projectId/stories` take the same
+searches. The syntax is Pivotal Tracker's, from the keyword tables on its "Advanced search" help page as the
+[Internet Archive kept it](http://web.archive.org/web/20250120130603/http://www.pivotaltracker.com/help/articles/advanced_search/).
+
+A search covers the whole project and answers in board order: Current, Backlog, Icebox, then Done with the newest first.
+
+| Type                             | Finds                                                                                                 |
+| -------------------------------- | ----------------------------------------------------------------------------------------------------- |
+| `card payments`                  | Stories with both, each in the title, description or a comment, inside other words too                 |
+| `"card payments"`                | The exact phrase                                                                                      |
+| `-card`                          | Stories without it. `-` works in front of every term and of parentheses                               |
+| `card OR invoice`                | Either. `AND` is assumed. They rank equally and group from the left; use parentheses to group yourself |
+| `name:card`                      | Only in the title (`title:` too)                                                                      |
+| `label:billing`, `label:"a b"`   | A label with a word starting like this                                                                |
+| `epic:billing`                   | The same for epics                                                                                    |
+| `state:started,finished`         | `unscheduled`, `unstarted` (or `planned`), `started`, `finished`, `delivered`, `accepted`, `rejected` |
+| `type:bug,chore`                 | `feature`, `bug`, `chore`, `release`                                                                  |
+| `owner:sam`, `owned_by:sam`      | A person by name, part of it, initials or email; `me` is you                                          |
+| `requester:sam`, `requested_by:` | Who asked for it, the same way                                                                        |
+| `mywork:`, `mywork:sam`          | What you, or they, own that is planned or under way                                                   |
+| `id:12,187000109`                | Numbers here or old Pivotal ids, accepted or not                                                      |
+| `is:blocked`                     | Blocked stories (`has:blocker` too)                                                                   |
+| `has:label`, `no:label`          | With or without a `label`, `epic`, `owner`, `requester`, `blocker` or `comment`; plurals work         |
+| `label:""`                       | The same as `no:label`; also for epic, owner and requester                                            |
+| `includedone:true`               | Accepted stories too                                                                                  |
+
+- Accepted stories are left out, and counted, unless the search has `includedone:true`, `state:accepted` or their id.
+- A search that is only an id (`187000109`, `#12`) puts the story with that number first, then any with that Pivotal id, then
+  stories that mention it.
+- Anything else before a colon is text, so `sprint:4` looks for "sprint:4". So is a value a keyword doesn't have.
+- `%` and `_` each match any one character, so `snake_case` also finds "snake case". Case never matters.
+- A search holds about 25 words (about 8 in Cyrillic or Greek, where each case is looked for), 8 of them in an `OR` or excluded. Past that it says so.
+- Someone looking at a public board without being on the project finds owners by the initials on the cards. `requester:` finds
+  nothing for them, and neither does `me`.
+
+Pivotal keywords this doesn't have, which are searched as text: dates (`created:`, `updated:`, `accepted:` and their variants),
+`estimate:`, `is:following`, `is:blocking`, reviews, attachments, integrations, `*` or `?` inside a word, and regular expressions.

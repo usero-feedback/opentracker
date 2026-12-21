@@ -11,6 +11,10 @@ board. Old ids keep working: search the board for `187000109` or `#187000109`, o
 story, accepted ones included. Links to Pivotal stories inside descriptions and comments point at the imported ones, unless you
 untick that before importing.
 
+Press `/` to search the whole project in Pivotal's syntax: `label:billing state:started`, `owner:me -type:chore`,
+`"card payments" includedone:true`. The list is under `?` on the board and in [docs/search.md](docs/search.md); the MCP server and
+the REST API take the same searches.
+
 Your data comes back out too. The board sidebar has Export CSV (Pivotal's columns, plus Pivotal Id when stories came from there)
 and Export everything (JSON): every story with its id, comments and full history, which imports back into an identical project.
 The format is in [docs/export-format.md](docs/export-format.md).

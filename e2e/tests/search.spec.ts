@@ -1,0 +1,117 @@
+import { expect, test, type Page } from '@playwright/test'
+import { z } from 'zod'
+import { createApiKey, createProject, mcp, reloadInPlace, signupFreshUser, waitForHydration } from '../utils/fixtures'
+
+const Created = z.object({ id: z.string(), number: z.number() })
+
+const box = (page: Page) => page.getByRole('textbox', { name: 'Search stories' })
+const results = (page: Page) => page.getByRole('region', { name: 'Search results' })
+const rows = (page: Page) => results(page).getByRole('listitem')
+const card = (page: Page, title: string) => page.getByRole('button', { name: `Story: ${title}` })
+
+async function setup(page: Page): Promise<string> {
+	await signupFreshUser(page)
+	const projectId = await createProject(page, 'Search')
+	const key = await createApiKey(page)
+	const create = async (title: string, args: Record<string, unknown>) =>
+		Created.parse(await mcp(page, key, 'create_story', { projectId, title, ...args }))
+	const paid = await create('Take card payments', { state: 'accepted' })
+	await mcp(page, key, 'add_comment', { projectId, storyId: paid.id, content: 'Waiting on the walrus' })
+	await create('Card reader', { state: 'started' })
+	await create('Card design', {})
+	await create('Send invoices', { description: 'Not by card' })
+	const board = `/tracker/${projectId}`
+	await page.goto(board)
+	await waitForHydration(page)
+	return board
+}
+
+test.describe('Board search', () => {
+	test('finds stories everywhere, opens a finished one, and Back returns to the results', async ({ page }) => {
+		const board = await setup(page)
+		await page.keyboard.press('/')
+		await expect(box(page)).toBeFocused()
+		await page.keyboard.type('card')
+		await expect(rows(page)).toHaveText([
+			/Card reader.*In Current, started/,
+			/Card design.*In the Icebox/,
+			/Send invoices.*In the Icebox/,
+		])
+		await expect(page).toHaveURL(`${board}?q=card`)
+
+		await results(page).getByRole('button', { name: '1 accepted story matches too' }).click()
+		await expect(rows(page)).toHaveCount(4)
+		await expect(rows(page).last()).toHaveText(/Take card payments.*In Done/)
+
+		await rows(page).last().getByRole('button').click()
+		await expect(page).toHaveURL(`${board}?view=done&story=1`)
+		await expect(card(page, 'Take card payments').getByLabel('Story title')).toHaveValue('Take card payments')
+		await expect(results(page)).toBeHidden()
+		await expect(box(page)).toHaveValue('')
+
+		await page.goBack()
+		await expect(rows(page)).toHaveCount(4)
+		await expect(box(page)).toHaveValue('includedone:true card')
+		await expect(rows(page).last().getByRole('button')).toBeFocused()
+
+		// The address is the search, so a reload or a shared link shows it
+		await reloadInPlace(page)
+		await expect(rows(page)).toHaveCount(4)
+
+		// Esc clears it from anywhere, back to the board it began on
+		await page.keyboard.press('Escape')
+		await expect(results(page)).toBeHidden()
+		await expect(page).toHaveURL(board)
+		await expect(box(page)).toHaveValue('')
+		await expect(card(page, 'Card design')).toBeVisible()
+	})
+
+	test('an answer that comes late never shows under a newer search', async ({ page }) => {
+		await setup(page)
+		let release = () => {}
+		const held = new Promise<void>(resolve => (release = resolve))
+		await page.route(/\/search\.data\?.*q=invoices/, async route => {
+			await held
+			// The page may have given up on it already
+			await route.continue().catch(() => {})
+		})
+		const asked = page.waitForRequest(/\/search\.data\?.*q=invoices/)
+		await box(page).fill('invoices')
+		await asked
+		await expect(results(page).getByRole('status')).toHaveText('Searching')
+
+		await box(page).fill('walrus includedone:true')
+		await expect(rows(page)).toHaveText([/Take card payments/])
+		release()
+		await page.waitForTimeout(500)
+		await expect(rows(page)).toHaveText([/Take card payments/])
+
+		// Typing on hides the answer to what was typed before
+		await page.route(/\/search\.data\?.*q=reader/, () => {})
+		await box(page).fill('reader')
+		await expect(rows(page)).toHaveCount(0)
+		await box(page).fill('nothing here')
+		await expect(results(page).getByRole('status')).toHaveText('No stories match nothing here')
+	})
+
+	test('works on a phone, with the syntax a tap away', async ({ page }) => {
+		await page.setViewportSize({ width: 375, height: 667 })
+		const board = await setup(page)
+		await page.getByRole('button', { name: 'Search help' }).click()
+		const help = page.getByRole('dialog', { name: 'Keyboard shortcuts' })
+		await expect(help.getByText('includedone:true')).toBeVisible()
+		await page.keyboard.press('Escape')
+		await expect(help).toBeHidden()
+
+		await box(page).fill('state:unscheduled card')
+		await expect(rows(page)).toHaveCount(2)
+		expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(375)
+		await rows(page).first().getByRole('button').click()
+		await expect(page).toHaveURL(`${board}?story=3`)
+		await expect(card(page, 'Card design').getByLabel('Story title')).toBeInViewport()
+		await page.goBack()
+		await expect(rows(page)).toHaveCount(2)
+		await page.getByRole('button', { name: 'Clear' }).click()
+		await expect(page).toHaveURL(board)
+	})
+})

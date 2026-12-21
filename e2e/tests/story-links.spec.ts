@@ -195,7 +195,6 @@ test.describe('Story links', () => {
 		}
 		for (const link of [number, id]) {
 			await follow(page, projectId, link)
-			await expect(page.getByRole('textbox', { name: 'Search done' })).toBeVisible()
 			await expectOpen(page, 'Shipped')
 			await expect(page).toHaveURL(new RegExp(`view=done&story=${number}$`))
 		}

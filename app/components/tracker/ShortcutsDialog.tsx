@@ -22,7 +22,7 @@ const searches: ReadonlyArray<{ type: string; finds: string; teamOnly?: boolean 
 	{ type: 'id:12,187000109', finds: 'Numbers here or old Pivotal ids' },
 	{ type: 'is:blocked', finds: 'Blocked stories' },
 	{ type: 'no:owner', finds: 'Without one; also label, epic, comment. has: for with' },
-	{ type: 'includedone:true', finds: 'Finished stories too' },
+	{ type: 'includedone:true', finds: 'Accepted stories too' },
 	{ type: '(a OR b) c', finds: 'Either of the first two, with the third' },
 ]
 

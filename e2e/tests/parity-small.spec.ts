@@ -90,7 +90,7 @@ test.describe('Tasks, blockers, CSV export and shortcuts', () => {
 		await page.keyboard.press('Escape')
 		await expect(shortcuts).toBeHidden()
 		await page.keyboard.press('/')
-		const search = page.getByRole('textbox', { name: 'Search icebox' })
+		const search = page.getByRole('textbox', { name: 'Search stories' })
 		await expect(search).toBeFocused()
 		await page.keyboard.type('a')
 		await expect(page.getByRole('dialog', { name: 'Add Story' })).toBeHidden()
