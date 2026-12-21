@@ -532,16 +532,16 @@ describe('a Google-only account', () => {
 		expect(await prisma.user.findUnique({ where: { id: user.id } })).toMatchObject({ password: '', sessionVersion: 1 })
 	})
 
-	it('sets a first password once, and changes its address only with one', async () => {
+	it('sets a first password once, and never changes its address, with a password or without', async () => {
 		vi.spyOn(console, 'error').mockImplementation(() => {})
 		const person = newPerson()
 		const user = await prisma.user.create({ data: { googleId: person.googleId, email: person.email, password: '' } })
 		const headers = { Cookie: await sessionCookie(fresh(), user) }
 		const load = () => profileLoader({ request: new Request(`${ORIGIN}/profile`, { headers }), params: {}, context: fresh() })
-		const change = { type: 'updateProfile', email: `new-${person.email}`, newPassword: 'another one' }
+		const change = { type: 'updateProfile', email: `new-${person.email}` }
 		const stored = () => prisma.user.findUniqueOrThrow({ where: { id: user.id } })
 
-		expect((await load()).user.hasPassword).toBe(false)
+		expect((await load()).user).toMatchObject({ hasPassword: false, googleConnected: true })
 		await post(user, { ...change, currentPassword: 'anything' })
 		expect(await stored()).toEqual(user)
 
@@ -552,7 +552,25 @@ describe('a Google-only account', () => {
 
 		await post(user, { type: 'setPassword', newPassword: 'taken over' })
 		expect((await stored()).password).toBe(password)
-		expect(await post(user, { ...change, currentPassword: PASSWORD })).toBeInstanceOf(Response)
-		expect((await stored()).email).toBe(`new-${person.email}`)
+		expect(await post(user, { ...change, currentPassword: PASSWORD })).not.toBeInstanceOf(Response)
+		expect((await stored()).email).toBe(person.email)
+		const newPassword = { type: 'updateProfile', email: person.email, currentPassword: PASSWORD, newPassword: 'another one' }
+		expect(await post(user, newPassword)).toBeInstanceOf(Response)
+	})
+
+	it('still lets an account without Google change its address, unless Google is linked while the request runs', async () => {
+		vi.spyOn(console, 'error').mockImplementation(() => {})
+		const person = newPerson()
+		const user = await passwordUser(person.email)
+		const moveTo = (email: string) => post(user, { type: 'updateProfile', email, currentPassword: PASSWORD })
+		const stored = () => prisma.user.findUniqueOrThrow({ where: { id: user.id } })
+		expect(await moveTo(`first-${person.email}`)).toBeInstanceOf(Response)
+		expect(await moveTo(person.email)).toBeInstanceOf(Response)
+		vi.spyOn(passwordService, 'verifyPassword').mockImplementationOnce(async () => {
+			await linkGoogle(prisma, user.id, person)
+			return true
+		})
+		expect(await moveTo(`victim-${person.email}`)).not.toBeInstanceOf(Response)
+		expect(await stored()).toMatchObject({ email: person.email, googleId: person.googleId })
 	})
 })

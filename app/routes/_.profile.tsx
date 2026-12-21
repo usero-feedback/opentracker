@@ -81,6 +81,7 @@ export const loader = async ({ request, context }: LoaderFunctionArgs) => {
 			id: true,
 			email: true,
 			password: true,
+			googleId: true,
 			createdAt: true,
 			apiKeys: {
 				select: { id: true, name: true, prefix: true, lastUsedAt: true, createdAt: true },
@@ -100,6 +101,7 @@ export const loader = async ({ request, context }: LoaderFunctionArgs) => {
 			id: dbUser.id,
 			email: dbUser.email,
 			hasPassword: dbUser.password !== '',
+			googleConnected: dbUser.googleId !== null,
 			createdAt: dbUser.createdAt.toISOString(),
 		},
 		apiKeys: dbUser.apiKeys.map(k => ({
@@ -152,7 +154,11 @@ export const action = ({ request, context }: ActionFunctionArgs) =>
 					throw new Error('User not found')
 				}
 
-				if (existingUser.password === '') throw new Error('Set a password before changing your email')
+				const email = normaliseEmail(parsed.email)
+				// Else someone could link their own Google account, then sit on another person's address
+				if (existingUser.googleId !== null && email !== existingUser.email) {
+					throw new Error("This account is connected to Google, so its email can't be changed")
+				}
 
 				const isCorrectPassword = await passwordService.verifyPassword(existingUser.password, parsed.currentPassword)
 				if (!isCorrectPassword) {
@@ -161,9 +167,9 @@ export const action = ({ request, context }: ActionFunctionArgs) =>
 
 				const password = parsed.newPassword ? await passwordService.hashPassword(parsed.newPassword) : undefined
 				const updated = await prisma.user.update({
-					// Fails if the account was reset meanwhile, so this can't bring an ended session back
-					where: { id: user.id, sessionVersion: existingUser.sessionVersion },
-					data: { email: normaliseEmail(parsed.email), password },
+					// Fails if the account was reset or linked meanwhile, so neither check above can be outrun
+					where: { id: user.id, sessionVersion: existingUser.sessionVersion, AND: { googleId: existingUser.googleId } },
+					data: { email, password },
 				})
 
 				// The session cookie carries the email, so refresh it after a change.
