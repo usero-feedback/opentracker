@@ -6,7 +6,9 @@ import {
 	currentDropPosition,
 	dropPosition,
 	endPosition,
+	MIN_GAP,
 	sameColumnPlacement,
+	spreadBelow,
 	transitionPosition,
 	type DropPlacement,
 	type Ordered,
@@ -166,6 +168,41 @@ describe('currentDropPosition', () => {
 
 	it('is null for a target outside the column', () => {
 		expect(currentDropPosition(legacy, 'u2', 'unstarted', 'gone', 'before')).toBeNull()
+	})
+})
+
+describe('spreadBelow', () => {
+	it('moves only the stories crowded together, up to the next real gap', () => {
+		expect(spreadBelow(1, [1, 2, 3])).toEqual([{ from: 1, to: 1.5 }])
+		expect(spreadBelow(1, [1])).toEqual([{ from: 1, to: 2 }])
+		expect(spreadBelow(0, [1e-9, 2e-9, 3, 4])).toEqual([
+			{ from: 2e-9, to: 2 },
+			{ from: 1e-9, to: 1 },
+		])
+	})
+
+	it('opens the gap and keeps the order after every single save, however crowded', () => {
+		for (let seed = 1; seed <= 2000; seed++) {
+			const above = (seed % 7) - 3
+			let last = above
+			const positions = Array.from({ length: (seed % 12) + 1 }, (_, i) => {
+				// Ties, gaps too small to use and ordinary ones, mixed
+				const gap = [0, 1e-12, 1e-8, 3e-7, 1e-3, 1][(seed * (i + 3) * 7 + i * i) % 6]
+				last = i === 0 ? above + [0, 1e-12, 1e-8][seed % 3] : last + gap
+				return last
+			})
+			let now = positions
+			for (const { from, to } of spreadBelow(above, positions)) {
+				const next = now.map(p => (p === from ? to : p))
+				for (let i = 1; i < next.length; i++) {
+					expect(next[i]).toBeGreaterThanOrEqual(next[i - 1])
+					// Two that had their own positions never end up sharing one
+					if (now[i] !== now[i - 1]) expect(next[i]).not.toBe(next[i - 1])
+				}
+				now = next
+			}
+			expect(now[0] - above).toBeGreaterThan(MIN_GAP)
+		}
 	})
 })
 

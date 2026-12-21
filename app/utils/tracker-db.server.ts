@@ -10,7 +10,7 @@ import { iterationNumberAt } from './iterations'
 import { CALENDAR_SELECT, projectCalendar } from './project-settings'
 import { loadEstimateRules } from './project-settings.server'
 import { defaultLabelColor, findLabelByName, normaliseLabelName } from './label-colors'
-import { appendPosition, CURRENT_COLUMN_STATES, isCurrentColumnState, transitionPosition } from './story-position'
+import { appendPosition, CURRENT_COLUMN_STATES, isCurrentColumnState, spreadBelow, transitionPosition } from './story-position'
 import { createWithRetry, reserveStoryNumber } from './story-number'
 import {
 	asText,
@@ -867,19 +867,32 @@ export function createTrackerDb(
 			return { error: 'Someone else is changing this story. Try again.', status: 409 }
 		},
 
-		/** Room above this story: moves it and everything below it in its column down one, in one statement, so the order never changes. */
-		async makeRoomAbove(story: { number: number; position: number }, column: 'current' | 'icebox'): Promise<void> {
-			const { number, position } = story
-			await prisma.story.updateMany({
-				where: {
-					projectId,
-					state: column === 'icebox' ? 'unscheduled' : { in: [...CURRENT_COLUMN_STATES] },
-					// Equal positions stand in number order
-					OR: [{ position: { gt: position } }, { position, number: { gte: number } }],
-				},
-				data: { position: { increment: 1 } },
-			})
-			changed()
+		/** Room between two neighbours with none, moving only the crowded stories; `peers` is their list from `below` on, in order. */
+		async makeRoomBetween(
+			above: { position: number },
+			below: { number: number; position: number },
+			peers: ReadonlyArray<{ position: number; state: StoryState }>,
+		): Promise<void> {
+			const states = [...new Set(peers.map(s => s.state))]
+			const moves = spreadBelow(
+				above.position,
+				peers.map(s => s.position),
+			)
+			for (const { from, to } of moves) {
+				const { count } = await prisma.story.updateMany({
+					// Equal positions stand in number order, so only below and what follows it move
+					where: {
+						projectId,
+						state: { in: states },
+						position: from,
+						number: from === below.position ? { gte: below.number } : undefined,
+					},
+					data: { position: to },
+				})
+				// Someone else moved it first, so the rest was worked out from an old order
+				if (count === 0) return
+				changed()
+			}
 		},
 
 		// Toggle priority - returns boolean since we don't need story back

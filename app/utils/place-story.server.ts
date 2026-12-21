@@ -1,8 +1,15 @@
 import type { PrismaClient } from '@prisma/client'
-import { compareCurrentOrder, dropNeighbours, endPosition, isWorkInProgress, type DropPlacement } from './story-position'
+import {
+	compareCurrentOrder,
+	dropNeighbours,
+	endPosition,
+	isWorkInProgress,
+	MIN_GAP,
+	type DropPlacement,
+} from './story-position'
 import type { createTrackerDb, StoryState } from './tracker-db.server'
 
-type TrackerDb = Pick<ReturnType<typeof createTrackerDb>, 'getStoryState' | 'reorderStory' | 'makeRoomAbove'>
+type TrackerDb = Pick<ReturnType<typeof createTrackerDb>, 'getStoryState' | 'reorderStory' | 'makeRoomBetween'>
 
 /** Next to another story, in whichever list that one is in, or at one end of a list. */
 export type StoryPlace =
@@ -27,8 +34,6 @@ export type PlacedStory =
 	  }
 	| { ok: false; error: string }
 
-// Less room than this between two stories and the ones below move down first, so positions never run out or tie
-const MIN_GAP = 1e-7
 const ATTEMPTS = 5
 
 async function openStories(prisma: PrismaClient, projectId: string): Promise<OpenStory[]> {
@@ -86,7 +91,8 @@ export async function placeStory(
 		const alreadyThere = own !== -1 && peers[own - 1]?.id === above?.id && peers[own + 1]?.id === below?.id
 		if (!alreadyThere) {
 			if (above && below && below.position - above.position < MIN_GAP) {
-				await db.makeRoomAbove(below, column)
+				const others = peers.filter(s => s.id !== id)
+				await db.makeRoomBetween(above, below, others.slice(others.indexOf(below)))
 				continue
 			}
 			const moved = await db.reorderStory(id, spotBetween(above, below, stories), column)
@@ -100,7 +106,7 @@ export async function placeStory(
 			before: down !== undefined && down.id === target?.id,
 			after: up !== undefined && up.id === target?.id,
 			top: !isPeer(up),
-			bottom: !isPeer(down),
+			bottom: down === undefined,
 		}[place.placement]
 		return { ok: true, above: up?.id ?? null, below: down?.id ?? null, exact: now !== -1 && exact }
 	}

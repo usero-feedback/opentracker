@@ -130,6 +130,26 @@ export function currentDropPosition(
 	return below ? below.position - 1 : endPosition(column.filter(s => s.id !== draggedId))
 }
 
+/** Neighbours closer than this have no safe room between them. */
+export const MIN_GAP = 1e-7
+// What makes a gap real; wide enough that opening one always leaves more than MIN_GAP
+const REAL_GAP = 5 * MIN_GAP
+
+/**
+ * Opens a gap below `above`: the crowded positions after it (ascending, repeats allowed) spread evenly up to the next real gap.
+ * Every one moves down the board and the lowest comes first, so saving them in turn never changes the order.
+ */
+export function spreadBelow(above: number, positions: readonly number[]): Array<{ from: number; to: number }> {
+	const values = [...new Set(positions)]
+	let crowded = 1
+	while (crowded < values.length && (values[crowded] - above) / (crowded + 1) < REAL_GAP) crowded++
+	const step = crowded < values.length ? (values[crowded] - above) / (crowded + 1) : 1
+	return values
+		.slice(0, crowded)
+		.map((from, i) => ({ from, to: above + step * (i + 1) }))
+		.reverse()
+}
+
 /** Same column: the sortable list shows the card taking the target's slot, so moving down lands after it. */
 export function sameColumnPlacement(column: ReadonlyArray<{ id: string }>, draggedId: string, overId: string): DropPlacement {
 	const from = column.findIndex(s => s.id === draggedId)

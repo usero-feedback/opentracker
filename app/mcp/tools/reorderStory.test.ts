@@ -116,7 +116,9 @@ describe('reorder_story', () => {
 		expect(clamped).toMatchObject({ above: { title: 's2' }, below: { title: 'u1' } })
 		expect(clamped.note).toContain('Work in progress stands above')
 		expect((await moved('u1', { after: 's2' })).note).toBeNull()
-		expect((await moved('s1', { to: 'backlog_bottom' })).note).toBeNull()
+		const stopped = await moved('s1', { to: 'backlog_bottom' })
+		expect(stopped).toMatchObject({ above: { title: 's2' }, below: { title: 'u1' } })
+		expect(stopped.note).toContain('Work in progress stands above')
 		expect((await moved('u2', { to: 'backlog_top' })).note).toBeNull()
 		expect(await backlog()).toEqual(['s2', 's1', 'u2', 'u1'])
 	})
@@ -199,6 +201,33 @@ describe('reorder_story under pressure', () => {
 		expect(await moved('e', { before: 'c' })).toMatchObject({ above: { title: 'b' }, below: { title: 'c' }, note: null })
 		expect(await backlog()).toEqual(['a', 'b', 'e', 'c', 'd'])
 		expect(new Set((await positions()).slice(0, 3)).size).toBe(3)
+	})
+
+	it('keeps the order of stories crowded together by many drags to one spot', async () => {
+		// Each drag halves the gap above the last one, down to gaps that adding 1 would round away
+		const crowd = Array.from({ length: 60 }, (_, i): Seed => [`c${i}`, 'unstarted', 2 ** -(i + 1)])
+		const { moved, backlog, positions } = await board([['first', 'unstarted', 0], ...crowd, ['mover', 'unstarted', 5]])
+		const before = await backlog()
+		expect(await moved('mover', { after: 'first' })).toMatchObject({ above: { title: 'first' }, note: null })
+		expect(await backlog()).toEqual(['first', 'mover', ...before.filter(title => title !== 'first' && title !== 'mover')])
+		expect(new Set(await positions()).size).toBe(62)
+	})
+
+	it('makes room by moving only the crowded stories, so the rest do not look edited', async () => {
+		const { moved, projectId } = await board([
+			['a', 'unstarted', 1],
+			['b', 'unstarted', 1],
+			['c', 'unstarted', 2],
+			['d', 'unstarted', 3],
+			['mover', 'unstarted', 4],
+		])
+		const changed = async () =>
+			new Map((await prisma.story.findMany({ where: { projectId } })).map(s => [s.title, s.updatedAt.getTime()]))
+		const before = await changed()
+		await new Promise(resolve => setTimeout(resolve, 5))
+		await moved('mover', { before: 'b' })
+		const after = await changed()
+		expect([...after].filter(([title, at]) => at !== before.get(title)).map(([title]) => title)).toEqual(['b', 'mover'])
 	})
 
 	it('never runs out of room in one spot', async () => {
