@@ -126,6 +126,8 @@ model Project {
   invites          ProjectInvite[]
   webhooks         Webhook[]
   webhookUsage     WebhookUsage?
+  github           GitHubConnection?
+  githubRepos      GitHubRepo[]
   velocity         Int             @default(10)
   // Manual velocity set on the board; null means the average over velocityWindow iterations
   velocityOverride Int?
@@ -181,6 +183,7 @@ model Story {
   owners         StoryOwner[]
   comments       Comment[]
   events         StoryEvent[]
+  githubRefs     StoryGitHubRef[]
   createdAt      DateTime     @default(now())
   updatedAt      DateTime     @updatedAt
 
@@ -214,6 +217,8 @@ model Comment {
   content   String
   authorId  String?
   author    User?    @relation(fields: [authorId], references: [id], onDelete: SetNull)
+  // The GitHub user whose push or pull request left it; null for a comment someone wrote
+  githubLogin String?
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
 
@@ -226,7 +231,7 @@ model StoryEvent {
   storyId     String
   story       Story    @relation(fields: [storyId], references: [id], onDelete: Cascade)
   projectId   String
-  // Who made it: a person on the board, an API key, or neither for the Pivotal import
+  // Who made it: a person on the board, an API key, or neither for the Pivotal import and GitHub ("github:" and a login)
   actorUserId String?
   actorKeyId  String?
   actorLabel  String
@@ -312,6 +317,41 @@ model WebhookUsage {
   // The start of the hour the count is for
   hour      DateTime
   posts     Int
+}
+
+// GitHub repositories may send this project their pushes and pull requests; no row means it is off
+model GitHubConnection {
+  projectId  String    @id
+  project    Project   @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  // The signing secret is an HMAC of this under SESSION_SECRET, so the database alone can't sign a delivery
+  secretSalt String
+  createdAt  DateTime  @default(now())
+  // The last delivery with a good signature, and what was wrong with it; null means it worked
+  lastAt     DateTime?
+  lastEvent  String?
+  lastError  String?
+}
+
+// Repositories that have sent a delivery, so a public board can hide links into private ones
+model GitHubRepo {
+  projectId String
+  project   Project @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  // Lowercased, like https://github.com/acme/web
+  url       String
+  isPrivate Boolean
+
+  @@id([projectId, url])
+}
+
+// A commit or pull request a story has already heard about, so it never counts twice
+model StoryGitHubRef {
+  storyId   String
+  story     Story    @relation(fields: [storyId], references: [id], onDelete: Cascade)
+  // A commit's full id, or pull:<repository id>:<number>, with :merged for its merge
+  ref       String
+  createdAt DateTime @default(now())
+
+  @@id([storyId, ref])
 }
 
 model StoryLabel {
