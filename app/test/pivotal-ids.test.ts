@@ -116,15 +116,12 @@ describe('/pivotal/<id>', () => {
 	})
 
 	it('finds a story imported before ids were kept, before the backfill has run', async () => {
-		const projectId = await project(
-			[
-				{ number: 3, description: NOTE() },
-				{ number: 4, description: `Like Pivotal #${ID}` },
-			],
-			{
-				old: true,
-			},
-		)
+		// A mention, and an id this one only starts like
+		const others = [
+			{ number: 1, description: `Like Pivotal #${ID}` },
+			{ number: 2, description: NOTE(`${ID}0`) },
+		]
+		const projectId = await project([...others, { number: 3, description: NOTE() }], { old: true })
 		expect((await open(ID)).headers.get('Location')).toBe(`/tracker/${projectId}?story=3`)
 	})
 
@@ -277,8 +274,9 @@ describe('list_stories and REST with an id', () => {
 	})
 
 	it('survives a number too large for the column', async () => {
-		const projectId = await project([{ number: 1, pivotalId: '99999999999' }])
-		expect(await numbers(projectId, { search: '99999999999' })).toEqual([1])
+		const longest = '9'.repeat(20)
+		const projectId = await project([{ number: 1, pivotalId: longest }])
+		expect(await numbers(projectId, { search: longest })).toEqual([1])
 	})
 
 	it('get_story gives the id, and a move takes it along', async () => {
