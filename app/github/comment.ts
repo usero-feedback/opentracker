@@ -28,14 +28,21 @@ export function plainText(text: string, max: number): string {
 const firstLine = (text: string) => plainText(text.trimStart().split(/\r?\n/, 1)[0] ?? '', MAX_TEXT)
 
 function commitLine(repoUrl: string, commit: Commit): string {
-	return `[${commit.id.slice(0, 7)}](${repoUrl}/commit/${commit.id}) ${firstLine(commit.message)}, ${plainText(commit.author, MAX_NAME)}`
+	return `[${commit.id.slice(0, 7)}](${repoUrl}/commit/${commit.id}) ${firstLine(commit.message)}`
 }
+
+const authorOf = (commit: Commit) => plainText(commit.author, MAX_NAME)
 
 /** One comment for everything a push says about a story, oldest first; `more` counts the commits it leaves out. */
 export function commitsComment(repoUrl: string, commits: readonly Commit[], more: number): string {
-	const lines = commits.map(commit => commitLine(repoUrl, commit))
+	const list = (lines: string[]) => lines.map(line => `- ${line}`).join('\n')
+	// Said once when they are all one person's; the ones left out may not be
+	if (commits.length > 1 && more === 0 && commits.every(commit => commit.author === commits[0].author)) {
+		return `${commits.length} commits by ${authorOf(commits[0])}\n\n${list(commits.map(commit => commitLine(repoUrl, commit)))}`
+	}
+	const lines = commits.map(commit => `${commitLine(repoUrl, commit)}, ${authorOf(commit)}`)
 	if (more > 0) lines.push(`and ${more} more`)
-	return lines.length === 1 ? lines[0] : lines.map(line => `- ${line}`).join('\n')
+	return lines.length === 1 ? lines[0] : list(lines)
 }
 
 export function pullRequestUrl(repoUrl: string, number: number): string {

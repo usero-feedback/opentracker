@@ -236,7 +236,7 @@ export function WebhooksSection({ webhooks, paused, now }: { webhooks: WebhookSu
 		<section aria-labelledby='webhooks-heading' className='mt-16'>
 			<div className='flex items-baseline justify-between gap-4'>
 				<h2 id='webhooks-heading' className='text-sm font-medium text-slate-200'>
-					Webhooks
+					Outgoing webhooks
 				</h2>
 				<a
 					href={DOCS_URL}

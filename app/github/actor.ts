@@ -9,11 +9,14 @@ export function githubActor(login: string): Actor {
 
 /** The GitHub login behind a change, or null when a person, key or import made it. */
 export function githubLoginOf(actor: Actor): string | null {
-	return actor.userId === null && actor.keyId === null && actor.label.startsWith(PREFIX)
-		? actor.label.slice(PREFIX.length)
-		: null
+	return actor.userId === null && actor.keyId === null && actor.label.startsWith(PREFIX) ? actor.label.slice(PREFIX.length) : null
 }
 
 export function githubName(login: string): string {
 	return `${login} (GitHub)`
+}
+
+/** Whether a comment's author is a GitHub login; people's names here come from an email address, which can't end like this. */
+export function isGitHubName(name: string): boolean {
+	return name.endsWith(' (GitHub)')
 }

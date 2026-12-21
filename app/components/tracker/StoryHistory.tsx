@@ -104,7 +104,7 @@ function HistoryRow({ entry, now }: { entry: HistoryEntry; now: Date }) {
 	const dotClass =
 		entry.actorKind === 'agent'
 			? 'bg-sky-400 ring-sky-400/20'
-			: entry.actorKind === 'import'
+			: entry.actorKind === 'import' || entry.actorKind === 'github'
 				? 'bg-slate-800 ring-slate-500'
 				: 'bg-slate-300 ring-slate-300/15'
 	const line = (

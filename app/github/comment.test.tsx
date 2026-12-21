@@ -52,10 +52,17 @@ describe('the comment a commit leaves', () => {
 	})
 
 	it('lists several commits, and counts the ones it leaves out', () => {
-		const commits = ['First', 'Second'].map(message => ({ id: SHA, message, author: 'Ana' }))
-		const line = (message: string) => `- [5f2e9c1](${REPO}/commit/${SHA}) ${message}, Ana`
-		expect(commitsComment(REPO, commits, 0)).toBe(`${line('First')}\n${line('Second')}`)
-		expect(commitsComment(REPO, commits, 480).split('\n').at(-1)).toBe('- and 480 more')
+		const by = (...authors: string[]) => authors.map((author, i) => ({ id: SHA, message: `Commit ${i + 1}`, author }))
+		const line = (text: string) => `- [5f2e9c1](${REPO}/commit/${SHA}) ${text}`
+		expect(commitsComment(REPO, by('Ana', 'Bo'), 0)).toBe(`${line('Commit 1, Ana')}\n${line('Commit 2, Bo')}`)
+		expect(commitsComment(REPO, by('Ana', 'Ana'), 480)).toBe(`${line('Commit 1, Ana')}\n${line('Commit 2, Ana')}\n- and 480 more`)
+	})
+
+	it('says one author once, made as harmless as anywhere else', () => {
+		const commits = ['First', 'Second'].map(message => ({ id: SHA, message, author: '*Ana* @bo' }))
+		const { words, tags } = shown(commitsComment(REPO, commits, 0))
+		expect(words.replace(/\s+/g, ' ').trim()).toBe('2 commits by *Ana* @bo 5f2e9c1 First 5f2e9c1 Second')
+		expect(tags).toEqual(['<p', '<ul', '<li', '<a', '<li', '<a'])
 	})
 
 	it('names a pull request the same way', () => {

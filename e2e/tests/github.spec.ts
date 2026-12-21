@@ -1,7 +1,7 @@
 import { createHmac, randomUUID } from 'node:crypto'
 import { expect, test, type Page } from '@playwright/test'
 import { pullPayload, pushPayload } from '../../app/test/github-payloads'
-import { createProject, openBoard, signupFreshUser, waitForHydration } from '../utils/fixtures'
+import { clipboardText, createProject, openBoard, signupFreshUser, waitForHydration } from '../utils/fixtures'
 
 async function deliver(page: Page, url: string, secret: string, event: string, payload: object): Promise<number> {
 	const data = JSON.stringify(payload)
@@ -30,8 +30,11 @@ test.describe('GitHub commits', () => {
 		await settings()
 		const section = page.getByRole('region', { name: 'GitHub commits' })
 		await section.getByRole('button', { name: 'Turn on' }).click()
-		const secret = await section.getByLabel('Secret, shown once').inputValue()
-		const url = await section.getByLabel('Payload URL').inputValue()
+		const secretField = section.getByRole('textbox', { name: 'Secret' })
+		const secret = await secretField.inputValue()
+		await section.getByRole('button', { name: 'Copy secret' }).click()
+		expect(await clipboardText(page)).toBe(secret)
+		const url = await section.getByRole('textbox', { name: 'Payload URL' }).inputValue()
 		expect(url).toBe(new URL(`/api/github/${projectId}`, page.url()).href)
 		await expect(section).toContainText('Nothing received yet')
 
@@ -66,8 +69,22 @@ test.describe('GitHub commits', () => {
 		)
 
 		await settings()
-		await expect(section).toContainText('pull_request, worked, just now')
-		await expect(section.getByLabel('Secret, shown once')).toHaveCount(0)
+		await expect(section).toContainText('Pull request worked, just now')
+		await expect(secretField).toHaveCount(0)
 		expect(await page.content()).not.toContain(secret)
+
+		// Asked first, and Esc keeps the secret that works
+		await section.getByRole('button', { name: 'New secret' }).click()
+		await expect(section.getByRole('group', { name: 'Make a new secret?' })).toContainText('Commits stop moving stories until')
+		await page.keyboard.press('Escape')
+		expect(await deliver(page, url, secret, 'ping', { zen: 'Keep it logically awesome.', hook_id: 1 })).toBe(202)
+		await section.getByRole('button', { name: 'New secret' }).click()
+		await section.getByRole('group').getByRole('button', { name: 'New secret' }).click()
+		await expect(secretField).not.toHaveValue(secret)
+		expect(await deliver(page, url, secret, 'ping', { zen: 'Keep it logically awesome.', hook_id: 1 })).toBe(401)
+
+		await section.getByRole('button', { name: 'Turn off' }).click()
+		await section.getByRole('group').getByRole('button', { name: 'Turn off' }).click()
+		await expect(section.getByRole('button', { name: 'Turn on' })).toBeVisible()
 	})
 })

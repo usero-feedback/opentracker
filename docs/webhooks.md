@@ -3,7 +3,7 @@
 A webhook is a URL that gets a signed JSON `POST` when something changes in a project, whoever made the change: a person on the
 board, an agent over MCP, the REST API, or a commit on GitHub. To have commits move stories, see [github.md](github.md).
 
-Project owners add them under Settings, Webhooks, up to 10 per project and 3 per host. The signing secret (`whsec_...`) is shown once, when you
+Project owners add them under Settings, Outgoing webhooks, up to 10 per project and 3 per host. The signing secret (`whsec_...`) is shown once, when you
 add the URL. The URL must be `https` and on the public internet; a local dev server also takes `http` and `localhost`.
 
 ## Events

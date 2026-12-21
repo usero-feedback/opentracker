@@ -165,7 +165,15 @@ describe('who may send deliveries', () => {
 		expect(await isSigned(key, body, good)).toBe(true)
 		expect(await isSigned('another secret', body, good)).toBe(false)
 		expect(await isSigned(key, new TextEncoder().encode('Hello, World?'), good)).toBe(false)
-		for (const bad of [null, '', good.slice(7), good.slice(0, -1), `${good}0`, good.replace('256', '1'), `${good.slice(0, -1)}8`]) {
+		for (const bad of [
+			null,
+			'',
+			good.slice(7),
+			good.slice(0, -1),
+			`${good}0`,
+			good.replace('256', '1'),
+			`${good.slice(0, -1)}8`,
+		]) {
 			expect(await isSigned(key, body, bad), String(bad)).toBe(false)
 		}
 	})
@@ -466,7 +474,11 @@ describe('a push', () => {
 			expect(await prisma.story.count({ where: { projectId, state: 'finished' } })).toBe(MAX_STORIES)
 
 			statements = 0
-			await applyPush(client, projectId, PushPayload.parse(pushPayload([...busy, '[Finishes #1000] Oldest', ...busy.map(m => `${m}!`)])))
+			await applyPush(
+				client,
+				projectId,
+				PushPayload.parse(pushPayload([...busy, '[Finishes #1000] Oldest', ...busy.map(m => `${m}!`)])),
+			)
 			expect(statements).toBeLessThan(40)
 		} finally {
 			await client.$disconnect()
@@ -630,8 +642,8 @@ describe('a public board’s visitors', () => {
 		for (const hidden of ['initech', 'secret-plans', 'ana', 'octocat', 'github.com']) expect(all).not.toContain(hidden)
 		expect(visitor.board.currentStories[0]).toMatchObject({ state: 'finished', proofUrl: null, commentCount: 2 })
 		expect(visitor.comments.map(c => [c.author, c.content])).toEqual([
-			[null, 'Linked to GitHub.'],
-			[null, 'Linked to GitHub.'],
+			[null, 'Mentioned on GitHub.'],
+			[null, 'Mentioned on GitHub.'],
 		])
 		expect(visitor.history.map(h => [h.field, h.actor, h.actorKind])).toEqual([
 			['proofUrl', 'GitHub', 'github'],
@@ -652,7 +664,7 @@ describe('a public board’s visitors', () => {
 		await pull('opened', { title: `[Finishes #${story.number}]` })
 		const visitor = await seen(story.id, null)
 		expect(visitor.board.currentStories[0].proofUrl).toBe('https://github.com/acme/web/pull/7')
-		expect(visitor.comments.map(c => c.content)).toEqual(['Looks good', 'Linked to GitHub.'])
+		expect(visitor.comments.map(c => c.content)).toEqual(['Looks good', 'Mentioned on GitHub.'])
 	})
 
 	it('can’t read a private proof link off a story that moved here from another project', async () => {

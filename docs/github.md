@@ -27,7 +27,8 @@ accepting it, as on this board.
 
 ## Set it up
 
-1. As an owner, open Settings on the board and turn on GitHub commits. Copy the payload URL and the secret, which is shown once.
+1. As an owner, open Settings on the board and turn on GitHub commits. It shows what to put in each box on GitHub. The secret is
+   shown once.
 2. On GitHub, open the repository's Settings, Webhooks, Add webhook. Paste both, and set the content type to `application/json`.
 3. Choose "Let me select individual events", tick Pushes and Pull requests, and add it.
 
@@ -69,7 +70,7 @@ address is made harmless first.
 
 ## On a public board
 
-Visitors see that a story was linked to GitHub, and nothing the commit or pull request said, who wrote it or where it is. A proof link
+Visitors see that a story was mentioned on GitHub, and nothing the commit or pull request said, who wrote it or where it is. A proof link
 into a repository GitHub calls private is hidden from them too. Everyone on the project sees all of it.
 
 ## When something doesn't move

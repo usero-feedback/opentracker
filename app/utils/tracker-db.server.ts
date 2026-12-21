@@ -101,7 +101,7 @@ function mapComment({ id, content, createdAt, author, githubLogin }: CommentReco
 
 /** For the public: no names, and nothing a commit or pull request said, since its repository may be private. */
 function mapPublicComment(c: CommentRecord): Comment {
-	const content = c.githubLogin === null ? c.content : 'Linked to GitHub.'
+	const content = c.githubLogin === null ? c.content : 'Mentioned on GitHub.'
 	return { id: c.id, content, author: null, createdAt: c.createdAt }
 }
 

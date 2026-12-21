@@ -1,5 +1,7 @@
 import { useRouteLoaderData } from 'react-router'
 import { User } from 'lucide-react'
+import { GithubMark } from '~/components/GithubMark'
+import { isGitHubName } from '~/github/actor'
 import { cn } from '~/lib/utils'
 import { displayName } from '~/utils/board-access'
 import type { loader as rootLoader } from '~/root'
@@ -20,7 +22,11 @@ export function UserAvatar({ name, className }: { name: string | null; className
 			)}
 			aria-hidden
 		>
-			{initial ?? <User className='h-3.5 w-3.5 text-slate-400' />}
+			{name !== null && isGitHubName(name) ? (
+				<GithubMark className='h-3.5 w-3.5' />
+			) : (
+				(initial ?? <User className='h-3.5 w-3.5 text-slate-400' />)
+			)}
 		</div>
 	)
 }
