@@ -340,7 +340,10 @@ test.describe('Project settings', () => {
 	test('a save that never reaches the server keeps the edits', async ({ page }) => {
 		await signupFreshUser(page)
 		const projectId = await createProject(page, 'Offline')
+		// The router looks this page's route up just after it loads; offline before that, a save can only show the error page
+		const lookedUp = page.waitForResponse(r => r.url().includes('/__manifest') && r.url().includes('settings'))
 		await reopenSettings(page, projectId)
+		await lookedUp
 		await nameField(page).fill('Typed offline')
 		await page.context().setOffline(true)
 		await nameField(page).press('Enter')
