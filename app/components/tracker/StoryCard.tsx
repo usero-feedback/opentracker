@@ -1,7 +1,7 @@
 import { useSortable } from '@dnd-kit/sortable'
 import { CSS } from '@dnd-kit/utilities'
 import { ListChecks, MessageSquare } from 'lucide-react'
-import { useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { Link, useFetcher, useNavigate } from 'react-router'
 import { cn } from '~/lib/utils'
 import { jsonToFormData } from '~/utils/deserialise'
@@ -177,20 +177,30 @@ export function StoryCard({
 	const navigate = useNavigate()
 	const blockedReason = useBlockedReason(story).reason
 
+	// Accepted stories are locked, as in Pivotal
+	const canDrag = !readOnly && draggable && story.state !== 'accepted'
 	const { attributes, listeners, setNodeRef, setActivatorNodeRef, transform, transition, isDragging } = useSortable({
 		id: story.id,
 		data: {
 			iteration: story.iteration,
 			story,
 		},
-		// Accepted stories are locked, as in Pivotal
-		disabled: readOnly || !draggable || story.state === 'accepted',
+		disabled: !canDrag,
 	})
 
 	const style = isDragOverlay ? undefined : { transform: CSS.Transform.toString(transform), transition }
-	// The overlay copy and viewers get no drag wiring; role and tabIndex stay the card's own
-	const dragAttributes = isDragOverlay || readOnly || !draggable ? undefined : attributes
-	const dragListeners = isDragOverlay ? undefined : listeners
+	// The overlay copy and locked cards get no drag wiring; role and tabIndex stay the card's own
+	const dragAttributes = isDragOverlay || !canDrag ? undefined : attributes
+	// The pointer drags by the handle; the keyboard picks up the card, which is what has the focus
+	const { onKeyDown: pickUp, ...pointerListeners } = (isDragOverlay ? undefined : listeners) ?? {}
+
+	const setCardRef = useCallback(
+		(card: HTMLDivElement | null) => {
+			setNodeRef(card)
+			setActivatorNodeRef(card)
+		},
+		[setNodeRef, setActivatorNodeRef],
+	)
 
 	const [rejecting, setRejecting] = useState(false)
 	const proofUrl = story.state === 'finished' || story.state === 'delivered' ? story.proofUrl : null
@@ -218,6 +228,10 @@ export function StoryCard({
 	const handleKeyDown = (e: React.KeyboardEvent) => {
 		// Only handle if the event is on the card itself, not child inputs
 		if (e.target !== e.currentTarget) return
+		if (e.key === ' ' && pickUp) {
+			pickUp(e)
+			return
+		}
 		if (e.key === 'Enter' || e.key === ' ') {
 			e.preventDefault()
 			handleCardClick()
@@ -228,7 +242,7 @@ export function StoryCard({
 
 	return (
 		<div
-			ref={isDragOverlay ? undefined : setNodeRef}
+			ref={isDragOverlay ? undefined : setCardRef}
 			data-card={story.number}
 			style={style}
 			className={cn(
@@ -245,7 +259,6 @@ export function StoryCard({
 			)}
 			aria-roledescription={dragAttributes?.['aria-roledescription']}
 			aria-describedby={dragAttributes?.['aria-describedby']}
-			aria-disabled={dragAttributes?.['aria-disabled']}
 			aria-pressed={dragAttributes?.['aria-pressed']}
 			onClick={to === undefined ? handleCardClick : followLink}
 			onKeyDown={to === undefined ? handleKeyDown : undefined}
@@ -253,14 +266,13 @@ export function StoryCard({
 			role={to === undefined ? 'button' : undefined}
 			aria-label={to === undefined ? `Story: ${story.title}` : undefined}
 		>
-			{/* Drag handle - only this area initiates drag */}
+			{/* Drag handle - only this area initiates a pointer drag */}
 			<div
-				ref={isDragOverlay ? undefined : setActivatorNodeRef}
-				{...dragListeners}
+				{...pointerListeners}
 				// On a phone, buttons that would squeeze the title drop to a line of their own
 				className={cn(
 					'flex flex-wrap items-start gap-2 px-3 py-2',
-					readOnly || !draggable ? 'cursor-pointer' : 'cursor-grab active:cursor-grabbing',
+					canDrag ? 'cursor-grab active:cursor-grabbing' : 'cursor-pointer',
 				)}
 			>
 				{/* Story type icon */}

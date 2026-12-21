@@ -14,7 +14,6 @@ import { useKeyboardShortcut } from '~/hooks/use-keyboard-shortcut'
 import {
 	DndContext,
 	DragOverlay,
-	closestCorners,
 	type DragEndEvent,
 	type DragStartEvent,
 	PointerSensor,
@@ -23,7 +22,6 @@ import {
 	useSensor,
 	useSensors,
 } from '@dnd-kit/core'
-import { sortableKeyboardCoordinates } from '@dnd-kit/sortable'
 import { Search, Menu } from 'lucide-react'
 import { z } from 'zod'
 import { Button } from '~/components/ui/button'
@@ -94,6 +92,7 @@ import { ShowMore } from '~/components/tracker/ShowMore'
 import { LIST_WINDOW, windowIterations, windowList } from '~/utils/list-window'
 import { AddStoryRow } from '~/components/tracker/AddStoryRow'
 import { screenReaderInstructions, storyAnnouncements } from '~/components/tracker/dnd-announcements'
+import { boardKeyboardCodes, useKeyboardDrag } from '~/components/tracker/keyboard-drag'
 import type { AddStoryDestination, Story, StoryState, TrackerLoaderData } from '~/components/tracker'
 import { acceptedThisIteration, epicProjections, planIterations, projectedDates } from '~/utils/iteration-planning'
 import {
@@ -1145,6 +1144,14 @@ export default function Tracker() {
 	// Build set of icebox story IDs for drag detection
 	const iceboxStoryIds = useMemo(() => new Set(optimisticIceboxStories.map(s => s.id)), [optimisticIceboxStories])
 
+	const columnOf = (id: string): BoardColumn | null =>
+		id === 'icebox-column' || iceboxStoryIds.has(id)
+			? 'icebox'
+			: id === 'current-column' || optimisticCurrentStories.some(s => s.id === id)
+				? 'current'
+				: null
+	const keyboardDrag = useKeyboardDrag(columnOf)
+
 	// DnD sensors - require some movement before starting drag
 	const sensors = useSensors(
 		useSensor(PointerSensor, {
@@ -1159,12 +1166,15 @@ export default function Tracker() {
 			},
 		}),
 		useSensor(KeyboardSensor, {
-			coordinateGetter: sortableKeyboardCoordinates,
+			coordinateGetter: keyboardDrag.coordinateGetter,
+			keyboardCodes: boardKeyboardCodes,
 		}),
 	)
 	const noSensors = useSensors()
 
 	const handleExpandStory = (storyNumber: number | null) => {
+		// The Esc that cancels a move leaves the open story open
+		if (activeStory !== null) return
 		if (storyNumber === null) boardUrl.closeStory()
 		else boardUrl.openStory(storyNumber)
 	}
@@ -1401,6 +1411,7 @@ export default function Tracker() {
 
 	const handleDragEnd = (event: DragEndEvent) => {
 		setActiveStory(null)
+		keyboardDrag.reset()
 
 		const { over } = event
 		if (!over) {
@@ -1411,12 +1422,6 @@ export default function Tracker() {
 		const overId = String(over.id)
 		if (overId === 'done-column') return
 
-		const columnOf = (id: string): BoardColumn | null =>
-			id === 'icebox-column' || iceboxStoryIds.has(id)
-				? 'icebox'
-				: id === 'current-column' || optimisticCurrentStories.some(s => s.id === id)
-					? 'current'
-					: null
 		const fromColumn = columnOf(storyId)
 		const toColumn = columnOf(overId)
 		// Accepted and Done cards are locked; anything else outside the two columns is not a drop target
@@ -1425,8 +1430,10 @@ export default function Tracker() {
 		const target = toColumn === 'icebox' ? optimisticIceboxStories : optimisticCurrentStories
 		const currentStory = [...optimisticCurrentStories, ...optimisticIceboxStories].find(s => s.id === storyId)
 		const onColumn = overId === 'current-column' || overId === 'icebox-column'
-		// Same column: the sortable preview decides. Across columns there is none, so the pointer's half of the target card does
-		const dragged = event.active.rect.current.translated
+		// Same column: the sortable preview decides. Across columns there is none, so the pointer's half of the target card does,
+		// and the keyboard drops above it
+		const byKeyboard = event.activatorEvent instanceof KeyboardEvent
+		const dragged = byKeyboard ? null : event.active.rect.current.translated
 		const placement: DropPlacement =
 			fromColumn === toColumn
 				? sameColumnPlacement(target, storyId, overId)
@@ -1445,6 +1452,10 @@ export default function Tracker() {
 		if (currentStory && currentStory.position === order && fromColumn === toColumn) return
 
 		moveStory({ storyId, order, column: toColumn })
+		// Across columns the card is a new one, so the focus has to follow it there
+		if (byKeyboard) {
+			requestAnimationFrame(() => storyRefs.current.get(storyId)?.querySelector<HTMLElement>('[role="button"]')?.focus())
+		}
 
 		const isTargetIcebox = toColumn === 'icebox'
 		// Mobile: auto-switch tab to follow the dragged story
@@ -1459,6 +1470,7 @@ export default function Tracker() {
 
 	const handleDragCancel = () => {
 		setActiveStory(null)
+		keyboardDrag.reset()
 	}
 
 	const announcements = useMemo(() => {
@@ -1519,7 +1531,7 @@ export default function Tracker() {
 				<DndContext
 					id='tracker-dnd'
 					sensors={readOnly ? noSensors : sensors}
-					collisionDetection={closestCorners}
+					collisionDetection={keyboardDrag.collisionDetection}
 					onDragStart={handleDragStart}
 					onDragEnd={handleDragEnd}
 					onDragCancel={handleDragCancel}

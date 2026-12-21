@@ -5,6 +5,7 @@ import { useBoardViewer } from './BoardAccess'
 const shortcuts = (mod: string): ReadonlyArray<{ keys: string[]; label: string; changesBoard?: boolean }> => [
 	{ keys: ['a'], label: 'Add a story', changesBoard: true },
 	{ keys: ['/'], label: 'Search' },
+	{ keys: ['Space'], label: 'Pick up a story and move it with the arrows', changesBoard: true },
 	{ keys: ['Esc'], label: 'Close the open story' },
 	{ keys: [mod, 'Enter'], label: 'Save a new story or comment', changesBoard: true },
 	{ keys: ['?'], label: 'Show these shortcuts' },

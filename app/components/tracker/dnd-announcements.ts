@@ -7,7 +7,8 @@ const COLUMN_NAMES: Record<string, string> = {
 }
 
 export const screenReaderInstructions: ScreenReaderInstructions = {
-	draggable: 'To move a story, press space or enter. Use the arrow keys to move it, space or enter to drop it, escape to cancel.',
+	draggable:
+		'Press enter to open the story. To move it, press space, use the arrow keys, then press space to drop it or escape to cancel.',
 }
 
 // dnd-kit reads raw ids by default; say the story title and the column instead
