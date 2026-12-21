@@ -16,6 +16,15 @@
 		U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
 }
 
+/* Google's rules set its button in Google Sans Medium; only the letters of "Continue with Google" (OFL, fonts/GoogleSans-LICENSE.txt) */
+@font-face {
+	font-family: 'Google Sans';
+	font-style: normal;
+	font-weight: 500;
+	font-display: swap;
+	src: url('./fonts/google-sans-medium-continue-with-google.woff2') format('woff2');
+}
+
 @theme {
 	--font-sans:
 		'Inter', ui-sans-serif, system-ui, sans-serif, 'Apple Color Emoji', 'Segoe UI Emoji', 'Segoe UI Symbol', 'Noto Color Emoji';
