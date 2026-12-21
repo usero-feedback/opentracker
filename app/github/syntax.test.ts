@@ -50,13 +50,36 @@ describe('commit syntax', () => {
 		expect(read(text)).toEqual({})
 	})
 
-	it('only links the story a revert quotes', () => {
-		expect(read('Revert "[Finishes #12] Round tax"\n\nThis reverts commit 5f2e.')).toEqual({ 12: 'mention' })
+	it.each([
+		['git revert', 'Revert "[Finishes #12] Round tax"\n\nThis reverts commit 5f2e9c1b7a3d4e6f8091a2b3c4d5e6f708192a3b.'],
+		['a merge commit', 'Merge pull request #8 from acme/revert-7-tax\n\nRevert "[Finishes #12] Round tax"'],
+		[
+			'a merge commit with Windows line ends',
+			'Merge pull request #8 from acme/revert-7-tax\r\n\r\nRevert "[Finishes #12] Tax"\r\n',
+		],
+		['a squash', 'Revert "[Finishes #12] Round tax (#7)" (#8)\n\nReverts acme/web#7'],
+		[
+			'a squash whose title GitHub broke in two',
+			'Revert "Round tax to the nearest cent on every invoice we… (#8)\n\n…send [Finishes #12]"',
+		],
+		['a quote inside the quote', 'Revert "Say "hi" [Finishes #12]"'],
+		['a revert of a revert', 'Revert "Revert "[Finishes #12] Round tax""'],
+		['a quote that never ends', 'Revert "[Finishes #12] Round tax'],
+	])('only links the story quoted by %s', (_, text) => {
+		expect(read(text)).toEqual({ 12: 'mention' })
+	})
+
+	it('still finishes what else a message with a revert in it says', () => {
+		const squash =
+			'Fix rounding (#9)\n\n* Revert "[Finishes #12] Round tax"\n* [Finishes #13] Round it properly\n* [Delivers #14]'
+		expect(read(squash)).toEqual({ 12: 'mention', 13: 'finish', 14: 'deliver' })
+		expect(read('Revert "[Finishes #12] Tax"\n\n[Finishes #12] by not rounding at all')).toEqual({ 12: 'finish' })
+		expect(read('Reverted "tax" in [Finishes #12]')).toEqual({ 12: 'finish' })
 	})
 
 	it('stays fast on text made to be slow', () => {
 		const start = performance.now()
-		for (const piece of ['[', '[#1 ', '<!--', '```', '`', '[Finishes #1', ']('])
+		for (const piece of ['[', '[#1 ', '<!--', '```', '`', '[Finishes #1', '](', 'Revert "', '\nRevert "', '\nRevert "x" ', '" '])
 			parseMentions(pullRequestText('x', piece.repeat(100_000)))
 		expect(performance.now() - start).toBeLessThan(2_000)
 	})

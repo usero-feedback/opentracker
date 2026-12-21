@@ -41,18 +41,24 @@ function readBracket(content: string): { numbers: number[]; action: Action } | n
 	return { numbers: numbers.filter(n => n > 0 && n <= MAX_NUMBER), action: actions[0] ?? 'start' }
 }
 
+// The message a revert undoes, quoted on any line: a merge commit puts it below its own title, a squash in a list. Up to the quote
+// that ends a line, or a squash's "(#7)" after it, since GitHub breaks a long title in two
+const REVERT = /^[^\S\n]*(?:[*-][^\S\n]+)?Revert\s+"[\s\S]*?(?:"(?:[^\S\n]*\(#\d+\))?[^\S\n]*$|$(?![\s\S]))/gim
+
 /** Every story a commit message or pull request names, with the furthest thing asked of it. */
 export function parseMentions(text: string): Map<number, Action> {
 	const mentions = new Map<number, Action>()
-	// A revert quotes the message it undoes
-	const isRevert = /^\s*Revert\s+"/i.test(text)
-	for (const [, content] of text.matchAll(BRACKET)) {
-		const found = readBracket(content)
-		for (const number of found?.numbers ?? []) {
-			const action = isRevert ? 'mention' : (found?.action ?? 'mention')
-			mentions.set(number, furthest([mentions.get(number) ?? 'mention', action]))
+	const read = (part: string, isUndone: boolean) => {
+		for (const [, content] of part.matchAll(BRACKET)) {
+			const found = readBracket(content)
+			for (const number of found?.numbers ?? []) {
+				const action = isUndone ? 'mention' : (found?.action ?? 'mention')
+				mentions.set(number, furthest([mentions.get(number) ?? 'mention', action]))
+			}
 		}
 	}
+	for (const [undone] of text.matchAll(REVERT)) read(undone, true)
+	read(text.replace(REVERT, ' '), false)
 	return mentions
 }
 
