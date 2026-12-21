@@ -120,8 +120,8 @@ export default function Privacy() {
 
 					<Section id='google' title='If you sign in with Google'>
 						<p>
-							Google sends opentracker your name, email address and basic profile. opentracker uses only the email address and
-							your Google account id, to sign you in, and stores both. It doesn't store your name or picture.
+							Google sends opentracker your email address and Google account id, and for a work or school account its domain.
+							opentracker stores the first two. It uses the domain only to check that Google can vouch for the address.
 						</p>
 						<p>
 							opentracker never sees your Google password. It has no access to your Gmail, your Drive or anything else in your
@@ -229,6 +229,12 @@ export default function Privacy() {
 							<Row name='_ga, _ga_VLB6CQX0L8'>
 								<p>Set by Google Analytics to recognise your browser between visits. They are shared with usero.io.</p>
 							</Row>
+							<Row name='__google_attempt, __google_pending'>
+								<p>
+									Used while you sign in with Google. They can hold your Google account id and email address, and are removed when
+									you finish or after an hour.
+								</p>
+							</Row>
 							<Row name='Local storage'>
 								<p>
 									Text you've typed into a story that isn't saved yet, so you don't lose it. If you're logged in, a random id from
@@ -250,8 +256,8 @@ export default function Privacy() {
 						</p>
 						<p>
 							Owners and members can delete a story, and its comments and history go with it. An owner can delete a whole board in
-							its settings. You can revoke your API keys, leave a board that has another owner and, if your account has a
-							password, change your email address and password.
+							its settings. You can revoke your API keys, leave a board that has another owner and change your password. You can
+							change your email address too, unless your account is connected to Google.
 						</p>
 						<p>
 							You can't delete your account or a single comment in opentracker yet. Email <Email /> and I'll delete it for you.
