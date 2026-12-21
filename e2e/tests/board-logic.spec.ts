@@ -224,7 +224,7 @@ test.describe('Board logic', () => {
 		const pickUp = async (title: string) => {
 			await story(page, title).focus()
 			await page.keyboard.press('Space')
-			await expect(said).toContainText(title)
+			await expect(said).toHaveText(`Picked up ${title}.`)
 			await page.waitForTimeout(50)
 		}
 		const drop = async (key: 'Space' | 'Enter') => {
@@ -235,10 +235,10 @@ test.describe('Board logic', () => {
 
 		await pickUp('C')
 		await page.keyboard.press('ArrowUp')
-		await expect(said).toHaveText('C is over B.')
+		await expect(said).toHaveText('Next to B in Icebox.')
 		await page.keyboard.press('ArrowUp')
 		await page.keyboard.press('ArrowUp')
-		await expect(said).toHaveText('C is over A.')
+		await expect(said).toHaveText('Next to A in Icebox.')
 		await drop('Space')
 		await expectColumn(page, 'icebox-column', ['C', 'A', 'B'])
 		await expect(story(page, 'C')).toBeFocused()
@@ -247,7 +247,7 @@ test.describe('Board logic', () => {
 		// Enter drops too, and opens nothing
 		await pickUp('C')
 		await page.keyboard.press('ArrowDown')
-		await expect(said).toHaveText('C is over A.')
+		await expect(said).toHaveText('Next to A in Icebox.')
 		await drop('Enter')
 		await expectColumn(page, 'icebox-column', ['A', 'C', 'B'])
 		await expect(page.getByRole('button', { name: 'Close story' })).toHaveCount(0)
@@ -255,20 +255,20 @@ test.describe('Board logic', () => {
 		// Across to the empty column, then above and below the card there
 		await pickUp('C')
 		await page.keyboard.press('ArrowLeft')
-		await expect(said).toHaveText('C is over Current / Backlog.')
+		await expect(said).toHaveText('At the end of Current / Backlog.')
 		await drop('Space')
 		await expectColumn(page, 'current-column', ['C'])
 		await expect(story(page, 'C')).toBeFocused()
 		await pickUp('A')
 		await page.keyboard.press('ArrowLeft')
-		await expect(said).toHaveText('A is over C.')
+		await expect(said).toHaveText('Next to C in Current / Backlog.')
 		await drop('Space')
 		await expectColumn(page, 'current-column', ['A', 'C'])
 		await pickUp('B')
 		await page.keyboard.press('ArrowLeft')
 		await page.keyboard.press('ArrowDown')
 		await page.keyboard.press('ArrowDown')
-		await expect(said).toHaveText('B is over Current / Backlog.')
+		await expect(said).toHaveText('At the end of Current / Backlog.')
 		await drop('Space')
 		await expectColumn(page, 'current-column', ['A', 'C', 'B'])
 
@@ -278,7 +278,7 @@ test.describe('Board logic', () => {
 		await expect(page.getByRole('button', { name: 'Close story' })).toBeVisible()
 		await pickUp('A')
 		await page.keyboard.press('ArrowDown')
-		await expect(said).toHaveText('A is over C.')
+		await expect(said).toHaveText('Next to C in Current / Backlog.')
 		await page.keyboard.press('Escape')
 		await expect(said).toHaveText('Moving A was cancelled.')
 		await expect(page.getByRole('button', { name: 'Close story' })).toBeVisible()

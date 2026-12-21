@@ -279,7 +279,7 @@ test.describe('Project settings', () => {
 		await expect(other.getByText('Saved', { exact: true })).toBeVisible()
 
 		await nameField(page).press('Enter')
-		await expect(page.getByRole('alert')).toHaveText('Someone else changed the name. Save again to use yours.')
+		await expect(page.getByRole('alert')).toHaveText('Someone else changed the name to "Theirs". Save again to use yours.')
 		await expect(page.getByRole('link', { name: 'Theirs' })).toBeVisible()
 		await expect(nameField(page)).toHaveValue('Mine')
 		await expect(page.getByRole('radio', { name: '2w' })).toBeChecked()

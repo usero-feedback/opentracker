@@ -149,19 +149,30 @@ export function overtakenSettings(
 	return overtaken
 }
 
-const SETTING_NAME: Record<keyof ProjectSettings, string> = {
-	name: 'the name',
-	iterationLength: 'the iteration length',
-	startWeekday: 'the start day',
-	pointScale: 'the point scale',
-	initialVelocity: 'the starting velocity',
-	velocityWindow: 'the velocity average',
-	estimateBugsAndChores: 'points for bugs and chores',
+// 4 January 2026 was a Sunday
+const weekdayName = (weekday: number) =>
+	new Date(Date.UTC(2026, 0, 4 + weekday)).toLocaleDateString('en-GB', { weekday: 'long', timeZone: 'UTC' })
+
+const plural = (n: number, one: string) => `${n} ${one}${n === 1 ? '' : 's'}`
+
+/** Each setting and what it is now, to read after "changed". */
+const SETTING_CHANGE: { [K in keyof ProjectSettings]: (value: ProjectSettings[K]) => string } = {
+	name: name => `the name to "${name}"`,
+	iterationLength: days => `the iteration length to ${days % 7 === 0 ? plural(days / 7, 'week') : plural(days, 'day')}`,
+	startWeekday: weekday => `the start day to ${weekdayName(weekday)}`,
+	pointScale: scale => `the point scale to ${POINT_SCALE_LABEL[scale]}`,
+	initialVelocity: points => `the starting velocity to ${points}`,
+	velocityWindow: iterations => `the velocity average to ${plural(iterations, 'iteration')}`,
+	estimateBugsAndChores: on => `points for bugs and chores to ${on ? 'on' : 'off'}`,
 }
 
 export function overtakenMessage(overtaken: Partial<ProjectSettings>): string {
-	const names = SETTING_KEYS.filter(key => key in overtaken).map(key => SETTING_NAME[key])
-	return `Someone else changed ${new Intl.ListFormat('en-GB').format(names)}. Save again to use yours.`
+	const change = <K extends keyof ProjectSettings>(key: K) => {
+		const value = overtaken[key]
+		return value === undefined ? [] : [SETTING_CHANGE[key](value)]
+	}
+	const changes = SETTING_KEYS.flatMap(key => change(key))
+	return `Someone else changed ${new Intl.ListFormat('en-GB').format(changes)}. Save again to use yours.`
 }
 
 const ScheduleSchema = z

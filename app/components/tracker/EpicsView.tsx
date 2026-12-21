@@ -453,7 +453,7 @@ export function EpicsView({
 		useSensor(KeyboardSensor, { coordinateGetter: sortableKeyboardCoordinates }),
 	)
 	const announcements = useMemo(() => {
-		const names = new Map(epics.map(e => [e.id, e.name]))
+		const names = new Map(epics.map(e => [e.id, { title: e.name }]))
 		return storyAnnouncements(id => names.get(id))
 	}, [epics])
 

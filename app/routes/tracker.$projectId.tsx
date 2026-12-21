@@ -1474,8 +1474,13 @@ export default function Tracker() {
 	}
 
 	const announcements = useMemo(() => {
-		const titles = new Map([...currentStories, ...iceboxStories, ...doneStories].map(s => [s.id, s.title]))
-		return storyAnnouncements(id => titles.get(id))
+		const named = (stories: Story[], column: string) => stories.map(s => [s.id, { title: s.title, column }] as const)
+		const stories = new Map([
+			...named(doneStories, 'done-column'),
+			...named(currentStories, 'current-column'),
+			...named(iceboxStories, 'icebox-column'),
+		])
+		return storyAnnouncements(id => stories.get(id))
 	}, [currentStories, iceboxStories, doneStories])
 
 	// Search sits in the Icebox header, so it only narrows the Icebox
@@ -1980,7 +1985,8 @@ export default function Tracker() {
 					</div>
 
 					{/* Drag Overlay - shows dragged item */}
-					<DragOverlay dropAnimation={null}>
+					{/* Outside the board's own element, so it needs the board's font again */}
+					<DragOverlay dropAnimation={null} className="font-['JetBrains_Mono',_'SF_Mono',_'Fira_Code',_monospace]">
 						{activeStory && (
 							<StoryCard story={activeStory} allLabels={labels} projectedDate={projected.get(activeStory.id)} isDragOverlay />
 						)}

@@ -11,21 +11,39 @@ export const screenReaderInstructions: ScreenReaderInstructions = {
 		'Press enter to open the story. To move it, press space, use the arrow keys, then press space to drop it or escape to cancel.',
 }
 
+/** What the announcements call a card or an epic, and the id of the column a card is in. */
+export interface AnnouncedStory {
+	title: string
+	column?: string
+}
+
 // dnd-kit reads raw ids by default; say the story title and the column instead
-export function storyAnnouncements(titleOf: (id: string) => string | undefined): Announcements {
-	const name = (id: UniqueIdentifier) => {
-		const key = String(id)
-		return COLUMN_NAMES[key] ?? titleOf(key) ?? 'a story'
+export function storyAnnouncements(storyOf: (id: string) => AnnouncedStory | undefined): Announcements {
+	const name = (id: UniqueIdentifier) => storyOf(String(id))?.title ?? 'a story'
+	const place = (id: UniqueIdentifier) => {
+		const column = COLUMN_NAMES[String(id)]
+		if (column) return `at the end of ${column}`
+		const inColumn = COLUMN_NAMES[storyOf(String(id))?.column ?? '']
+		return `next to ${name(id)}${inColumn ? ` in ${inColumn}` : ''}`
 	}
-	const where = (id: UniqueIdentifier) => {
-		const key = String(id)
-		return key in COLUMN_NAMES ? `into ${COLUMN_NAMES[key]}` : `next to ${name(id)}`
-	}
+	let hasMoved = false
 	return {
-		onDragStart: ({ active }) => `Picked up ${name(active.id)}.`,
-		onDragOver: ({ active, over }) =>
-			over ? `${name(active.id)} is over ${name(over.id)}.` : `${name(active.id)} is no longer over a list.`,
-		onDragEnd: ({ active, over }) => (over ? `Dropped ${name(active.id)} ${where(over.id)}.` : `Dropped ${name(active.id)}.`),
+		onDragStart: ({ active }) => {
+			hasMoved = false
+			return `Picked up ${name(active.id)}.`
+		},
+		onDragOver: ({ active, over }) => {
+			// It starts over itself, and saying so would cut off "Picked up"
+			if (over?.id === active.id) return hasMoved ? 'Back where it was.' : undefined
+			hasMoved = true
+			if (!over) return 'Not over a column.'
+			const at = place(over.id)
+			return `${at.charAt(0).toUpperCase()}${at.slice(1)}.`
+		},
+		onDragEnd: ({ active, over }) => {
+			if (!over) return `Dropped ${name(active.id)}.`
+			return `Dropped ${name(active.id)} ${over.id === active.id ? 'where it was' : place(over.id)}.`
+		},
 		onDragCancel: ({ active }) => `Moving ${name(active.id)} was cancelled.`,
 	}
 }

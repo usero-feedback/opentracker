@@ -209,7 +209,11 @@ describe('changing the iteration length', () => {
 
 		const refused = await save('owner', { name: 'Mine', velocityWindow: 4 }, stale)
 		expect(refused).toMatchObject({
-			data: { type: 'overtaken', now: { name: 'Theirs' }, error: 'Someone else changed the name. Save again to use yours.' },
+			data: {
+				type: 'overtaken',
+				now: { name: 'Theirs' },
+				error: 'Someone else changed the name to "Theirs". Save again to use yours.',
+			},
 		})
 		// A status under 400, so the page reloads what they changed
 		expect(status(refused)).toBe(200)

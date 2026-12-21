@@ -45,7 +45,11 @@ describe('overtakenSettings', () => {
 
 	it('says what they changed', () => {
 		expect(overtakenMessage({ pointScale: 'linear', name: 'Theirs' })).toBe(
-			'Someone else changed the name and the point scale. Save again to use yours.',
+			'Someone else changed the name to "Theirs" and the point scale to Linear. Save again to use yours.',
 		)
+		expect(overtakenMessage({ iterationLength: 14, startWeekday: 1, initialVelocity: 8, velocityWindow: 1 })).toBe(
+			'Someone else changed the iteration length to 2 weeks, the start day to Monday, the starting velocity to 8 and the velocity average to 1 iteration. Save again to use yours.',
+		)
+		expect(overtakenMessage({ iterationLength: 10, startWeekday: 0 })).toContain('to 10 days and the start day to Sunday')
 	})
 })

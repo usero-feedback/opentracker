@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { storyAnnouncements } from './dnd-announcements'
+import { storyAnnouncements, type AnnouncedStory } from './dnd-announcements'
 import { groupDoneByIteration, iterationRangeLabel, windowDone } from './DoneView'
 import type { Story } from './types'
 import { fixedCalendar } from '~/utils/iterations'
@@ -98,12 +98,31 @@ describe('iterationRangeLabel', () => {
 })
 
 describe('storyAnnouncements', () => {
-	const announce = storyAnnouncements(id => ({ s1: 'Fix login', s2: 'Dark mode' })[id])
+	const stories: Record<string, AnnouncedStory> = {
+		s1: { title: 'Fix login', column: 'current-column' },
+		s2: { title: 'Dark mode', column: 'icebox-column' },
+	}
+	const announce = storyAnnouncements(id => stories[id])
+	const active = { id: 's1' }
+	const at = (id: string) => ({ active, over: { id } }) as never
 
-	it('names stories and columns instead of ids', () => {
-		const active = { id: 's1' }
+	it('says where the story is, by title and column', () => {
 		expect(announce.onDragStart({ active } as never)).toBe('Picked up Fix login.')
-		expect(announce.onDragEnd({ active, over: { id: 'icebox-column' } } as never)).toBe('Dropped Fix login into Icebox.')
-		expect(announce.onDragEnd({ active, over: { id: 's2' } } as never)).toBe('Dropped Fix login next to Dark mode.')
+		// dnd-kit starts it over itself, which must not replace that
+		expect(announce.onDragOver(at('s1'))).toBeUndefined()
+		expect(announce.onDragOver(at('s2'))).toBe('Next to Dark mode in Icebox.')
+		expect(announce.onDragOver(at('icebox-column'))).toBe('At the end of Icebox.')
+		expect(announce.onDragOver(at('s1'))).toBe('Back where it was.')
+	})
+
+	it('leaves the column out for an epic, which has none', () => {
+		const epics = storyAnnouncements(id => ({ title: id }))
+		expect(epics.onDragOver(at('Search'))).toBe('Next to Search.')
+	})
+
+	it('says where it was dropped', () => {
+		expect(announce.onDragEnd(at('s2'))).toBe('Dropped Fix login next to Dark mode in Icebox.')
+		expect(announce.onDragEnd(at('current-column'))).toBe('Dropped Fix login at the end of Current / Backlog.')
+		expect(announce.onDragEnd(at('s1'))).toBe('Dropped Fix login where it was.')
 	})
 })
