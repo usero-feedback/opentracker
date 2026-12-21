@@ -69,7 +69,14 @@ interface Seed {
 /** old: imported before stories kept their Pivotal id. */
 async function project(stories: Seed[], { old = false, isPublic = false, userId = me.id, role = 'owner' } = {}) {
 	const created = await prisma.project.create({
-		data: { name: 'P', userId, isPublic, pivotalIdsFrom: old ? 0 : null, members: { create: { userId, role } } },
+		data: {
+			name: 'P',
+			userId,
+			isPublic,
+			updatedAt: LONG_AGO,
+			pivotalIdsFrom: old ? 0 : null,
+			members: { create: { userId, role } },
+		},
 	})
 	for (let i = 0; i < stories.length; i += 200) {
 		await prisma.story.createMany({
