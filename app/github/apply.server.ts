@@ -6,7 +6,7 @@ import { githubActor } from './actor'
 import { oncePerRef } from './claims.server'
 import { commitsComment, MAX_LISTED, pullRequestComment, pullRequestUrl, type Commit } from './comment'
 import type { PullRequestEvent, Push } from './payload'
-import { furthest, furthestFirst, parseMentions, pullRequestText, type Action } from './syntax'
+import { furthest, furthestFirst, parseMentions, type Action } from './syntax'
 
 /** Stories one delivery may touch. Each takes about 15 queries, and a Worker request may run 1000. */
 export const MAX_STORIES = 40
@@ -108,16 +108,12 @@ function stageOf({ action, pull_request: pull, repository }: PullRequestEvent): 
 }
 
 /** Moves every story a pull request names, on opening and on merging, with one comment and the proof link the first time. */
-export async function applyPullRequest(
-	prisma: PrismaClient,
-	projectId: string,
-	event: PullRequestEvent,
-): Promise<string | null> {
+export async function applyPullRequest(prisma: PrismaClient, projectId: string, event: PullRequestEvent): Promise<string | null> {
 	const stage = stageOf(event)
 	if (!stage) return null
 	const { repository, pull_request: pull, sender } = event
 	const actor = githubActor(sender.login)
-	const mentions = parseMentions(pullRequestText(pull.title, pull.body))
+	const mentions = parseMentions(`${pull.title}\n${pull.body ?? ''}`)
 	const numbers = [...mentions.keys()]
 	const linked = `pull:${repository.id}:${pull.number}`
 	const merged = `${linked}:merged`

@@ -45,8 +45,13 @@ function readBracket(content: string): { numbers: number[]; action: Action } | n
 // that ends a line, or a squash's "(#7)" after it, since GitHub breaks a long title in two
 const REVERT = /^[^\S\n]*(?:[*-][^\S\n]+)?Revert\s+"[\s\S]*?(?:"(?:[^\S\n]*\(#\d+\))?[^\S\n]*$|$(?![\s\S]))/gim
 
+// Template hints and code only show the syntax. In one pass, so `<!--` in code opens no comment; a hint or block left open runs to
+// the end, as on GitHub
+const SAMPLE = /<!--[\s\S]*?(?:-->|$)|(```|~~~)[\s\S]*?(?:\1|$)|(`{1,2})[^\n]*?\2/g
+
 /** Every story a commit message or pull request names, with the furthest thing asked of it. */
-export function parseMentions(text: string): Map<number, Action> {
+export function parseMentions(message: string): Map<number, Action> {
+	const text = message.replace(SAMPLE, ' ')
 	const mentions = new Map<number, Action>()
 	const read = (part: string, isUndone: boolean) => {
 		for (const [, content] of part.matchAll(BRACKET)) {
@@ -60,13 +65,4 @@ export function parseMentions(text: string): Map<number, Action> {
 	for (const [undone] of text.matchAll(REVERT)) read(undone, true)
 	read(text.replace(REVERT, ' '), false)
 	return mentions
-}
-
-/** A pull request's title and body, without the template hints and code samples that only show the syntax. */
-export function pullRequestText(title: string, body: string | null): string {
-	const written = (body ?? '')
-		.replace(/<!--[\s\S]*?(?:-->|$)/g, ' ')
-		.replace(/```[\s\S]*?(?:```|$)/g, ' ')
-		.replace(/`[^`\n]*`/g, ' ')
-	return `${title}\n${written}`
 }

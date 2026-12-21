@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { parseMentions, pullRequestText } from './syntax'
+import { parseMentions } from './syntax'
 
 const read = (text: string) => Object.fromEntries(parseMentions(text))
 
@@ -80,21 +80,26 @@ describe('commit syntax', () => {
 	it('stays fast on text made to be slow', () => {
 		const start = performance.now()
 		for (const piece of ['[', '[#1 ', '<!--', '```', '`', '[Finishes #1', '](', 'Revert "', '\nRevert "', '\nRevert "x" ', '" '])
-			parseMentions(pullRequestText('x', piece.repeat(100_000)))
+			parseMentions(piece.repeat(100_000))
 		expect(performance.now() - start).toBeLessThan(2_000)
 	})
-})
 
-describe('pull request text', () => {
-	it('reads the title and body, not template hints or code', () => {
-		const body = [
-			'<!-- Write [Finishes #1] to finish a story -->',
-			'[Finishes #12]',
-			'Now `[Finishes #2]` works:',
-			'```\n[Finishes #3]\n```',
-			'<!-- never closed [Finishes #4]',
-		].join('\n')
-		expect(read(pullRequestText('[#11] Tax', body))).toEqual({ 11: 'start', 12: 'finish' })
-		expect(read(pullRequestText('[Delivers #11]', null))).toEqual({ 11: 'deliver' })
+	it.each([
+		'Explain `[Finishes #1]` in the docs',
+		'Explain ``[Finishes #1]`` in the docs',
+		'Explain it\n\n```\n[Finishes #1]\n```',
+		'Explain it\n\n~~~md\n[Finishes #1]\n~~~',
+		'Explain it\n\n```\n[Finishes #1]',
+		'<!-- Write [Finishes #1] to finish a story -->',
+		'<!-- never closed [Finishes #1]',
+	])('skips the sample in %j, and reads what is around it', text => {
+		expect(read(text)).toEqual({})
+		expect(read(`[Finishes #12] ${text}`)).toEqual({ 12: 'finish' })
+	})
+
+	it('reads on after a sample, whatever is in it', () => {
+		expect(read('Strip `<!--` from templates [Finishes #12]')).toEqual({ 12: 'finish' })
+		expect(read('<!-- a ` tick --> [Finishes #12] <!-- ` -->')).toEqual({ 12: 'finish' })
+		expect(read("Don't trust a lone ` tick\n[Finishes #12] or ` two")).toEqual({ 12: 'finish' })
 	})
 })
