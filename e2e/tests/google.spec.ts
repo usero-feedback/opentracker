@@ -12,6 +12,7 @@ import {
 	useFreshClientIp,
 	waitForHydration,
 } from '../utils/fixtures'
+import { newestResetLink } from '../utils/serverLog'
 
 test.skip(!GOOGLE_ON, 'needs the dev server pointed at the fake Google')
 
@@ -169,6 +170,35 @@ test('connecting without the password ends the old session, key and password, an
 	await fillAuthForm(page, email, password)
 	await page.getByRole('button', { name: 'Log In' }).click()
 	await expect(page.getByText('Invalid email or password', { exact: true })).toBeVisible()
+})
+
+test('a password reset disconnects Google, says so first, and the new password connects it again', async ({ page, browser }) => {
+	const person = personFor()
+	await continueWithGoogle(page, person)
+	await page.waitForURL('/tracker/new')
+
+	const visitor = await newVisitor(browser)
+	await useFreshClientIp(visitor.page)
+	await visitor.page.goto('/forgot-password')
+	await waitForHydration(visitor.page)
+	await visitor.page.getByPlaceholder('Email').fill(person.email)
+	await visitor.page.getByRole('button', { name: 'Email me a link' }).click()
+	await expect(visitor.page.getByRole('heading', { name: 'Check your email' })).toBeVisible()
+	await visitor.page.goto(await newestResetLink(person.email))
+	await expect(visitor.page.getByText(/^Continue with Google stops working until you connect it again/)).toBeVisible()
+	await visitor.page.getByPlaceholder('New password').fill('BrandNewPassword1!')
+	await visitor.page.getByRole('button', { name: 'Save and log in' }).click()
+	await visitor.page.waitForURL('/tracker/new')
+	await visitor.close()
+
+	const later = await newVisitor(browser)
+	await continueWithGoogle(later.page, person)
+	await later.page.waitForURL('/auth/google/connect')
+	await waitForHydration(later.page)
+	await later.page.getByPlaceholder('Password').fill('BrandNewPassword1!')
+	await later.page.getByRole('button', { name: 'Connect Google' }).click()
+	await later.page.waitForURL('/tracker/new')
+	await later.close()
 })
 
 test('refuses a different Google account for a connected address', async ({ page, browser }) => {

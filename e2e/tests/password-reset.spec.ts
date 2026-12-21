@@ -67,6 +67,7 @@ test('a forgotten password: ask, open the link, set a new one, and the old ways 
 	await expect(visitor.page.getByText(email)).toBeVisible()
 	await expect(visitor.page.getByText('Your API key stops working')).toBeVisible()
 	await expect(visitor.page.getByText('Your other browsers are logged out')).toBeVisible()
+	await expect(visitor.page.getByText(/Google/)).toHaveCount(0)
 	await savePassword(visitor.page, 'short')
 	await expect(visitor.page.getByText('Password is too short')).toBeVisible()
 	await savePassword(visitor.page, NEW_PASSWORD)

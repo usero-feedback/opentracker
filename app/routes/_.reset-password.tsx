@@ -183,6 +183,7 @@ function NewPasswordForm({
 							<li>{link.apiKeys === 1 ? 'Your API key stops working' : `Your ${link.apiKeys} API keys stop working`}</li>
 						)}
 						<li>Your other browsers are logged out</li>
+						{link.googleConnected && <li>Continue with Google stops working until you connect it again with this password</li>}
 						{link.openInvites > 0 && <li>Unaccepted invites from this account are cancelled</li>}
 						<li>Projects stay, with their people and webhooks</li>
 					</ul>
