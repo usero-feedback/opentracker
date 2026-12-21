@@ -28,9 +28,9 @@ describe('GoogleAnalytics', () => {
 
 	it('checks the address at every send, and never loads when the visit starts on a hidden page', () => {
 		const html = renderToStaticMarkup(<GoogleAnalytics gaId='G-TEST' />)
-		expect(html).toContain(`const hidden = () => ${String(HIDDEN_FROM_ANALYTICS)}.test(`)
+		expect(html).toContain(`const pattern = ${String(HIDDEN_FROM_ANALYTICS)};`)
 		expect(html).toContain("'ga-disable-G-TEST', { get: hidden }")
-		expect(html).toContain('if (hidden()) return;')
+		expect(html).toContain("if (hidden() || pattern.test(document.referrer.replace(location.origin, ''))) return;")
 		// Set once, it would go out with every later page
 		expect(html).not.toContain('page_path')
 	})

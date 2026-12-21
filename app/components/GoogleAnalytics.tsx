@@ -6,20 +6,21 @@ export function GoogleAnalytics({ gaId }: { gaId: string }) {
 	if (!/^G-[A-Z0-9]+$/.test(gaId)) return null
 
 	// gtag reads the ga-disable flag before every send, so a getter keeps up as the app changes pages.
-	// It also reports the previous page, so it never loads in a visit that starts on a hidden one.
+	// It also reports the previous page, so it never loads in a visit that starts on a hidden one or comes from one.
 	return (
 		<script
 			id='gtag-init'
 			dangerouslySetInnerHTML={{
 				__html: `
-  const hidden = () => ${String(HIDDEN_FROM_ANALYTICS)}.test(location.pathname + location.search);
+  const pattern = ${String(HIDDEN_FROM_ANALYTICS)};
+  const hidden = () => pattern.test(location.pathname + location.search);
   Object.defineProperty(window, 'ga-disable-${gaId}', { get: hidden });
   window.dataLayer = window.dataLayer || [];
   function gtag(){dataLayer.push(arguments);}
   gtag('js', new Date());
   gtag('config', '${gaId}');
   (function(){
-    if (hidden()) return;
+    if (hidden() || pattern.test(document.referrer.replace(location.origin, ''))) return;
     function add(){
       var s = document.createElement('script');
       s.async = true;
