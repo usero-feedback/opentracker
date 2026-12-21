@@ -3,7 +3,7 @@ import { useEffect, useRef, useState } from 'react'
 import type { ActionFunctionArgs, LoaderFunctionArgs, MetaFunction } from 'react-router'
 import { data, Link, redirect, useFetcher, useFetchers, useLoaderData, type Fetcher } from 'react-router'
 import { z } from 'zod'
-import { GeneralErrorBoundary } from '~/components/GeneralErrorBoundary'
+import { RootErrorBoundary } from '~/components/GeneralErrorBoundary'
 import { cn } from '~/lib/utils'
 import { EmailSchema } from '~/types'
 import { contextToBackendConfig } from '~/utils/backendConfig'
@@ -521,4 +521,4 @@ export default function Members() {
 	)
 }
 
-export const ErrorBoundary = GeneralErrorBoundary
+export const ErrorBoundary = RootErrorBoundary

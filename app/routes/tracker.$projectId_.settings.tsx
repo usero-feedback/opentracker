@@ -3,7 +3,7 @@ import { useId, useLayoutEffect, useMemo, useState, type ReactNode } from 'react
 import type { ActionFunctionArgs, ClientActionFunctionArgs, LoaderFunctionArgs, MetaFunction } from 'react-router'
 import { data, Form, Link, redirect, useFetcher, useLoaderData } from 'react-router'
 import { z } from 'zod'
-import { GeneralErrorBoundary } from '~/components/GeneralErrorBoundary'
+import { RootErrorBoundary } from '~/components/GeneralErrorBoundary'
 import { WebhooksSection } from '~/components/WebhooksSection'
 import { useLeaveGuard } from '~/hooks/use-leave-guard'
 import { cn } from '~/lib/utils'
@@ -48,7 +48,7 @@ export const meta: MetaFunction<typeof loader> = ({ data }) => [
 	{ name: 'robots', content: 'noindex' },
 ]
 
-// Owners only; anyone else gets the same 404 as a project they can't see
+// Owners only. A project they can't see looks missing; one they can see says why
 async function requireOwner(request: Request, context: LoaderFunctionArgs['context'], projectId: string) {
 	const user = await requireUser(request, context)
 	const prisma = getPrisma({ context })
@@ -66,7 +66,9 @@ async function requireOwner(request: Request, context: LoaderFunctionArgs['conte
 			...CALENDAR_SELECT,
 		},
 	})
-	if (!project || !canManage(boardAccess(project))) throw new Response('Project not found', { status: 404 })
+	const access = boardAccess(project)
+	if (!project || !access) throw new Response('Project not found', { status: 404 })
+	if (!canManage(access)) throw new Response('Only owners can change settings', { status: 403 })
 	return { prisma, project }
 }
 
@@ -594,4 +596,4 @@ export default function Settings() {
 	)
 }
 
-export const ErrorBoundary = GeneralErrorBoundary
+export const ErrorBoundary = RootErrorBoundary

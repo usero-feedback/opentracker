@@ -92,7 +92,7 @@ export function Layout({ children }: { children: ReactNode }) {
 					<CloudflareWebAnalytics token={frontendConfig.cfWebAnalyticsToken} />
 				)}
 			</head>
-			<body className='min-h-screen bg-gradient-to-br from-slate-900 via-blue-900 to-slate-900'>
+			<body className='min-h-screen bg-slate-950'>
 				{children}
 				<ScrollRestoration />
 				<Toaster />

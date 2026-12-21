@@ -103,14 +103,15 @@ async function acceptedStory(points: number, acceptedAt: Date, type = 'feature')
 }
 
 describe('who can open settings', () => {
-	it('is owners only; members, viewers and strangers get a 404 and change nothing', async () => {
+	it('is owners only: members and viewers are told so, strangers get a 404, and nobody else changes anything', async () => {
 		expect(
 			status(await settle(() => settingsLoader({ request: request('/settings', 'owner'), params: { projectId }, context }))),
 		).toBe(200)
 		for (const who of ['member', 'viewer', 'stranger'] as const) {
+			const refused = who === 'stranger' ? 404 : 403
 			const page = await settle(() => settingsLoader({ request: request('/settings', who), params: { projectId }, context }))
-			expect(status(page), who).toBe(404)
-			expect(status(await save(who, { name: 'Mine now' })), who).toBe(404)
+			expect(status(page), who).toBe(refused)
+			expect(status(await save(who, { name: 'Mine now' })), who).toBe(refused)
 			const remove = await settle(() =>
 				settingsAction({
 					request: request('/settings', who, { type: 'delete', confirmName: 'Acme' }),
@@ -118,7 +119,7 @@ describe('who can open settings', () => {
 					context,
 				}),
 			)
-			expect(status(remove), who).toBe(404)
+			expect(status(remove), who).toBe(refused)
 		}
 		expect((await prisma.project.findUniqueOrThrow({ where: { id: projectId } })).name).toBe('Acme')
 	})

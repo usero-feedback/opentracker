@@ -145,8 +145,14 @@ test.describe('Project settings', () => {
 			await expect(member.page.getByRole('link', { name: /^Members/ }).first()).toBeVisible()
 			await expect(member.page.getByRole('link', { name: 'Settings' })).toHaveCount(0)
 			const response = await member.page.goto(`/tracker/${projectId}/settings`)
-			expect(response?.status()).toBe(404)
-			await expect(member.page.getByRole('heading', { name: 'Page not found' })).toBeVisible()
+			expect(response?.status()).toBe(403)
+			await expect(member.page.getByRole('heading', { name: 'Only owners can change settings' })).toBeVisible()
+			await expect(member.page.getByText(/doesn't exist/)).toHaveCount(0)
+			// The app's own page, wordmark and all
+			await expect(member.page.locator('body')).toHaveCSS('background-image', 'none')
+			await expect(member.page.getByRole('banner')).toBeVisible()
+			await member.page.getByRole('link', { name: 'Back to the board' }).click()
+			await expect(member.page).toHaveURL(new RegExp(`/tracker/${projectId}$`))
 		} finally {
 			await member.close()
 		}
