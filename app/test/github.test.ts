@@ -554,7 +554,7 @@ describe('a pull request', () => {
 describe('when things go wrong or change halfway', () => {
 	it('never moves a story someone else has just moved on', async () => {
 		const story = await addStory()
-		const db = createTrackerDb(prisma, projectId, { onlyFrom: ['started'] })
+		const db = createTrackerDb(prisma, projectId, { movesFrom: ['started'] })
 		const before = await db.getStoryState(story.id)
 		if (!before) throw new Error('story is gone')
 		await prisma.story.update({ where: { id: story.id }, data: { state: 'accepted', acceptedAt: new Date() } })
