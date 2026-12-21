@@ -304,7 +304,7 @@ test.describe('Project settings', () => {
 			await changed
 
 			await nameField(second.page).press('Enter')
-			await expect(second.page.getByRole('alert')).toHaveText('Only owners can change settings.')
+			await expect(second.page.getByRole('alert')).toHaveText('Not saved. Only owners can change settings.')
 			await expect(nameField(second.page)).toHaveValue('Mine now')
 		} finally {
 			await second.close()

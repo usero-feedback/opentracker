@@ -193,7 +193,7 @@ export const clientAction = async ({ request, serverAction }: ClientActionFuncti
 		if (error instanceof Response || request.signal.aborted) throw error
 		// Trying again can't help someone who is no longer an owner
 		const refusal = isRouteErrorResponse(error) && error.status < 500 && typeof error.data === 'string' ? error.data : null
-		if (refusal !== null) return data<SettingsActionData>({ type: 'error', error: `${refusal}.` }, { status: 403 })
+		if (refusal !== null) return data<SettingsActionData>({ type: 'error', error: `Not saved. ${refusal}.` }, { status: 403 })
 		return data<SettingsActionData>({ type: 'error', error: 'Not saved. Try again.' }, { status: 503 })
 	}
 }
