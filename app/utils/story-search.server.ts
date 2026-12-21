@@ -177,28 +177,35 @@ type TextTerm = Extract<SearchTerm, { kind: 'text' }>
 
 const contains = (within: string, text: string) => within.toLowerCase().includes(text.toLowerCase())
 
+/** Comments with the text that this searcher may read: the public isn't told what a commit or pull request said. */
+function whereComment(patterns: string[][], access: BoardAccess): Prisma.CommentWhereInput {
+	const said = holds(patterns, (contains): Prisma.CommentWhereInput => ({ content: { contains } }))
+	return seesNames(access) ? said : { ...said, githubLogin: null }
+}
+
 /** The term in a story's own words, as far as LIKE can tell. */
-function whereWords(term: TextTerm): Where[] {
+function whereWords(term: TextTerm, access: BoardAccess): Where[] {
 	const patterns = likePatterns(term.text)
 	const title = holds(patterns, (contains): Where => ({ title: { contains } }))
 	if (term.in === 'title') return [title]
 	return [
 		title,
 		holds(patterns, (contains): Where => ({ description: { contains } })),
-		{ comments: { some: holds(patterns, (contains): Prisma.CommentWhereInput => ({ content: { contains } })) } },
+		{ comments: { some: whereComment(patterns, access) } },
 	]
 }
 
 /** LIKE can't tell a % or _ from any other character, so this reads what it finds; null when that is too many stories. */
-async function whereLiteral(prisma: PrismaClient, projectId: string, term: TextTerm): Promise<Where | null> {
+async function whereLiteral(prisma: PrismaClient, projectId: string, term: TextTerm, access: BoardAccess): Promise<Where | null> {
+	const words = whereWords(term, access)
 	const patterns = likePatterns(term.text)
 	const anywhere = term.in === 'anywhere'
 	const take = MAX_LITERAL_READS + 1
 	// The whole search is then too much as well, and says so
-	if (isTooMuch(whereWords(term))) return null
+	if (isTooMuch(words)) return null
 	const [stories, comments] = await Promise.all([
 		prisma.story.findMany({
-			where: { projectId, OR: whereWords(term).slice(0, 2) },
+			where: { projectId, OR: words.slice(0, 2) },
 			select: { id: true, title: true, description: true },
 			take,
 		}),
@@ -206,7 +213,7 @@ async function whereLiteral(prisma: PrismaClient, projectId: string, term: TextT
 			? prisma.comment.findMany({
 					where: {
 						story: { projectId },
-						...holds(patterns, (contains): Prisma.CommentWhereInput => ({ content: { contains } })),
+						...whereComment(patterns, access),
 					},
 					select: { storyId: true, content: true },
 					take,
@@ -218,7 +225,7 @@ async function whereLiteral(prisma: PrismaClient, projectId: string, term: TextT
 	const real = new Set([...inStory.map(s => s.id), ...comments.filter(c => contains(c.content, term.text)).map(c => c.storyId)])
 	if (real.size <= MAX_LITERAL_IDS) return { id: { in: [...real] } }
 	const near = [...new Set([...stories.map(s => s.id), ...comments.map(c => c.storyId)])].filter(id => !real.has(id))
-	return near.length <= MAX_LITERAL_IDS ? { AND: [{ OR: whereWords(term) }, { id: { notIn: near } }] } : null
+	return near.length <= MAX_LITERAL_IDS ? { AND: [{ OR: words }, { id: { notIn: near } }] } : null
 }
 
 async function lookUpNames(prisma: PrismaClient, projectId: string, who: Searcher, query: SearchQuery): Promise<Names> {
@@ -233,7 +240,7 @@ async function lookUpNames(prisma: PrismaClient, projectId: string, who: Searche
 		terms.some(t => t.kind === 'epic') ? prisma.epic.findMany({ where: { projectId }, select: { labelId: true } }) : [],
 		findPeople(prisma, projectId, who, [...new Set(people)]),
 		ids.length === 0 ? new Map<string, string[]>() : storyIdsForEach(prisma, projectId, ids),
-		Promise.all(wild.map(async term => ({ term, where: await whereLiteral(prisma, projectId, term) }))),
+		Promise.all(wild.map(async term => ({ term, where: await whereLiteral(prisma, projectId, term, who.access) }))),
 	])
 	const epicLabels = new Set(epics.map(e => e.labelId))
 	return {
@@ -266,7 +273,7 @@ function whereTerm(term: SearchTerm, names: Names, projectId: string, access: Bo
 	switch (term.kind) {
 		case 'text': {
 			const literal = names.literal.get(term)
-			const words = literal ? [literal] : whereWords(term)
+			const words = literal ? [literal] : whereWords(term, access)
 			const labelled = term.in === 'title' ? null : whereLabelled(names, term.text)
 			// After the story's own text, which most often has it, and before its comments, which cost the most to read
 			return { OR: labelled ? [...words.slice(0, 2), labelled, ...words.slice(2)] : words }

@@ -17,12 +17,14 @@ import { action as githubAction } from '~/routes/api.github.$projectId'
 import { loader as boardLoader } from '~/routes/tracker.$projectId'
 import { loader as commentsLoader } from '~/routes/tracker.$projectId_.comments'
 import { loader as historyLoader } from '~/routes/tracker.$projectId_.history'
+import { loader as searchLoader } from '~/routes/tracker.$projectId_.search'
 import { action as settingsAction, loader as settingsLoader } from '~/routes/tracker.$projectId_.settings'
 import { jsonToFormData } from '~/utils/deserialise'
 import { moveStory } from '~/utils/move-story.server'
 import { GITHUB_DELIVERIES_PER_MINUTE, GITHUB_FAILURES_PER_MINUTE } from '~/utils/rateLimit.server'
 import { userActor } from '~/utils/story-events.server'
 import { applyStoryState } from '~/utils/story-state'
+import { searchStories } from '~/utils/story-search.server'
 import { createTrackerDb } from '~/utils/tracker-db.server'
 import { sessionCookie, testContext } from './context'
 import { createTestDb } from './d1'
@@ -817,6 +819,88 @@ describe('a public board’s visitors', () => {
 		expect(viewer.comments[0]).toMatchObject({ author: 'octocat (GitHub)', content: expect.stringContaining('Initech') })
 		expect(viewer.history[0]).toMatchObject({ actor: 'octocat (GitHub)', newValue: expect.stringContaining('Secret-Plans') })
 	})
+
+	it('can’t search what a commit or pull request said, wrote or is called', async () => {
+		projectId = await newProject({ isPublic: true })
+		secret = await turnOn()
+		const [open, done] = [await addStory(), await addStory({ state: 'accepted' })]
+		await prisma.comment.create({ data: { storyId: open.id, content: 'Ask the walrus_club first', authorId: users.owner.id } })
+		const repo = { name: 'Secret_Plans', isPrivate: true }
+		await push([`[#${open.number}] [#${done.number}] Buy Initech_quietly at 50%off`], { repo })
+		await pull('opened', { title: `[Finishes #${open.number}] Zeppelin`, repo })
+
+		const Found = z.object({ rows: z.array(z.object({ number: z.number() })), total: z.number(), acceptedToo: z.number() })
+		const find = async (query: string, who: Who | null) => {
+			const headers = new Headers(who ? { Cookie: users[who].cookie } : {})
+			const request = new Request(`http://localhost/tracker/${projectId}/search?${new URLSearchParams({ q: query })}`, {
+				headers,
+			})
+			const { rows, total, acceptedToo } = Found.parse(await searchLoader({ request, params: { projectId }, context }))
+			return { numbers: rows.map(r => r.number), total, acceptedToo }
+		}
+		const nothing = { numbers: [], total: 0, acceptedToo: 0 }
+		const both = { numbers: [open.number, done.number], total: 2, acceptedToo: 0 }
+
+		// The team finds it, so these words are there to be found
+		expect(await find('initech', 'viewer')).toEqual({ numbers: [open.number], total: 1, acceptedToo: 1 })
+		// A % or _ is looked up by a query of its own
+		for (const word of ['secret_plans', '50%off', '_quietly'])
+			expect(await find(word, 'viewer'), word).toMatchObject({ numbers: [open.number], acceptedToo: 1 })
+		expect(await find('zeppelin', 'viewer')).toMatchObject({ numbers: [open.number] })
+		const said = [
+			'initech',
+			'_quietly',
+			'50%off',
+			'secret_plans',
+			'initech%',
+			'"buy initech"',
+			'zeppelin',
+			'octocat',
+			'pull',
+			'acme',
+		]
+		for (const word of [
+			...said,
+			'commit',
+			'github',
+			'mentioned',
+			'"github.com/acme"',
+			sha(`[#${open.number}] [#${done.number}] Buy Initech_quietly at 50%off`).slice(0, 7),
+		]) {
+			expect(await find(word, null), word).toEqual(nothing)
+			expect(await find(`${word} includedone:true`, null), word).toEqual(nothing)
+		}
+		for (const word of ['initech', '50%off', 'secret_plans']) {
+			expect(await find(`-${word} includedone:true`, null)).toEqual(both)
+			expect(await find(`(${word} OR nosuchword) includedone:true`, null)).toEqual(nothing)
+			expect(await find(`tax -(${word} OR nosuchword) includedone:true`, null)).toEqual(both)
+		}
+		// What people wrote is theirs to find, and that there is a comment at all, as the card says
+		for (const word of ['walrus', 'walrus_club'])
+			expect(await find(word, null)).toEqual({ ...nothing, numbers: [open.number], total: 1 })
+		expect(await find('has:comment includedone:true', null)).toEqual(both)
+	})
+
+	it('can’t spell a commit out letter by letter', async () => {
+		projectId = await newProject({ isPublic: true })
+		secret = await turnOn()
+		const story = await addStory()
+		await push([`[#${story.number}] Buy Initech`], { repo: { name: 'Secret-Plans', isPrivate: true } })
+		const { content } = await prisma.comment.findFirstOrThrow({ where: { storyId: story.id } })
+		const pieces = [
+			...new Set([1, 2, 3].flatMap(n => Array.from({ length: content.length - n }, (_, i) => content.slice(i, i + n)))),
+		]
+		const words = pieces.filter(
+			piece => /^[\w/.:-]+$/.test(piece) && !/^[-_]+$/.test(piece) && !'tax'.includes(piece.toLowerCase()),
+		)
+		expect(words.length).toBeGreaterThan(100)
+		const visitor = { access: 'public', userId: null } as const
+		for (const word of words) {
+			for (const query of [`"${word}"`, `"${word}_"`]) {
+				expect(await searchStories(prisma, projectId, query, visitor, { limit: 5 }), query).toMatchObject({ ok: true, total: 0 })
+			}
+		}
+	}, 60_000)
 
 	it('still see proof links into public repositories, and comments people wrote', async () => {
 		projectId = await newProject({ isPublic: true })
