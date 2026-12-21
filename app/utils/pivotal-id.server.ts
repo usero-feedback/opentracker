@@ -1,0 +1,117 @@
+import type { AppLoadContext } from 'react-router'
+import type { PrismaClient } from '@prisma/client'
+import { getPrisma } from './db.server'
+import { readChunks } from './id-chunks'
+import { importedPivotalId } from './pivotal-id'
+import { splitEvery } from './pivotal-import/chunks'
+
+// One UPDATE a story, since each gets its own value; with the request's own reads this stays well inside D1's 1000 queries
+export const FILL_BATCH = 400
+// A Worker holds six connections open at once
+const UPDATES_AT_ONCE = 6
+// More than any real project has with one id
+const MATCHES = 20
+
+/** Gives the next batch of a project's older imported stories the Pivotal id their description names. */
+export async function fillPivotalIds(prisma: PrismaClient, projectId: string): Promise<void> {
+	const project = await prisma.project.findUnique({
+		where: { id: projectId },
+		select: { pivotalIdsFrom: true, updatedAt: true },
+	})
+	if (!project || project.pivotalIdsFrom === null) return
+	const from = project.pivotalIdsFrom
+	const stories = await prisma.story.findMany({
+		where: { projectId, number: { gte: from }, pivotalId: null, description: { contains: 'Pivotal #' } },
+		orderBy: { number: 'asc' },
+		take: FILL_BATCH,
+		select: { id: true, number: true, description: true, updatedAt: true },
+	})
+	const named = stories.flatMap(story => {
+		const pivotalId = importedPivotalId(story.description)
+		return pivotalId === null ? [] : [{ id: story.id, pivotalId, updatedAt: story.updatedAt }]
+	})
+	for (const group of splitEvery(named, UPDATES_AT_ONCE)) {
+		await Promise.all(
+			group.map(({ id, pivotalId, updatedAt }) =>
+				// Nobody edited the story, so its updatedAt stays
+				prisma.story.updateMany({ where: { id, pivotalId: null }, data: { pivotalId, updatedAt } }),
+			),
+		)
+	}
+	const last = stories.at(-1)
+	await prisma.project.updateMany({
+		where: { id: projectId, pivotalIdsFrom: from },
+		data: { pivotalIdsFrom: last && stories.length === FILL_BATCH ? last.number + 1 : null, updatedAt: project.updatedAt },
+	})
+}
+
+/** After the response. A batch that fails is tried again on a later load. */
+export function fillPivotalIdsLater(context: AppLoadContext, projectId: string): void {
+	const fill = fillPivotalIds(getPrisma({ context }), projectId).catch((error: unknown) =>
+		console.error(`fillPivotalIds failed (projectId=${projectId}):`, error),
+	)
+	context.cloudflare.ctx.waitUntil(fill)
+}
+
+/** Stories in these projects with this Pivotal id, lowest number first, filled in yet or not. */
+async function withPivotalId(prisma: PrismaClient, projectIds: readonly string[], pivotalId: string) {
+	const select = { id: true, projectId: true, number: true } as const
+	const [stories, unfilled] = await Promise.all([
+		readChunks(projectIds, ids =>
+			prisma.story.findMany({ where: { projectId: { in: ids }, pivotalId }, select, take: MATCHES, orderBy: { number: 'asc' } }),
+		),
+		readChunks(projectIds, ids =>
+			prisma.project.findMany({ where: { id: { in: ids }, pivotalIdsFrom: { not: null } }, select: { id: true } }),
+		),
+	])
+	const named = await readChunks(
+		unfilled.map(p => p.id),
+		ids =>
+			prisma.story.findMany({
+				where: { projectId: { in: ids }, pivotalId: null, description: { contains: `Pivotal #${pivotalId}` } },
+				select: { ...select, description: true },
+			}),
+	)
+	return [...stories, ...named.filter(s => importedPivotalId(s.description) === pivotalId)].sort((a, b) => a.number - b.number)
+}
+
+/** The stories an id names in one project: the one with that number here first, then any with it as their Pivotal id. */
+export async function storyIdsFor(prisma: PrismaClient, projectId: string, id: string): Promise<string[]> {
+	const number = Number(id)
+	const [numbered, fromPivotal] = await Promise.all([
+		// Past the column's range there is nothing to find, and asking would throw
+		number > 2 ** 31 - 1 ? null : prisma.story.findFirst({ where: { projectId, number }, select: { id: true } }),
+		withPivotalId(prisma, [projectId], id),
+	])
+	const ids = [...(numbered ? [numbered] : []), ...fromPivotal].map(story => story.id)
+	return [...new Set(ids)].slice(0, MATCHES)
+}
+
+/** The story with this Pivotal id in this person's projects; in several, the project someone worked in last. */
+export async function findPivotalStory(
+	prisma: PrismaClient,
+	userId: string,
+	pivotalId: string,
+): Promise<{ projectId: string; number: number } | null> {
+	const memberships = await prisma.projectMember.findMany({ where: { userId }, select: { projectId: true } })
+	const stories = await withPivotalId(
+		prisma,
+		memberships.map(m => m.projectId),
+		pivotalId,
+	)
+	const byProject = new Map<string, { projectId: string; number: number }>()
+	for (const { projectId, number } of stories) if (!byProject.has(projectId)) byProject.set(projectId, { projectId, number })
+	const candidates = [...byProject.values()]
+	if (candidates.length <= 1) return candidates[0] ?? null
+	const latest = await Promise.all(
+		candidates.map(async story => {
+			const event = await prisma.storyEvent.findFirst({
+				where: { projectId: story.projectId },
+				orderBy: { createdAt: 'desc' },
+				select: { createdAt: true },
+			})
+			return { story, at: event?.createdAt.getTime() ?? 0 }
+		}),
+	)
+	return latest.reduce((best, next) => (next.at > best.at ? next : best)).story
+}

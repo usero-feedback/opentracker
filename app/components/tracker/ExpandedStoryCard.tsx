@@ -213,6 +213,7 @@ export function ExpandedStoryDetails({ story, allLabels, onClose }: ExpandedStor
 						</button>
 					)}
 					<div className='flex-1' />
+					{story.pivotalId !== null && <span className='text-xs text-slate-500'>Pivotal #{story.pivotalId}</span>}
 					<button
 						type='button'
 						onClick={onClose}

@@ -3,6 +3,7 @@ import { projectChanged } from '~/live/notify.server'
 import { queueWebhook } from '~/webhooks/queue.server'
 import { iterationNumberAt } from './iterations'
 import { listMembers } from './members.server'
+import { importedPivotalId } from './pivotal-id'
 import { canOwnStories } from './owners'
 import { replaceOwners } from './owners.server'
 import { CALENDAR_SELECT, projectCalendar } from './project-settings'
@@ -102,6 +103,8 @@ export async function moveStory(
 				acceptedAt: fields.acceptedAt,
 				projectId: toProjectId,
 				number,
+				// The target may be past filling these in
+				pivotalId: story.pivotalId ?? importedPivotalId(story.description),
 				position,
 				labels: { deleteMany: {}, create: labelIds.map(id => ({ label: { connect: { id } } })) },
 			},

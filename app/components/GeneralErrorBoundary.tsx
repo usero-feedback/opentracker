@@ -37,7 +37,9 @@ function ErrorView({ withHeader }: { withHeader: boolean }) {
 							? 'Reload the page, or try again in a minute.'
 							: pathname.startsWith('/tracker/')
 								? "This project doesn't exist, or it isn't shared with you."
-								: 'Check the link and try again.'}
+								: pathname.startsWith('/pivotal/')
+									? 'None of your projects has a story with this Pivotal id.'
+									: 'Check the link and try again.'}
 					</p>
 					<Link
 						to={home.to}

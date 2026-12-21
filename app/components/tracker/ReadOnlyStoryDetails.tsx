@@ -53,6 +53,7 @@ export function ReadOnlyStoryDetails({ story, onClose }: { story: Story; onClose
 					<span aria-live='polite'>{copied ? 'Copied' : 'Copy link'}</span>
 				</button>
 				<div className='flex-1' />
+				{story.pivotalId !== null && <span className='text-xs text-slate-500'>Pivotal #{story.pivotalId}</span>}
 				<button
 					type='button'
 					onClick={onClose}

@@ -164,6 +164,7 @@ export function serializeStory(ctx: McpContext, project: StoryProject, story: St
 	return {
 		id: story.id,
 		number: story.number,
+		pivotalId: story.pivotalId,
 		title: story.title,
 		description: story.description,
 		type: story.type,

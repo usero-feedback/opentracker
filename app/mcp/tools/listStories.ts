@@ -1,5 +1,7 @@
 import type { Prisma, PrismaClient } from '@prisma/client'
 import { z } from 'zod'
+import { idInSearch } from '~/utils/pivotal-id'
+import { storyIdsFor } from '~/utils/pivotal-id.server'
 import { loadProjectedDates, projectedDay } from '~/utils/projected-dates.server'
 import { REJECTION_PREFIX } from '~/utils/rejection'
 import { WORK_IN_PROGRESS_STATES } from '~/utils/story-position'
@@ -22,7 +24,15 @@ export const STORY_FILTERS = {
 	state: storyStateArg.optional().describe('Only stories in this state.'),
 	type: storyTypeArg.optional().describe('Only stories of this type.'),
 	label: z.string().trim().min(1).optional().describe('Only stories carrying this label name (exact).'),
-	search: z.string().trim().min(1).max(200).optional().describe('Case-insensitive substring match on title or description.'),
+	search: z
+		.string()
+		.trim()
+		.min(1)
+		.max(200)
+		.optional()
+		.describe(
+			'Case-insensitive substring match on title or description. An id, "187000109" or "#12", also finds the story with that number, then any with that Pivotal Tracker id: they come first, accepted or not.',
+		),
 	owner: z
 		.string()
 		.trim()
@@ -61,15 +71,32 @@ export async function rejectionComments(
 export async function storyPage(ctx: McpContext, project: StoryProject, args: StoryPageArgs): Promise<McpToolResult> {
 	// `contains` is LIKE on SQLite: case-insensitive for ASCII already.
 	const where: Prisma.StoryWhereInput = { projectId: project.id }
-	where.state = args.state ?? { not: 'accepted' }
 	if (args.type) where.type = args.type
 	if (args.label) where.labels = { some: { label: { name: args.label } } }
-	if (args.search) where.OR = [{ title: { contains: args.search } }, { description: { contains: args.search } }]
 	if (args.owner) {
 		const owner = await resolveMemberArg(ctx, project.id, args.owner)
 		if (!owner.ok) return { error: owner.error }
 		where.owners = { some: { userId: owner.member.userId } }
 	}
+
+	// Stories an id names lead the list, accepted ones too: old commits mostly cite finished work
+	const id = args.search ? idInSearch(args.search) : null
+	const ids = id === null ? [] : await storyIdsFor(ctx.prisma, project.id, id)
+	const named =
+		ids.length === 0
+			? []
+			: await ctx.prisma.story.findMany({
+					where: { AND: [where, { state: args.state, id: { in: ids } }] },
+					include: LIST_INCLUDE,
+				})
+	named.sort((a, b) => ids.indexOf(a.id) - ids.indexOf(b.id))
+	const namedPage = named.slice(args.offset, args.offset + args.limit)
+
+	where.state = args.state ?? { not: 'accepted' }
+	if (args.search) where.OR = [{ title: { contains: args.search } }, { description: { contains: args.search } }]
+	if (named.length > 0) where.id = { notIn: named.map(s => s.id) }
+	const offset = Math.max(0, args.offset - named.length)
+	const limit = args.limit - namedPage.length
 
 	// Board order, paged across segments: work in progress, then the rest of Current, then the icebox, each by position
 	const segments: Prisma.StoryWhereInput[] = [
@@ -78,12 +105,12 @@ export async function storyPage(ctx: McpContext, project: StoryProject, args: St
 		{ AND: [where, { state: 'unscheduled' }] },
 	]
 	const counts = await Promise.all(segments.map(segment => ctx.prisma.story.count({ where: segment })))
-	const totalCount = counts.reduce((sum, count) => sum + count, 0)
+	const totalCount = counts.reduce((sum, count) => sum + count, named.length)
 	let skipBefore = 0
 	const pages = segments.map((segment, i) => {
-		const skip = Math.max(0, args.offset - skipBefore)
-		const takenBefore = Math.max(0, Math.min(skipBefore - args.offset, args.limit))
-		const take = Math.min(args.limit - takenBefore, counts[i] - skip)
+		const skip = Math.max(0, offset - skipBefore)
+		const takenBefore = Math.max(0, Math.min(skipBefore - offset, limit))
+		const take = Math.min(limit - takenBefore, counts[i] - skip)
 		skipBefore += counts[i]
 		return take <= 0
 			? Promise.resolve([])
@@ -95,7 +122,7 @@ export async function storyPage(ctx: McpContext, project: StoryProject, args: St
 					take,
 				})
 	})
-	const rows = (await Promise.all(pages)).flat()
+	const rows = [...namedPage, ...(await Promise.all(pages)).flat()]
 
 	const [stories, commentsByStory] = await Promise.all([toListStories(ctx.prisma, rows), rejectionComments(ctx.prisma, rows)])
 
@@ -122,7 +149,7 @@ export async function storyPage(ctx: McpContext, project: StoryProject, args: St
 
 export const listStories = defineTool({
 	name: 'list_stories',
-	description: `List stories in a project in board order, without comments: the current iteration and backlog top to bottom (work in progress first, then unstarted), then the icebox top to bottom. Filter by state, type, label name, text or owner ("me" lists your own work); accepted stories are excluded unless you ask for state "accepted". Pages of ${LIST_STORIES_DEFAULT_LIMIT} (max ${LIST_STORIES_MAX_LIMIT}); when hasMore is true call again with offset = nextOffset. A release in the current iteration or backlog has projectedDate (YYYY-MM-DD), the last day of the iteration it lands in at the current velocity; compare it with deadline. It is null on everything else. Use get_story for one story with its comments.`,
+	description: `List stories in a project in board order, without comments: the current iteration and backlog top to bottom (work in progress first, then unstarted), then the icebox top to bottom. Filter by state, type, label name, text or owner ("me" lists your own work); accepted stories are excluded unless you ask for state "accepted" or search for one by id. A story imported from Pivotal Tracker has its old id as pivotalId, so an id cited in an old commit or PR finds it: pass it as search. Pages of ${LIST_STORIES_DEFAULT_LIMIT} (max ${LIST_STORIES_MAX_LIMIT}); when hasMore is true call again with offset = nextOffset. A release in the current iteration or backlog has projectedDate (YYYY-MM-DD), the last day of the iteration it lands in at the current velocity; compare it with deadline. It is null on everything else. Use get_story for one story with its comments.`,
 	inputSchema: { projectId: projectIdArg, ...STORY_FILTERS, ...PAGE_ARGS },
 	readOnly: true,
 	handler: async (args, ctx) => {

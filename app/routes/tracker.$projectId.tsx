@@ -58,6 +58,8 @@ import { epicDescriptionArg, epicNameArg, epicRankArg } from '~/utils/epics'
 import { createEpic, deleteEpic, listEpics, updateEpic } from '~/utils/epics.server'
 import { namesStory, parseStoryParam } from '~/utils/story-link'
 import { needsBoardLoad } from '~/utils/board-url'
+import { hasId, idInSearch } from '~/utils/pivotal-id'
+import { fillPivotalIdsLater } from '~/utils/pivotal-id.server'
 import { useBoardUrl } from '~/hooks/use-board-url'
 import { useLiveBoard } from '~/hooks/use-live-board'
 import { boardCache } from '~/live/board-cache'
@@ -85,6 +87,7 @@ import {
 } from '~/components/tracker'
 import { Wordmark } from '~/components/Wordmark'
 import { DoneView, windowDone } from '~/components/tracker/DoneView'
+import { FoundById, foundOutside, useFoundById } from '~/components/tracker/FoundById'
 import { HoldTyping } from '~/components/tracker/HoldTyping'
 import { MissingStory } from '~/components/tracker/MissingStory'
 import { ShowMore } from '~/components/tracker/ShowMore'
@@ -166,6 +169,7 @@ export const loader = async ({ params, request, context }: LoaderFunctionArgs) =
 			estimateBugsAndChores: true,
 			isPublic: true,
 			nextStoryNumber: true,
+			pivotalIdsFrom: true,
 			...CALENDAR_SELECT,
 		},
 	})
@@ -176,6 +180,7 @@ export const loader = async ({ params, request, context }: LoaderFunctionArgs) =
 		if (!user) throw redirect(getLoginRedirectString(request))
 		throw new Response('Project not found', { status: 404 })
 	}
+	if (project.pivotalIdsFrom !== null && access !== 'public') fillPivotalIdsLater(context, projectId)
 
 	try {
 		const trackerDb = createTrackerDb(prisma, projectId)
@@ -720,6 +725,7 @@ function usePendingCreates() {
 			return {
 				id: data.id as string,
 				number: 0, // Placeholder for optimistic UI - server will assign real number
+				pivotalId: null,
 				title: data.title as string,
 				description: (data.description as string) || '',
 				type: storyType,
@@ -1127,6 +1133,7 @@ export default function Tracker() {
 	const [addStoryTo, setAddStoryTo] = useState<{ column: AddStoryDestination; title: string; clear?: () => void } | null>(null)
 	const openDetails = (column: AddStoryDestination, title: string, clear: () => void) => setAddStoryTo({ column, title, clear })
 	const [searchQuery, setSearchQuery] = useState('')
+	const foundById = useFoundById(searchQuery)
 	const [activeStory, setActiveStory] = useState<Story | null>(null)
 	const [draggingEpic, setDraggingEpic] = useState(false)
 	useLiveBoard(board, { paused: activeStory !== null || draggingEpic })
@@ -1170,6 +1177,13 @@ export default function Tracker() {
 		setMobileTab('current')
 		setScrollToStory({ number: storyNumber, smooth: true })
 		boardUrl.openStory(storyNumber, 'current')
+	}
+	const openFound = (story: { number: number; state: string }) => {
+		// The search would hide the rest of the column it opens in
+		setSearchQuery('')
+		if (story.state !== 'accepted') return openOnBoard(story.number)
+		setScrollToStory({ number: story.number, smooth: false })
+		boardUrl.openStory(story.number, 'done')
 	}
 	useEffect(() => {
 		if (scrollToStory === null || scrollToStory.number !== expandedStoryNumber) return
@@ -1318,7 +1332,13 @@ export default function Tracker() {
 	const filterStories = (stories: Story[]) => {
 		if (!searchQuery) return stories
 		const query = searchQuery.toLowerCase()
-		return stories.filter(s => s.title.toLowerCase().includes(query) || s.labels.some(l => l.name.toLowerCase().includes(query)))
+		const id = idInSearch(searchQuery)
+		return stories.filter(
+			s =>
+				(id !== null && hasId(s, id)) ||
+				s.title.toLowerCase().includes(query) ||
+				s.labels.some(l => l.name.toLowerCase().includes(query)),
+		)
 	}
 
 	// DnD handlers
@@ -1462,6 +1482,7 @@ export default function Tracker() {
 		<ShowMore key='show-more' hidden={iceboxWindow.hidden} onShowMore={() => setIceboxLimit(n => n + LIST_WINDOW)} />,
 		...iceboxWindow.kept.map(columnCard),
 	]
+	const foundOutsideIcebox = foundOutside(foundById, visibleIceboxStories)
 	const filteredDoneStories = filterStories(doneStories)
 	const shownDoneStories = useMemo(
 		() => windowDone(filteredDoneStories, project.calendar, doneLimit),
@@ -1743,6 +1764,7 @@ export default function Tracker() {
 											)}
 
 											<div className='flex-1 overflow-y-auto'>
+												<FoundById stories={foundOutsideIcebox} onOpen={openFound} />
 												<DroppableColumn id='icebox-column' stories={shownIceboxStories}>
 													{iceboxCards}
 													{projectIsEmpty ? (
@@ -1753,7 +1775,8 @@ export default function Tracker() {
 															Connect an agent
 														</Link>
 													) : (
-														visibleIceboxStories.length === 0 && (
+														visibleIceboxStories.length === 0 &&
+														foundOutsideIcebox.length === 0 && (
 															<div className='p-4 text-center text-sm text-slate-500'>
 																{searchQuery ? `No stories match "${searchQuery}"` : 'Nothing in the Icebox'}
 															</div>
@@ -1787,9 +1810,10 @@ export default function Tracker() {
 										{!readOnly && <AddStoryRow column='icebox' onAdded={handleAdded} onDetails={openDetails} />}
 
 										<div className='flex-1 overflow-y-auto'>
+											<FoundById stories={foundOutsideIcebox} onOpen={openFound} />
 											<DroppableColumn id='icebox-column' stories={shownIceboxStories}>
 												{iceboxCards}
-												{visibleIceboxStories.length === 0 && (
+												{visibleIceboxStories.length === 0 && foundOutsideIcebox.length === 0 && (
 													<div className='p-4 text-center text-sm text-slate-500'>
 														{searchQuery ? `No stories match "${searchQuery}"` : 'Nothing in the Icebox'}
 													</div>
@@ -1880,6 +1904,7 @@ export default function Tracker() {
 											className={`flex-1 overflow-y-auto ${allDoneStories === null ? 'animate-pulse' : ''}`}
 											aria-busy={allDoneStories === null}
 										>
+											<FoundById stories={foundOutside(foundById, filteredDoneStories)} onOpen={openFound} />
 											<DroppableColumn id='done-column' stories={shownDoneStories}>
 												<DoneView
 													stories={shownDoneStories}
