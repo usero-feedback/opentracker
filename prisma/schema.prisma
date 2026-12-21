@@ -349,7 +349,9 @@ model StoryGitHubRef {
   story     Story    @relation(fields: [storyId], references: [id], onDelete: Cascade)
   // A commit's full id, or pull:<repository id>:<number>, with :merged for its merge
   ref       String
-  createdAt DateTime @default(now())
+  claimedAt DateTime
+  // Null while a delivery is on it, or for good when that delivery was cut off; then another may claim it again
+  doneAt    DateTime?
 
   @@id([storyId, ref])
 }

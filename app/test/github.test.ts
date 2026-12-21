@@ -5,7 +5,7 @@ import type { AppLoadContext } from 'react-router'
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import { z } from 'zod'
 import { applyPush, MAX_STORIES } from '~/github/apply.server'
-import { oncePerRef } from '~/github/claims.server'
+import { ABANDONED_MS, oncePerRef } from '~/github/claims.server'
 import { MAX_LISTED } from '~/github/comment'
 import { recordDelivery } from '~/github/connection.server'
 import { MAX_BODY_BYTES, SMALL_BODY_BYTES } from '~/github/delivery.server'
@@ -635,6 +635,50 @@ describe('when things go wrong or change halfway', () => {
 		await oncePerRef(prisma, story.id, ['a', 'b'], run)
 		await oncePerRef(prisma, story.id, ['a', 'b'], run)
 		expect(run.mock.calls).toEqual([[new Set(['a'])], [new Set(['b'])]])
+	})
+
+	it('finishes a delivery that was cut off, once, when it is sent again a minute later', async () => {
+		const story = await addStory()
+		const payload = PushPayload.parse(pushPayload([`[Finishes #${story.number}] Tax`, `[#${story.number}] More tax`]))
+		// Cut off between claiming the commits and moving the story: neither a result nor an error
+		const cutOff = new Proxy(prisma, {
+			get(target, prop) {
+				return prop === 'project' ? { findUniqueOrThrow: () => new Promise(() => {}) } : Reflect.get(target, prop)
+			},
+		})
+		await prisma.story.update({ where: { id: story.id }, data: { state: 'unscheduled', iteration: null } })
+		void applyPush(cutOff, projectId, payload)
+		await vi.waitFor(async () => expect(await prisma.storyGitHubRef.count({ where: { storyId: story.id } })).toBe(2))
+
+		await applyPush(prisma, projectId, payload)
+		expect(await saved(story.id)).toMatchObject({ state: 'unscheduled', comments: [] })
+
+		await prisma.storyGitHubRef.updateMany({
+			where: { storyId: story.id },
+			data: { claimedAt: new Date(Date.now() - ABANDONED_MS) },
+		})
+		await Promise.all(Array.from({ length: 4 }, () => applyPush(prisma, projectId, payload)))
+		expect(await saved(story.id)).toMatchObject({ state: 'finished', comments: [{}] })
+		expect(await moves(story.id)).toHaveLength(1)
+
+		// Done is done, however old
+		await prisma.storyGitHubRef.updateMany({ where: { storyId: story.id }, data: { claimedAt: new Date(0) } })
+		await applyPush(prisma, projectId, payload)
+		expect(await commentsOf(story.id)).toHaveLength(1)
+	})
+
+	it('claims what was cut off together with what is new', async () => {
+		const story = await addStory()
+		await prisma.storyGitHubRef.createMany({
+			data: [
+				{ storyId: story.id, ref: 'cut off', claimedAt: new Date(0) },
+				{ storyId: story.id, ref: 'done', claimedAt: new Date(0), doneAt: new Date(0) },
+				{ storyId: story.id, ref: 'being done', claimedAt: new Date() },
+			],
+		})
+		const run = vi.fn(async () => {})
+		await oncePerRef(prisma, story.id, ['cut off', 'done', 'being done', 'new'], run)
+		expect(run.mock.calls).toEqual([[new Set(['cut off', 'new'])]])
 	})
 
 	it('says in settings when a story could not be updated, and still updates the others', async () => {

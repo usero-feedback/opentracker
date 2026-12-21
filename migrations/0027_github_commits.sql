@@ -21,7 +21,8 @@ CREATE TABLE "GitHubRepo" (
 CREATE TABLE "StoryGitHubRef" (
     "storyId" TEXT NOT NULL,
     "ref" TEXT NOT NULL,
-    "createdAt" DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    "claimedAt" DATETIME NOT NULL,
+    "doneAt" DATETIME,
 
     PRIMARY KEY ("storyId", "ref"),
     CONSTRAINT "StoryGitHubRef_storyId_fkey" FOREIGN KEY ("storyId") REFERENCES "Story" ("id") ON DELETE CASCADE ON UPDATE CASCADE
