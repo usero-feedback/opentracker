@@ -119,7 +119,7 @@ Without both keys the button is hidden and email and password work as usual.
 If an account with that email already exists, the person enters its password once to connect Google. With a Gmail or Google
 Workspace address they can also connect without the password: that removes it, deletes the account's API keys, cancels the invites
 it sent that nobody has accepted and logs out every other browser. Projects stay, with their people and webhooks. For any other
-address Google can't prove who owns it today, so the password is the only way.
+address Google can't prove who owns it today, so they need the password, or a new one through "Forgot password?".
 
 ## Migrations
 
