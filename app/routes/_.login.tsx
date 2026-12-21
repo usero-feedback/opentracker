@@ -17,6 +17,7 @@ import { GeneralErrorBoundary } from '~/components/GeneralErrorBoundary'
 import { GoogleSignInLink } from '~/components/GoogleSignInLink'
 import { PasswordInput } from '~/components/PasswordInput'
 import { StatusButton } from '~/components/StatusButton'
+import { UnderPassword } from '~/components/UnderPassword'
 import { Input } from '~/components/ui/input'
 import { EmailSchema, getRedirectToFromSearchParams, PasswordSchema } from '~/types'
 import { trackEvent } from '~/utils/events.server'
@@ -59,9 +60,9 @@ export const action = async ({ request, context }: ActionFunctionArgs) => {
 			const existingUser = await prisma.user.findUnique({
 				where: { email: normaliseEmail(parsed.email) },
 			})
-			// Same message whether the email exists or not, so login can't be used to enumerate accounts.
-			const invalid = new Error('Invalid email or password')
-			if (isNullOrUndefined(existingUser)) throw invalid
+			// Same answer whether the email exists or not, so login can't be used to enumerate accounts.
+			const invalid = { passwordError: 'Invalid email or password' }
+			if (isNullOrUndefined(existingUser)) return invalid
 			const isCorrectPassword = await passwordService.verifyPassword(existingUser.password, parsed.password)
 			if (isCorrectPassword) {
 				// Track login event (non-blocking, uses waitUntil)
@@ -69,7 +70,7 @@ export const action = async ({ request, context }: ActionFunctionArgs) => {
 
 				return createUserSessionAndRedirect(existingUser, context, redirectTo, request)
 			} else {
-				throw invalid
+				return invalid
 			}
 		},
 		request,
@@ -78,7 +79,8 @@ export const action = async ({ request, context }: ActionFunctionArgs) => {
 }
 
 export default function Component() {
-	const fetcher = useFetcher()
+	const fetcher = useFetcher<{ passwordError?: string }>()
+	const refused = fetcher.state === 'idle' ? fetcher.data?.passwordError : undefined
 	const [searchParams] = useSearchParams()
 	const { invite, google, canReset } = useLoaderData<typeof loader>()
 	const prefillEmail = invite?.email ?? ''
@@ -123,13 +125,14 @@ export default function Component() {
 							autoComplete='current-password'
 							autoFocus={prefilled}
 						/>
-						<RHFError errors={errors} name='password' />
+						<UnderPassword error={errors.password?.message ?? refused}>
+							{canReset && <ForgotPasswordLink redirectTo={getRedirectToFromSearchParams(searchParams)} />}
+						</UnderPassword>
 					</div>
 					<StatusButton className='w-full bg-blue-600 text-white hover:bg-blue-500' status={fetcher.state} type='submit'>
 						Log In
 					</StatusButton>
 				</form>
-				{canReset && <ForgotPasswordLink redirectTo={getRedirectToFromSearchParams(searchParams)} />}
 				<p className='mt-4 text-center text-sm'>
 					Don't have an account?{' '}
 					<Link to={`${routes.signup}?${searchParams.toString()}`} className='underline'>

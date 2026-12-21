@@ -4,11 +4,11 @@ import { useForm } from 'react-hook-form'
 import { useFetcher, useLoaderData, type ActionFunctionArgs, type LoaderFunctionArgs, type MetaFunction } from 'react-router'
 import { z } from 'zod'
 import { passwordService } from '~/backend/passwordService'
-import { RHFError } from '~/components/ErrorText'
 import { ForgotPasswordLink } from '~/components/ForgotPasswordLink'
 import { GeneralErrorBoundary } from '~/components/GeneralErrorBoundary'
 import { PasswordInput } from '~/components/PasswordInput'
 import { StatusButton } from '~/components/StatusButton'
+import { UnderPassword } from '~/components/UnderPassword'
 import { closeOpenBoards } from '~/utils/accountAccess.server'
 import { getPrisma } from '~/utils/db.server'
 import { deserialise, jsonToFormData } from '~/utils/deserialise'
@@ -63,7 +63,7 @@ export const action = async ({ request, context }: ActionFunctionArgs) => {
 			if (input.type === 'password') {
 				const account = await prisma.user.findUnique({ where: { id: userId }, select: { password: true } })
 				const correct = account !== null && (await passwordService.verifyPassword(account.password, input.password))
-				if (!correct) throw new Error('Incorrect password')
+				if (!correct) return { passwordError: 'Incorrect password' }
 			}
 			const user =
 				input.type === 'password' ? await linkGoogle(prisma, userId, google) : await resetAndLinkGoogle(prisma, userId, google)
@@ -78,7 +78,8 @@ export const action = async ({ request, context }: ActionFunctionArgs) => {
 
 export default function ConnectGoogle() {
 	const { email, authoritative, redirectTo, canReset } = useLoaderData<typeof loader>()
-	const passwordFetcher = useFetcher()
+	const passwordFetcher = useFetcher<{ passwordError?: string }>()
+	const refused = passwordFetcher.state === 'idle' ? passwordFetcher.data?.passwordError : undefined
 	const resetFetcher = useFetcher()
 	const busy = passwordFetcher.state !== 'idle' || resetFetcher.state !== 'idle'
 	const {
@@ -106,7 +107,10 @@ export default function ConnectGoogle() {
 					{/* Tells a password manager which account to fill */}
 					<input type='email' value={email} autoComplete='username' readOnly hidden />
 					<PasswordInput {...register('password')} placeholder='Password' autoComplete='current-password' autoFocus />
-					<RHFError errors={errors} name='password' />
+					<UnderPassword error={errors.password?.message ?? refused}>
+						{/* With an address Google vouches for, the choice below is the shorter way */}
+						{canReset && !authoritative && <ForgotPasswordLink redirectTo={redirectTo} />}
+					</UnderPassword>
 					<StatusButton
 						className='w-full bg-blue-600 text-white hover:bg-blue-500'
 						status={passwordFetcher.state}
@@ -116,7 +120,6 @@ export default function ConnectGoogle() {
 						Connect Google
 					</StatusButton>
 				</form>
-				{canReset && <ForgotPasswordLink redirectTo={redirectTo} />}
 				{authoritative && (
 					<details className='group mt-4 text-sm'>
 						<summary className='mx-auto flex w-fit cursor-pointer list-none items-center gap-1 py-2 text-slate-300 hover:text-slate-50 [&::-webkit-details-marker]:hidden'>

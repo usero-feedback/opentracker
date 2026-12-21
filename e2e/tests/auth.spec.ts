@@ -32,7 +32,7 @@ test.describe.serial('Authentication', () => {
 		await waitForHydration(page)
 		await fillAuthForm(page, email, 'WrongPassword123!')
 		await page.getByRole('button', { name: 'Log In' }).click()
-		await expect(page.getByText('Invalid email or password', { exact: true })).toBeVisible({ timeout: 10000 })
+		await expect(page.getByRole('alert').filter({ hasText: 'Invalid email or password' })).toBeVisible({ timeout: 10000 })
 		await expect(page).toHaveURL(/\/login/)
 	})
 
@@ -41,7 +41,7 @@ test.describe.serial('Authentication', () => {
 		await waitForHydration(page)
 		await fillAuthForm(page, generateTestEmail(), 'SomePassword123!')
 		await page.getByRole('button', { name: 'Log In' }).click()
-		await expect(page.getByText('Invalid email or password', { exact: true })).toBeVisible({ timeout: 10000 })
+		await expect(page.getByRole('alert').filter({ hasText: 'Invalid email or password' })).toBeVisible({ timeout: 10000 })
 		await expect(page).toHaveURL(/\/login/)
 	})
 

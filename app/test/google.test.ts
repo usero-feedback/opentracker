@@ -612,10 +612,10 @@ describe('a Google-only account', () => {
 		expect(await passwordService.verifyPassword('', '')).toBe(false)
 		const b = browser()
 		const request = b.request('/login', { email: person.email, password: PASSWORD })
-		const result = await loginAction({ request, params: {}, context: fresh() })
-		if (result instanceof Response) throw new Error('expected a refusal')
-		b.take(new Headers(result.init?.headers))
-		expect(await toastOf(b)).toBe('Invalid email or password')
+		const refusal = { passwordError: 'Invalid email or password' }
+		expect(await loginAction({ request, params: {}, context: fresh() })).toEqual(refusal)
+		const unknown = b.request('/login', { email: newPerson().email, password: PASSWORD })
+		expect(await loginAction({ request: unknown, params: {}, context: fresh() })).toEqual(refusal)
 	})
 
 	it('cannot be given a password by a session that is reset while the request runs', async () => {

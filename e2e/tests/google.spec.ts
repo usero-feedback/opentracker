@@ -104,7 +104,7 @@ test('connects to an account with a password once the password is given', async 
 
 	await visitor.page.getByPlaceholder('Password').fill('NotThePassword1!')
 	await visitor.page.getByRole('button', { name: 'Connect Google' }).click()
-	await expect(visitor.page.getByText('Incorrect password', { exact: true })).toBeVisible()
+	await expect(visitor.page.getByRole('alert').filter({ hasText: 'Incorrect password' })).toBeVisible()
 
 	await visitor.page.getByPlaceholder('Password').fill(password)
 	await visitor.page.getByRole('button', { name: 'Connect Google' }).click()
@@ -127,6 +127,7 @@ test('asks for the password even when the browser is logged in to the account, a
 	await waitForHydration(page)
 	// Google does not vouch for this address, so only the password proves whose account it is
 	await expect(page.getByText("I don't know the password")).toHaveCount(0)
+	await expect(page.getByRole('link', { name: 'Forgot password?' })).toBeVisible()
 	await page.getByPlaceholder('Password').fill(password)
 	await page.getByRole('button', { name: 'Connect Google' }).click()
 	await page.waitForURL('/tracker/new')
@@ -151,6 +152,7 @@ test('connecting without the password ends the old session, key and password, an
 	await waitForHydration(owner.page)
 	const consequence = owner.page.getByText('The password and all API keys stop working')
 	await expect(consequence).toBeHidden()
+	await expect(owner.page.getByRole('link', { name: 'Forgot password?' })).toHaveCount(0)
 	await owner.page.getByText("I don't know the password").click()
 	await expect(consequence).toBeVisible()
 	await owner.page.getByRole('button', { name: 'Remove password and connect' }).click()
