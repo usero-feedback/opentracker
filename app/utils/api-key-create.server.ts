@@ -2,10 +2,15 @@ import { Prisma, type PrismaClient } from '@prisma/client'
 import { sameKeyName } from '~/components/ApiKeysSection'
 import { apiKeyStorageFields, generateApiKey } from './api-auth.server'
 
-export type CreateApiKeyResult = { apiKey: string } | { duplicateName: true }
+export type CreateApiKeyResult = { apiKey: string } | { duplicateName: true } | { sessionEnded: true }
 
 // The check catches names differing only in case; the unique index catches two submits racing past it
-export async function createApiKey(prisma: PrismaClient, userId: string, name: string): Promise<CreateApiKeyResult> {
+export async function createApiKey(
+	prisma: PrismaClient,
+	user: { id: string; sessionVersion: number },
+	name: string,
+): Promise<CreateApiKeyResult> {
+	const userId = user.id
 	const keys = await prisma.apiKey.findMany({ where: { userId }, select: { name: true } })
 	if (keys.some(k => sameKeyName(k.name, name))) return { duplicateName: true }
 	const apiKey = generateApiKey()
@@ -15,6 +20,12 @@ export async function createApiKey(prisma: PrismaClient, userId: string, name: s
 	} catch (error) {
 		if (isKeyNameViolation(error)) return { duplicateName: true }
 		throw error
+	}
+	// A reset raises the version before it deletes keys, so one of the two always removes a key made during it
+	const now = await prisma.user.findUnique({ where: { id: userId }, select: { sessionVersion: true } })
+	if (now?.sessionVersion !== user.sessionVersion) {
+		await prisma.apiKey.deleteMany({ where: { userId, keyHash } })
+		return { sessionEnded: true }
 	}
 	return { apiKey }
 }

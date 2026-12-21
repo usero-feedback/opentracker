@@ -20,13 +20,13 @@ afterAll(async () => {
 describe('createApiKey', () => {
 	it('refuses a name already taken, whatever its case', async () => {
 		const user = await prisma.user.create({ data: { email: 'case@example.com', password: 'x' } })
-		expect(await createApiKey(prisma, user.id, 'Laptop')).toHaveProperty('apiKey')
-		expect(await createApiKey(prisma, user.id, 'laptop')).toEqual({ duplicateName: true })
+		expect(await createApiKey(prisma, user, 'Laptop')).toHaveProperty('apiKey')
+		expect(await createApiKey(prisma, user, 'laptop')).toEqual({ duplicateName: true })
 	})
 
 	it('keeps one key when two submits with the same name race past the check', async () => {
 		const user = await prisma.user.create({ data: { email: 'race@example.com', password: 'x' } })
-		const results = await Promise.all([createApiKey(prisma, user.id, 'CI'), createApiKey(prisma, user.id, 'CI')])
+		const results = await Promise.all([createApiKey(prisma, user, 'CI'), createApiKey(prisma, user, 'CI')])
 		expect(results.filter(r => 'apiKey' in r)).toHaveLength(1)
 		expect(results.filter(r => 'duplicateName' in r)).toHaveLength(1)
 		expect(await prisma.apiKey.count({ where: { userId: user.id } })).toBe(1)
@@ -37,13 +37,13 @@ describe('createApiKey', () => {
 			prisma.user.create({ data: { email: 'a@example.com', password: 'x' } }),
 			prisma.user.create({ data: { email: 'b@example.com', password: 'x' } }),
 		])
-		expect(await createApiKey(prisma, a.id, 'Desktop')).toHaveProperty('apiKey')
-		expect(await createApiKey(prisma, b.id, 'Desktop')).toHaveProperty('apiKey')
+		expect(await createApiKey(prisma, a, 'Desktop')).toHaveProperty('apiKey')
+		expect(await createApiKey(prisma, b, 'Desktop')).toHaveProperty('apiKey')
 	})
 
 	it('renames by the same rule, to its own name in another case too', async () => {
 		const user = await prisma.user.create({ data: { email: 'rename@example.com', password: 'x' } })
-		await Promise.all([createApiKey(prisma, user.id, 'Laptop'), createApiKey(prisma, user.id, 'Desktop')])
+		await Promise.all([createApiKey(prisma, user, 'Laptop'), createApiKey(prisma, user, 'Desktop')])
 		const laptop = await prisma.apiKey.findFirstOrThrow({ where: { userId: user.id, name: 'Laptop' } })
 		expect(await renameApiKey(prisma, user.id, laptop.id, 'DESKTOP')).toEqual({ duplicateName: true })
 		expect(await renameApiKey(prisma, user.id, laptop.id, 'laptop')).toEqual({ renamed: true })
@@ -53,7 +53,7 @@ describe('createApiKey', () => {
 
 	it('keeps names apart when two renames race past the check', async () => {
 		const user = await prisma.user.create({ data: { email: 'rename-race@example.com', password: 'x' } })
-		await Promise.all([createApiKey(prisma, user.id, 'A'), createApiKey(prisma, user.id, 'B')])
+		await Promise.all([createApiKey(prisma, user, 'A'), createApiKey(prisma, user, 'B')])
 		const keys = await prisma.apiKey.findMany({ where: { userId: user.id } })
 		const results = await Promise.all(keys.map(k => renameApiKey(prisma, user.id, k.id, 'Same')))
 		expect(results.filter(r => 'duplicateName' in r)).toHaveLength(1)
@@ -64,7 +64,7 @@ describe('createApiKey', () => {
 			prisma.user.create({ data: { email: 'mine@example.com', password: 'x' } }),
 			prisma.user.create({ data: { email: 'theirs@example.com', password: 'x' } }),
 		])
-		await createApiKey(prisma, theirs.id, 'Theirs')
+		await createApiKey(prisma, theirs, 'Theirs')
 		const key = await prisma.apiKey.findFirstOrThrow({ where: { userId: theirs.id } })
 		expect(await renameApiKey(prisma, mine.id, key.id, 'Mine now')).toEqual({ renamed: false })
 		expect((await prisma.apiKey.findUniqueOrThrow({ where: { id: key.id } })).name).toBe('Theirs')

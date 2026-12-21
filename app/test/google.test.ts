@@ -404,7 +404,7 @@ describe('an account that already has a password', () => {
 		const project = await prisma.project.create({
 			data: { name: 'Kept', userId: user.id, members: ownerMembership(user.id) },
 		})
-		const created = await createApiKey(prisma, user.id, 'agent')
+		const created = await createApiKey(prisma, user, 'agent')
 		if (!('apiKey' in created)) throw new Error('expected a key')
 		const withKey = () => new Request(ORIGIN, { headers: { Authorization: `Bearer ${created.apiKey}` } })
 		// One session from before versions existed, one from after
@@ -530,6 +530,20 @@ describe('a Google-only account', () => {
 		})
 		await post(user, { type: 'setPassword', newPassword: PASSWORD })
 		expect(await prisma.user.findUnique({ where: { id: user.id } })).toMatchObject({ password: '', sessionVersion: 1 })
+	})
+
+	it('cannot keep an API key made while the account is reset', async () => {
+		const person = newPerson()
+		const user = await passwordUser(person.email)
+		// Hashing the new key is the last step before it is stored
+		const digest = crypto.subtle.digest.bind(crypto.subtle)
+		vi.spyOn(crypto.subtle, 'digest').mockImplementationOnce(async (algorithm, bytes) => {
+			await resetAndLinkGoogle(prisma, user.id, person)
+			return digest(algorithm, bytes)
+		})
+		const result = await post(user, { type: 'createApiKey', name: 'planted' })
+		expect(await prisma.apiKey.count({ where: { userId: user.id } })).toBe(0)
+		expect(location(asResponse(result))).toBe('/login?redirectTo=%2Fprofile')
 	})
 
 	it('sets a first password once, and never changes its address, with a password or without', async () => {

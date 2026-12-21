@@ -18,7 +18,14 @@ import { createApiKey, renameApiKey } from '~/utils/api-key-create.server'
 import { getPrisma } from '~/utils/db.server'
 import { deserialise, jsonToFormData } from '~/utils/deserialise'
 import { normaliseEmail } from '~/utils/members.server'
-import { createUserSessionAndRedirect, getUserSession, requireUser, sessionVersionOf } from '~/utils/session.server'
+import { routes } from '~/utils/routes'
+import {
+	createUserSessionAndRedirect,
+	getLoginRedirectString,
+	getUserSession,
+	requireUser,
+	sessionVersionOf,
+} from '~/utils/session.server'
 import { showToastOnError } from '~/utils/showToastOnError'
 
 export const meta: MetaFunction = () => {
@@ -123,7 +130,9 @@ export const action = ({ request, context }: ActionFunctionArgs) =>
 			const parsed = await deserialise(request, ActionSchema)
 
 			if (parsed.type === 'createApiKey') {
-				const created = await createApiKey(prisma, user.id, parsed.name)
+				const sessionVersion = sessionVersionOf(await getUserSession(request, context))
+				const created = await createApiKey(prisma, { id: user.id, sessionVersion }, parsed.name)
+				if ('sessionEnded' in created) return redirect(getLoginRedirectString(request, routes.userProfile))
 				if ('duplicateName' in created) return { keyNameError: duplicateKeyNameMessage(parsed.name) }
 				// Plaintext goes back in the action response only; it is never stored.
 				return { success: true, newApiKey: created.apiKey, newApiKeyName: parsed.name }
