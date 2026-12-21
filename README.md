@@ -95,10 +95,15 @@ and `GOOGLE_CLIENT_SECRET` for Google sign-in (see below), `SENTRY_DSN`, `GOOGLE
 `wrangler.jsonc`: `DASHBOARD_URL`, `GOOGLE_ANALYTICS_ID`, `EMAIL_FROM`, `ADMIN_EMAIL`, `USERO_CLIENT_ID` (set to `""` to hide the
 feedback widget).
 
-Email sends project invites (from `EMAIL_FROM`, the moment the owner invites) and admin notifications (new signups and the like,
-to `ADMIN_EMAIL`). Leave `EMAIL_FROM` or the SES keys unset and it logs instead of sending; invites still work through the link
-the Members page shows. `EMAIL_FROM` takes a bare address or a named one (`opentracker <notifications@usero.io>`), and local dev
-(`ENVIRONMENT` dev or local) never sends.
+Email sends project invites (from `EMAIL_FROM`, the moment the owner invites), password reset links and admin notifications (new
+signups and the like, to `ADMIN_EMAIL`). Leave `EMAIL_FROM` or the SES keys unset and it logs instead of sending; invites still
+work through the link the Members page shows. `EMAIL_FROM` takes a bare address or a named one
+(`opentracker <notifications@usero.io>`), and local dev (`ENVIRONMENT` dev or local) never sends.
+
+"Forgot password?" on the login page needs that email setup and is hidden without it; `npm run dev` shows it and logs the link. A
+link works once, for an hour, and asking again replaces it. Setting the password logs out every other browser, deletes the
+account's API keys and cancels its unaccepted invites, because signup never checks who owns an address. Projects and a Google
+connection stay.
 
 ## Sign in with Google (optional)
 

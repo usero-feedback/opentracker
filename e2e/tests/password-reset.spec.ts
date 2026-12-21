@@ -56,7 +56,9 @@ test('a forgotten password: ask, open the link, set a new one, and the old ways 
 
 	// A mail scanner opening it, even with scripts on, doesn't use it up
 	const scanner = await newVisitor(browser)
-	expect((await scanner.page.request.get(link)).ok()).toBe(true)
+	const scanned = await scanner.page.request.get(link)
+	expect(scanned.ok()).toBe(true)
+	expect(scanned.headers()).toMatchObject({ 'referrer-policy': 'no-referrer', 'cache-control': 'no-store' })
 	await openLink(scanner.page, link)
 	await expect(scanner.page.getByRole('heading', { name: 'Set a new password' })).toBeVisible()
 	await scanner.close()

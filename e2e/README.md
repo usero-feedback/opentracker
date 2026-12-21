@@ -41,6 +41,11 @@ without Google:
 E2E_GOOGLE=off npm run test:e2e -- google-off
 ```
 
+## Password reset
+
+`password-reset.spec.ts` reads the links the dev server logs, from `e2e/.server-<port>.log`. As with Google, a server that was
+already running on the e2e port won't do.
+
 ## Project Structure
 
 ```
