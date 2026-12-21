@@ -106,6 +106,9 @@ describe('AND, OR and parentheses', () => {
 		['(owner:Rob OR owner:Susan) AND -state:accepted', 'and(or(owner=[Rob] owner=[Susan]) !state=accepted)'],
 		['((one OR two) AND -three)', 'and(or([one] [two]) ![three])'],
 		['-(a OR b)', '!or([a] [b])'],
+		['-(-a)', '[a]'],
+		['-(-(-(a OR b)))', '!or([a] [b])'],
+		['-no:label', 'has=label'],
 		// Lower case is a word people search for
 		['this or that', 'and([this] [or] [that])'],
 		['ORDER ANDROID', 'and([ORDER] [ANDROID])'],
@@ -186,6 +189,10 @@ describe('nonsense', () => {
 		['5" pipe', 'and([5"] [pipe])'],
 		// A NUL would end SQLite's pattern early, and match everything
 		['ab\0cd', 'and([ab] [cd])'],
+		// Half an emoji
+		['a\ud83d b', 'and([a] [b])'],
+		['\udc4d', 'nothing'],
+		[`${'x'.repeat(498)}-😀`, `[${'x'.repeat(498)}-]`],
 	])('%j', (query, tree) => expect(read(query)).toBe(tree))
 
 	it('cuts a very long query, and nests no deeper than it is written', () => {
@@ -193,6 +200,8 @@ describe('nonsense', () => {
 		expect(searchTerms(parseSearch('a '.repeat(5000)).root)).toHaveLength(SEARCH_MAX / 2)
 		expect(read('('.repeat(5000))).toBe('nothing')
 		expect(read(`${'('.repeat(200)}a`)).toBe('[a]')
+		expect(read(`${'-('.repeat(200)}a`)).toBe('[a]')
+		expect(read(`${'-('.repeat(201)}a`)).toBe('![a]')
 	})
 
 	it('reads anything without throwing', () => {

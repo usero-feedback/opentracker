@@ -31,8 +31,9 @@ export type SearchAnswer = ({ ok: true } & SearchPage) | { ok: false; error: str
 
 export const TOO_MUCH = 'That is too much to search for at once. Use fewer words.'
 
-// D1 fails a statement with about 97 conditions in a row or 100 bound values
+// D1 fails a statement with about 97 conditions in a row or inside each other, or with 100 bound values
 const MAX_VALUES = 80
+const MAX_DEPTH = 95
 const MAX_IDS = 40
 // Each of these reads the project's comments again: 26 of them read a million rows in a project of 20,000 stories
 const MAX_WORD_SCANS = 8
@@ -71,7 +72,7 @@ function likePieces(text: string): string[] {
 /** Text to look for as LIKE patterns: any of the lists, all of its pieces. */
 export function likePatterns(text: string): string[][] {
 	// LIKE reads % as any text and has no escape here, so it stands for one character, as _ does
-	const literal = text.replaceAll('%', '_')
+	const literal = text.replaceAll('%', '_').replace(/\p{Cs}/gu, '_')
 	// LIKE ignores case in ASCII only
 	const spellings = /[^\p{ASCII}]/u.test(literal)
 		? [literal, literal.toLowerCase(), literal.toUpperCase(), literal.charAt(0).toUpperCase() + literal.slice(1).toLowerCase()]
@@ -324,8 +325,15 @@ function sizeOf(where: unknown): number {
 	return parts.length === 0 ? 1 : parts.reduce((sum: number, part) => sum + sizeOf(part), 0)
 }
 
+/** How deep its conditions nest once they are SQL, where a list of them nests too; never less than it is. */
+function depthOf(where: unknown): number {
+	const parts: unknown[] = typeof where === 'object' && where !== null ? Object.values(where) : []
+	const conditions = parts.filter(part => typeof part === 'object' && part !== null)
+	return parts.length === 0 ? 0 : Math.max(1, conditions.length) + Math.max(0, ...conditions.map(depthOf))
+}
+
 /** More than D1 takes in one statement. */
-export const isTooMuch = (where: Where | Where[]): boolean => sizeOf(where) > MAX_VALUES
+export const isTooMuch = (where: Where | Where[]): boolean => sizeOf(where) > MAX_VALUES || depthOf(where) > MAX_DEPTH
 
 /** Words in an OR or excluded; the rest stop at the first a story lacks. */
 function wordScans(node: SearchNode | null, alone = false): number {
@@ -362,14 +370,15 @@ export async function searchStories(
 		{ id: { notIn: lead } },
 		query.root === null ? {} : whereNode(query.root, term => whereTerm(term, names, projectId, who.access)),
 	]
-	if (isTooMuch(matches)) return { ok: false, error: TOO_MUCH }
-
 	// An id finds its story accepted or not; other accepted stories only when asked for
 	const includeDone = query.includeDone || state === 'accepted'
 	const byId = searchTerms(query.root).flatMap(({ term, negated }) =>
 		term.kind === 'id' && !negated ? term.ids.flatMap(id => names.stories.get(id) ?? []) : [],
 	)
 	const accepted: Where = { state: 'accepted' }
+	// The largest statement below names the ids a second time
+	if (isTooMuch([...matches, accepted, { id: { in: byId } }])) return { ok: false, error: TOO_MUCH }
+
 	const shownDone: Where | null = includeDone
 		? { AND: [...matches, accepted] }
 		: byId.length > 0

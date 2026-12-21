@@ -20,7 +20,20 @@ export function readBoardUrl(search: string): BoardUrl {
 	const epicId = params.get('epic')
 	const view = VIEWS.find(v => v === params.get('view')) ?? (epicId === null ? 'current' : 'epics')
 	const story = parseStoryParam(params.get('story'))
-	return { view, epicId, story, query: story === null ? (params.get('q')?.trim().slice(0, SEARCH_MAX).trim() ?? '') : '' }
+	return {
+		view,
+		epicId,
+		story,
+		query:
+			story === null
+				? (params
+						.get('q')
+						?.trim()
+						.slice(0, SEARCH_MAX)
+						.replace(/\p{Cs}/gu, '')
+						.trim() ?? '')
+				: '',
+	}
 }
 
 function edit(search: string, changes: Record<string, string | null>): string {

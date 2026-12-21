@@ -290,6 +290,8 @@ describe('odd input', () => {
 			'card -(a b c d e f g h i)',
 			// An id nobody has is still a condition
 			'id:9 '.repeat(100).trim(),
+			'-(id:1 '.repeat(60).trim(),
+			'(id:1 OR (id:1 '.repeat(30).trim(),
 			`${'('.repeat(40)}${'a OR (b '.repeat(40)}`.trim(),
 		]
 		for (const query of tooMuch) expect(await ask(query), query.slice(0, 40)).toEqual({ query, error: TOO_MUCH })
@@ -298,6 +300,25 @@ describe('odd input', () => {
 		expect(await numbers(Array.from({ length: 70 }, () => 'name:card').join(' '))).toEqual([4, 1])
 		expect(await numbers('card '.repeat(24).trim())).toEqual([4, 2, 1])
 		expect((await board('x'.repeat(5000))).rows).toEqual([])
+	})
+
+	it('answers a pile of brackets, and half an emoji', async () => {
+		expect(await numbers(`${'-('.repeat(90)}stripe`)).toEqual([1])
+		expect(await numbers('stripe \ud83d')).toEqual([1])
+	})
+
+	it('counts every story an id list names, which can be several an id', async () => {
+		const { id } = await prisma.project.create({ data: { name: 'Shared ids', userId: users.ana.id, pivotalIdsFrom: null } })
+		for (let i = 1; i <= 60; i++) {
+			const state = i % 2 ? 'accepted' : 'started'
+			await prisma.story.create({
+				data: { projectId: id, number: 100 + i, title: 'T', type: 'bug', state, pivotalId: String(1 + (i % 4)) },
+			})
+		}
+		const find = (query: string) => searchStories(prisma, id, query, { access: 'owner', userId: users.ana.id }, { limit: 50 })
+		expect(await find('id:1')).toMatchObject({ ok: true, total: 15 })
+		expect(await find('id:1,2')).toMatchObject({ ok: true, total: 30 })
+		expect(await find('id:1,2,3,4')).toEqual({ ok: false, error: TOO_MUCH })
 	})
 
 	it('cuts patterns to 48 bytes, never through a character', () => {

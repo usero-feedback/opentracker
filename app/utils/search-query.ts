@@ -127,7 +127,8 @@ class Parser {
 		// "->" and "--flag" are text
 		if (this.take(/-(?=[\p{L}\p{N}"(#@*_%])/uy)) {
 			const node = this.unsigned(inGroup, !negated)
-			return node && { kind: 'not', node }
+			// Twice excluded is wanted, so a run of them adds no depth
+			return node?.kind === 'not' ? node.node : node && { kind: 'not', node }
 		}
 		return this.unsigned(inGroup, negated)
 	}
@@ -231,6 +232,8 @@ export function parseSearch(input: string): SearchQuery {
 		.replace(/[“”„]/g, '"')
 		.normalize('NFC')
 		.slice(0, SEARCH_MAX)
+		// Half an emoji, as the cut can leave: no database takes it, and a URL turns it into U+FFFD
+		.replace(/[\p{Cs}\ufffd]/gu, ' ')
 		.trim()
 	const parser = new Parser(cleaned)
 	const root = parser.group(false, false)

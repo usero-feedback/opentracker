@@ -15,6 +15,8 @@ describe('readBoardUrl', () => {
 			query: 'label:billing "50%"',
 		})
 		expect(readBoardUrl('?q=card&story=7').query).toBe('')
+		// Half an emoji can't be sent to the server and come back the same
+		expect(readBoardUrl(`?q=${'x'.repeat(499)}😀`).query).toBe('x'.repeat(499))
 		expect(readBoardUrl(`?q=${'a '.repeat(5000)}`).query).toBe('a '.repeat(250).trim())
 	})
 })
