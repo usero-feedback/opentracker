@@ -2,8 +2,8 @@ import type { PrismaClient } from '@prisma/client'
 import { applyPullRequest, applyPush } from './apply.server'
 import { PingPayload, PullRequestPayload, PushPayload, type Repository } from './payload'
 
-// GitHub's own cap is 25 MB, which only a push of thousands of commits gets near
-export const MAX_BODY_BYTES = 5 * 1024 * 1024
+// A push of several hundred commits. Anyone can send this much before we know the signature, and a Worker has 128 MB for all of them
+export const MAX_BODY_BYTES = 1024 * 1024
 // Several times a usual push. All we read and hash for an address that keeps sending bad signatures
 export const SMALL_BODY_BYTES = 256 * 1024
 

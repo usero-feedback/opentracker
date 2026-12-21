@@ -87,7 +87,11 @@ into a repository GitHub calls private is hidden from them too. Everyone on the 
 - **GitHub says 429:** the project had more than 120 deliveries in a minute, or a body over 256 KB came from an address that had just
   sent 60 bad signatures. Press Redeliver a minute later.
 
-GitHub never sends a failed delivery again by itself. Bodies over 5 MB are refused.
+- **GitHub says 413:** the push was over 1 MB, which takes several hundred commits or very many changed files. None of its stories
+  moved, Settings doesn't show it, and Redeliver won't help. Move them on the board. If it was a merged pull request, the stories in
+  its title and body did move, since GitHub sends that separately.
+
+GitHub never sends a failed delivery again by itself.
 
 ## Self-hosting
 

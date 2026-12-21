@@ -27,7 +27,10 @@ export async function action({ request, params, context }: ActionFunctionArgs) {
 	if (body === null) {
 		return isCrowded
 			? answer(429, 'Too many bad signatures from this address. Redeliver it in a minute.')
-			: answer(413, 'Too large.')
+			: answer(
+					413,
+					'Over 1 MB, so none of its stories moved. Move them on the board; a pull request still moves the ones it names.',
+				)
 	}
 
 	const projectId = params.projectId ?? ''

@@ -206,16 +206,33 @@ describe('who may send deliveries', () => {
 	})
 
 	it('refuses a body over the limit, also when its length is a lie or missing', async () => {
-		const huge = 'x'.repeat(MAX_BODY_BYTES + 1)
-		expect((await post(huge)).status).toBe(413)
-		const signed = await postEndless({ 'X-Hub-Signature-256': sign('', 'wrong') })
-		expect(signed.answer.status).toBe(413)
-		expect(signed.pulled()).toBeLessThan(10)
+		const story = await addStory()
+		const payload = { ...pushPayload([`[Finishes #${story.number}]`]), padding: '' }
+		const spare = MAX_BODY_BYTES - JSON.stringify(payload).length
+		const refused = await post(JSON.stringify({ ...payload, padding: 'x'.repeat(spare + 1) }))
+		expect(refused.status).toBe(413)
+		expect(await refused.text()).toContain('none of its stories moved')
+		await settled()
+		expect(await stateOf(story.id)).toBe('started')
+
+		const endless = await postEndless({ 'X-Hub-Signature-256': sign('', 'wrong') })
+		expect(endless.answer.status).toBe(413)
+		expect(endless.pulled() * CHUNK_BYTES).toBeLessThanOrEqual(MAX_BODY_BYTES + CHUNK_BYTES)
+
+		await deliver('push', { ...payload, padding: 'x'.repeat(spare) })
+		expect(await stateOf(story.id)).toBe('finished')
 	})
 
-	/** Sends a body that never ends, a megabyte at a time. */
+	it('reads little enough of many large posts at once to fit in a Worker', async () => {
+		const posts = await Promise.all(Array.from({ length: 40 }, () => postEndless({ 'X-Hub-Signature-256': sign('', 'wrong') })))
+		const read = posts.reduce((total, sent) => total + sent.pulled() * CHUNK_BYTES, 0)
+		expect(read).toBeLessThan(50 * 1024 * 1024)
+	})
+
+	const CHUNK_BYTES = 64 * 1024
+	/** Sends a body that never ends, a piece at a time. */
 	async function postEndless(headers: Record<string, string>) {
-		const chunk = new Uint8Array(1024 * 1024)
+		const chunk = new Uint8Array(CHUNK_BYTES)
 		let pulled = 0
 		const body = new ReadableStream<Uint8Array>(
 			{
