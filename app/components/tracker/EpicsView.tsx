@@ -102,8 +102,12 @@ function ProgressBar({ progress }: { progress: EpicProgress }) {
 	const segment = 'h-full transition-[width] duration-500 ease-out motion-reduce:transition-none'
 	return (
 		<div aria-hidden data-testid='epic-bar' className='flex h-2 w-full overflow-hidden rounded-full bg-slate-600/60'>
-			<div className={cn(segment, 'bg-emerald-500')} style={{ width: `${accepted * 100}%` }} />
-			<div className={cn(segment, 'bg-blue-500')} style={{ width: `${inProgress * 100}%` }} />
+			<div data-testid='epic-bar-accepted' className={cn(segment, 'bg-emerald-500')} style={{ width: `${accepted * 100}%` }} />
+			<div
+				data-testid='epic-bar-in-progress'
+				className={cn(segment, 'bg-blue-400/20')}
+				style={{ width: `${inProgress * 100}%` }}
+			/>
 		</div>
 	)
 }

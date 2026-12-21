@@ -25,6 +25,16 @@ async function addEpic(page: Page, name: string) {
 	await expect(page.getByRole('textbox', { name: 'New epic' })).toHaveValue('')
 }
 
+// How solid an element's background is, 0 to 1, read from the colour painted on a canvas
+const opacityOf = (locator: Locator): Promise<number> =>
+	locator.evaluate(el => {
+		const context = document.createElement('canvas').getContext('2d')
+		if (!context) throw new Error('no canvas')
+		context.fillStyle = getComputedStyle(el).backgroundColor
+		context.fillRect(0, 0, 1, 1)
+		return context.getImageData(0, 0, 1, 1).data[3] / 255
+	})
+
 async function act(page: Page, type: string, run: () => Promise<void>) {
 	const saved = boardActionSaved(page, type)
 	await run()
@@ -86,6 +96,10 @@ test.describe('Epics', () => {
 		await expect(projection).toHaveText(/^\d{1,2} [A-Z][a-z]+\s*$/)
 		await act(page, 'transition', () => inEpic.getByRole('button', { name: 'Start story' }).click())
 		await expect(billing).toContainText('1 in progress')
+		// Nothing accepted yet, so the bar must not look full
+		const bar = billing.getByTestId('epic-bar')
+		await expect(bar.getByTestId('epic-bar-accepted')).toHaveCSS('width', '0px')
+		await expect.poll(() => opacityOf(bar.getByTestId('epic-bar-in-progress'))).toBeLessThanOrEqual(0.4)
 		await act(page, 'transition', () => inEpic.getByRole('button', { name: 'Finish story' }).click())
 		await act(page, 'transition', () => inEpic.getByRole('button', { name: 'Deliver story' }).click())
 		await act(page, 'transition', () => inEpic.getByRole('button', { name: 'Accept story' }).click())
