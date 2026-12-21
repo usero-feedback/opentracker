@@ -99,6 +99,7 @@ export interface OpenReset {
 	sessionVersion: number
 	apiKeys: number
 	openInvites: number
+	googleConnected: boolean
 }
 
 /** The account a link opens, without using the link up; null when it is used, replaced, expired or made up. */
@@ -109,22 +110,24 @@ export async function findReset(prisma: PrismaClient, token: string, now = new D
 			id: true,
 			email: true,
 			sessionVersion: true,
+			googleId: true,
 			_count: { select: { apiKeys: true, sentInvites: { where: { acceptedAt: null } } } },
 		},
 	})
 	if (!user) return null
-	const { _count, ...account } = user
-	return { ...account, apiKeys: _count.apiKeys, openInvites: _count.sentInvites }
+	const { _count, googleId, ...account } = user
+	return { ...account, apiKeys: _count.apiKeys, openInvites: _count.sentInvites, googleConnected: googleId !== null }
 }
 
-/** Sets the password and ends every other way in; null when the link doesn't work. Google stays connected. */
+/** Sets the password and ends every other way in; null when the link doesn't work. */
 export async function resetPassword(prisma: PrismaClient, token: string, newPassword: string): Promise<SignedInUser | null> {
 	const [account, password] = await Promise.all([findReset(prisma, token), passwordService.hashPassword(newPassword)])
 	if (!account) return null
 	const { id, email, sessionVersion } = account
 	const { count } = await prisma.user.updateMany({
 		where: { id, sessionVersion, resetTokenHash: await sha256(token) },
-		data: { password, sessionVersion: { increment: 1 } },
+		// Google too: the address may have had another holder, whose Google account is the one connected
+		data: { password, googleId: null, sessionVersion: { increment: 1 } },
 	})
 	if (count === 0) return null
 	// D1 has no transactions, so the link is used up last: after a failure here it still works and finishes the job

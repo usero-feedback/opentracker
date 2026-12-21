@@ -366,7 +366,7 @@ describe('the link', () => {
 		const user = await passwordUser()
 		await ask(browser(), user.email)
 		const token = lastToken(user.email)
-		const open = { status: 'open', email: user.email, apiKeys: 0, openInvites: 0 }
+		const open = { status: 'open', email: user.email, apiKeys: 0, openInvites: 0, googleConnected: false }
 		for (let i = 0; i < 2; i++) {
 			expect(resetLoader({ request: browser().request('/reset-password'), params: {}, context: fresh().context })).toBeNull()
 			expect(await check(token)).toEqual(open)
@@ -450,7 +450,7 @@ describe('setting the password', () => {
 		expect(await withKey()).not.toBeNull()
 
 		const token = String(await createReset(prisma, user.email))
-		expect(await check(token)).toEqual({ status: 'open', email: user.email, apiKeys: 1, openInvites: 1 })
+		expect(await check(token)).toEqual({ status: 'open', email: user.email, apiKeys: 1, openInvites: 1, googleConnected: false })
 		const revoked: string[] = []
 		const { context, settled } = fresh()
 		Object.assign(context.cloudflare.env, {
@@ -475,12 +475,14 @@ describe('setting the password', () => {
 		expect(await prisma.projectMember.count({ where: { projectId: project.id, userId: user.id } })).toBe(1)
 	})
 
-	it('gives a Google-only account its first password and leaves Google connected', async () => {
+	it('gives a Google-only account its first password, saying first that Google will be disconnected', async () => {
 		const googleId = `g-${++serial}`
 		const user = await prisma.user.create({ data: { email: newEmail(), googleId, password: '' } })
 		await ask(browser(), user.email)
-		expect((await save(browser(), lastToken(user.email))).location).toBe('/tracker')
+		expect(await check(lastToken(user.email))).toMatchObject({ status: 'open', googleConnected: true })
 		expect(await stored(user.id)).toMatchObject({ googleId })
+		expect((await save(browser(), lastToken(user.email))).location).toBe('/tracker')
+		expect(await stored(user.id)).toMatchObject({ googleId: null })
 		expect(await passwordWorks(user.email, NEW_PASSWORD)).toBe(true)
 	})
 
@@ -501,7 +503,20 @@ describe('setting the password', () => {
 		expect(await sessionWorks(theirSession)).toBe(false)
 		expect(await prisma.apiKey.count({ where: { userId: user.id } })).toBe(0)
 		expect(await passwordWorks(user.email, NEW_PASSWORD)).toBe(true)
+		// Google asks for the new password once, then signs in to the same account
+		expect(await matchGoogleAccount(prisma, google)).toEqual({ status: 'confirm', userId: user.id })
+		expect(await linkGoogle(prisma, user.id, google)).not.toBeNull()
 		expect(await matchGoogleAccount(prisma, google)).toMatchObject({ status: 'signIn', created: false, user: { id: user.id } })
+	})
+
+	it("ends a previous holder's Google sign-in, and does not let their Google account take the address back", async () => {
+		const theirs = { googleId: `g-${++serial}`, email: newEmail(), authoritative: false }
+		const before = await matchGoogleAccount(prisma, theirs)
+		if (before.status !== 'signIn') throw new Error('expected an account')
+		await ask(browser(), theirs.email)
+		expect((await save(browser(), lastToken(theirs.email))).location).toBe('/tracker')
+		expect(await matchGoogleAccount(prisma, theirs)).toEqual({ status: 'confirm', userId: before.user.id })
+		expect(await sessionWorks(await sessionCookie(fresh().context, before.user))).toBe(false)
 	})
 
 	it('lands where the asking browser was going, only there and only once', async () => {

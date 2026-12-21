@@ -36,7 +36,9 @@ const ResetRequest = z.discriminatedUnion('type', [
 	z.object({ type: z.literal('save'), token: Token, password: PasswordSchema }),
 ])
 
-type LinkState = { status: 'open'; email: string; apiKeys: number; openInvites: number } | { status: 'dead' }
+type LinkState =
+	| { status: 'open'; email: string; apiKeys: number; openInvites: number; googleConnected: boolean }
+	| { status: 'dead' }
 
 export const meta: MetaFunction = () => [{ title: 'Set a new password · opentracker' }, { name: 'robots', content: 'noindex' }]
 
@@ -59,8 +61,8 @@ export const action = async ({ request, context }: ActionFunctionArgs) => {
 			if (input.type === 'check') {
 				const reset = await findReset(prisma, input.token)
 				if (!reset) return { status: 'dead' } satisfies LinkState
-				const { email, apiKeys, openInvites } = reset
-				return { status: 'open', email, apiKeys, openInvites } satisfies LinkState
+				const { email, apiKeys, openInvites, googleConnected } = reset
+				return { status: 'open', email, apiKeys, openInvites, googleConnected } satisfies LinkState
 			}
 			const user = await resetPassword(prisma, input.token, input.password)
 			if (!user) return { status: 'dead' } satisfies LinkState
@@ -77,7 +79,13 @@ export const action = async ({ request, context }: ActionFunctionArgs) => {
 
 // A rate limit answers with its message and an unexpected error with {}; both also show a toast
 const LinkState: z.ZodType<LinkState> = z.discriminatedUnion('status', [
-	z.object({ status: z.literal('open'), email: z.string(), apiKeys: z.number(), openInvites: z.number() }),
+	z.object({
+		status: z.literal('open'),
+		email: z.string(),
+		apiKeys: z.number(),
+		openInvites: z.number(),
+		googleConnected: z.boolean(),
+	}),
 	z.object({ status: z.literal('dead') }),
 ])
 const linkState = (answer: unknown): LinkState | null => LinkState.safeParse(answer).data ?? null
