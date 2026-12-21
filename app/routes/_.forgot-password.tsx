@@ -1,4 +1,5 @@
 import { zodResolver } from '@hookform/resolvers/zod'
+import { useEffect, useRef, useState } from 'react'
 import { useForm } from 'react-hook-form'
 import {
 	data,
@@ -67,6 +68,8 @@ export const action = async ({ request, context }: ActionFunctionArgs) => {
 export default function ForgotPassword() {
 	const fetcher = useFetcher<{ asked?: boolean }>()
 	const [searchParams] = useSearchParams()
+	// The answer they went back from to fix a typo; the next one shows again
+	const [dismissed, setDismissed] = useState<unknown>()
 	const {
 		getValues,
 		handleSubmit,
@@ -77,14 +80,8 @@ export default function ForgotPassword() {
 	return (
 		<div className='container mx-auto flex flex-col justify-center px-4 pb-32 pt-20'>
 			<div className='mx-auto w-full max-w-sm'>
-				{fetcher.data?.asked ? (
-					<div className='text-center' role='status'>
-						<h1 className='text-3xl font-semibold tracking-tight text-slate-50'>Check your email</h1>
-						<p className='mt-3 text-balance text-sm leading-relaxed text-slate-300'>
-							If <span className='font-medium text-slate-50 [overflow-wrap:anywhere]'>{getValues('email')}</span> has an account,
-							a link to set a new password is on its way. It works for 1 hour.
-						</p>
-					</div>
+				{fetcher.data?.asked && fetcher.data !== dismissed ? (
+					<Asked email={getValues('email')} onChange={() => setDismissed(fetcher.data)} />
 				) : (
 					<>
 						<h1 className='text-center text-3xl font-semibold tracking-tight text-slate-50'>Forgot password</h1>
@@ -100,14 +97,39 @@ export default function ForgotPassword() {
 								Email me a link
 							</StatusButton>
 						</form>
+						<p className='mt-4 text-center text-sm'>
+							<Link to={`${routes.login}?${searchParams.toString()}`} className='text-slate-300 underline hover:text-slate-50'>
+								Back to log in
+							</Link>
+						</p>
 					</>
 				)}
-				<p className='mt-4 text-center text-sm'>
-					<Link to={`${routes.login}?${searchParams.toString()}`} className='underline'>
-						Back to log in
-					</Link>
-				</p>
 			</div>
+		</div>
+	)
+}
+
+/** Says the same for every address, so it can only offer a way to fix a typo. */
+function Asked({ email, onChange }: { email: string; onChange: () => void }) {
+	const heading = useRef<HTMLHeadingElement>(null)
+	// The field that had focus is gone; this also reads the new page out
+	useEffect(() => heading.current?.focus(), [])
+
+	return (
+		<div className='text-center'>
+			<h1 ref={heading} tabIndex={-1} className='text-3xl font-semibold tracking-tight text-slate-50 outline-none'>
+				Check your email
+			</h1>
+			<p className='mt-3 text-balance text-sm leading-relaxed text-slate-300'>
+				If <span className='font-medium text-slate-50 [overflow-wrap:anywhere]'>{email}</span> has an account, a link to set a new
+				password is on its way. It works for 1 hour.
+			</p>
+			<p className='mt-8 text-sm'>
+				Wrong address?{' '}
+				<button type='button' onClick={onChange} className='underline'>
+					Change it
+				</button>
+			</p>
 		</div>
 	)
 }

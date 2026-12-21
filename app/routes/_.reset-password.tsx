@@ -1,5 +1,5 @@
 import { zodResolver } from '@hookform/resolvers/zod'
-import { useEffect } from 'react'
+import { useCallback, useEffect } from 'react'
 import { useForm } from 'react-hook-form'
 import { useFetcher, useLocation, type ActionFunctionArgs, type LoaderFunctionArgs, type MetaFunction } from 'react-router'
 import { z } from 'zod'
@@ -8,6 +8,8 @@ import { ForgotPasswordLink } from '~/components/ForgotPasswordLink'
 import { GeneralErrorBoundary } from '~/components/GeneralErrorBoundary'
 import { PasswordInput } from '~/components/PasswordInput'
 import { StatusButton } from '~/components/StatusButton'
+import { Button, buttonVariants } from '~/components/ui/button'
+import { cn } from '~/lib/utils'
 import { PasswordSchema } from '~/types'
 import { closeOpenBoards } from '~/utils/accountAccess.server'
 import { getPrisma } from '~/utils/db.server'
@@ -80,16 +82,25 @@ const LinkState: z.ZodType<LinkState> = z.discriminatedUnion('status', [
 ])
 const linkState = (answer: unknown): LinkState | null => LinkState.safeParse(answer).data ?? null
 
+const primary = 'w-full bg-blue-600 text-white hover:bg-blue-500'
+
 export default function ResetPassword() {
 	const { hash } = useLocation()
+	// Another link opened in this tab changes only the hash, and starts over
+	return <ResetLink key={hash} token={hash.slice(1)} />
+}
+
+function ResetLink({ token }: { token: string }) {
 	const { submit: check, data: checked, state: checking } = useFetcher<unknown>()
 	const saveFetcher = useFetcher<unknown>()
 
-	useEffect(() => {
-		void check(jsonToFormData({ type: 'check', token: hash.slice(1) }), { method: 'post' })
-	}, [check, hash])
+	const checkLink = useCallback(() => {
+		void check(jsonToFormData({ type: 'check', token }), { method: 'post' })
+	}, [check, token])
+	useEffect(checkLink, [checkLink])
 
 	const link = linkState(checked)
+	const waiting = checked === undefined || checking !== 'idle'
 	const dead = link?.status === 'dead' || linkState(saveFetcher.data)?.status === 'dead'
 
 	return (
@@ -101,22 +112,28 @@ export default function ResetPassword() {
 						<p className='mt-3 text-balance text-sm leading-relaxed text-slate-300'>
 							A link works once, for 1 hour, and only the newest one works.
 						</p>
-						<ForgotPasswordLink redirectTo={null} />
+						<ForgotPasswordLink redirectTo={null} className={cn(buttonVariants(), primary, 'mt-8')}>
+							Get a new link
+						</ForgotPasswordLink>
 					</div>
 				) : link?.status === 'open' ? (
 					<NewPasswordForm
 						link={link}
 						state={saveFetcher.state}
-						onSave={password =>
-							void saveFetcher.submit(jsonToFormData({ type: 'save', token: hash.slice(1), password }), { method: 'post' })
-						}
+						onSave={password => void saveFetcher.submit(jsonToFormData({ type: 'save', token, password }), { method: 'post' })}
 					/>
 				) : (
-					<p className='text-center text-sm text-slate-300' role='status'>
-						{checked === undefined || checking !== 'idle'
-							? 'Checking your link...'
-							: "Couldn't check your link. Reload to try again."}
-					</p>
+					<div className='text-center'>
+						<h1 className='text-3xl font-semibold tracking-tight text-slate-50'>Set a new password</h1>
+						<p className='mt-3 text-sm leading-relaxed text-slate-300' role='status'>
+							{waiting ? 'Checking your link...' : "Couldn't check your link."}
+						</p>
+						{!waiting && (
+							<Button type='button' onClick={checkLink} className={cn(primary, 'mt-8')}>
+								Try again
+							</Button>
+						)}
+					</div>
 				)}
 			</div>
 		</div>
@@ -151,20 +168,18 @@ function NewPasswordForm({
 				<input type='email' value={link.email} autoComplete='username' readOnly hidden />
 				<PasswordInput {...register('password')} placeholder='New password' autoComplete='new-password' autoFocus />
 				<RHFError errors={errors} name='password' />
-				<ul className='mb-5 list-disc space-y-1.5 pl-5 text-sm text-slate-300 marker:text-slate-500'>
-					<li>Everyone logged in is logged out</li>
-					{link.apiKeys > 0 && (
-						<li>{link.apiKeys === 1 ? 'Your API key stops working' : `Your ${link.apiKeys} API keys stop working`}</li>
-					)}
-					{link.openInvites > 0 && <li>Unaccepted invites from this account are cancelled</li>}
-					<li>Projects stay, with their people and webhooks</li>
-				</ul>
-				<StatusButton
-					className='w-full bg-blue-600 text-white hover:bg-blue-500'
-					status={state}
-					disabled={state !== 'idle'}
-					type='submit'
-				>
+				<div className='mb-6 mt-4 text-sm'>
+					<p className='text-slate-50'>When you save:</p>
+					<ul className='mt-2 list-disc space-y-1.5 pl-5 text-slate-300 marker:text-slate-500'>
+						{link.apiKeys > 0 && (
+							<li>{link.apiKeys === 1 ? 'Your API key stops working' : `Your ${link.apiKeys} API keys stop working`}</li>
+						)}
+						<li>Your other browsers are logged out</li>
+						{link.openInvites > 0 && <li>Unaccepted invites from this account are cancelled</li>}
+						<li>Projects stay, with their people and webhooks</li>
+					</ul>
+				</div>
+				<StatusButton className={primary} status={state} disabled={state !== 'idle'} type='submit'>
 					Save and log in
 				</StatusButton>
 			</form>

@@ -66,6 +66,7 @@ test('a forgotten password: ask, open the link, set a new one, and the old ways 
 	await openLink(visitor.page, link)
 	await expect(visitor.page.getByText(email)).toBeVisible()
 	await expect(visitor.page.getByText('Your API key stops working')).toBeVisible()
+	await expect(visitor.page.getByText('Your other browsers are logged out')).toBeVisible()
 	await savePassword(visitor.page, 'short')
 	await expect(visitor.page.getByText('Password is too short')).toBeVisible()
 	await savePassword(visitor.page, NEW_PASSWORD)
@@ -86,7 +87,7 @@ test('a forgotten password: ask, open the link, set a new one, and the old ways 
 	await openLink(late.page, link)
 	await expect(late.page.getByRole('heading', { name: "This link doesn't work" })).toBeVisible()
 	await expect(late.page.getByPlaceholder('New password')).toHaveCount(0)
-	await late.page.getByRole('link', { name: 'Forgot password?' }).click()
+	await late.page.getByRole('link', { name: 'Get a new link' }).click()
 	await late.page.waitForURL('/forgot-password')
 	await late.close()
 	await visitor.close()
@@ -105,6 +106,62 @@ test('an address without an account looks the same, and gets no link', async ({ 
 	// Asked after the unknown one, so its link would be here by now
 	await newestResetLink(email)
 	expect(resetLinks(unknown)).toEqual([])
+})
+
+test('a mistyped address can be fixed from the answer', async ({ page }) => {
+	const { email } = await signupFreshUser(page)
+	await page.context().clearCookies()
+	await page.goto('/forgot-password')
+	await askForLink(page, `x${email}`)
+	await page.getByRole('button', { name: 'Change it' }).click()
+	await expect(page.getByPlaceholder('Email')).toHaveValue(`x${email}`)
+	await askForLink(page, email)
+	await expect(page.getByText(email, { exact: true })).toBeVisible()
+	await newestResetLink(email)
+})
+
+test('a link used elsewhere while this page was open, then a newer one in the same tab', async ({ page, browser }) => {
+	const { email } = await signupFreshUser(page)
+	const visitor = await newVisitor(browser)
+	await visitor.page.goto('/forgot-password')
+	await askForLink(visitor.page, email)
+	const link = await newestResetLink(email)
+	await openLink(visitor.page, link)
+	await expect(visitor.page.getByRole('heading', { name: 'Set a new password' })).toBeVisible()
+
+	const first = await newVisitor(browser)
+	await openLink(first.page, link)
+	await savePassword(first.page, NEW_PASSWORD)
+	await first.page.waitForURL('/tracker/new')
+	await first.close()
+
+	await savePassword(visitor.page, 'TooLatePassword1!')
+	await expect(visitor.page.getByRole('heading', { name: "This link doesn't work" })).toBeVisible()
+	// A minute has to pass before the same address gets another, so this one is someone else's
+	const other = await newVisitor(browser)
+	const { email: otherEmail } = await signupFreshUser(other.page)
+	await other.page.goto('/forgot-password')
+	await askForLink(other.page, otherEmail)
+	await openLink(visitor.page, await newestResetLink(otherEmail))
+	await expect(visitor.page.getByText(otherEmail, { exact: true })).toBeVisible()
+	await other.close()
+	await visitor.close()
+})
+
+test('a check that fails can be tried again', async ({ page }) => {
+	await useFreshClientIp(page)
+	// Ten checks a minute are allowed, and the last of these is the eleventh
+	await page.goto('/reset-password#made-up')
+	const answered = page.getByRole('link', { name: 'Get a new link' }).or(page.getByRole('button', { name: 'Try again' }))
+	await expect(answered).toBeVisible()
+	for (let i = 0; i < 10; i++) {
+		await page.reload()
+		await expect(answered).toBeVisible()
+	}
+	await expect(page.getByText("Couldn't check your link.")).toBeVisible()
+	await useFreshClientIp(page)
+	await page.getByRole('button', { name: 'Try again' }).click()
+	await expect(page.getByRole('heading', { name: "This link doesn't work" })).toBeVisible()
 })
 
 test('a link opened in a tab that shows a used one is checked again', async ({ page, browser }) => {
