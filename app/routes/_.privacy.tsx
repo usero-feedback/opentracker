@@ -114,7 +114,9 @@ export default function Privacy() {
 						</Rows>
 						<p>
 							This is all kept in a Cloudflare database. Your IP address is used to limit login and signup attempts. That count is
-							held in memory, not in the database.
+							held in memory, not in the database. If you ask for a password reset, scrambled versions of your IP address and
+							email address are also stored, to limit how many are sent. They are deleted once they are a day old and someone asks
+							again.
 						</p>
 					</Section>
 
@@ -178,8 +180,8 @@ export default function Privacy() {
 							</Row>
 							<Row name='Amazon SES'>
 								<p>
-									Sends invite emails. It receives the recipient's address and the message, which has the board's name and the
-									part of the inviter's email address before the @.
+									Sends invite and password reset emails. It receives the recipient's address and the message. An invite has the
+									board's name and the part of the inviter's email address before the @.
 								</p>
 							</Row>
 							<Row name='Google Analytics'>
@@ -234,6 +236,9 @@ export default function Privacy() {
 									Used while you sign in with Google. They can hold your Google account id and email address, and are removed when
 									you finish or after an hour.
 								</p>
+							</Row>
+							<Row name='__reset_destination'>
+								<p>Remembers where you were going when you asked for a password reset. Lasts an hour.</p>
 							</Row>
 							<Row name='Local storage'>
 								<p>
