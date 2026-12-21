@@ -35,7 +35,7 @@ export const loader = async ({ request, context }: LoaderFunctionArgs) => {
 	if (!pending || pending.expiresAt <= Date.now()) {
 		throw await backToLogin(request, context, pending?.redirectTo ?? null, TIMED_OUT)
 	}
-	return { email: pending.email }
+	return { email: pending.email, authoritative: pending.authoritative }
 }
 
 export const action = async ({ request, context }: ActionFunctionArgs) => {
@@ -56,6 +56,7 @@ export const action = async ({ request, context }: ActionFunctionArgs) => {
 			if (match.status !== 'confirm') return finishGoogleSignIn(match, google, google.redirectTo, request, context)
 
 			const { userId } = match
+			if (input.type === 'reset' && !google.authoritative) throw new Error('This account can only be connected with its password')
 			if (input.type === 'password') {
 				const account = await prisma.user.findUnique({ where: { id: userId }, select: { password: true } })
 				const correct = account !== null && (await passwordService.verifyPassword(account.password, input.password))

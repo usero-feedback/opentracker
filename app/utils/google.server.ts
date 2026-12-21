@@ -15,6 +15,8 @@ export interface GoogleConfig {
 export interface GoogleIdentity {
 	googleId: string
 	email: string
+	/** False when the address is hosted elsewhere, so its owner may have changed since Google checked it */
+	authoritative: boolean
 }
 
 export const GOOGLE_FAILED = 'Google sign-in failed. Try again.'
@@ -119,6 +121,7 @@ const IdTokenClaims = z.object({
 	sub: z.string().min(1),
 	email: z.email(),
 	email_verified: z.boolean(),
+	hd: z.string().optional(),
 })
 
 function decodeClaims(idToken: string): unknown {
@@ -140,12 +143,14 @@ export function identityFromIdToken(
 	if (!claims.success) {
 		throw new GoogleSignInError(`bad id token claims: ${claims.error.issues.map(i => i.path.join('.')).join(', ')}`)
 	}
-	const { aud, exp, nonce, sub, email, email_verified } = claims.data
+	const { aud, exp, nonce, sub, email, email_verified, hd } = claims.data
 	if (aud !== expected.clientId) throw new GoogleSignInError('id token is for another client')
 	if (exp * 1000 <= now) throw new GoogleSignInError('id token has expired')
 	if (nonce !== expected.nonce) throw new GoogleSignInError('id token nonce does not match')
 	if (!email_verified) {
 		throw new GoogleSignInError('email not verified', 'Google has not verified that email address, so it cannot be used here.')
 	}
-	return { googleId: sub, email: normaliseEmail(email) }
+	const address = normaliseEmail(email)
+	// Google's own rule: a Gmail address, or a verified one in a Workspace domain (hd)
+	return { googleId: sub, email: address, authoritative: address.endsWith('@gmail.com') || Boolean(hd) }
 }

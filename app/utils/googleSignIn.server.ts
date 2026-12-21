@@ -32,6 +32,7 @@ type Attempt = z.infer<typeof Attempt>
 const Pending = z.object({
 	googleId: z.string(),
 	email: z.string(),
+	authoritative: z.boolean(),
 	redirectTo: z.string().nullable(),
 	expiresAt: z.number(),
 })
@@ -64,10 +65,11 @@ export function attemptCookie(attempt: Omit<Attempt, 'expiresAt'>, context: AppL
 }
 
 export function pendingCookie(google: GoogleIdentity, redirectTo: string | null, context: AppLoadContext): Promise<string> {
-	const { googleId, email } = google
+	const { googleId, email, authoritative } = google
 	return cookie('__google_pending', context).serialize({
 		googleId,
 		email,
+		authoritative,
 		redirectTo,
 		expiresAt: Date.now() + VALID_MS,
 	} satisfies Pending)

@@ -15,7 +15,7 @@ import { sameSitePath } from '~/types'
 import { getApiUser } from '~/utils/api-auth.server'
 import { createApiKey } from '~/utils/api-key-create.server'
 import { jsonToFormData } from '~/utils/deserialise'
-import { googleConfig, GoogleSignInError, identityFromIdToken } from '~/utils/google.server'
+import { googleConfig, GoogleSignInError, identityFromIdToken, type GoogleIdentity } from '~/utils/google.server'
 import { linkGoogle, matchGoogleAccount, resetAndLinkGoogle } from '~/utils/googleAccount.server'
 import { ownerMembership } from '~/utils/members.server'
 import { AUTH_ATTEMPTS_PER_MINUTE } from '~/utils/rateLimit.server'
@@ -50,7 +50,7 @@ afterEach(() => {
 
 // A new one per request, as the Worker makes
 const fresh = (vars: Record<string, string> = CLIENT): AppLoadContext => testContext(db, vars)
-const newPerson = () => ({ googleId: `google-${++serial}`, email: `person-${serial}@example.com` })
+const newPerson = () => ({ googleId: `google-${++serial}`, email: `person-${serial}@example.com`, authoritative: true })
 const passwordUser = async (email: string) =>
 	prisma.user.create({ data: { email, password: await passwordService.hashPassword(PASSWORD) } })
 
@@ -74,8 +74,17 @@ describe('id token', () => {
 		identityFromIdToken(idToken(claims), { clientId: 'client-id', nonce: 'the-nonce' })
 
 	it('gives the id and the normalised address, from either issuer spelling', () => {
-		expect(read(goodClaims())).toEqual({ googleId: '1234', email: 'ann@example.com' })
+		expect(read(goodClaims())).toEqual({ googleId: '1234', email: 'ann@example.com', authoritative: false })
 		expect(read({ ...goodClaims(), iss: 'accounts.google.com' }).googleId).toBe('1234')
+	})
+
+	it('counts Google as the authority only for Gmail and Workspace addresses', () => {
+		const authoritative = (change: Record<string, unknown>) => read({ ...goodClaims(), ...change }).authoritative
+		expect(authoritative({ email: 'Ann@Gmail.com' })).toBe(true)
+		expect(authoritative({ hd: 'example.com' })).toBe(true)
+		expect(authoritative({ email: 'ann@notgmail.com' })).toBe(false)
+		expect(authoritative({ email: 'ann@gmail.com.example.com' })).toBe(false)
+		expect(authoritative({ hd: '' })).toBe(false)
 	})
 
 	it.each([
@@ -165,8 +174,8 @@ describe('matching an account', () => {
 
 	it('never moves a link to another Google account', async () => {
 		const person = newPerson()
-		const user = await prisma.user.create({ data: { ...person, password: '' } })
-		const other = { googleId: 'another', email: person.email }
+		const user = await prisma.user.create({ data: { googleId: person.googleId, email: person.email, password: '' } })
+		const other = { ...person, googleId: 'another' }
 		expect(await matchGoogleAccount(prisma, other)).toEqual({ status: 'linkedElsewhere' })
 		expect(await linkGoogle(prisma, user.id, other)).toBeNull()
 		expect(await resetAndLinkGoogle(prisma, user.id, other)).toBeNull()
@@ -233,12 +242,13 @@ async function start(b: Browser, search = ''): Promise<URL> {
 }
 
 /** Google signs this person in: its token endpoint answers once the browser comes back. */
-async function comeBack(b: Browser, sentTo: URL, person: { googleId: string; email: string }): Promise<Response> {
+async function comeBack(b: Browser, sentTo: URL, person: GoogleIdentity): Promise<Response> {
 	const token = idToken({
 		...goodClaims(),
 		nonce: sentTo.searchParams.get('nonce'),
 		sub: person.googleId,
 		email: person.email,
+		hd: person.authoritative ? 'example.com' : undefined,
 	})
 	vi.stubGlobal(
 		'fetch',
@@ -353,8 +363,8 @@ describe('the trip to Google', () => {
 })
 
 describe('an account that already has a password', () => {
-	async function reachConnect() {
-		const person = newPerson()
+	async function reachConnect(authoritative = true) {
+		const person = { ...newPerson(), authoritative }
 		const user = await passwordUser(person.email)
 		const b = browser()
 		const response = await comeBack(b, await start(b, '?redirectTo=%2Ftracker%2Fabc'), person)
@@ -431,6 +441,16 @@ describe('an account that already has a password', () => {
 		expect(await prisma.project.count({ where: { id: project.id } })).toBe(1)
 	})
 
+	it('refuses the reset for an address Google cannot vouch for, and still takes the password', async () => {
+		vi.spyOn(console, 'error').mockImplementation(() => {})
+		const { user, b } = await reachConnect(false)
+		const page = await connectLoader({ request: b.request('/auth/google/connect'), params: {}, context: fresh() })
+		expect(page).toEqual({ email: user.email, authoritative: false })
+		expect(await connect(b, { type: 'reset' })).not.toBeInstanceOf(Response)
+		expect(await prisma.user.findUnique({ where: { id: user.id } })).toEqual(user)
+		expect(await connect(b, { type: 'password', password: PASSWORD })).toBeInstanceOf(Response)
+	})
+
 	it('ends a password login that read the account just before the reset', async () => {
 		const { person, user } = await reachConnect()
 		await resetAndLinkGoogle(prisma, user.id, person)
@@ -490,7 +510,7 @@ describe('a Google-only account', () => {
 	it('fails password login like any other, whatever is typed', async () => {
 		vi.spyOn(console, 'error').mockImplementation(() => {})
 		const person = newPerson()
-		await prisma.user.create({ data: { ...person, password: '' } })
+		await prisma.user.create({ data: { googleId: person.googleId, email: person.email, password: '' } })
 		expect(await passwordService.verifyPassword('', '')).toBe(false)
 		const b = browser()
 		const request = b.request('/login', { email: person.email, password: PASSWORD })
@@ -515,7 +535,7 @@ describe('a Google-only account', () => {
 	it('sets a first password once, and changes its address only with one', async () => {
 		vi.spyOn(console, 'error').mockImplementation(() => {})
 		const person = newPerson()
-		const user = await prisma.user.create({ data: { ...person, password: '' } })
+		const user = await prisma.user.create({ data: { googleId: person.googleId, email: person.email, password: '' } })
 		const headers = { Cookie: await sessionCookie(fresh(), user) }
 		const load = () => profileLoader({ request: new Request(`${ORIGIN}/profile`, { headers }), params: {}, context: fresh() })
 		const change = { type: 'updateProfile', email: `new-${person.email}`, newPassword: 'another one' }
