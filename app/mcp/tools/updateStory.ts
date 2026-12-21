@@ -17,6 +17,7 @@ import {
 	storyTypeArg,
 } from '../access'
 import { BLOCKED_REASON_MAX } from '~/utils/blocked'
+import { deadlineArg } from '~/utils/deadline'
 import { isEstimable, pointsRefusal } from '~/utils/project-settings'
 import { loadEstimateRules } from '~/utils/project-settings.server'
 import { proofUrlArg } from '~/utils/proof-url'
@@ -27,7 +28,7 @@ import { defineTool } from '../types'
 export const updateStory = defineTool({
 	name: 'update_story',
 	description:
-		'Edit a story: any subset of title, description, type, points, labels (replaces the full set), blockedReason, proofUrl, owners (replaces the full set), requester and state. A state change uses the same transition the board buttons use, so the story moves to the same column position the UI would give it: out of the icebox into the current iteration, started, finished, delivered and rejected to the top of their group, accepted to Done, unscheduled back to the icebox. Intermediate states are not required (unstarted to finished is fine). Starting a story shows this API key\'s name on its card, and when the story has no owners its owner becomes this key\'s user; pass owners in the same call to start it for someone else. Owners and requester are emails or "me"; the story returns owners as emails. When you finish or deliver, pass proofUrl with the PR or preview URL so the reviewer can open it from the card. Rejecting takes an optional reason, saved as a "Rejected: " comment and returned as rejectionReason. Tasks are markdown checkbox lines in the description ("- [ ] todo", "- [x] done"); the board shows them as a checklist, so tick one by rewriting its line. Returns the updated story.',
+		'Edit a story: any subset of title, description, type, points, labels (replaces the full set), blockedReason, deadline (releases only), proofUrl, owners (replaces the full set), requester and state. To change where a story stands in the backlog or icebox use reorder_story. A state change uses the same transition the board buttons use, so the story moves to the same column position the UI would give it: out of the icebox into the current iteration, started, finished, delivered and rejected to the top of their group, accepted to Done, unscheduled back to the icebox. Intermediate states are not required (unstarted to finished is fine). Starting a story shows this API key\'s name on its card, and when the story has no owners its owner becomes this key\'s user; pass owners in the same call to start it for someone else. Owners and requester are emails or "me"; the story returns owners as emails. When you finish or deliver, pass proofUrl with the PR or preview URL so the reviewer can open it from the card. Rejecting takes an optional reason, saved as a "Rejected: " comment and returned as rejectionReason. Tasks are markdown checkbox lines in the description ("- [ ] todo", "- [x] done"); the board shows them as a checklist, so tick one by rewriting its line. Returns the updated story.',
 	inputSchema: {
 		projectId: projectIdArg,
 		storyId: storyIdArg,
@@ -44,6 +45,7 @@ export const updateStory = defineTool({
 			.nullable()
 			.optional()
 			.describe('Why the story is blocked, shown as a red mark on the board; next_story skips it. null unblocks.'),
+		deadline: deadlineArg.nullable().optional().describe('YYYY-MM-DD, releases only. null clears it.'),
 		state: storyStateArg
 			.optional()
 			.describe(
@@ -71,7 +73,7 @@ export const updateStory = defineTool({
 		if (Object.values({ state, labelNames, reason, ownerRefs, requesterRef, ...fields }).every(v => v === undefined)) {
 			return {
 				error:
-					'Nothing to update: pass at least one of title, description, type, points, labels, blockedReason, proofUrl, owners, requester or state.',
+					'Nothing to update: pass at least one of title, description, type, points, labels, blockedReason, deadline, proofUrl, owners, requester or state.',
 			}
 		}
 		if (reason !== undefined && state !== 'rejected') return { error: 'reason only goes with state "rejected".' }
@@ -82,6 +84,7 @@ export const updateStory = defineTool({
 		const type = fields.type ?? current.type
 		if (type === 'release' && (fields.points ?? null) !== null)
 			return { error: 'Releases cannot have points. Pass points: null or change the type.' }
+		if (type !== 'release' && (fields.deadline ?? null) !== null) return { error: 'Only releases can have a deadline.' }
 		const rules = await loadEstimateRules(ctx.prisma, projectId)
 		const pointsError = fields.points === undefined || fields.points === null ? null : pointsRefusal(fields.points, type, rules)
 		if (pointsError) return { error: pointsError }
@@ -96,6 +99,7 @@ export const updateStory = defineTool({
 		else if (fields.points !== undefined) updates.points = fields.points
 		// Only releases have a deadline
 		if (fields.type !== undefined && fields.type !== 'release') updates.deadline = null
+		else if (fields.deadline !== undefined) updates.deadline = fields.deadline
 		if (fields.proofUrl !== undefined) updates.proofUrl = fields.proofUrl
 		if (labelNames !== undefined) {
 			const resolved = await resolveLabels(ctx, projectId, labelNames)
