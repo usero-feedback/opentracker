@@ -4,6 +4,7 @@ import {
 	compareCurrentOrder,
 	comparePosition,
 	currentDropPosition,
+	dropLanding,
 	dropPosition,
 	endPosition,
 	MIN_GAP,
@@ -21,6 +22,28 @@ const col = (...stories: Array<[string, number, StoryState?]>) =>
 // Sort by position and read back the ids, the way the board renders a column
 const order = (stories: Array<{ id: string; position: number }>) =>
 	[...stories].sort((a, b) => a.position - b.position).map(s => s.id)
+
+describe('dropLanding', () => {
+	const column = col(['w1', 5, 'started'], ['w2', 6, 'finished'], ['u1', 1], ['u2', 2])
+	const land = (id: string, state: StoryState, over: string | null, placement: DropPlacement, stories = column) => {
+		const landing = dropLanding(stories, id, state, over, placement)
+		return landing && [landing.above?.id, landing.below?.id, landing.moved]
+	}
+
+	it('keeps unstarted stories below work in progress and the other way round', () => {
+		expect(land('u2', 'unstarted', 'w1', 'before')).toEqual(['w2', 'u1', true])
+		expect(land('u1', 'unstarted', 'w1', 'before')).toEqual(['w2', 'u2', false])
+		expect(land('w1', 'started', null, 'after')).toEqual(['w2', 'u1', true])
+		expect(land('new', 'unstarted', 'w1', 'before')).toEqual(['w2', 'u1', true])
+	})
+
+	it('places a story alone in its group, and one in an empty column', () => {
+		const wip = col(['w1', 5, 'started'], ['w2', 6, 'finished'])
+		expect(land('new', 'unstarted', 'w1', 'before', wip)).toEqual(['w2', undefined, true])
+		expect(land('new', 'unstarted', null, 'after', [])).toEqual([undefined, undefined, true])
+		expect(land('new', 'unstarted', 'gone', 'after')).toBeNull()
+	})
+})
 
 describe('transitionPosition', () => {
 	it('puts a started story after finished and delivered ones, above other started and unstarted ones', () => {

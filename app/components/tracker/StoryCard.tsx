@@ -19,6 +19,7 @@ import { ReadOnlyStoryDetails } from './ReadOnlyStoryDetails'
 import { RejectReason } from './RejectReason'
 import { SaveMark } from './SaveMark'
 import { DraftNote } from './DraftNote'
+import { usedPointerLast } from './keyboard-drag'
 import { useKeptFocus } from './open-fields'
 import { fieldFetcherKey, useAutosaveField } from './use-autosave-field'
 import { StartedBy } from './StartedBy'
@@ -229,7 +230,7 @@ export function StoryCard({
 		// Only handle if the event is on the card itself, not child inputs
 		if (e.target !== e.currentTarget) return
 		if (e.key === ' ' && pickUp) {
-			pickUp(e)
+			if (!usedPointerLast()) pickUp(e)
 			return
 		}
 		if (e.key === 'Enter' || e.key === ' ') {

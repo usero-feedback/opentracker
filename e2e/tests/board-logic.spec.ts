@@ -101,6 +101,18 @@ async function mcpStoryId(page: Page, key: string, args: Record<string, unknown>
 	return z.object({ id: z.string() }).parse(JSON.parse(text)).id
 }
 
+// What a screen reader hears about a move
+const said = (page: Page): Locator => page.locator('[id^="DndLiveRegion"]')
+
+async function pickUp(page: Page, title: string) {
+	await story(page, title).focus()
+	// A key, as Tab would be, so the board knows the keyboard got here
+	await page.keyboard.press('Shift')
+	await page.keyboard.press('Space')
+	await expect(said(page)).toHaveText(`Picked up ${title}.`)
+	await page.waitForTimeout(50)
+}
+
 test.describe('Board logic', () => {
 	test.beforeEach(async ({ page }) => {
 		await signupFreshUser(page)
@@ -220,55 +232,48 @@ test.describe('Board logic', () => {
 
 	test('the keyboard reorders stories and moves them between columns', async ({ page }) => {
 		for (const title of ['A', 'B', 'C']) await addStory(page, title)
-		const said = page.locator('[id^="DndLiveRegion"]')
-		const pickUp = async (title: string) => {
-			await story(page, title).focus()
-			await page.keyboard.press('Space')
-			await expect(said).toHaveText(`Picked up ${title}.`)
-			await page.waitForTimeout(50)
-		}
 		const drop = async (key: 'Space' | 'Enter') => {
 			const done = saved(page, 'reorder')
 			await page.keyboard.press(key)
 			await done
 		}
 
-		await pickUp('C')
+		await pickUp(page, 'C')
 		await page.keyboard.press('ArrowUp')
-		await expect(said).toHaveText('Next to B in Icebox.')
+		await expect(said(page)).toHaveText('Next to B in Icebox.')
 		await page.keyboard.press('ArrowUp')
 		await page.keyboard.press('ArrowUp')
-		await expect(said).toHaveText('Next to A in Icebox.')
+		await expect(said(page)).toHaveText('Next to A in Icebox.')
 		await drop('Space')
 		await expectColumn(page, 'icebox-column', ['C', 'A', 'B'])
 		await expect(story(page, 'C')).toBeFocused()
 		await page.waitForTimeout(300)
 
 		// Enter drops too, and opens nothing
-		await pickUp('C')
+		await pickUp(page, 'C')
 		await page.keyboard.press('ArrowDown')
-		await expect(said).toHaveText('Next to A in Icebox.')
+		await expect(said(page)).toHaveText('Next to A in Icebox.')
 		await drop('Enter')
 		await expectColumn(page, 'icebox-column', ['A', 'C', 'B'])
 		await expect(page.getByRole('button', { name: 'Close story' })).toHaveCount(0)
 
 		// Across to the empty column, then above and below the card there
-		await pickUp('C')
+		await pickUp(page, 'C')
 		await page.keyboard.press('ArrowLeft')
-		await expect(said).toHaveText('At the end of Current / Backlog.')
+		await expect(said(page)).toHaveText('At the end of Current / Backlog.')
 		await drop('Space')
 		await expectColumn(page, 'current-column', ['C'])
 		await expect(story(page, 'C')).toBeFocused()
-		await pickUp('A')
+		await pickUp(page, 'A')
 		await page.keyboard.press('ArrowLeft')
-		await expect(said).toHaveText('Next to C in Current / Backlog.')
+		await expect(said(page)).toHaveText('Next to C in Current / Backlog.')
 		await drop('Space')
 		await expectColumn(page, 'current-column', ['A', 'C'])
-		await pickUp('B')
+		await pickUp(page, 'B')
 		await page.keyboard.press('ArrowLeft')
 		await page.keyboard.press('ArrowDown')
 		await page.keyboard.press('ArrowDown')
-		await expect(said).toHaveText('At the end of Current / Backlog.')
+		await expect(said(page)).toHaveText('At the end of Current / Backlog.')
 		await drop('Space')
 		await expectColumn(page, 'current-column', ['A', 'C', 'B'])
 
@@ -276,17 +281,117 @@ test.describe('Board logic', () => {
 		await story(page, 'C').focus()
 		await page.keyboard.press('Enter')
 		await expect(page.getByRole('button', { name: 'Close story' })).toBeVisible()
-		await pickUp('A')
+		await pickUp(page, 'A')
 		await page.keyboard.press('ArrowDown')
-		await expect(said).toHaveText('Next to C in Current / Backlog.')
+		await expect(said(page)).toHaveText('Next to C in Current / Backlog.')
 		await page.keyboard.press('Escape')
-		await expect(said).toHaveText('Moving A was cancelled.')
+		await expect(said(page)).toHaveText('Moving A was cancelled.')
 		await expect(page.getByRole('button', { name: 'Close story' })).toBeVisible()
 		await expect(story(page, 'A')).toBeFocused()
 
 		await reload(page)
 		await expectColumn(page, 'current-column', ['A', 'C', 'B'])
 		await expectColumn(page, 'icebox-column', [])
+	})
+
+	test('going to the mouse or a field puts a picked up story back, and loses nothing typed', async ({ page }) => {
+		for (const title of ['A', 'B', 'C']) await addStory(page, title)
+		let reorders = 0
+		page.on('request', r => {
+			if (r.method() === 'POST' && (r.postData() ?? '').includes('reorder')) reorders++
+		})
+		const closeButton = page.getByRole('button', { name: 'Close story' })
+		const search = page.getByRole('textbox', { name: 'Search icebox' })
+
+		// Closed with the mouse, a Space is meant to scroll
+		await story(page, 'A').click()
+		await closeButton.click()
+		await expect(closeButton).toHaveCount(0)
+		await page.keyboard.press('Space')
+		await page.waitForTimeout(200)
+		await expect(said(page)).toHaveText('')
+		await story(page, 'B').click()
+		await expect(story(page, 'B').getByLabel('Story title')).toBeVisible()
+		await page.keyboard.press('Space')
+		await page.waitForTimeout(200)
+		await expect(said(page)).toHaveText('')
+
+		// Closed with Esc, it picks the story up
+		await page.keyboard.press('Escape')
+		await expect(story(page, 'B')).toBeFocused()
+		await page.keyboard.press('Space')
+		await expect(said(page)).toHaveText('Picked up B.')
+		await page.waitForTimeout(50)
+		await page.keyboard.press('ArrowDown')
+		await expect(said(page)).toHaveText('Next to C in Icebox.')
+		await story(page, 'A').click()
+		await expect(said(page)).toHaveText('Moving B was cancelled.')
+		await expect(story(page, 'A').getByLabel('Story title')).toBeVisible()
+		await closeButton.click()
+
+		await pickUp(page, 'A')
+		await page.keyboard.press('ArrowDown')
+		await search.click()
+		await page.keyboard.type('a b')
+		await expect(search).toHaveValue('a b')
+		await expect(search).toBeFocused()
+		await search.fill('')
+
+		// Keys that open something take the focus with them
+		await pickUp(page, 'A')
+		await page.keyboard.press('ArrowDown')
+		await page.keyboard.press('a')
+		const title = page.getByRole('dialog', { name: 'Add Story' }).locator('#title')
+		await expect(title).toBeFocused()
+		await page.keyboard.type('New one')
+		await expect(title).toHaveValue('New one')
+		await page.keyboard.press('Escape')
+		await pickUp(page, 'A')
+		await page.keyboard.press('ArrowDown')
+		await page.keyboard.press('?')
+		await expect(page.getByRole('dialog', { name: 'Keyboard shortcuts' })).toBeVisible()
+		await expect(said(page)).toHaveText('Moving A was cancelled.')
+		await page.keyboard.press('Escape')
+
+		expect(reorders).toBe(0)
+		await expectColumn(page, 'icebox-column', ['A', 'B', 'C'])
+	})
+
+	test('a move is announced where it really lands, and says so when it is refused', async ({ page }) => {
+		for (const title of ['W', 'U1', 'U2']) {
+			await addStory(page, title)
+			await pickUp(page, title)
+			await page.keyboard.press('ArrowLeft')
+			for (let i = 0; i < 3; i++) await page.keyboard.press('ArrowDown')
+			// With no pause, as keys queued up on a slow machine
+			const done = saved(page, 'reorder')
+			await page.keyboard.press('Space')
+			await done
+			await expect(said(page)).toHaveText(`Dropped ${title} at the end of Current / Backlog.`)
+		}
+		await transition(page, 'W', 'Start')
+		await expectColumn(page, 'current-column', ['W', 'U1', 'U2'])
+
+		// Unstarted stories stay below work in progress
+		await pickUp(page, 'U2')
+		await page.keyboard.press('ArrowUp')
+		await expect(said(page)).toHaveText('Next to U1 in Current / Backlog.')
+		await page.keyboard.press('ArrowUp')
+		await expect(said(page)).toHaveText('Next to W in Current / Backlog.')
+		await page.keyboard.press('Escape')
+		await pickUp(page, 'U1')
+		await page.keyboard.press('ArrowUp')
+		await expect(said(page)).toHaveText('Back where it was.')
+		await page.keyboard.press('Escape')
+
+		await page.route(/\/tracker\/[^/]+\.data/, route =>
+			(route.request().postData() ?? '').includes('reorder') ? route.abort() : route.fallback(),
+		)
+		await pickUp(page, 'U2')
+		await page.keyboard.press('ArrowUp')
+		await page.keyboard.press('Space')
+		await expect(page.locator('[aria-live="polite"]').filter({ hasText: 'U2 was not moved.' })).toHaveCount(1)
+		await expectColumn(page, 'current-column', ['W', 'U1', 'U2'])
 	})
 
 	test('an accepted card opens from the keyboard and does not claim to move or to be disabled', async ({ page }) => {

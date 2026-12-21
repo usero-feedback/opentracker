@@ -1,5 +1,5 @@
-import { closestCorners, KeyboardCode, type CollisionDetection, type KeyboardCoordinateGetter } from '@dnd-kit/core'
-import { useRef } from 'react'
+import { closestCorners, KeyboardCode, type CollisionDetection, type KeyboardCoordinateGetter, type Over } from '@dnd-kit/core'
+import { useEffect, useRef } from 'react'
 
 export interface DropCard {
 	id: string
@@ -38,6 +38,41 @@ export function nextDropTarget(code: string, picked: string, over: string, colum
 	const top = cards[index]?.top ?? cards.at(-1)?.top ?? 0
 	const level = [...beside.cards].sort((a, b) => Math.abs(a.top - top) - Math.abs(b.top - top))
 	return level[0]?.id ?? beside.id
+}
+
+let pointerLast = false
+
+/** The mouse or a finger was used last, so a Space is meant to scroll and the focus is not ours to move. */
+export const usedPointerLast = () => pointerLast
+
+/** Puts a story picked up by keyboard back once the person goes on to anything else. */
+export function useKeyboardDragCancel(moving: boolean) {
+	useEffect(() => {
+		const onPointer = () => {
+			pointerLast = true
+		}
+		const onKey = (event: KeyboardEvent) => {
+			if (event.code !== KeyboardCode.Space) pointerLast = false
+		}
+		window.addEventListener('pointerdown', onPointer, true)
+		window.addEventListener('keydown', onKey, true)
+		return () => {
+			window.removeEventListener('pointerdown', onPointer, true)
+			window.removeEventListener('keydown', onKey, true)
+		}
+	}, [])
+
+	useEffect(() => {
+		if (!moving) return
+		// Only the code: dnd-kit cancels on it, while an open story, which reads the key, stays open
+		const cancel = () => document.dispatchEvent(new KeyboardEvent('keydown', { code: KeyboardCode.Esc }))
+		window.addEventListener('pointerdown', cancel, true)
+		window.addEventListener('focusin', cancel)
+		return () => {
+			window.removeEventListener('pointerdown', cancel, true)
+			window.removeEventListener('focusin', cancel)
+		}
+	}, [moving])
 }
 
 const ARROWS: readonly string[] = [KeyboardCode.Up, KeyboardCode.Down, KeyboardCode.Left, KeyboardCode.Right]
@@ -79,8 +114,12 @@ export function useKeyboardDrag(columnOf: (id: string) => 'current' | 'icebox' |
 	const collisionDetection: CollisionDetection = args =>
 		args.pointerCoordinates ? closestCorners(args) : [{ id: target.current ?? args.active.id }]
 
-	const reset = () => {
-		target.current = null
-	}
-	return { coordinateGetter, collisionDetection, reset }
+	// dnd-kit's own `over` is a render behind, so a quick arrow then Space would drop one step short
+	const overId = (over: Over) => target.current ?? String(over.id)
+	// After the drop has been announced too
+	const reset = () =>
+		queueMicrotask(() => {
+			target.current = null
+		})
+	return { coordinateGetter, collisionDetection, overId, reset }
 }

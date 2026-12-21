@@ -115,6 +115,25 @@ export function dropNeighbours<T extends Ordered & { state: StoryState }>(
 	return { above: group[index - 1], below: group[index] }
 }
 
+/** The stories right above and below a drop as the board will show it; `moved` is false when it ends up where it was. */
+export function dropLanding<T extends Ordered & { state: StoryState }>(
+	column: readonly T[],
+	draggedId: string,
+	draggedState: StoryState,
+	overId: string | null,
+	placement: DropPlacement,
+): { above: T | undefined; below: T | undefined; moved: boolean } | null {
+	const neighbours = dropNeighbours(column, draggedId, draggedState, overId, placement)
+	if (!neighbours) return null
+	const shown = [...column].sort(compareCurrentOrder)
+	const others = shown.filter(s => s.id !== draggedId)
+	const { above, below } = neighbours
+	// Alone in its group, it goes above everything if in progress and below everything if not
+	const alone = isWorkInProgress(draggedState) ? 0 : others.length
+	const index = above ? others.indexOf(above) + 1 : below ? others.indexOf(below) : alone
+	return { above: others[index - 1], below: others[index], moved: shown.findIndex(s => s.id === draggedId) !== index }
+}
+
 /** The position for a drop in Current; null when the target is not in the column. */
 export function currentDropPosition(
 	column: ReadonlyArray<Ordered & { state: StoryState }>,

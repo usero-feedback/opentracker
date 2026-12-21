@@ -115,6 +115,16 @@ describe('storyAnnouncements', () => {
 		expect(announce.onDragOver(at('s1'))).toBe('Back where it was.')
 	})
 
+	it('names where it really lands, not what it is over', () => {
+		const lands = storyAnnouncements(
+			id => stories[id],
+			(active, over) => (over.id === 's2' ? 'icebox-column' : active.id),
+		)
+		expect(lands.onDragOver(at('s2'))).toBe('At the end of Icebox.')
+		expect(lands.onDragOver(at('icebox-column'))).toBe('Back where it was.')
+		expect(lands.onDragEnd(at('icebox-column'))).toBe('Dropped Fix login where it was.')
+	})
+
 	it('leaves the column out for an epic, which has none', () => {
 		const epics = storyAnnouncements(id => ({ title: id }))
 		expect(epics.onDragOver(at('Search'))).toBe('Next to Search.')

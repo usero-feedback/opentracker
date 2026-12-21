@@ -140,6 +140,36 @@ test.describe('Back', () => {
 		await expect(story(page, 'Mine')).toBeFocused()
 	})
 
+	test('closing a story leaves the board where the person scrolled to, unless the story is what they were reading', async ({
+		page,
+	}) => {
+		test.setTimeout(60_000)
+		const { projectId, create } = await setup(page)
+		await create('Top', { description: Array.from({ length: 80 }, (_, i) => `Line ${i}`).join('\n\n') })
+		for (let i = 0; i < 40; i++) await create(`Filler ${i}`)
+		await openBoard(page, projectId)
+		const top = story(page, 'Top')
+		const scroller = page.locator('.overflow-y-auto').filter({ has: page.locator('[data-column="icebox-column"]') })
+		const scrollTo = (y: number) => scroller.evaluate((el, y) => el.scrollTo(0, y), y)
+
+		await top.focus()
+		await page.keyboard.press('Enter')
+		await expect(close(page)).toBeVisible()
+		await scrollTo(1200)
+		await page.keyboard.press('Escape')
+		await expect(top).toBeFocused()
+		await expect(top).toBeInViewport()
+
+		await page.keyboard.press('Enter')
+		await expect(close(page)).toBeVisible()
+		await scrollTo(100_000)
+		await expect(story(page, 'Filler 39')).toBeInViewport()
+		await page.keyboard.press('Escape')
+		await expect(top).toBeFocused()
+		await page.waitForTimeout(300)
+		await expect(story(page, 'Filler 39')).toBeInViewport()
+	})
+
 	test('from a story opened in My work goes back to My work, and a reload keeps both', async ({ page }) => {
 		const { projectId, create } = await setup(page)
 		await create('Mine', { state: 'started' })

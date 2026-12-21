@@ -1,4 +1,4 @@
-import type { Announcements, ScreenReaderInstructions, UniqueIdentifier } from '@dnd-kit/core'
+import type { Active, Announcements, Over, ScreenReaderInstructions, UniqueIdentifier } from '@dnd-kit/core'
 
 const COLUMN_NAMES: Record<string, string> = {
 	'current-column': 'Current / Backlog',
@@ -17,8 +17,14 @@ export interface AnnouncedStory {
 	column?: string
 }
 
-// dnd-kit reads raw ids by default; say the story title and the column instead
-export function storyAnnouncements(storyOf: (id: string) => AnnouncedStory | undefined): Announcements {
+/**
+ * dnd-kit reads raw ids by default; this says the story title and the column instead.
+ * `landsBy` gives the card or column it would really land by, itself for where it was; what it is over by default.
+ */
+export function storyAnnouncements(
+	storyOf: (id: string) => AnnouncedStory | undefined,
+	landsBy: (active: Active, over: Over) => UniqueIdentifier = (_, over) => over.id,
+): Announcements {
 	const name = (id: UniqueIdentifier) => storyOf(String(id))?.title ?? 'a story'
 	const place = (id: UniqueIdentifier) => {
 		const column = COLUMN_NAMES[String(id)]
@@ -34,15 +40,18 @@ export function storyAnnouncements(storyOf: (id: string) => AnnouncedStory | und
 		},
 		onDragOver: ({ active, over }) => {
 			// It starts over itself, and saying so would cut off "Picked up"
-			if (over?.id === active.id) return hasMoved ? 'Back where it was.' : undefined
+			if (over?.id === active.id && !hasMoved) return undefined
 			hasMoved = true
 			if (!over) return 'Not over a column.'
-			const at = place(over.id)
+			const by = landsBy(active, over)
+			if (by === active.id) return 'Back where it was.'
+			const at = place(by)
 			return `${at.charAt(0).toUpperCase()}${at.slice(1)}.`
 		},
 		onDragEnd: ({ active, over }) => {
 			if (!over) return `Dropped ${name(active.id)}.`
-			return `Dropped ${name(active.id)} ${over.id === active.id ? 'where it was' : place(over.id)}.`
+			const by = landsBy(active, over)
+			return `Dropped ${name(active.id)} ${by === active.id ? 'where it was' : place(by)}.`
 		},
 		onDragCancel: ({ active }) => `Moving ${name(active.id)} was cancelled.`,
 	}

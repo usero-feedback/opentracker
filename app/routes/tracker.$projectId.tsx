@@ -14,8 +14,11 @@ import { useKeyboardShortcut } from '~/hooks/use-keyboard-shortcut'
 import {
 	DndContext,
 	DragOverlay,
+	type Active,
+	type DragCancelEvent,
 	type DragEndEvent,
 	type DragStartEvent,
+	type Over,
 	PointerSensor,
 	TouchSensor,
 	KeyboardSensor,
@@ -33,6 +36,7 @@ import {
 	compareCurrentOrder,
 	comparePosition,
 	currentDropPosition,
+	dropLanding,
 	dropPosition,
 	endPosition,
 	isCurrentColumnState,
@@ -92,7 +96,7 @@ import { ShowMore } from '~/components/tracker/ShowMore'
 import { LIST_WINDOW, windowIterations, windowList } from '~/utils/list-window'
 import { AddStoryRow } from '~/components/tracker/AddStoryRow'
 import { screenReaderInstructions, storyAnnouncements } from '~/components/tracker/dnd-announcements'
-import { boardKeyboardCodes, useKeyboardDrag } from '~/components/tracker/keyboard-drag'
+import { boardKeyboardCodes, useKeyboardDrag, useKeyboardDragCancel, usedPointerLast } from '~/components/tracker/keyboard-drag'
 import type { AddStoryDestination, Story, StoryState, TrackerLoaderData } from '~/components/tracker'
 import { acceptedThisIteration, epicProjections, planIterations, projectedDates } from '~/utils/iteration-planning'
 import {
@@ -1172,11 +1176,17 @@ export default function Tracker() {
 	)
 	const noSensors = useSensors()
 
+	const closedInView = useRef(false)
 	const handleExpandStory = (storyNumber: number | null) => {
 		// The Esc that cancels a move leaves the open story open
 		if (activeStory !== null) return
-		if (storyNumber === null) boardUrl.closeStory()
-		else boardUrl.openStory(storyNumber)
+		if (storyNumber !== null) {
+			boardUrl.openStory(storyNumber)
+			return
+		}
+		const card = document.querySelector(`[data-card="${expandedStoryNumber}"]`)?.getBoundingClientRect()
+		closedInView.current = card !== undefined && card.bottom > 0 && card.top < window.innerHeight
+		boardUrl.closeStory()
 	}
 
 	// A link scrolls to its story at once; My work opens a story where it lives on the board, its iteration unfolded
@@ -1212,8 +1222,13 @@ export default function Tracker() {
 	useEffect(() => {
 		const closed = lastExpanded.current
 		lastExpanded.current = expandedStoryNumber
-		if (closed === null || expandedStoryNumber !== null || document.activeElement !== document.body) return
-		document.querySelector<HTMLElement>(`[data-card="${closed}"]`)?.focus()
+		const inView = closedInView.current
+		closedInView.current = false
+		if (closed === null || expandedStoryNumber !== null) return
+		const card = document.querySelector<HTMLElement>(`[data-card="${closed}"]`)
+		// A long story shrinks to one line, so follow it, but not if they had scrolled on to others
+		if (inView) (card?.closest('[data-story-number]') ?? card)?.scrollIntoView({ block: 'nearest' })
+		if (document.activeElement === document.body) card?.focus({ preventScroll: true })
 	}, [expandedStoryNumber])
 
 	const handleSelectStory = (id: string, multi: boolean) => {
@@ -1363,7 +1378,19 @@ export default function Tracker() {
 
 	// DnD handlers
 	// Issue #19: Add proper type guards instead of `as` assertions
+	const [movingByKeyboard, setMovingByKeyboard] = useState(false)
+	useKeyboardDragCancel(movingByKeyboard)
+	// The card was hidden while it moved, and across columns it is a new one, so it lost the focus
+	const refocusCard = (storyId: string) => {
+		if (!movingByKeyboard || usedPointerLast()) return
+		requestAnimationFrame(() => {
+			if (document.activeElement !== document.body) return
+			storyRefs.current.get(storyId)?.querySelector<HTMLElement>('[role="button"]')?.focus()
+		})
+	}
+
 	const handleDragStart = (event: DragStartEvent) => {
+		setMovingByKeyboard(event.activatorEvent instanceof KeyboardEvent)
 		const storyData = event.active.data.current?.story
 		if (storyData && typeof storyData === 'object' && 'id' in storyData) {
 			setActiveStory(storyData as Story)
@@ -1373,6 +1400,7 @@ export default function Tracker() {
 	}
 
 	const moveStory = (move: PendingReorder) => {
+		setMoveNote('')
 		// Store in state-based map BEFORE submitting (survives formData clearing)
 		setPendingReordersMap(prev => new Map(prev).set(move.storyId, move))
 		// One move per story on the wire, so a quick second move can't land before the first
@@ -1383,13 +1411,24 @@ export default function Tracker() {
 		}
 	}
 
-	const [planned, setPlanned] = useState('')
+	// What a screen reader hears about a move, besides the drag itself
+	const [moveNote, setMoveNote] = useState('')
+	const refusals = useRef(new Set<unknown>())
+	useEffect(() => {
+		for (const { key, data } of allFetchers) {
+			if (!key.startsWith(reorderFetcherKey('')) || refusals.current.has(data)) continue
+			if (typeof data !== 'object' || data === null || !('error' in data)) continue
+			refusals.current.add(data)
+			const title = latest.current.announced(key.slice(reorderFetcherKey('').length))?.title
+			setMoveNote(`${title ?? 'The story'} was not moved.`)
+		}
+	}, [allFetchers])
 	const handlePlan = (story: Story) => {
 		const top = optimisticCurrentStories.find(s => s.state === 'unstarted')
 		const order = currentDropPosition(optimisticCurrentStories, story.id, 'unstarted', top?.id ?? null, 'before')
 		if (order === null) return
 		moveStory({ storyId: story.id, order, column: 'current' })
-		setPlanned(`Planned ${story.title}`)
+		setMoveNote(`Planned ${story.title}`)
 		setRevealStoryId(story.id)
 		// The card leaves with its button, so focus goes on to the next icebox card on screen, in the column or an epic
 		const onScreen = optimisticIceboxStories.filter(s => storyRefs.current.has(s.id))
@@ -1409,53 +1448,50 @@ export default function Tracker() {
 		setRevealStoryId(storyId)
 	}
 
-	const handleDragEnd = (event: DragEndEvent) => {
-		setActiveStory(null)
-		keyboardDrag.reset()
-
-		const { over } = event
-		if (!over) {
-			return
-		}
-
-		const storyId = String(event.active.id)
-		const overId = String(over.id)
-		if (overId === 'done-column') return
-
+	// Where a story would go; null outside the two columns, as over the locked accepted and Done cards
+	const dropAt = (active: Active, over: Over) => {
+		const storyId = String(active.id)
+		const overId = keyboardDrag.overId(over)
+		const story = [...optimisticCurrentStories, ...optimisticIceboxStories].find(s => s.id === storyId)
 		const fromColumn = columnOf(storyId)
 		const toColumn = columnOf(overId)
-		// Accepted and Done cards are locked; anything else outside the two columns is not a drop target
-		if (!fromColumn || !toColumn) return
-
+		if (!story || !fromColumn || !toColumn) return null
 		const target = toColumn === 'icebox' ? optimisticIceboxStories : optimisticCurrentStories
-		const currentStory = [...optimisticCurrentStories, ...optimisticIceboxStories].find(s => s.id === storyId)
-		const onColumn = overId === 'current-column' || overId === 'icebox-column'
 		// Same column: the sortable preview decides. Across columns there is none, so the pointer's half of the target card does,
 		// and the keyboard drops above it
-		const byKeyboard = event.activatorEvent instanceof KeyboardEvent
-		const dragged = byKeyboard ? null : event.active.rect.current.translated
+		const dragged = movingByKeyboard ? null : active.rect.current.translated
 		const placement: DropPlacement =
 			fromColumn === toColumn
 				? sameColumnPlacement(target, storyId, overId)
 				: dragged && dragged.top + dragged.height / 2 > over.rect.top + over.rect.height / 2
 					? 'after'
 					: 'before'
-		let order: number | null
-		if (toColumn === 'current') {
-			const state = fromColumn === 'icebox' || !currentStory ? 'unstarted' : currentStory.state
-			order = currentDropPosition(target, storyId, state, onColumn ? null : overId, placement)
-		} else {
-			order = onColumn ? endPosition(target.filter(s => s.id !== storyId)) : dropPosition(target, storyId, overId, placement)
-		}
+		const state: StoryState = toColumn === 'icebox' ? 'unscheduled' : fromColumn === 'icebox' ? 'unstarted' : story.state
+		const onColumn = overId === 'current-column' || overId === 'icebox-column'
+		return { story, fromColumn, toColumn, target, state, overId: onColumn ? null : overId, placement }
+	}
+
+	const handleDragEnd = (event: DragEndEvent) => {
+		setActiveStory(null)
+		setMovingByKeyboard(false)
+		keyboardDrag.reset()
+		refocusCard(String(event.active.id))
+
+		const drop = event.over && dropAt(event.active, event.over)
+		if (!drop) return
+		const { story: currentStory, fromColumn, toColumn, target, state, overId, placement } = drop
+		const storyId = currentStory.id
+		const order =
+			toColumn === 'current'
+				? currentDropPosition(target, storyId, state, overId, placement)
+				: overId === null
+					? endPosition(target.filter(s => s.id !== storyId))
+					: dropPosition(target, storyId, overId, placement)
 		if (order === null) return
 
-		if (currentStory && currentStory.position === order && fromColumn === toColumn) return
+		if (currentStory.position === order && fromColumn === toColumn) return
 
 		moveStory({ storyId, order, column: toColumn })
-		// Across columns the card is a new one, so the focus has to follow it there
-		if (byKeyboard) {
-			requestAnimationFrame(() => storyRefs.current.get(storyId)?.querySelector<HTMLElement>('[role="button"]')?.focus())
-		}
 
 		const isTargetIcebox = toColumn === 'icebox'
 		// Mobile: auto-switch tab to follow the dragged story
@@ -1468,20 +1504,41 @@ export default function Tracker() {
 		}
 	}
 
-	const handleDragCancel = () => {
+	const handleDragCancel = (event: DragCancelEvent) => {
 		setActiveStory(null)
+		setMovingByKeyboard(false)
+		refocusCard(String(event.active.id))
 		keyboardDrag.reset()
 	}
 
-	const announcements = useMemo(() => {
-		const named = (stories: Story[], column: string) => stories.map(s => [s.id, { title: s.title, column }] as const)
-		const stories = new Map([
-			...named(doneStories, 'done-column'),
-			...named(currentStories, 'current-column'),
-			...named(iceboxStories, 'icebox-column'),
-		])
-		return storyAnnouncements(id => stories.get(id))
-	}, [currentStories, iceboxStories, doneStories])
+	const announced = (id: string) => {
+		const story = [...optimisticCurrentStories, ...optimisticIceboxStories, ...doneStories].find(s => s.id === id)
+		return story && { title: story.title, column: `${columnOf(id) ?? 'done'}-column` }
+	}
+	const landsBy = (active: Active, over: Over) => {
+		const shownOver = keyboardDrag.overId(over)
+		const drop = dropAt(active, over)
+		if (!drop) return shownOver
+		const { story, fromColumn, toColumn, target, state, overId, placement } = drop
+		const landing = dropLanding(target, story.id, state, overId, placement)
+		if (!landing) return shownOver
+		const { above, below, moved } = landing
+		if (fromColumn === toColumn && !moved) return story.id
+		// The one it is over, unless the board keeps it apart from that one
+		if (overId === null ? !below : overId === above?.id || overId === below?.id) return shownOver
+		return above?.id ?? below?.id ?? shownOver
+	}
+	// One set for the page's life, so a live update mid-move can't make it forget the move
+	const latest = useRef({ announced, landsBy })
+	latest.current = { announced, landsBy }
+	const announcements = useMemo(
+		() =>
+			storyAnnouncements(
+				id => latest.current.announced(id),
+				(active, over) => latest.current.landsBy(active, over),
+			),
+		[],
+	)
 
 	// Search sits in the Icebox header, so it only narrows the Icebox
 	const visibleIceboxStories = filterStories(optimisticIceboxStories)
@@ -1540,7 +1597,7 @@ export default function Tracker() {
 					onDragStart={handleDragStart}
 					onDragEnd={handleDragEnd}
 					onDragCancel={handleDragCancel}
-					accessibility={{ announcements, screenReaderInstructions }}
+					accessibility={{ announcements, screenReaderInstructions, restoreFocus: false }}
 				>
 					<div className="h-screen flex bg-slate-950 text-slate-200 overflow-hidden font-['JetBrains_Mono',_'SF_Mono',_'Fira_Code',_monospace]">
 						{/* Left Sidebar - hidden on mobile */}
@@ -1980,7 +2037,7 @@ export default function Tracker() {
 							/>
 						)}
 						<div aria-live='polite' className='sr-only'>
-							{planned}
+							{moveNote}
 						</div>
 					</div>
 
