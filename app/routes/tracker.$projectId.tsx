@@ -98,7 +98,7 @@ import { ShowMore } from '~/components/tracker/ShowMore'
 import { LIST_WINDOW, windowIterations, windowList } from '~/utils/list-window'
 import { AddStoryRow } from '~/components/tracker/AddStoryRow'
 import { screenReaderInstructions, storyAnnouncements } from '~/components/tracker/dnd-announcements'
-import { boardKeyboardCodes, useKeyboardDrag, useKeyboardDragCancel, usedPointerLast } from '~/components/tracker/keyboard-drag'
+import { boardKeyboardCodes, refocusMoved, useKeyboardDrag, useKeyboardDragCancel } from '~/components/tracker/keyboard-drag'
 import type { AddStoryDestination, Story, StoryState, TrackerLoaderData } from '~/components/tracker'
 import { acceptedThisIteration, epicProjections, planIterations, projectedDates } from '~/utils/iteration-planning'
 import {
@@ -1391,12 +1391,22 @@ export default function Tracker() {
 	const [movingByKeyboard, setMovingByKeyboard] = useState(false)
 	useKeyboardDragCancel(movingByKeyboard)
 	// The card was hidden while it moved, and across columns it is a new one, so it lost the focus
+	const movedCard = (storyId: string) => storyRefs.current.get(storyId)?.querySelector<HTMLElement>('[role="button"]')
 	const refocusCard = (storyId: string) => {
-		if (!movingByKeyboard || usedPointerLast()) return
-		requestAnimationFrame(() => {
-			if (document.activeElement !== document.body) return
-			storyRefs.current.get(storyId)?.querySelector<HTMLElement>('[role="button"]')?.focus()
-		})
+		if (movingByKeyboard)
+			refocusMoved(
+				() => movedCard(storyId),
+				() => (behindDialog.current = storyId),
+			)
+	}
+	// A dialog opened mid-move gives the focus back to nothing, as the card was hidden then
+	const behindDialog = useRef<string | null>(null)
+	const focusBehindDialog = (event: Event) => {
+		const card = behindDialog.current === null ? null : movedCard(behindDialog.current)
+		behindDialog.current = null
+		if (!card) return
+		event.preventDefault()
+		card.focus()
 	}
 
 	const handleDragStart = (event: DragStartEvent) => {
@@ -2025,6 +2035,7 @@ export default function Tracker() {
 								destination={addStoryTo?.column ?? null}
 								initialTitle={addStoryTo?.title}
 								onClose={() => setAddStoryTo(null)}
+								onCloseAutoFocus={focusBehindDialog}
 								onAdded={(column, storyId) => {
 									addStoryTo?.clear?.()
 									handleAdded(column, storyId)
@@ -2057,7 +2068,7 @@ export default function Tracker() {
 						onOpenChange={setShowVelocityView}
 					/>
 
-					<ShortcutsDialog open={showShortcuts} onOpenChange={setShowShortcuts} />
+					<ShortcutsDialog open={showShortcuts} onOpenChange={setShowShortcuts} onCloseAutoFocus={focusBehindDialog} />
 					<SearchHelpDialog open={showSearchHelp} onOpenChange={setShowSearchHelp} />
 
 					{access === 'owner' && (

@@ -20,9 +20,10 @@ interface AddStoryDialogProps {
 	initialTitle?: string
 	onClose: () => void
 	onAdded?: (destination: AddStoryDestination, storyId: string) => void
+	onCloseAutoFocus?: (event: Event) => void
 }
 
-export function AddStoryDialog({ destination, initialTitle = '', onClose, onAdded }: AddStoryDialogProps) {
+export function AddStoryDialog({ destination, initialTitle = '', onClose, onAdded, onCloseAutoFocus }: AddStoryDialogProps) {
 	const open = destination !== null
 	// Keep the last destination while the dialog animates closed
 	const [lastDestination, setLastDestination] = useState<AddStoryDestination>('icebox')
@@ -78,7 +79,7 @@ export function AddStoryDialog({ destination, initialTitle = '', onClose, onAdde
 
 	return (
 		<Dialog open={open} onOpenChange={onOpenChange}>
-			<DialogContent className='bg-slate-900 border-slate-700 text-slate-200'>
+			<DialogContent onCloseAutoFocus={onCloseAutoFocus} className='bg-slate-900 border-slate-700 text-slate-200'>
 				<DialogHeader>
 					<DialogTitle className='text-slate-100'>Add Story</DialogTitle>
 				</DialogHeader>

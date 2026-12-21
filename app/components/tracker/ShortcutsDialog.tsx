@@ -19,7 +19,15 @@ export function Kbd({ children }: { children: string }) {
 	)
 }
 
-export function ShortcutsDialog({ open, onOpenChange }: { open: boolean; onOpenChange: (open: boolean) => void }) {
+export function ShortcutsDialog({
+	open,
+	onOpenChange,
+	onCloseAutoFocus,
+}: {
+	open: boolean
+	onOpenChange: (open: boolean) => void
+	onCloseAutoFocus: (event: Event) => void
+}) {
 	const { readOnly } = useBoardViewer()
 	// Only rendered while open, so always in the browser
 	const mod = typeof navigator !== 'undefined' && /Mac|iPhone|iPad/.test(navigator.userAgent) ? '⌘' : 'Ctrl'
@@ -28,6 +36,7 @@ export function ShortcutsDialog({ open, onOpenChange }: { open: boolean; onOpenC
 		<Dialog open={open} onOpenChange={onOpenChange}>
 			<DialogContent
 				aria-describedby={undefined}
+				onCloseAutoFocus={onCloseAutoFocus}
 				className='max-h-[calc(100dvh-2rem)] w-[calc(100%-2rem)] max-w-md overflow-y-auto bg-slate-900 border-slate-700 text-slate-200 font-["JetBrains_Mono",_"SF_Mono",_monospace]'
 			>
 				<DialogHeader className='text-left'>
