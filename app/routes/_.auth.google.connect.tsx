@@ -1,7 +1,14 @@
 import { zodResolver } from '@hookform/resolvers/zod'
 import { ChevronDown } from 'lucide-react'
 import { useForm } from 'react-hook-form'
-import { useFetcher, useLoaderData, type ActionFunctionArgs, type LoaderFunctionArgs, type MetaFunction } from 'react-router'
+import {
+	useActionData,
+	useFetcher,
+	useLoaderData,
+	type ActionFunctionArgs,
+	type LoaderFunctionArgs,
+	type MetaFunction,
+} from 'react-router'
 import { z } from 'zod'
 import { passwordService } from '~/backend/passwordService'
 import { ForgotPasswordLink } from '~/components/ForgotPasswordLink'
@@ -85,7 +92,8 @@ export const action = async ({ request, context }: ActionFunctionArgs) => {
 export default function ConnectGoogle() {
 	const { email, authoritative, redirectTo, canReset } = useLoaderData<typeof loader>()
 	const passwordFetcher = useFetcher<{ passwordError?: string }>()
-	const refused = passwordFetcher.state === 'idle' ? passwordFetcher.data?.passwordError : undefined
+	const nativeAnswer = useActionData<{ passwordError?: string }>()
+	const refused = passwordFetcher.state === 'idle' ? (passwordFetcher.data ?? nativeAnswer)?.passwordError : undefined
 	const resetFetcher = useFetcher()
 	const busy = passwordFetcher.state !== 'idle' || resetFetcher.state !== 'idle'
 	const {
@@ -105,11 +113,14 @@ export default function ConnectGoogle() {
 					</p>
 				</div>
 				<form
+					method='post'
 					className='mt-8'
 					onSubmit={handleSubmit(({ password }) =>
 						passwordFetcher.submit(jsonToFormData({ type: 'password', password }), { method: 'post' }),
 					)}
 				>
+					{/* For a submit before React has loaded, as is the method */}
+					<input type='hidden' name='type' value='password' />
 					{/* Tells a password manager which account to fill */}
 					<input type='email' value={email} autoComplete='username' readOnly hidden />
 					<PasswordInput {...register('password')} placeholder='Password' autoComplete='current-password' autoFocus />

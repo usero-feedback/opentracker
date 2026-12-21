@@ -124,7 +124,8 @@ export default function Component() {
 			</div>
 			<div className='mx-auto mt-8 min-w-full max-w-sm sm:min-w-[368px]'>
 				{google && <GoogleSignInLink />}
-				<form onSubmit={handleSubmit(onSubmit)}>
+				{/* The method keeps the password out of the address when this is submitted before React has loaded */}
+				<form method='post' onSubmit={handleSubmit(onSubmit)}>
 					<div>
 						<Input {...register('email')} placeholder='Email' type='email' autoFocus={!prefilled} />
 						<RHFError errors={errors} name='email' />

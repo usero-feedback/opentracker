@@ -13,7 +13,8 @@ export async function deserialise<S>(request: Request, type: z.ZodType<S>): Prom
 	return deserialiseFormData(formData, type)
 }
 export async function deserialiseFormData<S>(formData: FormData, type: z.ZodType<S>): Promise<S> {
-	const object = formDataToJson(formData)
+	// A form submitted before React has loaded arrives as plain fields
+	const object = formData.has(jsonKey) ? formDataToJson(formData) : Object.fromEntries(formData)
 	return type.parse(object)
 }
 

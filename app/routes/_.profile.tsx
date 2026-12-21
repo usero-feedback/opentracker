@@ -61,7 +61,7 @@ const ActionSchema = z.discriminatedUnion('type', [
 		type: z.literal('updateProfile'),
 		email: EmailSchema,
 		currentPassword: z.string().min(1, 'Current password is required'),
-		newPassword: PasswordSchema.optional(),
+		newPassword: ProfileUpdateSchema.shape.newPassword.optional(),
 	}),
 	z.object({
 		type: z.literal('setPassword'),
@@ -219,6 +219,7 @@ function GoogleEmail({ email }: { email: string }) {
 			</FieldLabel>
 			<Input
 				id='email'
+				name='email'
 				value={email}
 				readOnly
 				type='email'
@@ -228,6 +229,11 @@ function GoogleEmail({ email }: { email: string }) {
 			/>
 		</div>
 	)
+}
+
+/** For a submit before React has loaded, as is each form's method, which keeps passwords out of the address. */
+function ActionType({ value }: { value: 'setPassword' | 'updateProfile' }) {
+	return <input type='hidden' name='type' value={value} />
 }
 
 function SetPasswordForm({ email }: { email: string }) {
@@ -240,9 +246,11 @@ function SetPasswordForm({ email }: { email: string }) {
 
 	return (
 		<form
+			method='post'
 			onSubmit={handleSubmit(data => fetcher.submit(jsonToFormData({ type: 'setPassword', ...data }), { method: 'post' }))}
 			className='space-y-2'
 		>
+			<ActionType value='setPassword' />
 			<GoogleEmail email={email} />
 			<div>
 				<FieldLabel htmlFor='newPassword'>New Password</FieldLabel>
@@ -269,11 +277,13 @@ function ChangePasswordForm({ email }: { email: string }) {
 
 	return (
 		<form
+			method='post'
 			onSubmit={handleSubmit(data =>
 				fetcher.submit(jsonToFormData({ type: 'updateProfile', email, ...data }), { method: 'post' }),
 			)}
 			className='space-y-2'
 		>
+			<ActionType value='updateProfile' />
 			<GoogleEmail email={email} />
 			<div>
 				<FieldLabel htmlFor='newPassword'>New Password</FieldLabel>
@@ -308,10 +318,11 @@ function UpdateProfileForm({ email }: { email: string }) {
 	}
 
 	return (
-		<form onSubmit={handleSubmit(onSubmit)} className='space-y-2'>
+		<form method='post' onSubmit={handleSubmit(onSubmit)} className='space-y-2'>
+			<ActionType value='updateProfile' />
 			<div>
 				<FieldLabel htmlFor='email'>Email Address</FieldLabel>
-				<Input id='email' {...register('email')} type='email' autoComplete='username' />
+				<Input id='email' {...register('email')} defaultValue={email} type='email' autoComplete='username' />
 				<RHFError errors={errors} name='email' />
 			</div>
 

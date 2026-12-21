@@ -2,6 +2,7 @@ import { zodResolver } from '@hookform/resolvers/zod'
 import { useForm } from 'react-hook-form'
 import {
 	Link,
+	useActionData,
 	useFetcher,
 	useLoaderData,
 	useSearchParams,
@@ -80,7 +81,8 @@ export const action = async ({ request, context }: ActionFunctionArgs) => {
 
 export default function Component() {
 	const fetcher = useFetcher<{ passwordError?: string }>()
-	const refused = fetcher.state === 'idle' ? fetcher.data?.passwordError : undefined
+	const nativeAnswer = useActionData<{ passwordError?: string }>()
+	const refused = fetcher.state === 'idle' ? (fetcher.data ?? nativeAnswer)?.passwordError : undefined
 	const [searchParams] = useSearchParams()
 	const { invite, google, canReset } = useLoaderData<typeof loader>()
 	const prefillEmail = invite?.email ?? ''
@@ -113,7 +115,8 @@ export default function Component() {
 			</div>
 			<div className='mx-auto mt-8 min-w-full max-w-sm sm:min-w-[368px]'>
 				{google && <GoogleSignInLink />}
-				<form onSubmit={handleSubmit(onSubmit)}>
+				{/* The method keeps the password out of the address when this is submitted before React has loaded */}
+				<form method='post' onSubmit={handleSubmit(onSubmit)}>
 					<div>
 						<Input {...register('email')} placeholder='Email' type='email' autoFocus={!prefilled} />
 						<RHFError errors={errors} name='email' />
