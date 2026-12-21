@@ -40,6 +40,28 @@ describe('posts from another site', () => {
 		}
 	})
 
+	const EVIL = 'https://evil.example'
+
+	it.each(['cross-site', 'same-site'])('are refused when the browser says %s, whatever Origin and Host say', async site => {
+		const claims: Record<string, string>[] = [{}, { Origin: 'https://tracker.usero.io' }, { Origin: EVIL, Host: 'evil.example' }]
+		for (const headers of claims) {
+			expect(await send(LOGIN, { ...headers, 'Sec-Fetch-Site': site })).toBe(403)
+		}
+	})
+
+	it.each(['same-origin', 'none'])('do not include what the browser calls %s, whatever Origin and Host say', async site => {
+		const behindProxy = { Origin: 'https://board.example.org', Host: 'internal:8787' }
+		const claims: Record<string, string>[] = [{}, { Origin: 'null' }, behindProxy]
+		for (const headers of claims) {
+			expect(await send(LOGIN, { ...headers, 'Sec-Fetch-Site': site })).toBe(200)
+		}
+	})
+
+	it('go by Origin when the browser says something unknown', async () => {
+		expect(await send(LOGIN, { Origin: EVIL, 'Sec-Fetch-Site': 'nonsense' })).toBe(403)
+		expect(await send(LOGIN, { Origin: 'https://tracker.usero.io', 'Sec-Fetch-Site': 'nonsense' })).toBe(200)
+	})
+
 	it.each([
 		['production', LOGIN, { Origin: 'https://tracker.usero.io' }],
 		[

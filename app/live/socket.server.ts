@@ -1,6 +1,6 @@
 import type { AppLoadContext } from 'react-router'
 import { boardAccess, membershipOf } from '~/utils/board-access'
-import { isFromAnotherSite } from '~/utils/crossSite.server'
+import { hasForeignOrigin } from '~/utils/crossSite.server'
 import { getPrisma } from '~/utils/db.server'
 import { getUser } from '~/utils/session.server'
 
@@ -14,7 +14,9 @@ export function liveSocketProjectId(pathname: string): string | null {
 export async function handleLiveSocket(request: Request, context: AppLoadContext, projectId: string): Promise<Response> {
 	if (request.headers.get('Upgrade') !== 'websocket') return new Response('Expected WebSocket', { status: 426 })
 	// Browsers send cookies on cross-site socket opens, so only our own pages may open one.
-	if (isFromAnotherSite(request)) return new Response('Forbidden', { status: 403 })
+	// The Host header, since vite dev hands the Worker a portless URL
+	const host = request.headers.get('Host') ?? new URL(request.url).host
+	if (hasForeignOrigin(request, host)) return new Response('Forbidden', { status: 403 })
 
 	const user = await getUser(request, context)
 	const project = await getPrisma({ context }).project.findUnique({
