@@ -7,7 +7,15 @@ import { createServer } from 'node:net'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { unstable_readConfig } from 'wrangler'
-import { checkPrerenderedHtml, htmlFileFor, isStampedHtml, routesFromSitemap, stampHtml, stripHeadersBlock, withHeadersBlock } from './lib.mjs'
+import {
+	checkPrerenderedHtml,
+	htmlFileFor,
+	isStampedHtml,
+	routesFromSitemap,
+	stampHtml,
+	stripHeadersBlock,
+	withHeadersBlock,
+} from './lib.mjs'
 
 const BOOT_TIMEOUT_MS = 90_000
 const RENDER_TIMEOUT_MS = 30_000
@@ -95,6 +103,13 @@ function readEnvVars(target) {
 	return Object.fromEntries(Object.entries(config.vars).filter(([, value]) => typeof value === 'string'))
 }
 
+// The ids the page should carry: the vars, or ours when this build is for tracker.usero.io (app/utils/frontendConfig.ts)
+function expectedIds(target, vars) {
+	const { routes = [] } = unstable_readConfig({ config: join(root, 'wrangler.jsonc') }, { hideWarnings: true })
+	const hosted = target === 'prod' && routes.some(route => (route.pattern ?? route).startsWith('tracker.usero.io/'))
+	return hosted ? { ...JSON.parse(readFileSync(join(root, 'hosted-site.json'), 'utf8')), ...vars } : vars
+}
+
 async function renderPage(base, route, expected) {
 	try {
 		const res = await fetch(`${base}${route}`, { redirect: 'manual', signal: AbortSignal.timeout(RENDER_TIMEOUT_MS) })
@@ -156,10 +171,11 @@ async function render(target) {
 		const routes = routesFromSitemap(await sitemap.text())
 		if (routes.length === 0) throw new Error('the sitemap lists no pages')
 
+		const ids = expectedIds(target, vars)
 		const expected = {
 			renderHost: `127.0.0.1:${port}`,
-			gaId: vars.GOOGLE_ANALYTICS_ID ?? null,
-			cfWebAnalyticsToken: vars.ENVIRONMENT === 'prod' ? (vars.CLOUDFLARE_WEB_ANALYTICS_TOKEN ?? null) : null,
+			gaId: ids.GOOGLE_ANALYTICS_ID ?? null,
+			cfWebAnalyticsToken: vars.ENVIRONMENT === 'prod' ? (ids.CLOUDFLARE_WEB_ANALYTICS_TOKEN ?? null) : null,
 		}
 		const results = await Promise.all(routes.map(route => renderPage(base, route, expected)))
 		const pages = results.filter(result => result.ok)
@@ -185,11 +201,15 @@ async function render(target) {
 		const failed = results.filter(result => !result.ok)
 		if (failed.length > 0) {
 			const lines = failed.map(result => `${result.route}: ${result.reason}`)
-			console.error(`\n${'!'.repeat(72)}\nWARNING: ${failed.length} pages failed a check and stay SSR\n${lines.join('\n')}\n${'!'.repeat(72)}\n`)
+			console.error(
+				`\n${'!'.repeat(72)}\nWARNING: ${failed.length} pages failed a check and stay SSR\n${lines.join('\n')}\n${'!'.repeat(72)}\n`,
+			)
 			if (process.env.GITHUB_ACTIONS) console.log(`::warning title=Pages not prerendered::${lines.join(' | ').slice(0, 1_000)}`)
 		}
 	} catch (error) {
-		throw new Error(`${error instanceof Error ? error.message : String(error)}\n--- wrangler dev output ---\n${output.slice(-3_000)}`)
+		throw new Error(
+			`${error instanceof Error ? error.message : String(error)}\n--- wrangler dev output ---\n${output.slice(-3_000)}`,
+		)
 	} finally {
 		await stopGroup(child)
 	}
@@ -208,7 +228,9 @@ async function main() {
 	} catch (error) {
 		resetToSsr()
 		const message = error instanceof Error ? error.message : String(error)
-		console.error(`\n${'!'.repeat(72)}\nWARNING: pages were NOT prerendered, the home page and blog stay SSR\n${message}\n${'!'.repeat(72)}\n`)
+		console.error(
+			`\n${'!'.repeat(72)}\nWARNING: pages were NOT prerendered, the home page and blog stay SSR\n${message}\n${'!'.repeat(72)}\n`,
+		)
 		if (process.env.GITHUB_ACTIONS) console.log(`::warning title=Prerender skipped::${message.split('\n')[0]}`)
 	}
 }

@@ -1,23 +1,19 @@
+import hostedSiteIds from '../../hosted-site.json'
+import { HOSTED_SITE } from '~/utils/seo'
+
 export type FrontendConfig = ReturnType<typeof buildFrontendConfig>
 
-// Will's Usero client id. Self-hosters set USERO_CLIENT_ID to their own, or to '' to hide the widget.
-const DEFAULT_USERO_CLIENT_ID = 'client_79f87b29b89b4c76'
-
-export function buildFrontendConfig(varStore: object) {
+// Our own ids apply on tracker.usero.io only. A self-hosted copy reports to nobody until its owner sets these vars.
+export function buildFrontendConfig(varStore: object, hostedSite = HOSTED_SITE && !import.meta.env.DEV) {
 	const environment = get('ENVIRONMENT', varStore) ?? 'dev'
+	const ours = hostedSite && environment === 'prod' ? hostedSiteIds : {}
+	const id = (key: keyof typeof hostedSiteIds) => get(key, varStore) ?? get(key, ours)
 	return {
 		environment,
-		gaId: get('GOOGLE_ANALYTICS_ID', varStore),
-		// Local dev inherits the top-level wrangler vars, so gate on prod too.
-		cfWebAnalyticsToken: environment === 'prod' ? get('CLOUDFLARE_WEB_ANALYTICS_TOKEN', varStore) : undefined,
-		useroClientId: useroClientId(varStore),
+		gaId: id('GOOGLE_ANALYTICS_ID'),
+		cfWebAnalyticsToken: environment === 'prod' ? id('CLOUDFLARE_WEB_ANALYTICS_TOKEN') : undefined,
+		useroClientId: id('USERO_CLIENT_ID'),
 	}
-}
-
-// Unset falls back to the default; an explicit empty string disables the widget.
-function useroClientId(varStore: object): string {
-	const value: unknown = Reflect.get(varStore, 'USERO_CLIENT_ID')
-	return typeof value === 'string' ? value : DEFAULT_USERO_CLIENT_ID
 }
 
 // Returns undefined for unset or empty vars.

@@ -7,7 +7,7 @@ import { defineConfig, type Plugin, type PluginOption } from 'vite'
 import tsconfigPaths from 'vite-tsconfig-paths'
 import { unstable_readConfig } from 'wrangler'
 
-// Self-hosters replace or delete this route to deploy at all, so their builds never publish our privacy policy.
+// Self-hosters replace or delete this route to deploy at all, so their builds never get our privacy policy or ids.
 const { routes = [] } = unstable_readConfig({ config: 'wrangler.jsonc' }, { hideWarnings: true })
 const hostedSite = routes.some(route => (typeof route === 'string' ? route : route.pattern).startsWith('tracker.usero.io/'))
 

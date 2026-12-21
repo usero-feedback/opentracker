@@ -14,5 +14,5 @@ ENVIRONMENT=dev
 # SENTRY_DSN=
 # GOOGLE_ANALYTICS_ID=
 # GOOGLE_ANALYTICS_API_SECRET=
-# Usero feedback widget: set to your own client id, or leave the line as "USERO_CLIENT_ID=" to hide it.
-USERO_CLIENT_ID=
+# Usero feedback widget: your own client id
+# USERO_CLIENT_ID=

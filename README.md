@@ -103,6 +103,9 @@ npx wrangler secret put SESSION_SECRET
 npm run deploy
 ```
 
+Your copy has no analytics and no feedback widget, and sends nothing to us. To add your own, set `GOOGLE_ANALYTICS_ID`,
+`CLOUDFLARE_WEB_ANALYTICS_TOKEN` or `USERO_CLIENT_ID`. The ids in `hosted-site.json` are used on tracker.usero.io only.
+
 Optional secrets (`wrangler secret put`): `SES_AWS_ACCESS_KEY_ID` and `SES_AWS_SECRET_ACCESS_KEY` for email, `GOOGLE_CLIENT_ID`
 and `GOOGLE_CLIENT_SECRET` for Google sign-in (see below), `SENTRY_DSN`, `GOOGLE_ANALYTICS_API_SECRET`. Optional vars in
 `wrangler.jsonc`: `DASHBOARD_URL`, `GOOGLE_ANALYTICS_ID`, `EMAIL_FROM`, `ADMIN_EMAIL`, `USERO_CLIENT_ID` (set to `""` to hide the
@@ -169,7 +172,7 @@ multi-user projects and anything I have not needed yet. Issues and PRs welcome, 
 ## Built by Usero
 
 opentracker is built by [Usero](https://usero.io), the user feedback tool. The feedback widget in the corner of the hosted version
-is ours. Set `USERO_CLIENT_ID=""` to hide it in your own deployment.
+is ours. Your own deployment doesn't have it unless you set `USERO_CLIENT_ID`.
 
 ## License
 
