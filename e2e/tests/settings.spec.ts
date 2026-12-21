@@ -265,6 +265,52 @@ test.describe('Project settings', () => {
 		expect(asked).toHaveLength(4)
 	})
 
+	test('leaving during a save that never answers asks after a few seconds', async ({ page }) => {
+		await signupFreshUser(page)
+		const projectId = await createProject(page, 'Hanging')
+		await reopenSettings(page, projectId)
+		await holdSave(page)
+		await nameField(page).fill('Never saved')
+		await nameField(page).press('Enter')
+		await expect(saveButton(page)).toHaveText('Saving...')
+		const asked = page.waitForEvent('dialog')
+		await page.getByRole('link', { name: 'Hanging' }).click()
+		const dialog = await asked
+		expect(dialog.message()).toBe('Still saving. Leave anyway?')
+		await dialog.accept()
+		await page.waitForURL(new RegExp(`/tracker/${projectId}$`))
+	})
+
+	test('someone who is no longer an owner is told so when they save', async ({ page, browser }) => {
+		test.setTimeout(90_000)
+		await signupFreshUser(page)
+		const projectId = await createProject(page, 'Two owners')
+		await page.goto(`/tracker/${projectId}/members`)
+		await waitForHydration(page)
+		const email = generateTestEmail()
+		await page.locator('#invite-email').fill(email)
+		await page.locator('#invite-role').selectOption('owner')
+		await page.getByRole('button', { name: 'Invite', exact: true }).click()
+		const link = await page.getByRole('textbox', { name: `Invite link for ${email}` }).inputValue()
+		const second = await joinAsMember(browser, link, 'Two owners')
+		try {
+			await reopenSettings(second.page, projectId)
+			await nameField(second.page).fill('Mine now')
+			await page.reload()
+			await waitForHydration(page)
+			const role = page.getByRole('combobox', { name: `Role for ${email.slice(0, email.indexOf('@'))}` })
+			const changed = page.waitForResponse(r => r.request().method() === 'POST')
+			await role.selectOption('member')
+			await changed
+
+			await nameField(second.page).press('Enter')
+			await expect(second.page.getByRole('alert')).toHaveText('Only owners can change settings.')
+			await expect(nameField(second.page)).toHaveValue('Mine now')
+		} finally {
+			await second.close()
+		}
+	})
+
 	test("a save never overwrites another owner's change without asking", async ({ page }) => {
 		await signupFreshUser(page)
 		const projectId = await createProject(page, 'Original')

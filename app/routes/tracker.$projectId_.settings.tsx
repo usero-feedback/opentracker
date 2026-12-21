@@ -1,7 +1,7 @@
 import { ArrowLeft, Check } from 'lucide-react'
 import { useId, useLayoutEffect, useMemo, useState, type ReactNode } from 'react'
 import type { ActionFunctionArgs, ClientActionFunctionArgs, LoaderFunctionArgs, MetaFunction } from 'react-router'
-import { data, Form, Link, redirect, useFetcher, useLoaderData } from 'react-router'
+import { data, Form, isRouteErrorResponse, Link, redirect, useFetcher, useLoaderData } from 'react-router'
 import { z } from 'zod'
 import { RootErrorBoundary } from '~/components/GeneralErrorBoundary'
 import { WebhooksSection } from '~/components/WebhooksSection'
@@ -67,7 +67,8 @@ async function requireOwner(request: Request, context: LoaderFunctionArgs['conte
 		},
 	})
 	const access = boardAccess(project)
-	if (!project || !access) throw new Response('Project not found', { status: 404 })
+	// As on Members, a public board's visitors learn nothing about its team
+	if (!project || !access || access === 'public') throw new Response('Project not found', { status: 404 })
 	if (!canManage(access)) throw new Response('Only owners can change settings', { status: 403 })
 	return { prisma, project }
 }
@@ -169,6 +170,9 @@ export const clientAction = async ({ request, serverAction }: ClientActionFuncti
 		return await serverAction<typeof action>()
 	} catch (error) {
 		if (error instanceof Response || request.signal.aborted) throw error
+		// Trying again can't help someone who is no longer an owner
+		const refusal = isRouteErrorResponse(error) && error.status < 500 && typeof error.data === 'string' ? error.data : null
+		if (refusal !== null) return data<SettingsActionData>({ type: 'error', error: `${refusal}.` }, { status: 403 })
 		return data<SettingsActionData>({ type: 'error', error: 'Not saved. Try again.' }, { status: 503 })
 	}
 }
