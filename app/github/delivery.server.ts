@@ -4,10 +4,12 @@ import { PingPayload, PullRequestPayload, PushPayload, type Repository } from '.
 
 // GitHub's own cap is 25 MB, which only a push of thousands of commits gets near
 export const MAX_BODY_BYTES = 5 * 1024 * 1024
+// Several times a usual push. All we read and hash for an address that keeps sending bad signatures
+export const SMALL_BODY_BYTES = 256 * 1024
 
-/** The body as sent, or null once it is over the limit, whatever its Content-Length claims. */
-export async function readBody(request: Request): Promise<Uint8Array<ArrayBuffer> | null> {
-	if (Number(request.headers.get('Content-Length')) > MAX_BODY_BYTES) return null
+/** The body as sent, or null once it is over `max`, whatever its Content-Length claims. */
+export async function readBody(request: Request, max: number): Promise<Uint8Array<ArrayBuffer> | null> {
+	if (Number(request.headers.get('Content-Length')) > max) return null
 	const chunks: Uint8Array<ArrayBuffer>[] = []
 	let size = 0
 	const reader = request.body?.getReader()
@@ -15,7 +17,7 @@ export async function readBody(request: Request): Promise<Uint8Array<ArrayBuffer
 		const { done, value } = await reader.read()
 		if (done) break
 		size += value.byteLength
-		if (size > MAX_BODY_BYTES) {
+		if (size > max) {
 			await reader.cancel()
 			return null
 		}

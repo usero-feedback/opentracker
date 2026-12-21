@@ -8,9 +8,9 @@ import { applyPush, MAX_STORIES } from '~/github/apply.server'
 import { oncePerRef } from '~/github/claims.server'
 import { MAX_LISTED } from '~/github/comment'
 import { recordDelivery } from '~/github/connection.server'
-import { MAX_BODY_BYTES } from '~/github/delivery.server'
+import { MAX_BODY_BYTES, SMALL_BODY_BYTES } from '~/github/delivery.server'
 import { PushPayload } from '~/github/payload'
-import { isSigned } from '~/github/signature.server'
+import { isSigned, readSignature } from '~/github/signature.server'
 import { resetToolCallRateLimit } from '~/mcp/rateLimit'
 import { getStory } from '~/mcp/tools/getStory'
 import { action as githubAction } from '~/routes/api.github.$projectId'
@@ -20,7 +20,7 @@ import { loader as historyLoader } from '~/routes/tracker.$projectId_.history'
 import { action as settingsAction, loader as settingsLoader } from '~/routes/tracker.$projectId_.settings'
 import { jsonToFormData } from '~/utils/deserialise'
 import { moveStory } from '~/utils/move-story.server'
-import { GITHUB_DELIVERIES_PER_MINUTE, GITHUB_POSTS_PER_MINUTE } from '~/utils/rateLimit.server'
+import { GITHUB_DELIVERIES_PER_MINUTE, GITHUB_FAILURES_PER_MINUTE } from '~/utils/rateLimit.server'
 import { userActor } from '~/utils/story-events.server'
 import { applyStoryState } from '~/utils/story-state'
 import { createTrackerDb } from '~/utils/tracker-db.server'
@@ -162,9 +162,13 @@ describe('who may send deliveries', () => {
 		const key = "It's a Secret to Everybody"
 		const body = new TextEncoder().encode('Hello, World!')
 		const good = 'sha256=757107ea0eb2509fc211221cce984b8a37570b6d7586c22c46f4379c8b043e17'
-		expect(await isSigned(key, body, good)).toBe(true)
-		expect(await isSigned('another secret', body, good)).toBe(false)
-		expect(await isSigned(key, new TextEncoder().encode('Hello, World?'), good)).toBe(false)
+		const check = async (secret: string, bytes: Uint8Array<ArrayBuffer>, header: string | null) => {
+			const signature = readSignature(header)
+			return signature !== null && (await isSigned(secret, bytes, signature))
+		}
+		expect(await check(key, body, good)).toBe(true)
+		expect(await check('another secret', body, good)).toBe(false)
+		expect(await check(key, new TextEncoder().encode('Hello, World?'), good)).toBe(false)
 		for (const bad of [
 			null,
 			'',
@@ -174,7 +178,7 @@ describe('who may send deliveries', () => {
 			good.replace('256', '1'),
 			`${good.slice(0, -1)}8`,
 		]) {
-			expect(await isSigned(key, body, bad), String(bad)).toBe(false)
+			expect(await check(key, body, bad), String(bad)).toBe(false)
 		}
 	})
 
@@ -204,28 +208,72 @@ describe('who may send deliveries', () => {
 	it('refuses a body over the limit, also when its length is a lie or missing', async () => {
 		const huge = 'x'.repeat(MAX_BODY_BYTES + 1)
 		expect((await post(huge)).status).toBe(413)
-		const cancelled = vi.fn()
-		const chunk = new Uint8Array(1024 * 1024)
-		const endless = new ReadableStream<Uint8Array>({ pull: c => c.enqueue(chunk), cancel: cancelled })
-		const request = new Request(`http://localhost/api/github/${projectId}`, {
-			method: 'POST',
-			body: endless,
-			// Node needs it to send a stream
-			...{ duplex: 'half' },
-		})
-		expect((await githubAction({ request, params: { projectId }, context })).status).toBe(413)
-		expect(cancelled).toHaveBeenCalled()
+		const signed = await postEndless({ 'X-Hub-Signature-256': sign('', 'wrong') })
+		expect(signed.answer.status).toBe(413)
+		expect(signed.pulled()).toBeLessThan(10)
 	})
 
-	it('limits an address before the signature and a project after it, so nobody else uses up a project’s share', async () => {
-		const body = JSON.stringify(pingPayload())
-		const from = (ip: string, signature = sign(body, secret)) =>
-			post(body, { 'X-GitHub-Event': 'ping', 'cf-connecting-ip': ip, 'X-Hub-Signature-256': signature })
-		for (let i = 0; i < GITHUB_POSTS_PER_MINUTE; i++) expect((await from('203.0.113.9', 'nope')).status).toBe(401)
-		expect((await from('203.0.113.9')).status).toBe(429)
+	/** Sends a body that never ends, a megabyte at a time. */
+	async function postEndless(headers: Record<string, string>) {
+		const chunk = new Uint8Array(1024 * 1024)
+		let pulled = 0
+		const body = new ReadableStream<Uint8Array>(
+			{
+				pull: controller => {
+					pulled++
+					controller.enqueue(chunk)
+				},
+			},
+			{ highWaterMark: 0 },
+		)
+		// Node needs duplex to send a stream
+		const init = { method: 'POST', headers, body, duplex: 'half' }
+		const request = new Request(`http://localhost/api/github/${projectId}`, init)
+		return { answer: await githubAction({ request, params: { projectId }, context }), pulled: () => pulled }
+	}
 
-		for (let i = 0; i < GITHUB_DELIVERIES_PER_MINUTE; i++) expect((await from('192.30.252.1')).status).toBe(202)
-		expect((await from('192.30.252.1')).status).toBe(429)
+	it('reads nothing of a body without a signature', async () => {
+		const unsigned: Record<string, string>[] = [
+			{},
+			{ 'X-Hub-Signature-256': 'nope' },
+			{ 'X-Hub-Signature': `sha1=${'0'.repeat(40)}` },
+		]
+		for (const headers of unsigned) {
+			const { answer, pulled } = await postEndless(headers)
+			expect(answer.status).toBe(401)
+			expect(pulled()).toBe(0)
+		}
+	})
+
+	it('takes good deliveries from an address that also sends bad ones, as GitHub’s do', async () => {
+		const GITHUB = { 'cf-connecting-ip': '192.30.252.1' }
+		const small = JSON.stringify(pingPayload())
+		const large = JSON.stringify({ ...pingPayload(), padding: 'x'.repeat(SMALL_BODY_BYTES) })
+		const send = async (body: string, key: string, ip = GITHUB) =>
+			(await post(body, { ...ip, 'X-GitHub-Event': 'ping', 'X-Hub-Signature-256': sign(body, key) })).status
+
+		// Good ones count for nothing against the address
+		for (let i = 0; i < GITHUB_FAILURES_PER_MINUTE; i++) expect(await send(small, secret)).toBe(202)
+		for (let i = 0; i < GITHUB_FAILURES_PER_MINUTE - 1; i++) expect(await send(small, 'wrong')).toBe(401)
+		expect(await send(large, secret)).toBe(202)
+		expect(await send(large, 'wrong')).toBe(401)
+
+		// Bad ones past the limit still cost no more than a small body each, and block nobody's usual push
+		expect(await send(large, 'wrong')).toBe(429)
+		for (let i = 0; i < 100; i++) expect(await send(small, 'wrong')).toBe(401)
+		expect(await send(small, secret)).toBe(202)
+		expect(await send(large, secret)).toBe(429)
+		expect(await send(large, secret, { 'cf-connecting-ip': '192.30.252.2' })).toBe(202)
+		await settled()
+	})
+
+	it('limits a project’s good deliveries, and nobody without its secret can use them up', async () => {
+		const body = JSON.stringify(pingPayload())
+		const send = async (key: string) =>
+			(await post(body, { 'X-GitHub-Event': 'ping', 'X-Hub-Signature-256': sign(body, key) })).status
+		for (let i = 0; i < GITHUB_DELIVERIES_PER_MINUTE; i++) expect(await send('wrong')).toBe(401)
+		for (let i = 0; i < GITHUB_DELIVERIES_PER_MINUTE; i++) expect(await send(secret)).toBe(202)
+		expect(await send(secret)).toBe(429)
 		await settled()
 	})
 })

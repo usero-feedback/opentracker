@@ -24,6 +24,11 @@ export function checkRateLimit(key: string, limit: number, now: number = Date.no
 	return { allowed: true }
 }
 
+/** Whether this key has used up its limit, without counting anything against it. */
+export function isAtRateLimit(key: string, limit: number, now: number = Date.now()): boolean {
+	return (windows.get(key) ?? []).filter(ts => ts > now - WINDOW_MS).length >= limit
+}
+
 export function checkToolCallRateLimit(key: string, now: number = Date.now()): RateLimitVerdict {
 	return checkRateLimit(key, MCP_TOOL_CALLS_PER_MINUTE, now)
 }

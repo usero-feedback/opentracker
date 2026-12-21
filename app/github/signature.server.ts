@@ -18,10 +18,17 @@ export async function githubSecret(sessionSecret: string, projectId: string, sal
 	return toHex(new Uint8Array(await crypto.subtle.sign('HMAC', key, encoder.encode(`github:${projectId}:${salt}`))))
 }
 
-/** Checks X-Hub-Signature-256 against the bytes received; `verify` compares in constant time. */
-export async function isSigned(secret: string, body: Uint8Array<ArrayBuffer>, header: string | null): Promise<boolean> {
+/** The signature in X-Hub-Signature-256, or null when it can't be one. */
+export function readSignature(header: string | null): Uint8Array<ArrayBuffer> | null {
 	const hex = /^sha256=([0-9a-f]{64})$/.exec(header ?? '')?.[1]
-	if (!hex) return false
-	const given = Uint8Array.from({ length: 32 }, (_, i) => Number.parseInt(hex.slice(i * 2, i * 2 + 2), 16))
-	return crypto.subtle.verify('HMAC', await hmacKey(secret, 'verify'), given, body)
+	return hex ? Uint8Array.from({ length: 32 }, (_, i) => Number.parseInt(hex.slice(i * 2, i * 2 + 2), 16)) : null
+}
+
+/** Checks a signature against the bytes received; `verify` compares in constant time. */
+export async function isSigned(
+	secret: string,
+	body: Uint8Array<ArrayBuffer>,
+	signature: Uint8Array<ArrayBuffer>,
+): Promise<boolean> {
+	return crypto.subtle.verify('HMAC', await hmacKey(secret, 'verify'), signature, body)
 }

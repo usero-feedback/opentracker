@@ -1,5 +1,5 @@
 import { AppLoadContext, data } from 'react-router'
-import { checkRateLimit, MCP_TOOL_CALLS_PER_MINUTE } from '~/mcp/rateLimit'
+import { checkRateLimit, isAtRateLimit, MCP_TOOL_CALLS_PER_MINUTE } from '~/mcp/rateLimit'
 import { createStorage, flashToast, getUserSession } from '~/utils/session.server'
 
 // Same in-memory per-isolate window as the MCP limiter; good enough until there's a reason for a Durable Object.
@@ -45,13 +45,19 @@ export async function authRateLimitResponse(request: Request, context: AppLoadCo
 	})
 }
 
-// GitHub sends every project's deliveries from a few addresses, so an address gets far more than a project
-export const GITHUB_POSTS_PER_MINUTE = 600
+export const GITHUB_FAILURES_PER_MINUTE = 60
 export const GITHUB_DELIVERIES_PER_MINUTE = 120
 
-/** Before the signature is checked: by address only, so nobody can use up a project's own limit. */
-export function requireGitHubPostLimit(request: Request): void {
-	requireRateLimit(`github-ip:${clientIp(request)}`, GITHUB_POSTS_PER_MINUTE)
+const githubFailures = (request: Request) => `github-failed:${clientIp(request)}`
+
+/** Counts a delivery whose signature is wrong against its address. */
+export function countGitHubFailure(request: Request): void {
+	checkRateLimit(githubFailures(request), GITHUB_FAILURES_PER_MINUTE)
+}
+
+/** Never a reason to refuse a good one: GitHub sends every project's deliveries, and anyone's bad ones, from the same addresses. */
+export function hasManyGitHubFailures(request: Request): boolean {
+	return isAtRateLimit(githubFailures(request), GITHUB_FAILURES_PER_MINUTE)
 }
 
 /** For a delivery whose signature is good. */
