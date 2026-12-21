@@ -490,7 +490,7 @@ describe('setting the password', () => {
 		// They signed up with the address first, so the owner could only connect Google with that password
 		const user = await passwordUser()
 		const google = { googleId: `g-${++serial}`, email: user.email, authoritative: true }
-		expect(await linkGoogle(prisma, user.id, google)).not.toBeNull()
+		expect(await linkGoogle(prisma, user, google)).not.toBeNull()
 		await createApiKey(prisma, user, 'theirs')
 		const theirSession = await sessionCookie(fresh().context, user)
 		expect(await sessionWorks(theirSession)).toBe(true)
@@ -505,7 +505,7 @@ describe('setting the password', () => {
 		expect(await passwordWorks(user.email, NEW_PASSWORD)).toBe(true)
 		// Google asks for the new password once, then signs in to the same account
 		expect(await matchGoogleAccount(prisma, google)).toEqual({ status: 'confirm', userId: user.id })
-		expect(await linkGoogle(prisma, user.id, google)).not.toBeNull()
+		expect(await linkGoogle(prisma, await stored(user.id), google)).not.toBeNull()
 		expect(await matchGoogleAccount(prisma, google)).toMatchObject({ status: 'signIn', created: false, user: { id: user.id } })
 	})
 
@@ -626,6 +626,22 @@ describe('races', () => {
 		const { b, location } = await logIn(user.email, PASSWORD)
 		expect(location).toBe('/')
 		expect(await signedInAs(b)).toBeNull()
+	})
+
+	it('stops a Google connection with the old password that was under way', async () => {
+		const user = await passwordUser()
+		const google = { googleId: `g-${++serial}`, email: user.email, authoritative: false }
+		const token = String(await createReset(prisma, user.email))
+		vi.spyOn(passwordService, 'verifyPassword').mockImplementationOnce(async () => {
+			expect(await resetPassword(prisma, token, NEW_PASSWORD)).not.toBeNull()
+			return true
+		})
+		const b = browser()
+		b.take(new Headers({ 'Set-Cookie': await pendingCookie(google, null, fresh().context) }))
+		const request = b.request('/auth/google/connect', { type: 'password', password: PASSWORD })
+		expect(answer(b, await connectAction({ request, params: {}, context: fresh().context })).location).toBeNull()
+		expect(await signedInAs(b)).toBeNull()
+		expect(await stored(user.id)).toMatchObject({ googleId: null, sessionVersion: 1 })
 	})
 
 	it('removes an API key made while the password is reset', async () => {

@@ -22,12 +22,17 @@ async function unlessRaced<T>(write: Promise<T>): Promise<T | null> {
 	}
 }
 
-/** Links only an account no Google identity has, and never moves a link. */
-export function linkGoogle(prisma: PrismaClient, userId: string, google: GoogleIdentity): Promise<SignedInUser | null> {
+/** Links only an account no Google identity has, never moves a link, and fails if a reset came after the version was read. */
+export function linkGoogle(
+	prisma: PrismaClient,
+	account: { id: string; sessionVersion: number },
+	google: GoogleIdentity,
+): Promise<SignedInUser | null> {
+	const { id, sessionVersion } = account
 	const { googleId, email } = google
 	return unlessRaced(
 		// The address too, in case it changed while the password was checked
-		prisma.user.update({ where: { id: userId, email, AND: { googleId: null } }, data: { googleId }, select: SIGNED_IN }),
+		prisma.user.update({ where: { id, email, sessionVersion, AND: { googleId: null } }, data: { googleId }, select: SIGNED_IN }),
 	)
 }
 
@@ -57,12 +62,15 @@ export async function resetAndLinkGoogle(
 	userId: string,
 	google: GoogleIdentity,
 ): Promise<SignedInUser | null> {
+	const account = await prisma.user.findUnique({ where: { id: userId }, select: { sessionVersion: true } })
+	if (!account) return null
+	const { sessionVersion } = account
 	// D1 has no transactions, so the link goes last: a failure halfway asks again instead of leaving a key working
 	const { count } = await prisma.user.updateMany({
-		where: { id: userId, email: google.email, googleId: null },
+		where: { id: userId, email: google.email, googleId: null, sessionVersion },
 		data: { ...NO_RESET, password: '', sessionVersion: { increment: 1 } },
 	})
 	if (count === 0) return null
 	await revokeKeysAndInvites(prisma, userId)
-	return linkGoogle(prisma, userId, google)
+	return linkGoogle(prisma, { id: userId, sessionVersion: sessionVersion + 1 }, google)
 }

@@ -17,6 +17,7 @@ import { linkGoogle, matchGoogleAccount, resetAndLinkGoogle } from '~/utils/goog
 import { backToLogin, finishGoogleSignIn, readPending } from '~/utils/googleSignIn.server'
 import { canResetPassword } from '~/utils/passwordReset.server'
 import { authRateLimitResponse } from '~/utils/rateLimit.server'
+import type { SignedInUser } from '~/utils/session.server'
 import { showToastOnError } from '~/utils/showToastOnError'
 
 export const meta: MetaFunction = () => [{ title: 'Connect Google · opentracker' }, { name: 'robots', content: 'noindex' }]
@@ -60,13 +61,18 @@ export const action = async ({ request, context }: ActionFunctionArgs) => {
 
 			const { userId } = match
 			if (input.type === 'reset' && !google.authoritative) throw new Error('This account can only be connected with its password')
+			let user: SignedInUser | null
 			if (input.type === 'password') {
-				const account = await prisma.user.findUnique({ where: { id: userId }, select: { password: true } })
+				const account = await prisma.user.findUnique({
+					where: { id: userId },
+					select: { id: true, password: true, sessionVersion: true },
+				})
 				const correct = account !== null && (await passwordService.verifyPassword(account.password, input.password))
 				if (!correct) return { passwordError: 'Incorrect password' }
+				user = await linkGoogle(prisma, account, google)
+			} else {
+				user = await resetAndLinkGoogle(prisma, userId, google)
 			}
-			const user =
-				input.type === 'password' ? await linkGoogle(prisma, userId, google) : await resetAndLinkGoogle(prisma, userId, google)
 			if (!user) throw new Error('Something changed while connecting. Try again.')
 			if (input.type === 'reset') await closeOpenBoards(prisma, context, userId)
 			return finishGoogleSignIn({ status: 'signIn', user, created: false }, google, google.redirectTo, request, context)

@@ -180,7 +180,7 @@ describe('matching an account', () => {
 		const other = { ...person, googleId: 'another' }
 		await createApiKey(prisma, user, 'agent')
 		expect(await matchGoogleAccount(prisma, other)).toEqual({ status: 'linkedElsewhere' })
-		expect(await linkGoogle(prisma, user.id, other)).toBeNull()
+		expect(await linkGoogle(prisma, user, other)).toBeNull()
 		expect(await resetAndLinkGoogle(prisma, user.id, other)).toBeNull()
 		expect(await prisma.user.findUnique({ where: { id: user.id } })).toEqual(user)
 		expect(await prisma.apiKey.count({ where: { userId: user.id } })).toBe(1)
@@ -724,7 +724,7 @@ describe('a Google-only account', () => {
 		expect(await moveTo(`first-${person.email}`)).toBeInstanceOf(Response)
 		expect(await moveTo(person.email)).toBeInstanceOf(Response)
 		vi.spyOn(passwordService, 'verifyPassword').mockImplementationOnce(async () => {
-			await linkGoogle(prisma, user.id, person)
+			await linkGoogle(prisma, user, person)
 			return true
 		})
 		expect(await moveTo(`victim-${person.email}`)).not.toBeInstanceOf(Response)
