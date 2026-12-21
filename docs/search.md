@@ -36,5 +36,17 @@ A search covers the whole project and answers in board order: Current, Backlog, 
 - Someone looking at a public board without being on the project finds owners by the initials on the cards. `requester:` finds
   nothing for them, and neither does `me`.
 
+## What a search costs
+
+A search reads the project's stories, and the comments of each story whose own text and labels don't settle it, so the cost grows
+with both and has no fixed ceiling. A word few stories have reads nearly every story and comment once; every word in an `OR` or
+excluded can read the comments again, up to 8 times, and a word with `%` or `_` once more. Measured locally with 20,000 stories and
+30,000 comments: 2,500 rows for a label and a state, 70,000 for one rare word, and 500,000 for the widest search allowed. Twice the
+comments is nearly twice that. D1's free plan reads 5 million rows a day.
+
+Each person gets 60 searches a minute on the board, and each address when signed out; the count is per Worker isolate.
+
+## Not here
+
 Pivotal keywords this doesn't have, which are searched as text: dates (`created:`, `updated:`, `accepted:` and their variants),
 `estimate:`, `is:following`, `is:blocking`, reviews, attachments, integrations, `*` or `?` inside a word, and regular expressions.

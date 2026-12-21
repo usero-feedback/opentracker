@@ -35,7 +35,7 @@ export const TOO_MUCH = 'That is too much to search for at once. Use fewer words
 const MAX_VALUES = 80
 const MAX_DEPTH = 95
 const MAX_IDS = 40
-// Each of these reads the project's comments again: 26 of them read a million rows in a project of 20,000 stories
+// Each of these reads the project's comments again, so the cost is this many times however many comments there are
 const MAX_WORD_SCANS = 8
 // D1 fails a LIKE pattern over 50 bytes, and Prisma puts a % at each end
 const LIKE_BYTES = 48

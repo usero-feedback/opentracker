@@ -291,6 +291,8 @@ describe('odd input', () => {
 			// An id nobody has is still a condition
 			'id:9 '.repeat(100).trim(),
 			'-(id:1 '.repeat(60).trim(),
+			// Few values, but nested deeper than Prisma or D1 goes
+			'-(has:owner '.repeat(41).trim(),
 			'(id:1 OR (id:1 '.repeat(30).trim(),
 			`${'('.repeat(40)}${'a OR (b '.repeat(40)}`.trim(),
 		]
