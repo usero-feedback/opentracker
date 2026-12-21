@@ -1,6 +1,6 @@
-import { test, expect, type Locator, type Page, type Request } from '@playwright/test'
+import { test, expect, type Locator, type Page, type Request, type Route } from '@playwright/test'
 import { z } from 'zod'
-import { boardActionSaved as saved, createProject, mcp, signupFreshUser, waitForHydration } from '../utils/fixtures'
+import { boardActionSaved as saved, createProject, isBoardLoad, mcp, signupFreshUser, waitForHydration } from '../utils/fixtures'
 
 type Column = 'current-column' | 'icebox-column'
 
@@ -588,6 +588,74 @@ test.describe('Board logic', () => {
 		await reload(page)
 		await expectColumn(page, 'icebox-column', ['A', 'B', 'C'])
 	})
+
+	for (const firstSave of ['is slow', 'fails'] as const) {
+		test(`a card dragged across and then again stays in its new column when the first save ${firstSave}`, async ({ page }) => {
+			test.setTimeout(60_000)
+			for (const title of ['X', 'A', 'B', 'P', 'Q']) await addStory(page, title)
+			await drag(page, story(page, 'P'), column(page, 'current-column'))
+			await drag(page, story(page, 'Q'), story(page, 'P'), 'bottom')
+			await expectColumn(page, 'current-column', ['P', 'Q'])
+			await expectColumn(page, 'icebox-column', ['X', 'A', 'B'])
+
+			const isReorder = (r: Request) => r.method() === 'POST' && (r.postData() ?? '').includes('reorder')
+			const board = () => Promise.all([titles(page, 'current-column'), titles(page, 'icebox-column')])
+			// Every order the board shows from here on
+			const watch = () =>
+				page.evaluate(() => {
+					const seen: string[] = []
+					Object.assign(window, { seen })
+					const inColumn = (id: string) =>
+						[...document.querySelectorAll(`[data-column="${id}"] [aria-label^="Story: "]`)]
+							.map(card => (card.getAttribute('aria-label') ?? '').slice(-1))
+							.join('')
+					const look = () => {
+						const now = `${inColumn('current-column')}|${inColumn('icebox-column')}`
+						if (seen.at(-1) !== now) seen.push(now)
+					}
+					look()
+					new MutationObserver(look).observe(document.body, { childList: true, subtree: true, attributes: true })
+				})
+			const seen = () => page.evaluate(() => ('seen' in window && Array.isArray(window.seen) ? window.seen.join(' ') : ''))
+
+			// Across next to one card, then above it, with the first save held until both drops are made
+			const dragTwice = async (over: string, expected: [current: string[], icebox: string[]]) => {
+				const held: { request?: Request } = {}
+				let release = () => {}
+				const bothDropped = new Promise<void>(resolve => (release = resolve))
+				const hold = async (route: Route) => {
+					if (held.request || !isReorder(route.request())) return route.fallback()
+					held.request = route.request()
+					await bothDropped
+					await (firstSave === 'fails' ? route.abort() : route.continue())
+				}
+				await page.route(/\/tracker\/[^/]+\.data/, hold)
+				await drag(page, story(page, 'X'), story(page, over), 'bottom', false)
+				await expect.poll(() => held.request !== undefined).toBe(true)
+				await drag(page, story(page, 'X'), story(page, over), 'top', false)
+				await expect.poll(board).toEqual(expected)
+
+				await watch()
+				const secondSaved = page.waitForResponse(r => isReorder(r.request()) && r.request() !== held.request)
+				release()
+				expect((await secondSaved).ok()).toBe(true)
+				await page.waitForResponse(r => isBoardLoad(r.request()))
+				await page.waitForTimeout(500)
+				expect(await seen()).toBe(expected.map(titles => titles.join('')).join('|'))
+				await page.unroute(/\/tracker\/[^/]+\.data/, hold)
+				await reload(page)
+				await expect.poll(board).toEqual(expected)
+			}
+			await dragTwice('P', [
+				['X', 'P', 'Q'],
+				['A', 'B'],
+			])
+			await dragTwice('A', [
+				['P', 'Q'],
+				['X', 'A', 'B'],
+			])
+		})
+	}
 
 	test('accepted points stay in the current iteration and do not pull in backlog work', async ({ page }) => {
 		await addStory(page, 'Eight', '8')

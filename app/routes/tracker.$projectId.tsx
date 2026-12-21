@@ -1396,8 +1396,11 @@ export default function Tracker() {
 		}
 	}
 
-	const moveStory = (move: PendingReorder) => {
+	const moveStory = (dropped: PendingReorder) => {
 		setMoveNote('')
+		// Until the board has an earlier move across, a second one inside the new column still has to bring it there
+		const earlier = pendingReordersMap.get(dropped.storyId)
+		const move = earlier && dropped.from === dropped.column ? { ...dropped, from: earlier.from } : dropped
 		// The latest move goes last, as it was made on top of the others
 		setPendingReordersMap(prev => {
 			const next = new Map(prev)
