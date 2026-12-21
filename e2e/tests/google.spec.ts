@@ -54,16 +54,32 @@ test('signs up from the signup page, logs out and signs back in to the same acco
 	await expectSignedInAs(page, person.email)
 })
 
+test('the button shows it is working while Google loads, and is ready again after Back', async ({ page }) => {
+	// An empty answer leaves the browser on this page, as a slow one would
+	await page.route('**/auth/google', route => route.fulfill({ status: 204 }))
+	await page.goto('/login')
+	await waitForHydration(page)
+	const button = page.getByRole('link', { name: 'Continue with Google' })
+	await button.click()
+	await expect(button).toHaveAttribute('aria-busy', 'true')
+	await expect(button.locator('.animate-spin')).toBeVisible()
+	// What a browser sends when Back brings the page out of its cache; headless Chromium has that cache off
+	await page.evaluate(() => window.dispatchEvent(new PageTransitionEvent('pageshow', { persisted: true })))
+	await expect(button).toHaveAttribute('aria-busy', 'false')
+	await expect(button.locator('.animate-spin')).toHaveCount(0)
+})
+
 test('a Google-only account can set a first password', async ({ page }) => {
 	await continueWithGoogle(page, personFor())
 	await page.waitForURL('/tracker/new')
 	await page.goto('/profile')
 	await waitForHydration(page)
-	await expect(page.locator('#email')).toBeDisabled()
+	await expect(page.locator('#email')).not.toBeEditable()
+	await expect(page.locator('#email')).toHaveAccessibleDescription('Set a password to change it')
 	await page.getByLabel('New Password').fill('FirstPassword1!')
-	await page.getByRole('button', { name: 'Set password' }).click()
+	await page.getByRole('button', { name: 'Set Password' }).click()
 	await page.waitForURL('/profile?updated=true')
-	await expect(page.locator('#email')).toBeEnabled()
+	await expect(page.locator('#email')).toBeEditable()
 })
 
 test('connects to an account with a password once the password is given', async ({ page, browser }) => {
@@ -115,8 +131,10 @@ test('connecting without the password ends the old session, key and password, an
 	await continueWithGoogle(owner.page, personFor(email))
 	await owner.page.waitForURL('/auth/google/connect')
 	await waitForHydration(owner.page)
+	const consequence = owner.page.getByText('The password and all API keys stop working')
+	await expect(consequence).toBeHidden()
 	await owner.page.getByText("I don't know the password").click()
-	await expect(owner.page.getByText(/all API keys on this account stop working/)).toBeVisible()
+	await expect(consequence).toBeVisible()
 	await owner.page.getByRole('button', { name: 'Remove password and connect' }).click()
 	await owner.page.waitForURL(`/tracker/${projectId}`)
 	await owner.close()

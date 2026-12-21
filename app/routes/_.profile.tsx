@@ -1,11 +1,12 @@
 import { zodResolver } from '@hookform/resolvers/zod'
 import { useForm } from 'react-hook-form'
 import type { ActionFunctionArgs, LoaderFunctionArgs, MetaFunction } from 'react-router'
-import { redirect, useFetcher, useLoaderData, useSearchParams } from 'react-router'
+import { redirect, useFetcher, useLoaderData, useLocation, useSearchParams } from 'react-router'
 import { z } from 'zod'
 import { ApiKeysSection, duplicateKeyNameMessage, KEY_NAME_MAX } from '~/components/ApiKeysSection'
 import { RHFError } from '~/components/ErrorText'
 import { GeneralErrorBoundary } from '~/components/GeneralErrorBoundary'
+import { PasswordInput } from '~/components/PasswordInput'
 import { StatusButton } from '~/components/StatusButton'
 import { Button } from '~/components/ui/button'
 import { Card, CardContent, CardHeader, CardTitle } from '~/components/ui/card'
@@ -31,7 +32,11 @@ export const meta: MetaFunction = () => {
 const ProfileUpdateSchema = z.object({
 	email: EmailSchema,
 	currentPassword: z.string().min(1, 'Current password is required'),
-	newPassword: PasswordSchema.optional(),
+	// Left empty, the password stays as it is
+	newPassword: z
+		.string()
+		.transform(value => (value === '' ? undefined : value))
+		.pipe(PasswordSchema.optional()),
 })
 type ProfileUpdateSchema = z.infer<typeof ProfileUpdateSchema>
 
@@ -171,6 +176,19 @@ export const action = ({ request, context }: ActionFunctionArgs) =>
 		context,
 	)
 
+function FieldLabel({ htmlFor, aside, children }: { htmlFor: string; aside?: string; children: string }) {
+	return (
+		<div className='mb-2 flex items-baseline justify-between gap-3'>
+			<Label htmlFor={htmlFor}>{children}</Label>
+			{aside && (
+				<span id={`${htmlFor}-aside`} className='text-xs text-muted-foreground'>
+					{aside}
+				</span>
+			)}
+		</div>
+	)
+}
+
 function SetPasswordForm({ email }: { email: string }) {
 	const fetcher = useFetcher()
 	const {
@@ -182,19 +200,29 @@ function SetPasswordForm({ email }: { email: string }) {
 	return (
 		<form
 			onSubmit={handleSubmit(data => fetcher.submit(jsonToFormData({ type: 'setPassword', ...data }), { method: 'post' }))}
-			className='space-y-4'
+			className='space-y-2'
 		>
-			<div className='space-y-2'>
-				<Label htmlFor='email'>Email Address</Label>
-				<Input id='email' value={email} readOnly disabled type='email' />
+			<div className='pb-4'>
+				<FieldLabel htmlFor='email' aside='Set a password to change it'>
+					Email Address
+				</FieldLabel>
+				<Input
+					id='email'
+					value={email}
+					readOnly
+					type='email'
+					autoComplete='username'
+					aria-describedby='email-aside'
+					className='cursor-default bg-white/5 text-muted-foreground'
+				/>
 			</div>
-			<div className='space-y-2'>
-				<Label htmlFor='newPassword'>New Password</Label>
-				<Input id='newPassword' {...register('newPassword')} type='password' autoComplete='new-password' />
+			<div>
+				<FieldLabel htmlFor='newPassword'>New Password</FieldLabel>
+				<PasswordInput id='newPassword' {...register('newPassword')} autoComplete='new-password' />
 				<RHFError errors={errors} name='newPassword' />
 			</div>
 			<StatusButton type='submit' status={fetcher.state}>
-				Set password
+				Set Password
 			</StatusButton>
 		</form>
 	)
@@ -206,7 +234,7 @@ function UpdateProfileForm({ email }: { email: string }) {
 		handleSubmit,
 		register,
 		formState: { errors },
-	} = useForm<ProfileUpdateSchema>({
+	} = useForm<z.input<typeof ProfileUpdateSchema>, unknown, ProfileUpdateSchema>({
 		resolver: zodResolver(ProfileUpdateSchema),
 		defaultValues: { email, currentPassword: '', newPassword: '' },
 	})
@@ -216,32 +244,26 @@ function UpdateProfileForm({ email }: { email: string }) {
 	}
 
 	return (
-		<form onSubmit={handleSubmit(onSubmit)} className='space-y-4'>
-			<div className='space-y-2'>
-				<Label htmlFor='email'>Email Address</Label>
-				<Input id='email' {...register('email')} type='email' />
+		<form onSubmit={handleSubmit(onSubmit)} className='space-y-2'>
+			<div>
+				<FieldLabel htmlFor='email'>Email Address</FieldLabel>
+				<Input id='email' {...register('email')} type='email' autoComplete='username' />
 				<RHFError errors={errors} name='email' />
 			</div>
 
-			<details className='group border rounded-lg p-4'>
-				<summary className='cursor-pointer list-none font-medium flex items-center justify-between'>
-					<span>Change Password</span>
-					<span className='text-xs text-muted-foreground'>(optional)</span>
-				</summary>
-				<div className='mt-4 space-y-4'>
-					<div className='space-y-2'>
-						<Label htmlFor='currentPassword'>Current Password</Label>
-						<Input id='currentPassword' {...register('currentPassword')} type='password' />
-						<RHFError errors={errors} name='currentPassword' />
-					</div>
+			<div>
+				<FieldLabel htmlFor='newPassword' aside='(optional)'>
+					New Password
+				</FieldLabel>
+				<PasswordInput id='newPassword' {...register('newPassword')} autoComplete='new-password' />
+				<RHFError errors={errors} name='newPassword' />
+			</div>
 
-					<div className='space-y-2'>
-						<Label htmlFor='newPassword'>New Password</Label>
-						<Input id='newPassword' {...register('newPassword')} type='password' placeholder='Enter new password' />
-						<RHFError errors={errors} name='newPassword' />
-					</div>
-				</div>
-			</details>
+			<div>
+				<FieldLabel htmlFor='currentPassword'>Current Password</FieldLabel>
+				<PasswordInput id='currentPassword' {...register('currentPassword')} autoComplete='current-password' />
+				<RHFError errors={errors} name='currentPassword' />
+			</div>
 
 			<StatusButton type='submit' status={fetcher.state}>
 				Update Profile
@@ -254,6 +276,7 @@ export default function ProfilePage() {
 	const { user, apiKeys, mcpUrl } = useLoaderData<typeof loader>()
 	const [searchParams] = useSearchParams()
 	const logoutFetcher = useFetcher()
+	const { key: visit } = useLocation()
 
 	return (
 		<div className='container max-w-2xl mx-auto flex flex-col gap-6  px-4'>
@@ -276,7 +299,8 @@ export default function ProfilePage() {
 					<CardTitle>Account Information</CardTitle>
 				</CardHeader>
 				<CardContent>
-					{user.hasPassword ? <UpdateProfileForm email={user.email} /> : <SetPasswordForm email={user.email} />}
+					{/* A save redirects here, and the new key empties the password fields */}
+					{user.hasPassword ? <UpdateProfileForm key={visit} email={user.email} /> : <SetPasswordForm email={user.email} />}
 				</CardContent>
 			</Card>
 
