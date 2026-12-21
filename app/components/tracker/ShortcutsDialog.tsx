@@ -11,21 +11,6 @@ const shortcuts = (mod: string): ReadonlyArray<{ keys: string[]; label: string; 
 	{ keys: ['?'], label: 'Show these shortcuts' },
 ]
 
-const searches: ReadonlyArray<{ type: string; finds: string; teamOnly?: boolean }> = [
-	{ type: 'card "past due"', finds: 'Both, in titles, descriptions and comments' },
-	{ type: '-card', finds: 'Without it; works on everything here' },
-	{ type: 'label:billing', finds: 'A label; epic: and name: work the same way' },
-	{ type: 'state:started,finished', finds: 'In either state' },
-	{ type: 'type:bug', finds: 'feature, bug, chore or release' },
-	{ type: 'mywork:', finds: 'Your unfinished stories; mywork:sam for theirs', teamOnly: true },
-	{ type: 'owner:me', finds: 'An owner; requester: for who asked', teamOnly: true },
-	{ type: 'id:12,187000109', finds: 'Numbers here or old Pivotal ids' },
-	{ type: 'is:blocked', finds: 'Blocked stories' },
-	{ type: 'no:owner', finds: 'Without one; also label, epic, comment. has: for with' },
-	{ type: 'includedone:true', finds: 'Accepted stories too' },
-	{ type: '(a OR b) c', finds: 'Either of the first two, with the third' },
-]
-
 export function Kbd({ children }: { children: string }) {
 	return (
 		<kbd className='inline-flex h-6 min-w-6 items-center justify-center rounded border border-slate-600 border-b-2 bg-slate-800 px-1.5 font-[inherit] text-xs text-slate-200'>
@@ -35,7 +20,7 @@ export function Kbd({ children }: { children: string }) {
 }
 
 export function ShortcutsDialog({ open, onOpenChange }: { open: boolean; onOpenChange: (open: boolean) => void }) {
-	const { readOnly, onTeam } = useBoardViewer()
+	const { readOnly } = useBoardViewer()
 	// Only rendered while open, so always in the browser
 	const mod = typeof navigator !== 'undefined' && /Mac|iPhone|iPad/.test(navigator.userAgent) ? '⌘' : 'Ctrl'
 	const list = shortcuts(mod).filter(s => !readOnly || !s.changesBoard)
@@ -59,17 +44,6 @@ export function ShortcutsDialog({ open, onOpenChange }: { open: boolean; onOpenC
 							<dd className='text-slate-300'>{s.label}</dd>
 						</Fragment>
 					))}
-				</dl>
-				<h3 className='mt-2 text-base font-semibold text-slate-100'>Search</h3>
-				<dl className='grid gap-x-4 gap-y-1 text-xs sm:grid-cols-[auto_1fr] sm:gap-y-2.5'>
-					{searches
-						.filter(s => onTeam || !s.teamOnly)
-						.map(s => (
-							<Fragment key={s.type}>
-								<dt className='text-slate-200'>{s.type}</dt>
-								<dd className='mb-2 text-slate-400 sm:mb-0'>{s.finds}</dd>
-							</Fragment>
-						))}
 				</dl>
 			</DialogContent>
 		</Dialog>

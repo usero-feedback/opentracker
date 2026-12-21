@@ -34,12 +34,12 @@ test.describe('Board search', () => {
 		await page.keyboard.type('card')
 		await expect(rows(page)).toHaveText([
 			/Card reader.*In Current, started/,
-			/Card design.*In the Icebox/,
-			/Send invoices.*In the Icebox/,
+			/Card design.*In the Icebox$/,
+			/Send invoices.*In the Icebox, found in its description$/,
 		])
 		await expect(page).toHaveURL(`${board}?q=card`)
 
-		await results(page).getByRole('button', { name: '1 accepted story matches too' }).click()
+		await results(page).getByRole('button', { name: 'Show 1 accepted story too' }).click()
 		await expect(rows(page)).toHaveCount(4)
 		await expect(rows(page).last()).toHaveText(/Take card payments.*In Done/)
 
@@ -97,17 +97,63 @@ test.describe('Board search', () => {
 		await expect(rows(page)).toHaveCount(0)
 		await box(page).fill('nothing here')
 		await expect(results(page).getByRole('status')).toHaveText('No stories match nothing here')
+		// "payments" is only in a finished story, so it says that instead of nothing
+		await box(page).fill('payments')
+		await expect(results(page).getByRole('status')).toHaveText('Only accepted stories match payments')
+		await results(page).getByRole('button', { name: 'Show 1 accepted story' }).click()
+		await expect(rows(page)).toHaveText([/Take card payments.*In Done/])
 	})
 
-	test('works on a phone, with the syntax a tap away', async ({ page }) => {
+	test('offers a few searches in the empty box, and the rest one step away', async ({ page }) => {
+		await setup(page)
+		const examples = page.getByRole('list', { name: 'Example searches' })
+		await expect(examples).toHaveCount(0)
+		await page.keyboard.press('/')
+		await expect(examples.getByRole('button')).toHaveCount(3)
+		await examples.getByRole('button', { name: 'mywork:' }).click()
+		await expect(examples).toHaveCount(0)
+		await expect(box(page)).toHaveValue('mywork:')
+		await expect(rows(page)).toHaveText([/Card reader/])
+
+		await page.getByRole('button', { name: 'Clear search' }).click()
+		await box(page).focus()
+		await page.getByRole('button', { name: 'All searches' }).click()
+		await expect(page.getByRole('dialog', { name: 'Search' }).getByText('includedone:true')).toBeVisible()
+		await page.keyboard.press('Escape')
+		await expect(page.getByRole('dialog', { name: 'Search' })).toBeHidden()
+		await page.keyboard.press('?')
+		await expect(page.getByRole('dialog', { name: 'Keyboard shortcuts' })).not.toContainText('includedone')
+	})
+
+	test('a result follows a change made elsewhere', async ({ page }) => {
+		const board = await setup(page)
+		await box(page).fill('design')
+		await expect(rows(page)).toHaveText([/Card design.*In the Icebox/])
+		const other = await page.context().newPage()
+		await other.goto(`${board}?story=3`)
+		await waitForHydration(other)
+		const open = card(other, 'Card design')
+		await open.getByLabel('Story title').fill('Card artwork')
+		await open.getByLabel('Story title').press('Enter')
+		await card(other, 'Card artwork').getByRole('button', { name: 'Plan story' }).click()
+		await expect(rows(page)).toHaveText([/Card artwork.*In (Current|the Backlog)/])
+	})
+
+	test("works on a phone, over the board's top bar", async ({ page }) => {
 		await page.setViewportSize({ width: 375, height: 667 })
 		const board = await setup(page)
-		await page.getByRole('button', { name: 'Search help' }).click()
-		const help = page.getByRole('dialog', { name: 'Keyboard shortcuts' })
+		const openSearch = page.getByRole('button', { name: 'Search', exact: true })
+		await expect(box(page)).toBeHidden()
+		await openSearch.click()
+		await expect(box(page)).toBeFocused()
+		await page.getByRole('button', { name: 'All searches' }).click()
+		const help = page.getByRole('dialog', { name: 'Search' })
 		await expect(help.getByText('includedone:true')).toBeVisible()
 		await page.keyboard.press('Escape')
 		await expect(help).toBeHidden()
+		await expect(box(page)).toBeHidden()
 
+		await openSearch.click()
 		await box(page).fill('state:unscheduled card')
 		await expect(rows(page)).toHaveCount(2)
 		expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(375)
@@ -121,10 +167,10 @@ test.describe('Board search', () => {
 		await expect(rows(page)).toHaveCount(1)
 		await page.goBack()
 		await expect(page).toHaveURL(board)
-		await expect(box(page)).toHaveValue('')
+		await expect(box(page)).toBeHidden()
 		await page.goForward()
 		await expect(rows(page)).toHaveCount(1)
-		await page.getByRole('button', { name: 'Clear' }).click()
+		await page.getByRole('button', { name: 'Clear search' }).click()
 		await expect(page).toHaveURL(board)
 	})
 })

@@ -1,4 +1,5 @@
 import { useState, useEffect, useLayoutEffect, useRef, useMemo, useCallback } from 'react'
+import { flushSync } from 'react-dom'
 import type {
 	ActionFunctionArgs,
 	ClientActionFunctionArgs,
@@ -25,7 +26,7 @@ import {
 	useSensor,
 	useSensors,
 } from '@dnd-kit/core'
-import { Menu } from 'lucide-react'
+import { Menu, Search } from 'lucide-react'
 import { z } from 'zod'
 import { Button } from '~/components/ui/button'
 import { createTrackerDb, type NewStory, type TextEdits } from '~/utils/tracker-db.server'
@@ -90,6 +91,7 @@ import {
 import { Wordmark } from '~/components/Wordmark'
 import { DoneView, windowDone } from '~/components/tracker/DoneView'
 import { SearchBox, SearchResults, useBoardSearch } from '~/components/tracker/BoardSearch'
+import { SearchHelpDialog } from '~/components/tracker/SearchHelp'
 import { HoldTyping } from '~/components/tracker/HoldTyping'
 import { MissingStory } from '~/components/tracker/MissingStory'
 import { ShowMore } from '~/components/tracker/ShowMore'
@@ -1073,6 +1075,15 @@ export default function Tracker() {
 		}, [readOnly]),
 	)
 	const [showShortcuts, setShowShortcuts] = useState(false)
+	const [showSearchHelp, setShowSearchHelp] = useState(false)
+	// On a phone the box is behind a button in the top bar
+	const [searchOpen, setSearchOpen] = useState(false)
+	const openSearch = () => {
+		// In this tap, or a phone shows no keyboard
+		flushSync(() => setSearchOpen(true))
+		searchRef.current?.focus()
+		searchRef.current?.select()
+	}
 	useKeyboardShortcut(
 		'?',
 		useCallback(() => setShowShortcuts(true), []),
@@ -1080,10 +1091,7 @@ export default function Tracker() {
 	const searchRef = useRef<HTMLInputElement>(null)
 	useKeyboardShortcut(
 		'/',
-		useCallback(() => {
-			searchRef.current?.focus()
-			searchRef.current?.select()
-		}, []),
+		useCallback(() => openSearch(), []),
 	)
 
 	// Group current stories into iterations based on velocity
@@ -1144,6 +1152,16 @@ export default function Tracker() {
 	const currentNumbers = useMemo(
 		() => new Set(iterations.flatMap(i => (i.isCurrent ? i.stories.map(s => s.number) : []))),
 		[iterations],
+	)
+	const loadedStories = useMemo(
+		() =>
+			new Map(
+				[...doneStories, ...optimisticAcceptedStories, ...optimisticCurrentStories, ...optimisticIceboxStories].map(s => [
+					s.id,
+					s,
+				]),
+			),
+		[doneStories, optimisticAcceptedStories, optimisticCurrentStories, optimisticIceboxStories],
 	)
 	const [activeStory, setActiveStory] = useState<Story | null>(null)
 	const [draggingEpic, setDraggingEpic] = useState(false)
@@ -1660,36 +1678,57 @@ export default function Tracker() {
 							{missingStory && boardUrl.isLinkTo(missingStory.number) && (
 								<MissingStory story={missingStory} onDismiss={boardUrl.closeStory} />
 							)}
-							{/* Mobile Header with hamburger */}
-							<div className='md:hidden flex items-center gap-3 px-3 py-2 border-b border-slate-700 bg-slate-900'>
-								<button
-									onClick={() => setDrawerOpen(true)}
-									className='p-1.5 hover:bg-slate-700 rounded transition-colors'
-									aria-label='Open navigation menu'
-								>
-									<Menu className='h-5 w-5 text-slate-300' />
-								</button>
-								{readOnly ? (
-									<>
-										<Link to='/' className='shrink-0' aria-label='opentracker home'>
-											<Wordmark className='text-sm' />
-										</Link>
-										<span className='min-w-0 flex-1 truncate text-sm text-slate-400'>{project.name}</span>
-										{!signedIn && (
-											<Link
-												to='/signup'
-												className='shrink-0 rounded bg-blue-600 px-2.5 py-1 text-xs font-semibold text-white hover:bg-blue-500'
-											>
-												Sign up
+							{/* One bar on a phone, where the search opens over the project's name */}
+							<div className='relative z-30 shrink-0'>
+								{/* Mobile Header with hamburger */}
+								<div className='md:hidden flex items-center gap-3 px-3 py-2 border-b border-slate-700 bg-slate-900'>
+									<button
+										onClick={() => setDrawerOpen(true)}
+										className='p-1.5 hover:bg-slate-700 rounded transition-colors'
+										aria-label='Open navigation menu'
+									>
+										<Menu className='h-5 w-5 text-slate-300' />
+									</button>
+									{readOnly ? (
+										<>
+											<Link to='/' className='shrink-0' aria-label='opentracker home'>
+												<Wordmark className='text-sm' />
 											</Link>
-										)}
-									</>
-								) : (
-									<span className='min-w-0 flex-1 truncate text-sm font-semibold text-slate-100'>{project.name}</span>
+											<span className='min-w-0 flex-1 truncate text-sm text-slate-400'>{project.name}</span>
+											{!signedIn && (
+												<Link
+													to='/signup'
+													className='shrink-0 rounded bg-blue-600 px-2.5 py-1 text-xs font-semibold text-white hover:bg-blue-500'
+												>
+													Sign up
+												</Link>
+											)}
+										</>
+									) : (
+										<span className='min-w-0 flex-1 truncate text-sm font-semibold text-slate-100'>{project.name}</span>
+									)}
+									{!projectIsEmpty && (
+										<button
+											type='button'
+											onClick={openSearch}
+											aria-label='Search'
+											className='-mr-1 rounded p-2 text-slate-300 transition-colors hover:bg-slate-700'
+										>
+											<Search className='h-4 w-4' />
+										</button>
+									)}
+								</div>
+								{!projectIsEmpty && (
+									<SearchBox
+										search={search}
+										inputRef={searchRef}
+										labels={labels}
+										open={searchOpen}
+										onOpenChange={setSearchOpen}
+										onHelp={() => setShowSearchHelp(true)}
+									/>
 								)}
 							</div>
-
-							{!projectIsEmpty && <SearchBox search={search} inputRef={searchRef} onHelp={() => setShowShortcuts(true)} />}
 
 							{/* Mobile Tabs - only visible on mobile when in current view */}
 							{activeView === 'current' && search.query === null && (
@@ -1718,12 +1757,13 @@ export default function Tracker() {
 
 							{search.query !== null && (
 								<SearchResults
+									search={search}
 									query={search.query}
-									answer={search.answer}
-									opened={search.opened}
+									loaded={loadedStories}
 									currentNumbers={currentNumbers}
 									onOpen={openFound}
 									onIncludeDone={() => boardUrl.search(`includedone:true ${search.query}`)}
+									onHelp={() => setShowSearchHelp(true)}
 								/>
 							)}
 							{/* Hidden under search results, not removed, so Back finds the columns as they were left */}
@@ -2018,6 +2058,7 @@ export default function Tracker() {
 					/>
 
 					<ShortcutsDialog open={showShortcuts} onOpenChange={setShowShortcuts} />
+					<SearchHelpDialog open={showSearchHelp} onOpenChange={setShowSearchHelp} />
 
 					{access === 'owner' && (
 						<ShareDialog open={showShareDialog} onOpenChange={setShowShareDialog} isPublic={project.isPublic} url={project.url} />
