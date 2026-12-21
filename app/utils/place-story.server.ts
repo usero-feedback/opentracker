@@ -34,7 +34,8 @@ export type PlacedStory =
 	  }
 	| { ok: false; error: string }
 
-const ATTEMPTS = 5
+// Each pass reads the board again, after making room or after someone else got in the way
+const ATTEMPTS = 12
 
 async function openStories(prisma: PrismaClient, projectId: string): Promise<OpenStory[]> {
 	const rows = await prisma.story.findMany({
@@ -92,7 +93,7 @@ export async function placeStory(
 		if (!alreadyThere) {
 			if (above && below && below.position - above.position < MIN_GAP) {
 				const others = peers.filter(s => s.id !== id)
-				await db.makeRoomBetween(above, below, others.slice(others.indexOf(below)))
+				await db.makeRoomBetween(id, above, below, others.slice(others.indexOf(below)))
 				continue
 			}
 			const moved = await db.reorderStory(id, spotBetween(above, below, stories), column)

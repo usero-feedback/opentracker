@@ -10,7 +10,15 @@ import { iterationNumberAt } from './iterations'
 import { CALENDAR_SELECT, projectCalendar } from './project-settings'
 import { loadEstimateRules } from './project-settings.server'
 import { defaultLabelColor, findLabelByName, normaliseLabelName } from './label-colors'
-import { appendPosition, CURRENT_COLUMN_STATES, isCurrentColumnState, spreadBelow, transitionPosition } from './story-position'
+import {
+	appendPosition,
+	CURRENT_COLUMN_STATES,
+	isCurrentColumnState,
+	isWorkInProgress,
+	spreadBelow,
+	transitionPosition,
+	WORK_IN_PROGRESS_STATES,
+} from './story-position'
 import { createWithRetry, reserveStoryNumber } from './story-number'
 import {
 	asText,
@@ -867,13 +875,14 @@ export function createTrackerDb(
 			return { error: 'Someone else is changing this story. Try again.', status: 409 }
 		},
 
-		/** Room between two neighbours with none, moving only the crowded stories; `peers` is their list from `below` on, in order. */
+		/** Room for a story between two neighbours with none, moving only the crowded ones; `peers` is their list from `below` on, in order. */
 		async makeRoomBetween(
+			movingId: string,
 			above: { position: number },
-			below: { number: number; position: number },
-			peers: ReadonlyArray<{ position: number; state: StoryState }>,
+			below: { number: number; position: number; state: StoryState },
+			peers: ReadonlyArray<{ position: number }>,
 		): Promise<void> {
-			const states = [...new Set(peers.map(s => s.state))]
+			const states = isWorkInProgress(below.state) ? [...WORK_IN_PROGRESS_STATES] : [below.state]
 			const moves = spreadBelow(
 				above.position,
 				peers.map(s => s.position),
@@ -886,6 +895,8 @@ export function createTrackerDb(
 						state: { in: states },
 						position: from,
 						number: from === below.position ? { gte: below.number } : undefined,
+						// Checked in the save itself: never past a story someone has since put in the way
+						project: { stories: { none: { id: { not: movingId }, state: { in: states }, position: { gt: from, lte: to } } } },
 					},
 					data: { position: to },
 				})

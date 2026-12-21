@@ -230,6 +230,50 @@ describe('reorder_story under pressure', () => {
 		expect([...after].filter(([title, at]) => at !== before.get(title)).map(([title]) => title)).toEqual(['b', 'mover'])
 	})
 
+	// The second agent makes its room after the first has worked out what to move and before it saves
+	const interrupted = async (state: string, meanwhile: (idOf: (title: string) => string) => Promise<unknown>) => {
+		const { projectId, idOf, moved, backlog } = await board([
+			['s0', state, 5 - 2e-9],
+			['s1', state, 5 - 1e-9],
+			['s2', state, 5],
+			['s3', state, 5],
+			['s4', state, 5],
+			['s5', state, 9],
+			['early', state, 20],
+			['late', state, 21],
+		])
+		const unmoved = async () => (await backlog()).filter(title => title !== 'early' && title !== 'late')
+		const before = await unmoved()
+		const db = createTrackerDb(prisma, projectId)
+		let interruptions = 0
+		const racing: typeof db = {
+			...db,
+			async makeRoomBetween(...args) {
+				if (interruptions++ === 0) {
+					expect((await moved('late', { after: 's2' })).note).toBeNull()
+					await meanwhile(idOf)
+				}
+				return db.makeRoomBetween(...args)
+			},
+		}
+		const place = { placement: 'after', storyId: idOf('s0') } as const
+		const placed = await placeStory(prisma, racing, projectId, idOf('early'), place)
+		expect(placed).toMatchObject({ ok: true, above: idOf('s0'), exact: true })
+		expect(interruptions).toBeGreaterThan(0)
+		expect(await unmoved()).toEqual(before)
+	}
+
+	it('keeps the order when two agents make room in the same crowded spot at once', async () => {
+		await interrupted('unstarted', () => Promise.resolve())
+	})
+
+	it('keeps the order when the stories in the way have been finished meanwhile', async () => {
+		await interrupted('started', idOf => {
+			const id = { in: ['s3', 's4', 'late'].map(idOf) }
+			return prisma.story.updateMany({ where: { id }, data: { state: 'finished' } })
+		})
+	})
+
 	it('never runs out of room in one spot', async () => {
 		const { moved, backlog, positions } = await board(backlogOf('a', 'b', 'top', 'target'))
 		// Each move halves the gap above the target, more often than a number has room for
