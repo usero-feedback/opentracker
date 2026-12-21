@@ -340,15 +340,28 @@ test.describe('Project settings', () => {
 	test('a save that never reaches the server keeps the edits', async ({ page }) => {
 		await signupFreshUser(page)
 		const projectId = await createProject(page, 'Offline')
-		// The router looks this page's route up just after it loads; offline before that, a save can only show the error page
-		const lookedUp = page.waitForResponse(r => r.url().includes('/__manifest') && r.url().includes('settings'))
 		await reopenSettings(page, projectId)
-		await lookedUp
 		await nameField(page).fill('Typed offline')
 		await page.context().setOffline(true)
 		await nameField(page).press('Enter')
 		await expect(page.getByRole('alert')).toHaveText('Not saved. Try again.')
 		await expect(nameField(page)).toHaveValue('Typed offline')
+		await page.context().setOffline(false)
+		await nameField(page).press('Enter')
+		await expect(page.getByText('Saved', { exact: true })).toBeVisible()
+	})
+
+	test('edits stay when the connection drops before the router could look anything up', async ({ page }) => {
+		await signupFreshUser(page)
+		const projectId = await createProject(page, 'Dropped')
+		// React Router's lookup of routes it doesn't know yet, which a page that has them all never makes
+		await page.route('**/__manifest*', route => route.abort())
+		await reopenSettings(page, projectId)
+		await nameField(page).fill('Typed as it dropped')
+		await page.context().setOffline(true)
+		await nameField(page).press('Enter')
+		await expect(page.getByRole('alert')).toHaveText('Not saved. Try again.')
+		await expect(nameField(page)).toHaveValue('Typed as it dropped')
 		await page.context().setOffline(false)
 		await nameField(page).press('Enter')
 		await expect(page.getByText('Saved', { exact: true })).toBeVisible()
