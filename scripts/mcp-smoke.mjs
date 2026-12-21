@@ -152,7 +152,9 @@ await call('create_epic', { projectId: plan.id, name: 'empty' })
 await call('create_story', { ...planned, title: 'This week', points: 8 })
 const soon = await call('create_story', { ...planned, title: 'Beta', type: 'release' })
 await call('create_story', { ...planned, title: 'Next week', points: 8, labels: ['billing'] })
-const later = await call('create_story', { ...planned, title: 'Launch', type: 'release' })
+// Due the last day of this iteration, a week before it lands
+const deadline = new Date(Date.now() + 6 * 86_400_000).toISOString().slice(0, 10)
+const later = await call('create_story', { ...planned, title: 'Launch', type: 'release', deadline })
 await call('create_story', { projectId: plan.id, title: 'Someday', labels: ['billing'] })
 const releases = (await call('list_stories', { projectId: plan.id, type: 'release' })).stories ?? []
 const soonDate = releases.find(s => s.id === soon.id)?.projectedDate
@@ -171,8 +173,7 @@ check(
 	dated,
 )
 
-// The plan: the same dates, by iteration, with Launch due when Beta lands
-await call('update_story', { projectId: plan.id, storyId: later.id, deadline: soonDate })
+// The plan: the same dates, by iteration
 await call('create_story', { ...planned, title: 'No points yet' })
 const wholePlan = await call('get_plan', { projectId: plan.id })
 const planTitles = [wholePlan.currentIteration, ...(wholePlan.futureIterations ?? [])].map(i => i?.stories.map(s => s.title).join())
