@@ -50,13 +50,13 @@ export const action = async ({ request, context }: ActionFunctionArgs) => {
 	return showToastOnError(
 		async () => {
 			const email = normaliseEmail((await deserialise(request, AskRequest)).email)
-			const verdict = await claimResetEmail(getPrisma({ context }), {
+			const claimed = await claimResetEmail(getPrisma({ context }), {
 				email,
 				ip: clientIp(request),
 				secret: contextToBackendConfig(context).sessionSecret,
 			})
-			if (verdict === 'limited') throw new Error('Too many reset requests. Use the newest email, or try again later.')
-			if (verdict === 'send') context.cloudflare.ctx.waitUntil(sendResetEmail(email, request, context))
+			if (claimed.verdict === 'limited') throw new Error('Too many reset requests. Use the newest email, or try again later.')
+			if (claimed.verdict === 'send') context.cloudflare.ctx.waitUntil(sendResetEmail(email, claimed.askId, request, context))
 			const redirectTo = getRedirectToFromSearchParams(new URL(request.url).searchParams)
 			return data({ asked: true }, { headers: { 'Set-Cookie': await rememberDestination(redirectTo, context) } })
 		},

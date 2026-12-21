@@ -12,10 +12,11 @@ import { action as resetAction, headers as resetHeaders, loader as resetLoader }
 import { getApiUser } from '~/utils/api-auth.server'
 import { createApiKey } from '~/utils/api-key-create.server'
 import { jsonToFormData } from '~/utils/deserialise'
+import { randomToken } from '~/utils/google.server'
 import { linkGoogle, matchGoogleAccount, resetAndLinkGoogle } from '~/utils/googleAccount.server'
 import { pendingCookie } from '~/utils/googleSignIn.server'
 import { createInvite, ownerMembership } from '~/utils/members.server'
-import { claimResetEmail, createReset, findReset, RESET_EMAIL_LIMITS, resetPassword } from '~/utils/passwordReset.server'
+import { claimResetEmail, findReset, RESET_EMAIL_LIMITS, resetPassword, saveReset } from '~/utils/passwordReset.server'
 import { AUTH_ATTEMPTS_PER_MINUTE, clientIp } from '~/utils/rateLimit.server'
 import { getUser, getUserSession } from '~/utils/session.server'
 import { sessionCookie, testContext } from './context'
@@ -65,6 +66,7 @@ beforeEach(() => {
 	// A deployed copy: real emails, Secure cookies, no link in the log
 	vi.stubEnv('DEV', false)
 	vi.spyOn(console, 'log').mockImplementation(() => {})
+	vi.spyOn(console, 'warn').mockImplementation(() => {})
 	vi.spyOn(console, 'error').mockImplementation(() => {})
 })
 afterEach(() => {
@@ -85,6 +87,12 @@ const newEmail = () => `person-${++serial}@example.com`
 const newIp = () => `10.0.${Math.floor(++serial / 250)}.${serial % 250}`
 const passwordUser = async (email = newEmail()) =>
 	prisma.user.create({ data: { email, password: await passwordService.hashPassword(PASSWORD) } })
+/** A working link's token, without the email. */
+async function createReset(client: PrismaClient, email: string, now?: Date): Promise<string> {
+	const token = randomToken()
+	await saveReset(client, await client.user.findUniqueOrThrow({ where: { email } }), token, now)
+	return token
+}
 const stored = (id: string) => prisma.user.findUniqueOrThrow({ where: { id } })
 
 function browser() {
@@ -193,7 +201,7 @@ const withBroken = (table: string) =>
 		},
 	})
 
-/** The test database, with writes to accounts never finishing. */
+/** The test database, with every query on accounts never finishing. */
 const withStuckAccounts = () =>
 	new Proxy(db, {
 		get(target, key) {
@@ -202,7 +210,7 @@ const withStuckAccounts = () =>
 				return typeof value === 'function' ? value.bind(target) : value
 			}
 			return (sql: string) => {
-				if (!/UPDATE\s+`?\S*User`?/i.test(sql)) return target.prepare(sql)
+				if (!sql.includes('`User`')) return target.prepare(sql)
 				const never = () => new Promise<never>(() => {})
 				const statement = { bind: () => statement, all: never, run: never, raw: never, first: never }
 				return statement
@@ -246,13 +254,70 @@ describe('asking for a link', () => {
 		expect(ses.send).not.toHaveBeenCalled()
 	})
 
-	it('answers the same when the email fails, and logs why without the token', async () => {
+	describe('when SES fails', () => {
+		const refuse = (email: string) => ses.send.mockRejectedValueOnce(new Error(`Email address is not verified: ${email}`))
+
+		it('answers the same, keeps the older link working and lets the next ask through at once', async () => {
+			const user = await passwordUser()
+			const older = await createReset(prisma, user.email)
+			const worked = await ask(browser(), newEmail())
+			refuse(user.email)
+			const failed = await ask(browser(), user.email)
+			expect({ body: failed.body, headers: [...failed.headers] }).toEqual({ body: worked.body, headers: [...worked.headers] })
+			const lost = lastToken(user.email)
+			expect(await check(lost)).toEqual({ status: 'dead' })
+			expect(await check(older)).toMatchObject({ status: 'open' })
+
+			await ask(browser(), user.email)
+			const next = lastToken(user.email)
+			expect(next).not.toBe(lost)
+			expect(await check(older)).toEqual({ status: 'dead' })
+			expect(await check(next)).toMatchObject({ status: 'open' })
+		})
+
+		it('limits an address with an account like one without', async () => {
+			const user = await passwordUser()
+			for (let i = 0; i < RESET_EMAIL_LIMITS.address.perHour; i++) {
+				refuse(user.email)
+				expect((await ask(browser(), user.email)).body).toEqual({ asked: true })
+			}
+			expect((await ask(browser(), user.email)).body).toEqual({})
+			expect(ses.send).toHaveBeenCalledTimes(RESET_EMAIL_LIMITS.address.perHour)
+		})
+
+		it('tells Sentry before the work ends, with neither the address nor the token anywhere in it or the error log', async () => {
+			const user = await passwordUser()
+			const reports: string[] = []
+			vi.stubGlobal(
+				'fetch',
+				vi.fn(async (url: string, init: RequestInit) => {
+					await new Promise(resolve => setTimeout(resolve, 100))
+					reports.push(`${url} ${String(init.body)}`)
+					return Response.json({ id: '1' })
+				}),
+			)
+			refuse(user.email)
+			const { context, settled } = fresh({ ...PROD, SENTRY_DSN: 'https://key@sentry.io/1' })
+			await askAction({ request: browser().request('/forgot-password', { email: user.email }), params: {}, context })
+			await settled()
+			vi.unstubAllGlobals()
+			expect(reports).toHaveLength(1)
+			expect(reports[0]).toContain('https://sentry.io/api/1/store/')
+			expect(reports[0]).toContain('Password reset email failed')
+			const errors = vi.mocked(console.error).mock.calls.flat().map(String).join(' ')
+			expect(errors).toContain('not verified: [address]')
+			for (const secret of [user.email, lastToken(user.email)]) expect(`${reports.join(' ')} ${errors}`).not.toContain(secret)
+		})
+	})
+
+	it('does not bring a link back for a password changed while the email was on its way', async () => {
 		const user = await passwordUser()
-		ses.send.mockRejectedValueOnce(new Error('SES is down'))
-		expect((await ask(browser(), user.email)).body).toEqual({ asked: true })
-		expect(vi.mocked(console.error).mock.calls.flat().map(String).join(' ')).toContain('SES is down')
-		const logged = [vi.mocked(console.error), vi.mocked(console.log)].flatMap(log => log.mock.calls.flat().map(String))
-		expect(logged.join(' ')).not.toContain(lastToken(user.email))
+		ses.send.mockImplementationOnce(async () => {
+			await resetPassword(prisma, await createReset(prisma, user.email), NEW_PASSWORD)
+			return { MessageId: '1' }
+		})
+		await ask(browser(), user.email)
+		expect(await check(lastToken(user.email))).toEqual({ status: 'dead' })
 	})
 
 	it('never logs the link or token when deployed, all the way to the new password', async () => {
@@ -262,7 +327,7 @@ describe('asking for a link', () => {
 		await check(token)
 		await save(browser(), token)
 		await save(browser(), token)
-		const methods = [console.log, console.error].map(log => vi.mocked(log).mock.calls.flat())
+		const methods = [console.log, console.warn, console.error].map(log => vi.mocked(log).mock.calls.flat())
 		expect(JSON.stringify(methods)).not.toContain(token)
 	})
 
@@ -291,7 +356,8 @@ describe('asking for a link', () => {
 })
 
 describe('limits', () => {
-	const claim = (email: string, ip: string, now: Date) => claimResetEmail(prisma, { email, ip, secret: 's' }, now)
+	const claim = async (email: string, ip: string, now: Date) =>
+		(await claimResetEmail(prisma, { email, ip, secret: 's' }, now)).verdict
 	const start = Date.now()
 	const at = (minutes: number) => new Date(start + minutes * MINUTE)
 

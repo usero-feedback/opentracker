@@ -11,6 +11,7 @@ import { randomToken } from '~/utils/google.server'
 import { hashInviteToken as sha256 } from '~/utils/members.server'
 import { passwordResetEmail } from '~/utils/password-reset-email'
 import { routes } from '~/utils/routes'
+import { sendToSentry } from '~/utils/sentryUtils'
 import { isSecureEnvironment, type SignedInUser } from '~/utils/session.server'
 
 const MINUTE_MS = 60 * 1000
@@ -33,7 +34,7 @@ export const privatePageHeaders = { 'Referrer-Policy': 'no-referrer', 'Cache-Con
 export const RESET_EMAIL_LIMITS = { address: { perHour: 5, perDay: 10 }, ip: { perTenMinutes: 10, perDay: 50 } } as const
 
 /** recent: this address got one in the last minute, and its link still works. */
-export type ResetEmailVerdict = 'send' | 'recent' | 'limited'
+export type ResetEmailVerdict = { verdict: 'send'; askId: string } | { verdict: 'recent' | 'limited' }
 
 /** Counts the same for an address without an account, so the limits don't tell which have one. */
 export async function claimResetEmail(
@@ -63,34 +64,55 @@ export async function claimResetEmail(
 	const { address, ip: perIp } = RESET_EMAIL_LIMITS
 	const limited =
 		addressHour > address.perHour || addressDay > address.perDay || ipTen > perIp.perTenMinutes || ipDay > perIp.perDay
-	if (!limited && lastMinute === 1) return 'send'
+	if (!limited && lastMinute === 1) return { verdict: 'send', askId: asked.id }
 	await prisma.passwordResetAsk.deleteMany({ where: { id: asked.id } })
-	return limited ? 'limited' : 'recent'
+	return { verdict: limited ? 'limited' : 'recent' }
 }
 
-/** A new link for the account at this address, replacing any before it; null when there is none. */
-export async function createReset(prisma: PrismaClient, email: string, now = new Date()): Promise<string | null> {
-	const token = randomToken()
-	const { count } = await prisma.user.updateMany({
-		where: { email },
+/** Makes this the account's one working link, unless its address or password changed since it was read. */
+export async function saveReset(
+	prisma: PrismaClient,
+	account: { id: string; email: string; sessionVersion: number },
+	token: string,
+	now = new Date(),
+): Promise<void> {
+	const { id, email, sessionVersion } = account
+	await prisma.user.updateMany({
+		where: { id, email, sessionVersion },
 		data: { resetTokenHash: await sha256(token), resetExpiresAt: new Date(now.getTime() + RESET_LINK_MS) },
 	})
-	return count > 0 ? token : null
 }
 
 /** Run after the response, whose timing then says nothing about the account. Never throws. */
-export async function sendResetEmail(email: string, request: Request, context: AppLoadContext): Promise<void> {
+export async function sendResetEmail(email: string, askId: string, request: Request, context: AppLoadContext): Promise<void> {
+	const prisma = getPrisma({ context })
 	try {
-		const token = await createReset(getPrisma({ context }), email)
-		if (token === null) return
+		const account = await prisma.user.findUnique({ where: { email }, select: { id: true, email: true, sessionVersion: true } })
+		if (!account) return
+		const token = randomToken()
 		// Browsers never send the part after #, so the token stays out of request logs and referrers
 		const url = new URL(`${routes.resetPassword}#${token}`, request.url)
+		if (!import.meta.env.DEV) url.protocol = 'https:'
+		const accepted = await sendEmailViaSES({ to: email, ...passwordResetEmail(url.href) }, context)
+		if (!accepted && !import.meta.env.DEV) throw new Error('SES did not accept it')
+		// Saved last, so when sending fails the link before this one keeps working
+		await saveReset(prisma, account, token)
 		if (import.meta.env.DEV) console.log(`Password reset link for ${email}: ${url.href}`)
-		else url.protocol = 'https:'
-		await sendEmailViaSES({ to: email, ...passwordResetEmail(url.href) }, context)
 	} catch (error) {
-		console.error('Password reset email failed:', errorToString(error))
+		const message = `Password reset email failed: ${errorToString(error)}`.replaceAll(email, '[address]')
+		console.warn(message)
+		const { sentryDsn } = contextToBackendConfig(context)
+		await Promise.allSettled([
+			letRetry(prisma, askId),
+			// Directly, since console.error only reaches Sentry once this isolate has rendered a page
+			sentryDsn ? sendToSentry([message], sentryDsn) : undefined,
+		])
 	}
+}
+
+/** Lifts the one-a-minute limit. The ask still counts for the others, or they would tell which addresses have an account. */
+async function letRetry(prisma: PrismaClient, askId: string): Promise<void> {
+	await prisma.passwordResetAsk.updateMany({ where: { id: askId }, data: { createdAt: new Date(Date.now() - MINUTE_MS) } })
 }
 
 export interface OpenReset {

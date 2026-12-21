@@ -1,6 +1,7 @@
 import { SESClient, SendEmailCommand } from '@aws-sdk/client-ses'
 import { AppLoadContext } from 'react-router'
 import { contextToBackendConfig } from '~/utils/backendConfig'
+import { errorToString } from '~/utils/errorToString'
 
 let warnedNoCredentials = false
 
@@ -116,7 +117,9 @@ export async function sendEmailViaSES(emailData: EmailData, context: AppLoadCont
 			return false
 		}
 	} catch (error) {
-		console.error(`AWS SES email sending error (subject=${emailData.subject})`, error)
+		// console.error goes to Sentry, and SES names the address it refused
+		const reason = errorToString(error).replaceAll(emailData.to, '[address]')
+		console.error(`AWS SES email sending error (subject=${emailData.subject}): ${reason}`)
 
 		// In development/preview, log the email instead of failing
 		if (backendConfig.environment !== 'prod') {
