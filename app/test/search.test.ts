@@ -89,7 +89,7 @@ beforeAll(async () => {
 	const said = (content: string, by = rob) => ({ comments: { create: [{ content, authorId: by.id }] } })
 
 	await story(1, 'Take card payments', 'unscheduled', { description: 'With Stripe' }, [billing, later])
-	await story(2, 'Send invoices', 'unstarted', { type: 'chore', ...said('Needs card payments first') }, [billing])
+	await story(2, 'Send invoices', 'unstarted', { type: 'chore', ...said('Needs card payments first, they say_so') }, [billing])
 	await story(3, 'Fix rounding', 'started', { type: 'bug', requestedById: rob.id, ...owned(ana) }, [ui])
 	await story(4, 'Card design', 'rejected', { position: 1, blockedReason: 'No logo', ...owned(rob, ana) }, [ui, build])
 	await story(5, 'Old card form', 'accepted', { pivotalId: '187000101', requestedById: gone.id, ...owned(gone) }, [billing])
@@ -155,6 +155,15 @@ describe('what a search finds', () => {
 		['card -"payments first"', [4, 1]],
 		['stripe', [1]],
 		['name:card', [4, 1]],
+		// Label names too, whoever is looking, and inside words as in the rest of the text
+		['billing', [2, 1]],
+		['"UI kit"', [4, 3]],
+		['uil', [4]],
+		['design billing', []],
+		['billing payments', [2, 1]],
+		['card -billing', [4]],
+		['name:billing', []],
+		['name:billing -label:later', []],
 		['label:billing', [2, 1]],
 		// The start of a word: not "build", and any case
 		['label:ui', [4, 3]],
@@ -247,7 +256,13 @@ describe('odd input', () => {
 		['"%"', []],
 		['-', []],
 		['"', []],
-		['50%', [7, 8]],
+		// Not "500 users" or "snake case": % and _ are themselves
+		['50%', [7]],
+		['-50% name:users', [8]],
+		['name:50%', [7]],
+		['50% OR label:later', [1, 7]],
+		['snake_case -500_users', [7]],
+		['say_so', [2]],
 		['50% off', [7]],
 		// % stands for one character, not any text
 		['50%case', []],
@@ -309,6 +324,8 @@ describe('visitors to a public board', () => {
 			expect(await numbers('card', visitor)).toEqual([4, 2, 1])
 			expect(await numbers('"needs card"', visitor)).toEqual([2])
 			expect(await numbers('label:ui is:blocked', visitor)).toEqual([4])
+			expect(await numbers('billing', visitor)).toEqual([2, 1])
+			expect(await numbers('say_so', visitor)).toEqual([2])
 			expect(await numbers('187000101', visitor)).toEqual([5])
 		}
 	})
@@ -411,6 +428,8 @@ describe('MCP and REST', () => {
 		'-',
 		'%',
 		'sprint:4',
+		'billing',
+		'50% includedone:true',
 	])('find what the board finds: %s', async query => {
 		const { rows, total, acceptedToo } = await board(query)
 		for (const page of [await mcp({ query }), await rest({ query })]) {
@@ -480,7 +499,7 @@ describe('a project of 20,000 stories', () => {
 		const find = async (query: string) => {
 			reset()
 			const found = await searchStories(client, big.id, query, { access: 'owner', userId: users.ana.id }, { limit: 200 })
-			expect(count(), query).toBeLessThanOrEqual(6)
+			expect(count(), query).toBeLessThanOrEqual(7)
 			if (!found.ok) throw new Error(found.error)
 			return { numbers: found.rows.map(r => r.number), total: found.total, acceptedToo: found.acceptedToo }
 		}
@@ -488,6 +507,11 @@ describe('a project of 20,000 stories', () => {
 			expect(await find('platypus')).toEqual({ numbers: [20000], total: 1, acceptedToo: 3 })
 			expect(await find('platypus includedone:true')).toEqual({ numbers: [20000, 15000, 10000, 5000], total: 4, acceptedToo: 0 })
 			expect(await find('wombat')).toEqual({ numbers: [19500], total: 1, acceptedToo: 1 })
+			// A _ is itself while few stories could match, and any character when many could
+			expect(await find('number_19500')).toEqual({ numbers: [], total: 0, acceptedToo: 0 })
+			expect((await find('number_1950')).total).toBe(0)
+			expect((await find('number_2')).total).toBe(1)
+			expect((await find('number_19')).total).toBeGreaterThan(900)
 			const everything = await find('story includedone:true')
 			expect(everything).toMatchObject({ total: 20000 })
 			expect(everything.numbers).toHaveLength(200)
@@ -498,7 +522,42 @@ describe('a project of 20,000 stories', () => {
 	}, 60_000)
 })
 
+describe('a project with more matching labels than one statement can name', () => {
+	it('finds their stories by the label name', async () => {
+		const { id } = await prisma.project.create({ data: { name: 'Labels', userId: users.ana.id, pivotalIdsFrom: null } })
+		for (let i = 1; i <= 120; i++) {
+			const name = i <= 110 ? `sprint ${i}` : `other ${i}`
+			await prisma.story.create({
+				data: {
+					projectId: id,
+					number: i,
+					title: `T_${i}`,
+					type: 'bug',
+					state: 'unscheduled',
+					position: i,
+					labels: { create: [{ label: { create: { projectId: id, name } } }] },
+				},
+			})
+		}
+		const who = { access: 'owner', userId: users.ana.id } as const
+		expect(await searchStories(prisma, id, 'sprint', who, { limit: 5 })).toMatchObject({ ok: true, total: 110 })
+		// More stories with a real _ than one statement can name
+		expect(await searchStories(prisma, id, 't_', who, { limit: 5 })).toMatchObject({ ok: true, total: 120 })
+		expect(await searchStories(prisma, id, 'sprint -"sprint 1"', who, { limit: 5 })).toMatchObject({ ok: true, total: 88 })
+	})
+})
+
 describe('the statements it sends', () => {
+	it('are few, however many words have a % or _', async () => {
+		const { client, count } = countingClient(test.db)
+		try {
+			await searchStories(client, projectId, 'a_ b_ c_ d_ e_ f% g% h%', { access: 'public', userId: null }, { limit: 50 })
+			expect(count()).toBeLessThanOrEqual(8)
+		} finally {
+			await client.$disconnect()
+		}
+	})
+
 	it('never read another project’s stories or comments', async () => {
 		const { client, sent } = countingClient(test.db)
 		try {
@@ -506,6 +565,7 @@ describe('the statements it sends', () => {
 			const query = 'card has:epic owner:rob owner:susan requester:rob label:ui id:1 includedone:true'
 			await searchStories(client, projectId, query, who, { limit: 50 })
 			await searchStories(client, projectId, 'card', who, { limit: 50 })
+			await searchStories(client, projectId, 'billing 50%', who, { limit: 50 })
 			expect(sent().length).toBeGreaterThan(5)
 			for (const sql of sent()) {
 				const binds = Array.from({ length: sql.split('?').length - 1 }, () => 'x')

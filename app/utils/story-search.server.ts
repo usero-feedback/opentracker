@@ -39,6 +39,13 @@ const MAX_WORD_SCANS = 8
 // D1 fails a LIKE pattern over 50 bytes, and Prisma puts a % at each end
 const LIKE_BYTES = 48
 
+// A % or _ is checked in code: for this many words, reading at most this many possible matches, naming at most this many stories
+const MAX_LITERAL_WORDS = 2
+const MAX_LITERAL_READS = 200
+const MAX_LITERAL_IDS = 20
+// Each label id is a lookup per story, so more than this are matched by name instead
+const MAX_LABEL_IDS = 2
+
 const NOTHING: Where = { id: { in: [] } }
 const ROW = { id: true, number: true, title: true, state: true, position: true } as const
 
@@ -160,22 +167,87 @@ interface Names {
 	people: Map<string, string[]>
 	/** Story ids by the id searched for */
 	stories: Map<string, string[]>
+	/** The stories whose text really has a % or _, by term; one left out matches any character there */
+	literal: Map<SearchTerm, Where>
+}
+
+type TextTerm = Extract<SearchTerm, { kind: 'text' }>
+
+const contains = (within: string, text: string) => within.toLowerCase().includes(text.toLowerCase())
+
+/** The term in a story's own words, as far as LIKE can tell. */
+function whereWords(term: TextTerm): Where[] {
+	const patterns = likePatterns(term.text)
+	const title = holds(patterns, (contains): Where => ({ title: { contains } }))
+	if (term.in === 'title') return [title]
+	return [
+		title,
+		holds(patterns, (contains): Where => ({ description: { contains } })),
+		{ comments: { some: holds(patterns, (contains): Prisma.CommentWhereInput => ({ content: { contains } })) } },
+	]
+}
+
+/** LIKE can't tell a % or _ from any other character, so this reads what it finds; null when that is too many stories. */
+async function whereLiteral(prisma: PrismaClient, projectId: string, term: TextTerm): Promise<Where | null> {
+	const patterns = likePatterns(term.text)
+	const anywhere = term.in === 'anywhere'
+	const take = MAX_LITERAL_READS + 1
+	const [stories, comments] = await Promise.all([
+		prisma.story.findMany({
+			where: { projectId, OR: whereWords(term).slice(0, 2) },
+			select: { id: true, title: true, description: true },
+			take,
+		}),
+		anywhere
+			? prisma.comment.findMany({
+					where: {
+						story: { projectId },
+						...holds(patterns, (contains): Prisma.CommentWhereInput => ({ content: { contains } })),
+					},
+					select: { storyId: true, content: true },
+					take,
+				})
+			: [],
+	])
+	if (stories.length === take || comments.length === take) return null
+	const inStory = stories.filter(s => contains(s.title, term.text) || (anywhere && contains(s.description, term.text)))
+	const real = new Set([...inStory.map(s => s.id), ...comments.filter(c => contains(c.content, term.text)).map(c => c.storyId)])
+	if (real.size <= MAX_LITERAL_IDS) return { id: { in: [...real] } }
+	const near = [...new Set([...stories.map(s => s.id), ...comments.map(c => c.storyId)])].filter(id => !real.has(id))
+	return near.length <= MAX_LITERAL_IDS ? { AND: [{ OR: whereWords(term) }, { id: { notIn: near } }] } : null
 }
 
 async function lookUpNames(prisma: PrismaClient, projectId: string, who: Searcher, query: SearchQuery): Promise<Names> {
 	const terms = searchTerms(query.root).map(({ term }) => term)
 	const people = terms.flatMap(t => (t.kind === 'owner' || t.kind === 'requester' || t.kind === 'mywork' ? [t.value] : []))
 	const ids = idsIn(query)
-	const [labels, epics, found, stories] = await Promise.all([
-		terms.some(t => t.kind === 'label' || t.kind === 'epic')
+	const wild = terms.filter((t): t is TextTerm => t.kind === 'text' && /[%_]/.test(t.text)).slice(0, MAX_LITERAL_WORDS)
+	const [labels, epics, found, stories, literal] = await Promise.all([
+		terms.some(t => t.kind === 'label' || t.kind === 'epic' || (t.kind === 'text' && t.in === 'anywhere'))
 			? prisma.label.findMany({ where: { projectId }, select: { id: true, name: true } })
 			: [],
 		terms.some(t => t.kind === 'epic') ? prisma.epic.findMany({ where: { projectId }, select: { labelId: true } }) : [],
 		findPeople(prisma, projectId, who, [...new Set(people)]),
 		ids.length === 0 ? new Map<string, string[]>() : storyIdsForEach(prisma, projectId, ids),
+		Promise.all(wild.map(async term => ({ term, where: await whereLiteral(prisma, projectId, term) }))),
 	])
 	const epicLabels = new Set(epics.map(e => e.labelId))
-	return { labels: labels.map(l => ({ ...l, isEpic: epicLabels.has(l.id) })), people: found, stories }
+	return {
+		labels: labels.map(l => ({ ...l, isEpic: epicLabels.has(l.id) })),
+		people: found,
+		stories,
+		literal: new Map(literal.flatMap(({ term, where }) => (where ? [[term, where]] : []))),
+	}
+}
+
+/** Stories with a label whose name has the text, as Pivotal's plain words found; null when no label does. */
+function whereLabelled({ labels }: Names, text: string): Where | null {
+	const ids = labels.filter(l => contains(l.name, text)).map(l => l.id)
+	if (ids.length === 0) return null
+	if (ids.length <= MAX_LABEL_IDS) return { labels: { some: { labelId: { in: ids } } } }
+	return {
+		labels: { some: { label: holds(likePatterns(text), (contains): Prisma.LabelWhereInput => ({ name: { contains } })) } },
+	}
 }
 
 const idsIn = (query: SearchQuery): string[] => [
@@ -188,18 +260,11 @@ const idsIn = (query: SearchQuery): string[] => [
 function whereTerm(term: SearchTerm, names: Names, projectId: string, access: BoardAccess): Where {
 	switch (term.kind) {
 		case 'text': {
-			const patterns = likePatterns(term.text)
-			const title = holds(patterns, (contains): Where => ({ title: { contains } }))
-			if (term.in === 'title') return title
-			return {
-				OR: [
-					title,
-					holds(patterns, (contains): Where => ({ description: { contains } })),
-					{
-						comments: { some: holds(patterns, (contains): Prisma.CommentWhereInput => ({ content: { contains } })) },
-					},
-				],
-			}
+			const literal = names.literal.get(term)
+			const words = literal ? [literal] : whereWords(term)
+			const labelled = term.in === 'title' ? null : whereLabelled(names, term.text)
+			// After the story's own text, which most often has it, and before its comments, which cost the most to read
+			return { OR: labelled ? [...words.slice(0, 2), labelled, ...words.slice(2)] : words }
 		}
 		case 'label':
 		case 'epic': {

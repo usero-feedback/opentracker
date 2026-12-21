@@ -8,7 +8,7 @@ A search covers the whole project and answers in board order: Current, Backlog, 
 
 | Type                             | Finds                                                                                                 |
 | -------------------------------- | ----------------------------------------------------------------------------------------------------- |
-| `card payments`                  | Stories with both, each in the title, description or a comment, inside other words too                 |
+| `card payments`                  | Stories with both, each in the title, description, a comment or a label's name, inside other words too |
 | `"card payments"`                | The exact phrase                                                                                      |
 | `-card`                          | Stories without it. `-` works in front of every term and of parentheses                               |
 | `card OR invoice`                | Either. `AND` is assumed. They rank equally and group from the left; use parentheses to group yourself |
@@ -30,7 +30,8 @@ A search covers the whole project and answers in board order: Current, Backlog, 
 - A search that is only an id (`187000109`, `#12`) puts the story with that number first, then any with that Pivotal id, then
   stories that mention it.
 - Anything else before a colon is text, so `sprint:4` looks for "sprint:4". So is a value a keyword doesn't have.
-- `%` and `_` each match any one character, so `snake_case` also finds "snake case". Case never matters.
+- Case never matters. `50%` and `snake_case` are found as typed, unless over 200 stories or comments come close or a search has more
+  than two such words: then `%` and `_` match any one character.
 - A search holds about 25 words (about 8 in Cyrillic or Greek, where each case is looked for), 8 of them in an `OR` or excluded. Past that it says so.
 - Someone looking at a public board without being on the project finds owners by the initials on the cards. `requester:` finds
   nothing for them, and neither does `me`.
