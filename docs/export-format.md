@@ -28,7 +28,7 @@ Validation lives in `app/utils/project-export/format.ts` (zod); this page and th
       "labels": ["label name"],
       "deadline", "blockedReason", "proofUrl", "requester", "owners": ["email"], "startedBy",
       "createdAt", "updatedAt", "acceptedAt", "startedAt",
-      "comments": [{ "id", "author", "body", "createdAt" }],
+      "comments": [{ "id", "author", "githubLogin", "body", "createdAt" }],
       "history": [{ "at", "actor", "actorType", "field", "from", "to" }]
     }
   ]
@@ -66,11 +66,14 @@ Validation lives in `app/utils/project-export/format.ts` (zod); this page and th
 `requester`, `owners` and comment `author` are the emails of people on the project when it was exported. Someone who has left
 is null, or missing from `owners`. `owners` is in the order they were added.
 
+A comment a commit or pull request left has no `author`; `githubLogin` is who pushed or merged it, and null on every other comment.
+
 ## History
 
 One row per change to one field. `from` and `to` are text, `null` meaning none.
 
-- `actorType`: `person` (`actor` is their email), `agent` (`actor` is the API key name) or `import` (a Pivotal CSV import).
+- `actorType`: `person` (`actor` is their email), `agent` (`actor` is the API key name), `import` (a Pivotal CSV import) or
+  `github` (`actor` is the GitHub login that pushed or merged). A server from before `github` existed refuses a file with one.
 - `field`: created, title, description, type, points, priority, deadline, blockedReason, proofUrl, state, label (added is
   null → name, removed is name → null), owner (the same, with emails), requester (emails), project (moved between projects),
   imported.
@@ -81,6 +84,8 @@ One row per change to one field. `from` and `to` are text, `null` meaning none.
 ## Importing
 
 - The project starts private, whatever `isPublic` says. Ids are new; each story's old id is kept in its `imported` history row.
+- Which GitHub repositories are private isn't in the file. If you make the copy public, visitors can see proof links into them until
+  that repository sends the copy a delivery.
 - Requesters, owners, comment authors and the people in history match the new project's members by email. The importer is the
   only member at that point, so everyone else stays as text in the story's `imported` row, and their history keeps their name.
 - Older versions let a release have a `deadline` that is no real date, such as 2026-02-31. The import leaves out just that date,

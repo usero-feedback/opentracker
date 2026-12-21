@@ -1,7 +1,7 @@
 # Webhooks
 
 A webhook is a URL that gets a signed JSON `POST` when something changes in a project, whoever made the change: a person on the
-board, an agent over MCP, or the REST API.
+board, an agent over MCP, the REST API, or a commit on GitHub. To have commits move stories, see [github.md](github.md).
 
 Project owners add them under Settings, Webhooks, up to 10 per project and 3 per host. The signing secret (`whsec_...`) is shown once, when you
 add the URL. The URL must be `https` and on the public internet; a local dev server also takes `http` and `localhost`.
@@ -48,7 +48,7 @@ Someone leaving, being removed or becoming a viewer sends a `story.updated` for 
 }
 ```
 
-- `actor.type` is `person`, `agent` (an API key, by its name) or `import`.
+- `actor.type` is `person`, `agent` (an API key, by its name), `import` or `github` (whoever pushed or merged, by their login).
 - `story` is the story once the request has finished. It is left out of `epic.changed`, `import` and `batch`.
 - `changes` is on `story.updated`, `story.state_changed` and `epic.changed`. Story fields are `title`, `description`, `type`,
   `points`, `priority`, `deadline`, `blockedReason`, `proofUrl`, `state`, `label`, `owner` and `requester`. Each label

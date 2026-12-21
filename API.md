@@ -214,7 +214,7 @@ curl "https://tracker.usero.io/api/projects/clxyz123abc/activity?limit=50" \
 ```
 
 - For the next page, pass `nextCursor` as `cursor`. It is null on the last page.
-- `actorType` is `person`, `apiKey` (by its name) or `import`.
+- `actorType` is `person`, `apiKey` (by its name), `import` or `github` (whoever [pushed or merged](docs/github.md), by their login).
 - `field` is `created`, `title`, `description`, `type`, `points`, `priority`, `deadline`, `blockedReason`, `proofUrl`, `state`,
   `label`, `owner`, `requester`, `project` (moved from another project) or `imported`. Values are text, cut at 500 characters.
 - Comments and deleted stories are not in it. A [webhook](docs/webhooks.md) sends both.
