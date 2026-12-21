@@ -476,7 +476,11 @@ describe('invites', () => {
 	})
 
 	const invite = (email: string, role: MemberRole = 'member', now?: Date) =>
-		createInvite(prisma, { projectId: inviteProject, email, role, invitedByUserId: users.owner.id, secret: SECRET }, now)
+		createInvite(
+			prisma,
+			{ projectId: inviteProject, email, role, invitedBy: { id: users.owner.id, sessionVersion: 0 }, secret: SECRET },
+			now,
+		)
 	const newUser = (email: string) => prisma.user.create({ data: { email, password: 'x' }, select: { id: true, email: true } })
 	const tokenOf = async (result: Awaited<ReturnType<typeof invite>>) => {
 		if (!result.ok) throw new Error(result.error)

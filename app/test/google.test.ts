@@ -9,6 +9,7 @@ import { action as connectAction, loader as connectLoader } from '~/routes/_.aut
 import { action as loginAction, loader as loginLoader } from '~/routes/_.login'
 import { action as profileAction, loader as profileLoader } from '~/routes/_.profile'
 import { loader as signupLoader } from '~/routes/_.signup'
+import { action as membersAction } from '~/routes/tracker.$projectId_.members'
 import { loader as startLoader } from '~/routes/auth.google._index'
 import { loader as callbackLoader } from '~/routes/auth.google.callback'
 import { sameSitePath } from '~/types'
@@ -18,7 +19,7 @@ import { jsonToFormData } from '~/utils/deserialise'
 import { googleConfig, GoogleSignInError, identityFromIdToken, type GoogleIdentity } from '~/utils/google.server'
 import { linkGoogle, matchGoogleAccount, resetAndLinkGoogle } from '~/utils/googleAccount.server'
 import { pendingCookie } from '~/utils/googleSignIn.server'
-import { ownerMembership } from '~/utils/members.server'
+import { createInvite, ownerMembership } from '~/utils/members.server'
 import { AUTH_ATTEMPTS_PER_MINUTE } from '~/utils/rateLimit.server'
 import { createStorage, getUser, getUserSession } from '~/utils/session.server'
 import { sessionCookie, testContext } from './context'
@@ -503,6 +504,40 @@ describe('an account that already has a password', () => {
 		expect(await connect(b, { type: 'reset' })).not.toBeInstanceOf(Response)
 		expect(await prisma.user.findUnique({ where: { id: user.id } })).toEqual(user)
 		expect(await connect(b, { type: 'password', password: PASSWORD })).toBeInstanceOf(Response)
+	})
+
+	it('cannot keep an invite made while the account is reset, new or sent again', async () => {
+		const { person, user } = await reachConnect()
+		const project = await prisma.project.create({ data: { name: 'Team', userId: user.id, members: ownerMembership(user.id) } })
+		const cookie = await sessionCookie(fresh(), user)
+		const send = (email: string) =>
+			membersAction({
+				request: new Request(`${ORIGIN}/tracker/${project.id}/members`, {
+					method: 'POST',
+					body: jsonToFormData({ type: 'invite', email, role: 'owner' }),
+					headers: { Cookie: cookie },
+				}),
+				params: { projectId: project.id },
+				context: fresh(),
+			})
+		expect(await send('before@example.com')).toMatchObject({ data: { type: 'invited' } })
+		await prisma.projectInvite.deleteMany({ where: { projectId: project.id } })
+
+		// Hashing the new link is the last step before the invite is stored
+		const digest = crypto.subtle.digest.bind(crypto.subtle)
+		vi.spyOn(crypto.subtle, 'digest').mockImplementationOnce(async (algorithm, bytes) => {
+			await resetAndLinkGoogle(prisma, user.id, person)
+			return digest(algorithm, bytes)
+		})
+		expect(await send('planted@example.com')).toMatchObject({ data: { type: 'error' } })
+		expect(await prisma.projectInvite.count({ where: { projectId: project.id } })).toBe(0)
+
+		const input = { projectId: project.id, email: 'again@example.com', role: 'owner', secret: 'test-session-secret' } as const
+		const current = await createInvite(prisma, { ...input, invitedBy: { id: user.id, sessionVersion: 1 } })
+		expect(current.ok).toBe(true)
+		const ended = await createInvite(prisma, { ...input, invitedBy: { id: user.id, sessionVersion: 0 } })
+		expect(ended.ok).toBe(false)
+		expect(await prisma.projectInvite.count({ where: { projectId: project.id } })).toBe(0)
 	})
 
 	it('ends a password login that read the account just before the reset', async () => {

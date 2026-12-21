@@ -79,19 +79,35 @@ export async function listPendingInvites(prisma: PrismaClient, projectId: string
 
 export type CreateInviteResult = { ok: true; invite: PendingInvite; token: string } | { ok: false; error: string }
 
-/** One open invite per address: inviting again replaces the old one, so its link stops working. */
-export async function createInvite(
-	prisma: PrismaClient,
-	input: { projectId: string; email: string; role: MemberRole; invitedByUserId: string; secret: string },
-	now = new Date(),
-): Promise<CreateInviteResult> {
+interface InviteInput {
+	projectId: string
+	email: string
+	role: MemberRole
+	invitedBy: { id: string; sessionVersion: number }
+	secret: string
+}
+
+/** Invites an address, unless the inviter's session ended while this ran. */
+export async function createInvite(prisma: PrismaClient, input: InviteInput, now = new Date()): Promise<CreateInviteResult> {
+	const stored = await storeInvite(prisma, input, now)
+	if (!stored.ok) return stored
+	// A reset raises the version before it deletes invites, so one of the two always removes an invite made during it
+	const { id, sessionVersion } = input.invitedBy
+	const inviter = await prisma.user.findUnique({ where: { id }, select: { sessionVersion: true } })
+	if (inviter?.sessionVersion === sessionVersion) return stored
+	await prisma.projectInvite.deleteMany({ where: { id: stored.invite.id, invitedByUserId: id, acceptedAt: null } })
+	return { ok: false, error: 'Your session ended. Log in and try again.' }
+}
+
+/** One open invite per address: inviting again keeps its link and refreshes its role and expiry. */
+async function storeInvite(prisma: PrismaClient, input: InviteInput, now: Date): Promise<CreateInviteResult> {
 	const email = normaliseEmail(input.email)
 	const members = await listMembers(prisma, input.projectId)
 	if (members.some(m => normaliseEmail(m.email) === email)) {
 		return { ok: false, error: `${email} is already on this project.` }
 	}
 	const expiresAt = new Date(now.getTime() + INVITE_TTL_DAYS * DAY_MS)
-	const refresh = { role: input.role, expiresAt, invitedByUserId: input.invitedByUserId }
+	const refresh = { role: input.role, expiresAt, invitedByUserId: input.invitedBy.id }
 	const key = { projectId_email: { projectId: input.projectId, email } }
 	const existing = await prisma.projectInvite.findUnique({ where: key, select: { id: true, acceptedAt: true } })
 	// An open invite keeps its id, so the link already sent keeps working; a used one (they left since) starts over

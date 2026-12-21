@@ -25,7 +25,7 @@ import {
 	revokeInvite,
 } from '~/utils/members.server'
 import { projectChanged, revokeUserLater } from '~/live/notify.server'
-import { requireUser } from '~/utils/session.server'
+import { getUserSession, requireUser, sessionVersionOf } from '~/utils/session.server'
 import { userActor } from '~/utils/story-events.server'
 
 export const meta: MetaFunction<typeof loader> = ({ data }) => [
@@ -113,7 +113,7 @@ export const action = async ({ params, request, context }: ActionFunctionArgs) =
 			projectId: project.id,
 			email,
 			role: inviteRole,
-			invitedByUserId: user.id,
+			invitedBy: { id: user.id, sessionVersion: sessionVersionOf(await getUserSession(request, context)) },
 			secret,
 		})
 		if (!created.ok) return data<MembersActionData>({ type: 'error', error: created.error }, { status: 409 })
