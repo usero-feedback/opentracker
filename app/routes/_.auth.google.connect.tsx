@@ -77,7 +77,7 @@ export const action = async ({ request, context }: ActionFunctionArgs) => {
 }
 
 export default function ConnectGoogle() {
-	const { email } = useLoaderData<typeof loader>()
+	const { email, authoritative } = useLoaderData<typeof loader>()
 	const passwordFetcher = useFetcher()
 	const resetFetcher = useFetcher()
 	const busy = passwordFetcher.state !== 'idle' || resetFetcher.state !== 'idle'
@@ -116,38 +116,41 @@ export default function ConnectGoogle() {
 						Connect Google
 					</StatusButton>
 				</form>
-				<details className='group mt-4 text-sm'>
-					<summary className='mx-auto flex w-fit cursor-pointer list-none items-center gap-1 py-2 text-slate-300 hover:text-slate-50 [&::-webkit-details-marker]:hidden'>
-						I don't know the password
-						<ChevronDown
-							className='size-4 transition-transform group-open:rotate-180 motion-reduce:transition-none'
-							aria-hidden
-						/>
-					</summary>
-					<form
-						className='mt-4 border-t border-slate-800 pt-6'
-						onSubmit={event => {
-							event.preventDefault()
-							resetFetcher.submit(jsonToFormData({ type: 'reset' }), { method: 'post' })
-						}}
-					>
-						<p className='text-slate-50'>You can connect without it:</p>
-						<ul className='mt-2 list-disc space-y-1.5 pl-5 text-slate-300 marker:text-slate-500'>
-							<li>The password and all API keys stop working</li>
-							<li>Everyone logged in is logged out</li>
-							<li>Projects are kept</li>
-						</ul>
-						<StatusButton
-							variant='outline'
-							className='mt-5 w-full border-red-400/50 bg-transparent text-red-300 hover:bg-red-500/10 hover:text-red-200'
-							status={resetFetcher.state}
-							disabled={busy}
-							type='submit'
+				{authoritative && (
+					<details className='group mt-4 text-sm'>
+						<summary className='mx-auto flex w-fit cursor-pointer list-none items-center gap-1 py-2 text-slate-300 hover:text-slate-50 [&::-webkit-details-marker]:hidden'>
+							I don't know the password
+							<ChevronDown
+								className='size-4 transition-transform group-open:rotate-180 motion-reduce:transition-none'
+								aria-hidden
+							/>
+						</summary>
+						<form
+							className='mt-4 border-t border-slate-800 pt-6'
+							onSubmit={event => {
+								event.preventDefault()
+								resetFetcher.submit(jsonToFormData({ type: 'reset' }), { method: 'post' })
+							}}
 						>
-							Remove password and connect
-						</StatusButton>
-					</form>
-				</details>
+							<p className='text-slate-50'>You can connect without it:</p>
+							<ul className='mt-2 list-disc space-y-1.5 pl-5 text-slate-300 marker:text-slate-500'>
+								<li>The password and all API keys stop working</li>
+								<li>Everyone logged in is logged out</li>
+								<li>Unaccepted invites from this account are cancelled</li>
+								<li>Projects stay, with their people and webhooks. Check those once you're in.</li>
+							</ul>
+							<StatusButton
+								variant='outline'
+								className='mt-5 w-full border-red-400/50 bg-transparent text-red-300 hover:bg-red-500/10 hover:text-red-200'
+								status={resetFetcher.state}
+								disabled={busy}
+								type='submit'
+							>
+								Remove password and connect
+							</StatusButton>
+						</form>
+					</details>
+				)}
 			</div>
 		</div>
 	)
