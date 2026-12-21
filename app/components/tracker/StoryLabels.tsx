@@ -82,7 +82,7 @@ export function StoryLabels({ storyId, labels, allLabels }: StoryLabelsProps) {
 					<span
 						key={label.id}
 						className={cn(
-							'inline-flex items-center gap-1 text-xs px-2 py-1 rounded font-medium transition-opacity',
+							'inline-flex items-center gap-1 text-xs px-2 py-1 rounded font-medium wrap-anywhere transition-opacity',
 							isPending && 'opacity-60',
 						)}
 						style={{ backgroundColor: label.color + '22', color: label.color }}

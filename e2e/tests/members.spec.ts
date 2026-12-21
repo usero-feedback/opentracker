@@ -258,4 +258,18 @@ test.describe('Team members', () => {
 		await expect(page.getByRole('heading', { name: /^Invited/ })).toHaveCount(0)
 		await expect(offered).toHaveCount(0)
 	})
+
+	test('a long email is readable in full on a phone, in the invite panel and the list', async ({ page }) => {
+		await page.setViewportSize({ width: 390, height: 844 })
+		await signupFreshUser(page)
+		const projectId = await createProject(page, 'Team board')
+		await page.goto(`/tracker/${projectId}/members`)
+		await waitForHydration(page)
+		const email = `${'someone.with.a.very.long.address.'.repeat(2)}${Date.now()}@test.leantracker.app`
+		await invite(page, email, 'member')
+		for (const text of [page.getByText(`Send ${email} this link to join.`), page.getByRole('listitem').getByText(email)]) {
+			const overflow = await text.evaluate(el => [el, el.parentElement].map(box => (box ? box.scrollWidth - box.clientWidth : 0)))
+			expect(Math.max(...overflow)).toBeLessThanOrEqual(0)
+		}
+	})
 })

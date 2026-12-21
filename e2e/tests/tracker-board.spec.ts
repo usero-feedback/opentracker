@@ -1,5 +1,13 @@
 import { test, expect, type Locator, type Page } from '@playwright/test'
-import { boardActionSaved, clipboardText, createProject, signupFreshUser, waitForHydration } from '../utils/fixtures'
+import {
+	boardActionSaved,
+	clipboardText,
+	createApiKey,
+	createProject,
+	mcp,
+	signupFreshUser,
+	waitForHydration,
+} from '../utils/fixtures'
 
 type StoryType = 'Feature' | 'Bug' | 'Chore'
 
@@ -224,6 +232,39 @@ test.describe('Tracker board', () => {
 			await card.getByRole('button', { name: 'Delete story' }).click()
 			await expect(story(page, title)).toHaveCount(0)
 		})
+	})
+
+	test('long words and labels stay inside their card, clear of its buttons', async ({ page }) => {
+		const board = page.url()
+		const key = await createApiKey(page)
+		const title = `Fix ${'getUserAuthenticationToken'.repeat(3)}`
+		const label = 'W'.repeat(50)
+		const projectId = new URL(board).pathname.split('/').pop()
+		await mcp(page, key, 'create_label', { projectId, name: label })
+		await mcp(page, key, 'create_story', { projectId, title, labels: [label], description: title.repeat(2) })
+
+		for (const width of [1280, 390]) {
+			await page.setViewportSize({ width, height: 844 })
+			await page.goto(board)
+			await waitForHydration(page)
+			if (width === 390)
+				await page
+					.getByRole('button', { name: /^Icebox 1/ })
+					.last()
+					.click()
+			const card = story(page, title)
+			await expect(card.getByRole('button', { name: 'Plan story' })).toBeVisible()
+			const fits = () => card.evaluate(el => el.scrollWidth <= el.clientWidth)
+			expect(await fits(), `closed at ${width}`).toBe(true)
+			const text = await card.getByText(title, { exact: true }).evaluate(el => el.scrollWidth <= el.clientWidth)
+			expect(text, `title at ${width}`).toBe(true)
+			await card.focus()
+			await page.keyboard.press('Enter')
+			await expect(card.getByLabel('Story title')).toBeVisible()
+			expect(await fits(), `open at ${width}`).toBe(true)
+			await page.keyboard.press('Escape')
+			await expect(card.getByLabel('Story title')).toHaveCount(0)
+		}
 	})
 
 	test.describe('search', () => {

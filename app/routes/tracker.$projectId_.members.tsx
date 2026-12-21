@@ -304,8 +304,8 @@ function InviteForm({ invites }: { invites: ReadonlyArray<{ id: string; link: st
 			{offered && (
 				<div className='mt-4 rounded-lg border border-dashed border-emerald-500/40 bg-emerald-500/[0.06] p-3 motion-safe:animate-in motion-safe:fade-in'>
 					<p aria-live='polite' className='flex items-center gap-2 text-xs text-emerald-200'>
-						<span aria-hidden className='h-1.5 w-1.5 rounded-full bg-emerald-400' />
-						{inviteNote(offered.sent, offered.email)}
+						<span aria-hidden className='h-1.5 w-1.5 shrink-0 rounded-full bg-emerald-400' />
+						<span className='min-w-0 wrap-anywhere'>{inviteNote(offered.sent, offered.email)}</span>
 					</p>
 					<div className='mt-2 flex items-stretch gap-2'>
 						<input
@@ -357,7 +357,7 @@ function MemberRow({
 						{member.name}
 						{isMe && <span className='ml-2 text-xs text-slate-500'>you</span>}
 					</p>
-					<p className='truncate text-xs text-slate-500'>{member.email}</p>
+					<p className='text-xs text-slate-500 wrap-anywhere'>{member.email}</p>
 				</div>
 				<div className={controls}>
 					{manage ? (
@@ -435,7 +435,7 @@ function InviteRow({
 					className='flex h-8 w-8 shrink-0 items-center justify-center rounded-full border border-dashed border-slate-700'
 				/>
 				<div className='min-w-0 flex-1'>
-					<p className='truncate text-sm text-slate-200'>{invite.email}</p>
+					<p className='text-sm text-slate-200 wrap-anywhere'>{invite.email}</p>
 					<p className={cn('text-xs', expired ? 'text-amber-300/80' : 'text-slate-500')}>
 						{ROLE_LABEL[invite.role]},{' '}
 						{expired

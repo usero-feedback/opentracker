@@ -116,7 +116,7 @@ export function ReadOnlyStoryDetails({ story, onClose }: { story: Story; onClose
 				{story.owners.length > 0 && (
 					<div className='flex items-center px-3 py-2 border-b border-slate-700'>
 						<dt className={rowLabel}>Owners</dt>
-						<dd className='flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1 text-xs text-slate-300'>
+						<dd className='flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1 text-xs text-slate-300 wrap-anywhere'>
 							{story.owners.map((owner, i) => (
 								<span key={owner.userId ?? `${owner.initials}-${i}`} className='inline-flex items-center gap-1.5'>
 									<Monogram initials={owner.initials} mine={me !== null && owner.userId === me.userId} />
@@ -164,7 +164,7 @@ export function ReadOnlyStoryDetails({ story, onClose }: { story: Story; onClose
 						{story.labels.map(label => (
 							<span
 								key={label.id}
-								className='text-xs px-2 py-1 rounded font-medium'
+								className='text-xs px-2 py-1 rounded font-medium wrap-anywhere'
 								style={{ backgroundColor: label.color + '22', color: label.color }}
 							>
 								<EpicMark labelId={label.id} />

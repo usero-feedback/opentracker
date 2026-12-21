@@ -55,7 +55,7 @@ export function Markdown({ children, className, gfm, onToggleTask }: MarkdownPro
 	return (
 		<div
 			className={cn(
-				'prose prose-sm prose-invert max-w-none',
+				'prose prose-sm prose-invert max-w-none break-words',
 				// Headings
 				'prose-headings:text-slate-200 prose-headings:font-semibold prose-headings:mt-4 prose-headings:mb-2',
 				'prose-h1:text-lg prose-h2:text-base prose-h3:text-sm',

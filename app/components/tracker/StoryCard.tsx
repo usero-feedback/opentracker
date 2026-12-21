@@ -284,7 +284,7 @@ export function StoryCard({
 					) : (
 						<div
 							className={cn(
-								'text-xs leading-normal px-1 pt-0.5 pb-1 border border-transparent',
+								'text-xs leading-normal px-1 pt-0.5 pb-1 border border-transparent break-words',
 								isRelease ? 'font-semibold text-blue-100' : 'text-slate-200',
 							)}
 						>
@@ -313,7 +313,7 @@ export function StoryCard({
 							{story.labels.map(label => (
 								<span
 									key={label.id}
-									className={cn('text-xs px-1.5 py-0.5 rounded', isRelease ? 'bg-white/20' : '')}
+									className={cn('text-xs px-1.5 py-0.5 rounded wrap-anywhere', isRelease ? 'bg-white/20' : '')}
 									style={isRelease ? { color: 'inherit' } : { backgroundColor: label.color + '33', color: label.color }}
 								>
 									<EpicMark labelId={label.id} />

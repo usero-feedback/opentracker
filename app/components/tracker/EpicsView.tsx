@@ -359,7 +359,7 @@ function EpicRow({ epic, projection, isOpen, onOpen, groups, renderStory }: Epic
 				<div className='border-l-2 border-t border-t-slate-700/60 bg-slate-900/60' style={{ borderLeftColor: epic.color }}>
 					<Description epic={epic} onDelete={handleDelete} />
 					{!readOnly && totalOf(progress.stories) === 0 && groups.every(g => g.count === 0) && (
-						<p className='px-3 pb-4 pt-1 text-xs text-slate-400'>
+						<p className='break-words px-3 pb-4 pt-1 text-xs text-slate-400'>
 							Add the label <span style={{ color: epic.color }}>{epic.name}</span> to a story to put it here.
 						</p>
 					)}
