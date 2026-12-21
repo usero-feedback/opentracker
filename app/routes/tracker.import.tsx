@@ -17,6 +17,10 @@ import { getUser } from '~/utils/session.server'
 
 const RequestSchema = z.discriminatedUnion('type', [...ImportRequestSchema.options, ...ExportImportRequestSchema.options])
 
+/** A missing field or an unknown step: what a page loaded before an update sends. */
+const isFromOlderPage = ({ code, message }: z.core.$ZodIssue) =>
+	code === 'invalid_union' || (code === 'invalid_type' && message.endsWith('received undefined'))
+
 // Resource route: /tracker/new posts a Pivotal or full-export import here one chunk at a time, since one Worker invocation can't insert thousands of stories
 export const action = async ({ request, context }: ActionFunctionArgs) => {
 	const user = await getUser(request, context)
@@ -27,6 +31,10 @@ export const action = async ({ request, context }: ActionFunctionArgs) => {
 		input = await deserialise(request, RequestSchema)
 	} catch (error) {
 		const issue = error instanceof z.ZodError ? error.issues[0] : undefined
+		if (issue && isFromOlderPage(issue)) {
+			const error = 'opentracker was updated while this page was open. Reload the page and import the file again.'
+			return Response.json({ error }, { status: 400 })
+		}
 		const message = issue ? `${issue.path.join('.') || 'request'}: ${issue.message}` : 'The import request could not be read.'
 		return Response.json({ error: message }, { status: 400 })
 	}

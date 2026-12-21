@@ -61,7 +61,7 @@ when the client asks for `text/event-stream` (there is no server push). No sessi
 | `create_project` | no | New project: name, optional `iterationLengthDays` (1 to 30, default 7), `velocity` (default 10) and `isPublic` (default false). |
 | `update_project` | no | Owners only: rename a project or set `isPublic`. A public board is viewable read-only by anyone with its URL; only its owners and members can change it. |
 
-Every story returns `pivotalId`, its id in Pivotal Tracker (null when it didn't come from there), so an id cited in an old commit
+Every story returns `pivotalId` (except in the short lists of `get_plan`), its id in Pivotal Tracker or null, so an id cited in an old commit
 finds it through `list_stories` with `search`. Every story returns `startedAt` and `startedBy` (the name of the API key that started it, or null when a person did; a key named
 like an email shows only the part before the @), `proofUrl` and `rejectionReason` (on a rejected story, the newest "Rejected: " comment
 without the prefix, from every tool including `list_stories`; null when the reviewer gave none). Starting a story through `update_story`, `create_story` or `next_story` puts the

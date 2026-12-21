@@ -10,8 +10,10 @@ import type { McpContext } from '~/mcp/types'
 import { loader as restStories } from '~/routes/api.projects.$projectId.stories'
 import { loader as pivotalLoader } from '~/routes/pivotal.$id'
 import { loader as boardLoader } from '~/routes/tracker.$projectId'
+import { action as importAction } from '~/routes/tracker.import'
 import { loader as findLoader, shouldRevalidate as findAgain } from '~/routes/tracker.$projectId_.find'
 import { apiKeyStorageFields } from '~/utils/api-auth.server'
+import { jsonToFormData } from '~/utils/deserialise'
 import { FILL_BATCH, fillPivotalIds, findPivotalStory, storyIdsFor } from '~/utils/pivotal-id.server'
 import { importExportStories, startExportImport } from '~/utils/project-export/import.server'
 import { EXPORT_PROJECT_SELECT, projectExportPieces } from '~/utils/project-export/export.server'
@@ -452,7 +454,58 @@ describe('stories imported before ids were kept', () => {
 	}, 60_000)
 })
 
+describe('an import page loaded before an update', () => {
+	const post = async (body: Record<string, unknown>) => {
+		const { headers } = await request('/', me)
+		const sent = new Request('http://localhost/tracker/import', { method: 'POST', body: jsonToFormData(body), headers })
+		const answer = await importAction({ request: sent, params: {}, context })
+		return { status: answer.status, body: z.record(z.string(), z.unknown()).parse(await answer.json()) }
+	}
+	const start = { type: 'start', name: 'Old', projectStart: null, iterationLength: null, velocity: null, labels: [] }
+	const story = { title: 'One', description: '', type: 'feature', state: 'unscheduled', points: null, priority: false }
+	const row = { ...story, position: 0, deadline: null, createdAt: null, acceptedAt: null, labels: [], comments: [] }
+
+	it('is told to reload, saves nothing more and can still take back what it started', async () => {
+		const updated = {
+			status: 400,
+			body: { error: 'opentracker was updated while this page was open. Reload the page and import the file again.' },
+		}
+		expect(await post({ ...start, epics: [] })).toEqual(updated)
+		expect(await prisma.project.count()).toBe(0)
+
+		const { body } = await post({ ...start, nextStoryNumber: 2 })
+		const step = { projectId: body.projectId, importToken: body.importToken }
+		expect(await post({ ...step, type: 'stories', stories: [row] })).toEqual(updated)
+		expect(await post({ ...step, type: 'links', numbers: [] })).toEqual(updated)
+		expect(await prisma.story.count()).toBe(0)
+		expect((await post({ ...step, type: 'abort' })).status).toBe(200)
+		expect(await prisma.project.count()).toBe(0)
+	})
+
+	it('is not blamed for a value that is wrong', async () => {
+		const wrong = await post({ projectId: 'p', importToken: 't', type: 'stories', stories: [{ ...row, number: 1, title: '' }] })
+		expect(wrong.body.error).toMatch(/^stories\.0\.title: /)
+	})
+})
+
 describe('a full export', () => {
+	it('leaves out only a deadline that is no real date: the story keeps its number, its id and the next number', async () => {
+		const source = await project([{ number: 1 }, { number: 7, pivotalId: ID, description: 'v1' }])
+		await prisma.story.updateMany({ where: { projectId: source, number: 7 }, data: { type: 'release', deadline: '2026-02-31' } })
+		await prisma.project.update({ where: { id: source }, data: { nextStoryNumber: 12 } })
+		const row = await prisma.project.findUniqueOrThrow({ where: { id: source }, select: EXPORT_PROJECT_SELECT })
+		let text = ''
+		for await (const piece of projectExportPieces(prisma, row)) text += piece
+		const raw: unknown = JSON.parse(text)
+		const file = readProjectExport(raw)
+		const start = { type: 'startExport' as const, name: 'Copy', project: file.project, labels: [], epics: [] }
+		const { projectId, importToken } = await startExportImport(prisma, me.id, start, 's')
+		await importExportStories(prisma, me, projectId, file.stories, { secret: 's', token: importToken })
+		const release = await prisma.story.findFirstOrThrow({ where: { projectId, pivotalId: ID } })
+		expect(release).toMatchObject({ number: 7, type: 'release', deadline: null })
+		expect((await prisma.project.findUniqueOrThrow({ where: { id: projectId } })).nextStoryNumber).toBe(12)
+	})
+
 	it('keeps the id through an import, and reads it from the description of an older file', async () => {
 		const source = await project([{ number: 1, pivotalId: ID }, { number: 2 }, { number: 3, description: NOTE('187000110') }], {
 			old: true,
