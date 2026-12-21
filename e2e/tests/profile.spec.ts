@@ -19,6 +19,7 @@ test('changing only the email asks for the current password and keeps it', async
 	await page.getByLabel('Current Password').fill(password)
 	await page.getByLabel('Current Password').press('Enter')
 	await page.waitForURL('/profile?updated=true')
+	await expect(page.getByText('Profile updated successfully!')).toBeVisible()
 	await expect(page.getByLabel('Email Address')).toHaveValue(email)
 	await expect(page.getByLabel('Current Password')).toHaveValue('')
 
@@ -26,8 +27,15 @@ test('changing only the email asks for the current password and keeps it', async
 	await login(page, email, password)
 })
 
-test('changing only the password needs the current one, and a short one is refused', async ({ page }) => {
+test('changing only the password needs the current one, refuses a short one and logs out other browsers', async ({
+	page,
+	browser,
+}) => {
 	const { email, password } = await signupFreshUser(page)
+	const context = await browser.newContext({ baseURL: test.info().project.use.baseURL })
+	const other = await context.newPage()
+	await login(other, email, password)
+
 	await openProfile(page)
 	await page.getByLabel('Current Password').fill(password)
 	await page.getByLabel('New Password').fill('short')
@@ -36,8 +44,12 @@ test('changing only the password needs the current one, and a short one is refus
 
 	await page.getByLabel('New Password').fill('AnotherPassword1!')
 	await save(page)
-	await page.waitForURL('/profile?updated=true')
+	await page.waitForURL('/profile?updated=password')
+	await expect(page.getByText('Password saved, and your other browsers are logged out.')).toBeVisible()
 	await expect(page.getByLabel('New Password')).toHaveValue('')
+	await other.goto('/profile')
+	await expect(other).toHaveURL(/\/login/)
+	await context.close()
 
 	await page.context().clearCookies()
 	await login(page, email, 'AnotherPassword1!')

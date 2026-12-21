@@ -6,6 +6,7 @@ import {
 	createProject,
 	fillAuthForm,
 	generateTestEmail,
+	login,
 	openBoard,
 	signupFreshUser,
 	useFreshClientIp,
@@ -69,17 +70,28 @@ test('the button shows it is working while Google loads, and is ready again afte
 	await expect(button.locator('.animate-spin')).toHaveCount(0)
 })
 
-test('a Google-only account can set a first password', async ({ page }) => {
-	await continueWithGoogle(page, personFor())
+test('a Google-only account can set a password and change it, but not its email', async ({ page }) => {
+	const person = personFor()
+	await continueWithGoogle(page, person)
 	await page.waitForURL('/tracker/new')
 	await page.goto('/profile')
 	await waitForHydration(page)
 	await expect(page.locator('#email')).not.toBeEditable()
-	await expect(page.locator('#email')).toHaveAccessibleDescription('Set a password to change it')
+	await expect(page.locator('#email')).toHaveAccessibleDescription('From your Google account')
 	await page.getByLabel('New Password').fill('FirstPassword1!')
 	await page.getByRole('button', { name: 'Set Password' }).click()
-	await page.waitForURL('/profile?updated=true')
-	await expect(page.locator('#email')).toBeEditable()
+	await page.waitForURL('/profile?updated=password')
+	await expect(page.getByText('Password saved, and your other browsers are logged out.')).toBeVisible()
+	await expect(page.locator('#email')).not.toBeEditable()
+
+	await page.getByLabel('Current Password').fill('FirstPassword1!')
+	await page.getByLabel('New Password').fill('SecondPassword1!')
+	const saved = page.waitForResponse(r => r.request().method() === 'POST' && r.url().includes('/profile'))
+	await page.getByRole('button', { name: 'Change Password' }).click()
+	await saved
+	await expect(page.getByLabel('Current Password')).toHaveValue('')
+	await page.context().clearCookies()
+	await login(page, person.email, 'SecondPassword1!')
 })
 
 test('connects to an account with a password once the password is given', async ({ page, browser }) => {
@@ -108,9 +120,15 @@ test('connects to an account with a password once the password is given', async 
 	await later.close()
 })
 
-test('links without asking when the browser is already logged in to the account', async ({ page }) => {
-	const { email } = await signupFreshUser(page)
+test('asks for the password even when the browser is logged in to the account, and offers no way around it', async ({ page }) => {
+	const { email, password } = await signupFreshUser(page)
 	await continueWithGoogle(page, personFor(email))
+	await page.waitForURL('/auth/google/connect')
+	await waitForHydration(page)
+	// Google does not vouch for this address, so only the password proves whose account it is
+	await expect(page.getByText("I don't know the password")).toHaveCount(0)
+	await page.getByPlaceholder('Password').fill(password)
+	await page.getByRole('button', { name: 'Connect Google' }).click()
 	await page.waitForURL('/tracker/new')
 	await expectSignedInAs(page, email)
 })
@@ -128,7 +146,7 @@ test('connecting without the password ends the old session, key and password, an
 	await openBoard(page, projectId)
 
 	const owner = await newVisitor(browser)
-	await continueWithGoogle(owner.page, personFor(email))
+	await continueWithGoogle(owner.page, { ...personFor(email), hd: 'example.com' })
 	await owner.page.waitForURL('/auth/google/connect')
 	await waitForHydration(owner.page)
 	const consequence = owner.page.getByText('The password and all API keys stop working')

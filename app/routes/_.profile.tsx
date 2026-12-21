@@ -50,6 +50,9 @@ type ProfileUpdateSchema = z.infer<typeof ProfileUpdateSchema>
 const SetPasswordSchema = z.object({ newPassword: PasswordSchema })
 type SetPasswordSchema = z.infer<typeof SetPasswordSchema>
 
+const ChangePasswordSchema = SetPasswordSchema.extend({ currentPassword: ProfileUpdateSchema.shape.currentPassword })
+type ChangePasswordSchema = z.infer<typeof ChangePasswordSchema>
+
 const KeyNameSchema = z.string().trim().min(1, 'Name is required').max(KEY_NAME_MAX)
 
 const ActionSchema = z.discriminatedUnion('type', [
@@ -206,6 +209,25 @@ function FieldLabel({ htmlFor, aside, children }: { htmlFor: string; aside?: str
 	)
 }
 
+function GoogleEmail({ email }: { email: string }) {
+	return (
+		<div className='pb-4'>
+			<FieldLabel htmlFor='email' aside='From your Google account'>
+				Email Address
+			</FieldLabel>
+			<Input
+				id='email'
+				value={email}
+				readOnly
+				type='email'
+				autoComplete='username'
+				aria-describedby='email-aside'
+				className='cursor-default bg-white/5 text-muted-foreground'
+			/>
+		</div>
+	)
+}
+
 function SetPasswordForm({ email }: { email: string }) {
 	const fetcher = useFetcher()
 	const {
@@ -219,20 +241,7 @@ function SetPasswordForm({ email }: { email: string }) {
 			onSubmit={handleSubmit(data => fetcher.submit(jsonToFormData({ type: 'setPassword', ...data }), { method: 'post' }))}
 			className='space-y-2'
 		>
-			<div className='pb-4'>
-				<FieldLabel htmlFor='email' aside='Set a password to change it'>
-					Email Address
-				</FieldLabel>
-				<Input
-					id='email'
-					value={email}
-					readOnly
-					type='email'
-					autoComplete='username'
-					aria-describedby='email-aside'
-					className='cursor-default bg-white/5 text-muted-foreground'
-				/>
-			</div>
+			<GoogleEmail email={email} />
 			<div>
 				<FieldLabel htmlFor='newPassword'>New Password</FieldLabel>
 				<PasswordInput id='newPassword' {...register('newPassword')} autoComplete='new-password' />
@@ -240,6 +249,42 @@ function SetPasswordForm({ email }: { email: string }) {
 			</div>
 			<StatusButton type='submit' status={fetcher.state}>
 				Set Password
+			</StatusButton>
+		</form>
+	)
+}
+
+function ChangePasswordForm({ email }: { email: string }) {
+	const fetcher = useFetcher()
+	const {
+		handleSubmit,
+		register,
+		formState: { errors },
+	} = useForm<ChangePasswordSchema>({
+		resolver: zodResolver(ChangePasswordSchema),
+		defaultValues: { newPassword: '', currentPassword: '' },
+	})
+
+	return (
+		<form
+			onSubmit={handleSubmit(data =>
+				fetcher.submit(jsonToFormData({ type: 'updateProfile', email, ...data }), { method: 'post' }),
+			)}
+			className='space-y-2'
+		>
+			<GoogleEmail email={email} />
+			<div>
+				<FieldLabel htmlFor='newPassword'>New Password</FieldLabel>
+				<PasswordInput id='newPassword' {...register('newPassword')} autoComplete='new-password' />
+				<RHFError errors={errors} name='newPassword' />
+			</div>
+			<div>
+				<FieldLabel htmlFor='currentPassword'>Current Password</FieldLabel>
+				<PasswordInput id='currentPassword' {...register('currentPassword')} autoComplete='current-password' />
+				<RHFError errors={errors} name='currentPassword' />
+			</div>
+			<StatusButton type='submit' status={fetcher.state}>
+				Change Password
 			</StatusButton>
 		</form>
 	)
@@ -292,18 +337,24 @@ function UpdateProfileForm({ email }: { email: string }) {
 export default function ProfilePage() {
 	const { user, apiKeys, mcpUrl } = useLoaderData<typeof loader>()
 	const [searchParams] = useSearchParams()
+	const updated = searchParams.get('updated')
 	const logoutFetcher = useFetcher()
 	const { key: visit } = useLocation()
+	const AccountForm = !user.hasPassword ? SetPasswordForm : user.googleConnected ? ChangePasswordForm : UpdateProfileForm
 
 	return (
 		<div className='container max-w-2xl mx-auto flex flex-col gap-6  px-4'>
 			<h1 className='text-3xl font-bold'>Profile</h1>
 
 			{/* Success Message */}
-			{searchParams.get('updated') === 'true' && (
+			{(updated === 'true' || updated === 'password') && (
 				<Card className='border-green-500'>
 					<CardContent className='pt-6'>
-						<p className='text-sm text-green-600'>Profile updated successfully!</p>
+						<p className='text-sm text-green-600'>
+							{updated === 'password'
+								? 'Password saved, and your other browsers are logged out.'
+								: 'Profile updated successfully!'}
+						</p>
 					</CardContent>
 				</Card>
 			)}
@@ -317,7 +368,7 @@ export default function ProfilePage() {
 				</CardHeader>
 				<CardContent>
 					{/* A save redirects here, and the new key empties the password fields */}
-					{user.hasPassword ? <UpdateProfileForm key={visit} email={user.email} /> : <SetPasswordForm email={user.email} />}
+					<AccountForm key={visit} email={user.email} />
 				</CardContent>
 			</Card>
 

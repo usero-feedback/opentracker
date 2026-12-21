@@ -11,6 +11,8 @@ export const GOOGLE_ON = process.env.E2E_GOOGLE !== 'off' && process.env.PLAYWRI
 export interface FakePerson {
 	sub: string
 	email: string
+	/** The Google Workspace domain; without one, Google does not vouch for an address outside gmail.com */
+	hd?: string
 }
 
 const encode = (value: unknown) => Buffer.from(JSON.stringify(value)).toString('base64url')
