@@ -14,6 +14,7 @@ import {
 	pivotalCalendar,
 	pivotalVelocity,
 	projectNameFromFileName,
+	IMPORT_TEXT_MAX,
 	linkToImported,
 	storyRefs,
 } from './mapping'
@@ -461,6 +462,18 @@ describe('linkToImported', () => {
 		expect(epics[0].description).toBe('Starts with /s/1')
 		expect(links).toBe(4)
 		expect(plan.summary.links).toBe(4)
+	})
+
+	it('leaves a text whole when new links would push it past what an import takes', () => {
+		const old = link(187000102)
+		const text = (length: number) => `${old} ${'x'.repeat(length - old.length - 1)}`
+		const longer = `${old}/much/longer`
+		const room = longer.length - old.length
+		const described = (length: number) => ({ ...plan.stories[0], description: text(length), comments: [] })
+		const rewrite = (length: number) =>
+			linkToImported({ stories: [described(length), plan.stories[1]], epics: [] }, () => longer).stories[0].description
+		expect(rewrite(IMPORT_TEXT_MAX - room)).toHaveLength(IMPORT_TEXT_MAX)
+		expect(rewrite(IMPORT_TEXT_MAX - room + 1)).toBe(text(IMPORT_TEXT_MAX - room + 1))
 	})
 
 	it('leaves the plan itself as the file had it', () => {

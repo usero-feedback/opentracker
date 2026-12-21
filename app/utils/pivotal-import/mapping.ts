@@ -357,6 +357,9 @@ export function buildImportPlan(pivotal: PivotalStory[], now = new Date(), membe
 	}
 }
 
+/** The longest description or comment an import takes. */
+export const IMPORT_TEXT_MAX = 200_000
+
 /** The plan's text with links to Pivotal stories that are in the file pointing at their new URL. */
 export function linkToImported(
 	plan: Pick<ImportPlan, 'stories' | 'epics'>,
@@ -371,6 +374,8 @@ export function linkToImported(
 			const number = numbers.get(id)
 			return number === undefined ? undefined : urlOf(number)
 		})
+		// Over the limit the whole import would be refused, so this text keeps its links to Pivotal
+		if (rewritten.text.length > IMPORT_TEXT_MAX) return text
 		links += rewritten.links
 		return rewritten.text
 	}

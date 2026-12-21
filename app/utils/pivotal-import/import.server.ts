@@ -24,6 +24,7 @@ import { proofUrlArg } from '../proof-url'
 import { eventRows, IMPORT_ACTOR, insertEventRows, type StoryEventRow } from '../story-events.server'
 import { pivotalIdArg } from '../pivotal-id'
 import { createImportToken, isValidImportToken } from './import-token'
+import { IMPORT_TEXT_MAX } from './mapping'
 import {
 	COMMENT_ROWS_PER_INSERT,
 	EPIC_ROWS_PER_INSERT,
@@ -50,7 +51,7 @@ const ImportStorySchema = z
 		number: z.number().int().min(1).max(10_000_000),
 		pivotalId: pivotalIdArg.nullable().default(null),
 		title: z.string().trim().min(1).max(5000),
-		description: z.string().max(200_000),
+		description: z.string().max(IMPORT_TEXT_MAX),
 		type: z.enum(['feature', 'bug', 'chore', 'release']),
 		state: z.enum(['unscheduled', 'unstarted', 'started', 'finished', 'delivered', 'accepted', 'rejected']),
 		// Checked against the project's own scale when the chunk is saved
@@ -67,7 +68,7 @@ const ImportStorySchema = z
 		blockedReason: z.string().trim().min(1).max(BLOCKED_REASON_MAX).nullable().default(null),
 		proofUrl: proofUrlArg.nullable().default(null),
 		labels: z.array(labelName).max(100),
-		comments: z.array(z.object({ content: z.string().min(1).max(200_000), createdAt: isoDate.nullable() })).max(2000),
+		comments: z.array(z.object({ content: z.string().min(1).max(IMPORT_TEXT_MAX), createdAt: isoDate.nullable() })).max(2000),
 		// Names or emails that match someone on the project; anyone else is a note in the description
 		requestedBy: z.string().trim().min(1).max(320).nullable().default(null),
 		ownedBy: z.array(z.string().trim().min(1).max(320)).max(MAX_OWNERS).default([]),
