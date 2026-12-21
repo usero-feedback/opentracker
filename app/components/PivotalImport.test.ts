@@ -84,6 +84,7 @@ describe('runExportImport', () => {
 			velocityWindow: 2,
 			nextStoryNumber: 2,
 			isPublic: false,
+			privateRepos: ['https://github.com/acme/secret'],
 			createdAt: at,
 		},
 		labels: [{ id: 'l1', name: 'ux', color: '#60a5fa' }],
@@ -123,7 +124,13 @@ describe('runExportImport', () => {
 		expect(await runExportImport('Acme', data, () => undefined)).toBe('p1')
 		expect(sent).toEqual(['startExport', 'exportStories'])
 		expect(bodies[0]).toMatchObject({
-			project: { iterationSchedule: null, pointScale: 'fibonacci', estimateBugsAndChores: true, velocityWindow: 2 },
+			project: {
+				iterationSchedule: null,
+				pointScale: 'fibonacci',
+				estimateBugsAndChores: true,
+				velocityWindow: 2,
+				privateRepos: ['https://github.com/acme/secret'],
+			},
 			epics: [{ label: 'ux', description: null, createdAt: at }],
 		})
 		expect(stored.get(importResultKey('p1'))).toBe('Imported 1 story, 1 epic, 1 label, 1 comment.')

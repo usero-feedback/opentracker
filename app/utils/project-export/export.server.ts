@@ -35,13 +35,19 @@ export const EXPORT_PROJECT_SELECT = {
 	velocityWindow: true,
 	nextStoryNumber: true,
 	isPublic: true,
+	githubRepos: { where: { isPrivate: true }, orderBy: { url: 'asc' }, select: { url: true } },
 	...CALENDAR_SELECT,
 } as const
 
-export type ExportProjectRow = Omit<ExportProject, 'createdAt' | 'iterationSchedule' | 'startWeekday' | 'pointScale'> & {
+export type ExportProjectRow = Omit<
+	ExportProject,
+	'createdAt' | 'iterationSchedule' | 'startWeekday' | 'pointScale' | 'privateRepos'
+> & {
 	createdAt: Date
 	iterationSchedule: string | null
 	pointScale: string
+	/** The private ones */
+	githubRepos: Array<{ url: string }>
 }
 
 function exportProject(project: ExportProjectRow, now: Date): ExportProject {
@@ -60,6 +66,7 @@ function exportProject(project: ExportProjectRow, now: Date): ExportProject {
 		estimateBugsAndChores: project.estimateBugsAndChores,
 		nextStoryNumber: project.nextStoryNumber,
 		isPublic: project.isPublic,
+		privateRepos: project.githubRepos.map(repo => repo.url),
 		createdAt: project.createdAt.toISOString(),
 	}
 }

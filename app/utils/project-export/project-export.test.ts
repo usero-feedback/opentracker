@@ -1,6 +1,7 @@
 import type { PrismaClient } from '@prisma/client'
 import type { AppLoadContext } from 'react-router'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+import { loader as boardLoader } from '~/routes/tracker.$projectId'
 import { loader as exportLoader } from '~/routes/tracker.$projectId_.export[.]json'
 import { sessionCookie, testContext } from '~/test/context'
 import { countingClient, createTestDb } from '~/test/d1'
@@ -95,6 +96,13 @@ async function seedProject(userId: string): Promise<string> {
 			nextStoryNumber: 40,
 			createdAt: new Date('2025-01-06T00:00:00Z'),
 		},
+	})
+	await prisma.gitHubRepo.createMany({
+		data: [
+			{ projectId: project.id, url: 'https://github.com/o/r', isPrivate: true },
+			{ projectId: project.id, url: 'https://github.com/o/a', isPrivate: true },
+			{ projectId: project.id, url: 'https://github.com/o/open', isPrivate: false },
+		],
 	})
 	const key = await prisma.apiKey.upsert({
 		where: { userId_name: { userId, name: 'claude-laptop' } },
@@ -250,6 +258,7 @@ describe('full project export', () => {
 			pointScale: 'fibonacci',
 			estimateBugsAndChores: true,
 			velocityWindow: 2,
+			privateRepos: ['https://github.com/o/a', 'https://github.com/o/r'],
 		})
 		expect(started.comments.map(c => c.body)).toEqual(['First, same millisecond', 'Second, same millisecond', 'Later'])
 		expect(started.history.map(h => [h.actorType, h.actor])).toEqual([
@@ -289,6 +298,22 @@ describe('full project export', () => {
 		const copy = await prisma.project.findUniqueOrThrow({ where: { id: copyId } })
 		expect(copy).toMatchObject({ userId: owner.id, isPublic: false, nextStoryNumber: 40 })
 	}, 30_000)
+
+	it('still hides links into private repositories from visitors once the copy is public', async () => {
+		const { file } = await exportProject(await seedProject(owner.id))
+		const privateRepos = [...file.project.privateRepos, ...Array.from({ length: 100 }, (_, i) => `https://GitHub.com/o/r${i}`)]
+		const copyId = await importFile({ ...file, project: { ...file.project, privateRepos } }, owner)
+		await prisma.project.update({ where: { id: copyId }, data: { isPublic: true } })
+		const proofFor = async (cookie: string | null) => {
+			const request = new Request(`http://localhost/tracker/${copyId}`, { headers: cookie ? { Cookie: cookie } : {} })
+			const board = await boardLoader({ request, params: { projectId: copyId }, context })
+			if (board instanceof Response) throw new Error('no board')
+			return board.data.currentStories.find(s => s.number === 3)?.proofUrl
+		}
+		expect(await proofFor(null)).toBeNull()
+		expect(await proofFor(await sessionCookie(context, owner))).toBe('https://github.com/o/r/pull/1')
+		expect(await prisma.gitHubRepo.count({ where: { projectId: copyId, isPrivate: true } })).toBe(102)
+	})
 
 	it('keeps actors it cannot match as named people and agents when someone else imports', async () => {
 		const { file } = await exportProject(await seedProject(owner.id))
@@ -403,10 +428,10 @@ describe('full project export', () => {
 			const exportQueries = counter.count()
 			expect(file.stories).toHaveLength(count)
 			expect(file.stories.every(s => s.comments.length === 1 && s.history.length === 3 && s.labels[0] === 'bulk')).toBe(true)
-			// The project, labels and members once, stories, story labels, owners, comments and history per page, then one empty page
+			// The project, its private repositories, labels and members once, stories, story labels, owners, comments and history per page, then one empty page
 			const pages = Math.ceil(count / EXPORT_PAGE)
 			expect(exportQueries).toBeGreaterThan(pages * 5)
-			expect(exportQueries).toBeLessThanOrEqual(5 + pages * 5)
+			expect(exportQueries).toBeLessThanOrEqual(6 + pages * 5)
 
 			const chunks = chunkExportStories(file.stories)
 			for (const chunk of chunks) expect(exportInsertCount(chunk)).toBeLessThanOrEqual(MAX_INSERTS_PER_REQUEST)
@@ -516,6 +541,7 @@ describe('readProjectExport', () => {
 		const read = readProjectExport({ ...file, stories: [{ ...old, comments }] })
 		expect(read.stories[0].owners).toEqual([])
 		expect(read.stories[0].comments[0].githubLogin).toBeNull()
+		expect(read.project.privateRepos).toEqual([])
 		expect(read.epics).toEqual([])
 		expect(read.project).toMatchObject({
 			iterationSchedule: null,

@@ -3,9 +3,11 @@ import { z } from 'zod'
 // Just the fields we read; emails in the payload are dropped here and never stored
 
 // github.com or a company's own server, with nothing that could end a markdown link
+export const RepositoryUrl = z.string().regex(/^https?:\/\/[\w.-]+(:\d+)?\/[\w.-]+\/[\w.-]+$/)
+
 const Repository = z.object({
 	id: z.number().int(),
-	html_url: z.string().regex(/^https?:\/\/[\w.-]+(:\d+)?\/[\w.-]+\/[\w.-]+$/),
+	html_url: RepositoryUrl,
 	private: z.boolean(),
 	default_branch: z.string(),
 })

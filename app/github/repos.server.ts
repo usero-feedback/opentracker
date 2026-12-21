@@ -1,4 +1,5 @@
 import type { PrismaClient } from '@prisma/client'
+import { REPO_ROWS_PER_INSERT, splitEvery } from '~/utils/pivotal-import/chunks'
 
 /** Notes whether a repository is private, as GitHub last said. Runs before anything links to it. */
 export async function rememberRepo(
@@ -12,6 +13,12 @@ export async function rememberRepo(
 		create: { projectId, url, isPrivate: repo.private },
 		update: { isPrivate: repo.private },
 	})
+}
+
+/** The private repositories of a project just made from an export, before any story links to one. */
+export async function importPrivateRepos(prisma: PrismaClient, projectId: string, urls: readonly string[]): Promise<void> {
+	const rows = [...new Set(urls.map(url => url.toLowerCase()))].map(url => ({ projectId, url, isPrivate: true }))
+	for (const part of splitEvery(rows, REPO_ROWS_PER_INSERT)) await prisma.gitHubRepo.createMany({ data: part })
 }
 
 async function privateRepos(prisma: PrismaClient, projectId: string): Promise<string[]> {

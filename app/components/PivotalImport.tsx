@@ -14,7 +14,13 @@ import {
 	projectNameFromFileName,
 } from '~/utils/pivotal-import/mapping'
 import { parsePivotalCsv, PivotalImportError } from '~/utils/pivotal-import/pivotal'
-import { ExportFileError, impossibleDeadline, nextNumberAfter, type ProjectExport, readProjectExport } from '~/utils/project-export/format'
+import {
+	ExportFileError,
+	impossibleDeadline,
+	nextNumberAfter,
+	type ProjectExport,
+	readProjectExport,
+} from '~/utils/project-export/format'
 import { storyLink } from '~/utils/story-link'
 
 const MAX_FILE_BYTES = 50 * 1024 * 1024
@@ -134,6 +140,7 @@ export async function runExportImport(name: string, data: ProjectExport, onProgr
 				pointScale: project.pointScale,
 				estimateBugsAndChores: project.estimateBugsAndChores,
 				nextStoryNumber: nextNumberAfter(data),
+				privateRepos: project.privateRepos,
 				createdAt: project.createdAt,
 			},
 			labels: data.labels.map(l => ({ name: l.name, color: l.color })),

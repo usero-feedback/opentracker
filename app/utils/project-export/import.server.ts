@@ -1,6 +1,7 @@
 import type { Prisma, PrismaClient } from '@prisma/client'
 import { z } from 'zod'
 import { githubActor } from '~/github/actor'
+import { importPrivateRepos } from '~/github/repos.server'
 import { projectChanged } from '~/live/notify.server'
 import { queueWebhook } from '~/webhooks/queue.server'
 import { listMembers, type MemberRow, normaliseEmail, ownerMembership } from '../members.server'
@@ -48,6 +49,7 @@ export const ExportImportRequestSchema = z.discriminatedUnion('type', [
 			pointScale: true,
 			estimateBugsAndChores: true,
 			nextStoryNumber: true,
+			privateRepos: true,
 			createdAt: true,
 		}),
 		labels: z.array(ExportLabelSchema.pick({ name: true, color: true })).max(5000),
@@ -100,6 +102,7 @@ export async function startExportImport(
 		},
 		select: { id: true },
 	})
+	await importPrivateRepos(prisma, project.id, settings.privateRepos)
 	const colors = new Map<string, string>()
 	for (const label of input.labels) if (!colors.has(label.name)) colors.set(label.name, label.color)
 	await createLabels(prisma, project.id, [...new Set([...colors.keys(), ...input.epics.map(e => e.label)])], colors)

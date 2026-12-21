@@ -1,4 +1,5 @@
 import { z } from 'zod'
+import { RepositoryUrl } from '~/github/payload'
 import { BLOCKED_REASON_MAX } from '../blocked'
 import { deadlineArg } from '../deadline'
 import { EPIC_DESCRIPTION_MAX } from '../epics'
@@ -126,6 +127,8 @@ export const ExportProjectSchema = z.object({
 		.default(DEFAULT_VELOCITY_WINDOW),
 	nextStoryNumber: z.number().int().min(1).max(10_000_001),
 	isPublic: z.boolean(),
+	// GitHub repositories whose links a public board hides from visitors
+	privateRepos: z.array(RepositoryUrl.max(500)).max(5000).default([]),
 	createdAt: startDate,
 })
 

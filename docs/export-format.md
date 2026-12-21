@@ -18,7 +18,7 @@ Validation lives in `app/utils/project-export/format.ts` (zod); this page and th
     "id", "name", "velocity", "velocityOverride", "velocityWindow",
     "iterationLength", "iterationSchedule": [{ "from", "start", "length" }], "startWeekday",
     "pointScale", "estimateBugsAndChores",
-    "nextStoryNumber", "isPublic", "createdAt"
+    "nextStoryNumber", "isPublic", "privateRepos": ["repository URL"], "createdAt"
   },
   "labels": [{ "id", "name", "color" }],
   "epics": [{ "id", "label", "description", "createdAt" }],
@@ -58,6 +58,8 @@ Validation lives in `app/utils/project-export/format.ts` (zod); this page and th
   calendar from `createdAt`, `iterationLength` and `iterationSchedule`.
 - `pointScale`: linear (0, 1, 2, 3), powers (0, 1, 2, 4, 8) or fibonacci (0, 1, 2, 3, 5, 8).
 - `estimateBugsAndChores`: whether bugs and chores take points and count toward velocity.
+- `privateRepos`: the GitHub repositories that were private when they last sent a delivery, sorted. A public board hides proof links
+  into them from visitors, and so does a copy made from this file.
 - `velocity` is the initial velocity, `velocityOverride` the one set by hand on the board, and `velocityWindow` how many
   finished iterations the average covers (1 to 4).
 
@@ -84,8 +86,6 @@ One row per change to one field. `from` and `to` are text, `null` meaning none.
 ## Importing
 
 - The project starts private, whatever `isPublic` says. Ids are new; each story's old id is kept in its `imported` history row.
-- Which GitHub repositories are private isn't in the file. If you make the copy public, visitors can see proof links into them until
-  that repository sends the copy a delivery.
 - Requesters, owners, comment authors and the people in history match the new project's members by email. The importer is the
   only member at that point, so everyone else stays as text in the story's `imported` row, and their history keeps their name.
 - Older versions let a release have a `deadline` that is no real date, such as 2026-02-31. The import leaves out just that date,
@@ -93,5 +93,5 @@ One row per change to one field. `from` and `to` are text, `null` meaning none.
 - Agents in history and `startedBy` match your API keys by name; anyone else's keep their name in history.
 - Stories go up in chunks that fit a Worker request, like the Pivotal CSV import. If a chunk fails the half-made project is
   deleted. One story can carry up to 2,000 comments and 6,000 history rows.
-- A file with a newer `version` than this server knows is refused. Unknown fields are ignored and the settings, `epics`, `owners`
-  and `pivotalId` have defaults, so adding a field keeps version 1; renaming, removing or changing the meaning of one bumps it.
+- A file with a newer `version` than this server knows is refused. Unknown fields are ignored and the settings, `epics`, `owners`,
+  `pivotalId` and `githubLogin` have defaults, so adding a field keeps version 1; renaming, removing or changing the meaning of one bumps it.
