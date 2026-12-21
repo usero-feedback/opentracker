@@ -52,3 +52,6 @@ export const loader = async ({ params, request, context }: LoaderFunctionArgs): 
 	})
 	return { id: query.data.id, stories: stories.sort((a, b) => ids.indexOf(a.id) - ids.indexOf(b.id)) }
 }
+
+// Asked once per search: a board reload would repeat it, even after the search is cleared
+export const shouldRevalidate = () => false

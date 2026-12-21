@@ -10,7 +10,7 @@ import type { McpContext } from '~/mcp/types'
 import { loader as restStories } from '~/routes/api.projects.$projectId.stories'
 import { loader as pivotalLoader } from '~/routes/pivotal.$id'
 import { loader as boardLoader } from '~/routes/tracker.$projectId'
-import { loader as findLoader } from '~/routes/tracker.$projectId_.find'
+import { loader as findLoader, shouldRevalidate as findAgain } from '~/routes/tracker.$projectId_.find'
 import { apiKeyStorageFields } from '~/utils/api-auth.server'
 import { FILL_BATCH, fillPivotalIds, findPivotalStory, storyIdsFor } from '~/utils/pivotal-id.server'
 import { importExportStories, startExportImport } from '~/utils/project-export/import.server'
@@ -201,6 +201,10 @@ describe('the board search for an id', () => {
 		])
 		expect((await find(projectId, ID)).stories.map(s => s.number)).toEqual([13])
 		expect(await find(projectId, '18700010')).toEqual({ id: '18700010', stories: [] })
+	})
+
+	it('is not repeated by every board reload', () => {
+		expect(findAgain()).toBe(false)
 	})
 
 	it('answers whoever can see the board, for that board only', async () => {
