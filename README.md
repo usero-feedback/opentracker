@@ -108,8 +108,7 @@ Your copy has no analytics and no feedback widget, and sends nothing to us. To a
 
 Optional secrets (`wrangler secret put`): `SES_AWS_ACCESS_KEY_ID` and `SES_AWS_SECRET_ACCESS_KEY` for email, `GOOGLE_CLIENT_ID`
 and `GOOGLE_CLIENT_SECRET` for Google sign-in (see below), `SENTRY_DSN`, `GOOGLE_ANALYTICS_API_SECRET`. Optional vars in
-`wrangler.jsonc`: `DASHBOARD_URL`, `GOOGLE_ANALYTICS_ID`, `EMAIL_FROM`, `ADMIN_EMAIL`, `USERO_CLIENT_ID` (set to `""` to hide the
-feedback widget).
+`wrangler.jsonc`: `DASHBOARD_URL`, `EMAIL_FROM`, `ADMIN_EMAIL`.
 
 The privacy policy at `/privacy` and its footer link are for tracker.usero.io only. They disappear once `routes` in
 `wrangler.jsonc` is your own domain or gone, so publish your own policy if you need one.
