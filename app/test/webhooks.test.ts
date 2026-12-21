@@ -613,13 +613,14 @@ describe('managing webhooks', () => {
 	it('is owners only: nobody else can list, add, delete or enable', async () => {
 		await prisma.webhook.update({ where: { id: hookId }, data: { disabledAt: new Date() } })
 		for (const who of ['member', 'viewer', 'stranger'] as const) {
-			expect(status(await load(who)), who).toBe(404)
+			const refused = who === 'stranger' ? 404 : 403
+			expect(status(await load(who)), who).toBe(refused)
 			for (const body of [
 				{ type: 'addWebhook', url: 'https://mine.example/hook' },
 				{ type: 'deleteWebhook', id: hookId },
 				{ type: 'enableWebhook', id: hookId },
 			]) {
-				expect(status(await settings(who, body)), `${who} ${body.type}`).toBe(404)
+				expect(status(await settings(who, body)), `${who} ${body.type}`).toBe(refused)
 			}
 		}
 		expect(await prisma.webhook.count({ where: { projectId } })).toBe(1)
