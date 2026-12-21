@@ -35,7 +35,8 @@ A search covers the whole project and answers in board order: Current, Backlog, 
   close.
 - A search holds about 25 words (about 8 in Cyrillic or Greek, where each case is looked for), 8 of them in an `OR` or excluded. Past that it says so.
 - Someone looking at a public board without being on the project finds owners by the initials on the cards. `requester:` finds
-  nothing for them, and neither does `me`.
+  nothing for them, and neither does `me`. Words aren't looked for in the comments commits and pull requests leave, whose text they
+  aren't shown.
 
 ## What a search costs
 
