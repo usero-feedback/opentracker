@@ -1,4 +1,5 @@
 import { z } from 'zod'
+import { deadlineArg } from '~/utils/deadline'
 import { readChunks } from '~/utils/id-chunks'
 import { daysLate, planIterations, projectedDates, type IterationGroup } from '~/utils/iteration-planning'
 import { currentLength, iterationEndDate, iterationNumberAt, iterationStartDate } from '~/utils/iterations'
@@ -35,7 +36,7 @@ async function storyDetails(ctx: McpContext, ids: string[]) {
 
 export const getPlan = defineTool({
 	name: 'get_plan',
-	description: `The plan the board shows: the current iteration and the ones after it, filled from the backlog in board order at the current velocity, with every open release against its deadline. Use it for "will this release make its deadline, and what should move?". velocity is the one the board plans with (set by hand, or the average of recent iterations). Each iteration has startDate and endDate (YYYY-MM-DD, both included), capacity (the velocity), points planned, storyCount and its stories in board order; points include acceptedPoints, already accepted in the current iteration, whose stories are not listed. points can pass capacity: work in progress always stays in the current iteration, and a story bigger than the velocity gets an iteration of its own. Blocked stories are planned like any other; blockedReason says why. releases are in board order, however far out: projectedDate is the same as in list_stories, late and daysLate compare it with deadline and are null without one of the two; a release in the icebox (state unscheduled) has no projectedDate until it is scheduled, and accepted ones are left out. unestimated counts the stories in the plan that still need points; the plan gives them no room, so dates after them are optimistic. A release waits for every story above it: to bring a late one in, reorder_story moves the stories it doesn't need below it (afterStoryId = the release's id) or into the icebox, and update_story gives points or changes the release's deadline; then call get_plan again for the new dates. move_story is not for this: it sends a story to another project. To save room the answer lists at most ${DEFAULT_MAX_STORIES} stories (${MAX_STORIES} when you pass futureIterations), ${MAX_RELEASES} releases and ${MAX_UNESTIMATED} unestimated stories; notShown says which of those were left out and how to read them, and is empty when none were. A title or blockedReason over ${TEXT_MAX} characters is cut and ends in "…"; get_story has it whole.`,
+	description: `The plan the board shows: the current iteration and the ones after it, filled from the backlog in board order at the current velocity, with every open release against its deadline. Use it for "will this release make its deadline, and what should move?". velocity is the one the board plans with (set by hand, or the average of recent iterations). Each iteration has startDate and endDate (YYYY-MM-DD, both included), capacity (the velocity), points planned, storyCount and its stories in board order; points include acceptedPoints, already accepted in the current iteration, whose stories are not listed. points can pass capacity: work in progress always stays in the current iteration, and a story bigger than the velocity gets an iteration of its own. Blocked stories are planned like any other; blockedReason says why. releases are in board order, however far out: projectedDate is the same as in list_stories, late and daysLate compare it with deadline and are null when either is missing or the deadline is not a real date (such as 2026-02-31); a release in the icebox (state unscheduled) has no projectedDate until it is scheduled, and accepted ones are left out. unestimated counts the stories in the plan that still need points; the plan gives them no room, so dates after them are optimistic. A release waits for every story above it: to bring a late one in, reorder_story moves the stories it doesn't need below it (afterStoryId = the release's id) or into the icebox, and update_story gives points or changes the release's deadline; then call get_plan again for the new dates. move_story is not for this: it sends a story to another project. To save room the answer lists at most ${DEFAULT_MAX_STORIES} stories (${MAX_STORIES} when you pass futureIterations), ${MAX_RELEASES} releases and ${MAX_UNESTIMATED} unestimated stories; notShown says which of those were left out and how to read them, and is empty when none were. A title or blockedReason over ${TEXT_MAX} characters is cut and ends in "…"; get_story has it whole.`,
 	inputSchema: {
 		projectId: projectIdArg,
 		futureIterations: z
@@ -141,7 +142,9 @@ export const getPlan = defineTool({
 					if (!story) return []
 					const { title, deadline } = story
 					const projected = dates.get(id)
-					const days = projected && deadline !== null ? daysLate(projected, deadline) : null
+					// Older versions saved deadlines that are no real date, and nothing is late against those
+					const due = deadlineArg.safeParse(deadline)
+					const days = projected && due.success ? daysLate(projected, due.data) : null
 					return [
 						{
 							id,

@@ -175,6 +175,13 @@ describe('get_plan', () => {
 		])
 	})
 
+	it('cannot tell whether a release is late against a saved deadline that is no real date', async () => {
+		const deadlines = ['2026-13-01', '2020-02-31']
+		const { releases } = await plan(await project({}, deadlines.map(deadline => ({ type: 'release', deadline }))))
+		const unknown = { projectedDate: dayFromNow(6), late: null, daysLate: null }
+		expect(releases).toMatchObject(deadlines.map(deadline => ({ deadline, ...unknown })))
+	})
+
 	it('puts a story bigger than the velocity in an iteration of its own, over capacity', async () => {
 		const result = await plan(await project({ velocity: 5 }, [{ points: 2 }, { points: 8 }, { points: 1 }]))
 		expect(result.futureIterations.map(i => [i.capacity, i.points, i.storyCount])).toEqual([
