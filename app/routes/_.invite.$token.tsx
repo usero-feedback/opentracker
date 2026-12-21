@@ -54,7 +54,8 @@ export const loader = async ({ params, request, context }: LoaderFunctionArgs): 
 		}
 		const email = normaliseEmail(invite.email)
 		const hasAccount = (await prisma.user.findUnique({ where: { email }, select: { id: true } })) !== null
-		const search = new URLSearchParams({ email, redirectTo: invitePath(token) })
+		// The address stays out of the URL, which analytics records; the login and signup loaders look it up
+		const search = new URLSearchParams({ redirectTo: invitePath(token) })
 		throw redirect(`${hasAccount ? routes.login : routes.signup}?${search.toString()}`)
 	}
 

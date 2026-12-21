@@ -76,8 +76,7 @@ export default function Component() {
 	const fetcher = useFetcher()
 	const [searchParams] = useSearchParams()
 	const { invite } = useLoaderData<typeof loader>()
-	// An invite link arrives with the invited address
-	const prefillEmail = searchParams.get('email') ?? ''
+	const prefillEmail = invite?.email ?? ''
 	const prefilled = prefillEmail !== ''
 	const [showPassword, setShowPassword] = useState(false)
 

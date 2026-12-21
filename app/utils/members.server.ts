@@ -203,12 +203,12 @@ export async function inviteForRedirect(
 	prisma: PrismaClient,
 	redirectTo: string | null,
 	now = new Date(),
-): Promise<{ inviterName: string; projectName: string } | null> {
+): Promise<{ inviterName: string; projectName: string; email: string } | null> {
 	const token = INVITE_PATH.exec(redirectTo ?? '')?.[1]
 	if (!token) return null
 	const invite = await findInvite(prisma, token)
 	if (!invite || invite.acceptedAt || invite.expiresAt <= now) return null
-	return { inviterName: invite.inviterName, projectName: invite.projectName }
+	return { inviterName: invite.inviterName, projectName: invite.projectName, email: normaliseEmail(invite.email) }
 }
 
 export type InviteStatus =

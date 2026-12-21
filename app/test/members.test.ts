@@ -555,7 +555,11 @@ describe('invites', () => {
 
 	it('names the inviter and project on login and signup only for an open invite path', async () => {
 		const token = await tokenOf(await invite('context@example.com'))
-		expect(await inviteForRedirect(prisma, `/invite/${token}`)).toEqual({ inviterName: 'owner', projectName: 'Invites' })
+		expect(await inviteForRedirect(prisma, `/invite/${token}`)).toEqual({
+			inviterName: 'owner',
+			projectName: 'Invites',
+			email: 'context@example.com',
+		})
 		expect(await inviteForRedirect(prisma, `/tracker/${inviteProject}`)).toBeNull()
 		expect(await inviteForRedirect(prisma, null)).toBeNull()
 	})
@@ -566,14 +570,14 @@ describe('invites', () => {
 			inviteLoader({ request: get(`http://localhost/invite/${token}`, null), params: { token }, context }),
 		)
 		if (!(signedOut instanceof Response)) throw new Error('expected a redirect')
-		expect(signedOut.headers.get('Location')).toBe(`/signup?email=fresh%40example.com&redirectTo=%2Finvite%2F${token}`)
+		expect(signedOut.headers.get('Location')).toBe(`/signup?redirectTo=%2Finvite%2F${token}`)
 
 		// Any case in the invite finds the lowercase account
 		const existing = await tokenOf(await invite('Stranger@Example.com'))
 		const toLogin = await settle(() =>
 			inviteLoader({ request: get(`http://localhost/invite/${existing}`, null), params: { token: existing }, context }),
 		)
-		expect(toLogin instanceof Response && toLogin.headers.get('Location')).toContain('/login?email=stranger%40example.com')
+		expect(toLogin instanceof Response && toLogin.headers.get('Location')).toMatch(/^\/login\?redirectTo=/)
 
 		// Opening the link only shows the invite; the POST joins
 		const page = { request: get(`http://localhost/invite/${existing}`, 'stranger'), params: { token: existing }, context }
