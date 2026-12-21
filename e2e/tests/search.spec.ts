@@ -66,6 +66,22 @@ test.describe('Board search', () => {
 		await expect(card(page, 'Card design')).toBeVisible()
 	})
 
+	test('a story opened right after typing stays open, and typing over an open one still searches', async ({ page }) => {
+		const board = await setup(page)
+		await box(page).fill('invoices')
+		// In the page, so it lands before the pause that starts the search
+		await card(page, 'Card design').getByText('Card design', { exact: true }).dispatchEvent('click')
+		await expect(card(page, 'Card design').getByLabel('Story title')).toBeVisible()
+		await page.waitForTimeout(600)
+		await expect(page).toHaveURL(`${board}?story=3`)
+		await expect(card(page, 'Card design').getByLabel('Story title')).toBeVisible()
+		await expect(box(page)).toHaveValue('')
+
+		await box(page).fill('invoices')
+		await expect(rows(page)).toHaveText([/Send invoices/])
+		await expect(page).toHaveURL(`${board}?q=invoices`)
+	})
+
 	test('an answer that comes late never shows under a newer search', async ({ page }) => {
 		await setup(page)
 		let release = () => {}

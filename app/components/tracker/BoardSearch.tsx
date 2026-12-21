@@ -33,7 +33,7 @@ interface BoardSearch {
 }
 
 /** The board's search box: the query lives in the URL, a pause behind what is typed. */
-export function useBoardSearch(query: string, setQuery: (query: string) => void): BoardSearch {
+export function useBoardSearch(query: string, setQuery: (query: string) => void, openStory: number | null): BoardSearch {
 	const { projectId } = useParams()
 	const [text, setText] = useState(query)
 	const timer = useRef<ReturnType<typeof setTimeout>>(undefined)
@@ -46,6 +46,15 @@ export function useBoardSearch(query: string, setQuery: (query: string) => void)
 		clearTimeout(timer.current)
 		setText(query)
 	}, [query])
+
+	// A story opened mid-typing stays open: what was typed is dropped, not searched for over it
+	const latestQuery = useRef(query)
+	latestQuery.current = query
+	useEffect(() => {
+		if (openStory === null) return
+		clearTimeout(timer.current)
+		setText(latestQuery.current)
+	}, [openStory])
 
 	const search = (next: string) => {
 		clearTimeout(timer.current)

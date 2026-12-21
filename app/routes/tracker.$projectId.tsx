@@ -1148,7 +1148,7 @@ export default function Tracker() {
 	// The full add form: which column it adds to, and the title typed before it opened
 	const [addStoryTo, setAddStoryTo] = useState<{ column: AddStoryDestination; title: string; clear?: () => void } | null>(null)
 	const openDetails = (column: AddStoryDestination, title: string, clear: () => void) => setAddStoryTo({ column, title, clear })
-	const search = useBoardSearch(boardUrl.query, boardUrl.search)
+	const search = useBoardSearch(boardUrl.query, boardUrl.search, expandedStoryNumber)
 	const currentNumbers = useMemo(
 		() => new Set(iterations.flatMap(i => (i.isCurrent ? i.stories.map(s => s.number) : []))),
 		[iterations],
