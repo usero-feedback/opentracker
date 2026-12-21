@@ -65,34 +65,68 @@ export function fillPivotalIdsLater(context: AppLoadContext, projectId: string):
 	context.cloudflare.ctx.waitUntil(fill)
 }
 
-/** Stories in these projects with one of these Pivotal ids, lowest number first, filled in yet or not. */
-async function withPivotalId(prisma: PrismaClient, projectIds: readonly string[], pivotalIds: readonly string[]) {
-	const select = { id: true, projectId: true, number: true, pivotalId: true } as const
+// Bound values a query may use, and how many stories commits may name at once
+const BINDS = 90
+export const MAX_NAMED = 40
+// What an import note has right after the id, so #12 never matches every id that starts with 12
+const NOTE_ENDS = [']', '.', ',']
+
+/** Stories in these projects with any of these Pivotal ids, 40 at most, lowest number first, filled in yet or not. */
+async function withPivotalIds(prisma: PrismaClient, projectIds: readonly string[], pivotalIds: readonly string[]) {
+	const select = { id: true, projectId: true, number: true } as const
 	const [stories, unfilled] = await Promise.all([
-		readChunks(projectIds, ids =>
-			// Sorted below: ORDER BY number would make SQLite walk every story by number instead of using the id's index
-			prisma.story.findMany({ where: { projectId: { in: ids }, pivotalId: { in: [...pivotalIds] } }, select }),
+		readChunks(
+			projectIds,
+			ids =>
+				// Sorted below: ORDER BY number would make SQLite walk every story by number instead of using the id's index
+				prisma.story.findMany({
+					where: { projectId: { in: ids }, pivotalId: { in: [...pivotalIds] } },
+					select: { ...select, pivotalId: true },
+				}),
+			BINDS - pivotalIds.length,
 		),
 		readChunks(projectIds, ids =>
 			prisma.project.findMany({ where: { id: { in: ids }, pivotalIdsFrom: { not: null } }, select: { id: true } }),
 		),
 	])
+	const readNotes = async (projects: string[], ids: string[]) => {
+		const notes = ids.flatMap(id => NOTE_ENDS.map(end => ({ description: { contains: `Pivotal #${id}${end}` } })))
+		const found = await prisma.story.findMany({
+			where: { projectId: { in: projects }, pivotalId: null, OR: notes },
+			select: { ...select, description: true },
+		})
+		return found.flatMap(({ description, ...story }) => {
+			const pivotalId = importedPivotalId(description)
+			return pivotalId !== null && ids.includes(pivotalId) ? [{ ...story, pivotalId }] : []
+		})
+	}
+	// Half the bound values for the projects, half for three endings an id
 	const named = await readChunks(
 		unfilled.map(p => p.id),
-		ids =>
-			prisma.story.findMany({
-				where: {
-					projectId: { in: ids },
-					pivotalId: null,
-					OR: pivotalIds.map(id => ({ description: { contains: `Pivotal #${id}` } })),
-				},
-				select: { ...select, description: true },
-			}),
+		projects => readChunks(pivotalIds, ids => readNotes(projects, ids), BINDS / 2 / NOTE_ENDS.length),
+		BINDS / 2,
 	)
-	const imported = named
-		.map(({ description, ...story }) => ({ ...story, pivotalId: importedPivotalId(description) }))
-		.filter(s => s.pivotalId !== null && pivotalIds.includes(s.pivotalId))
-	return [...stories, ...imported].sort((a, b) => a.number - b.number)
+	return [...stories, ...named].sort((a, b) => a.number - b.number)
+}
+
+/** The story each of these ids names in one project, 40 at most: the one with that number, else the first with it as its Pivotal id. */
+export async function storiesNamed(
+	prisma: PrismaClient,
+	projectId: string,
+	ids: readonly number[],
+): Promise<Map<number, { id: string; number: number }>> {
+	if (ids.length === 0) return new Map()
+	const numbered = await prisma.story.findMany({
+		where: { projectId, number: { in: [...ids] } },
+		select: { id: true, number: true },
+	})
+	const named = new Map(numbered.map(story => [story.number, story]))
+	const others = ids.filter(id => !named.has(id)).map(String)
+	const fromPivotal = others.length > 0 ? await withPivotalIds(prisma, [projectId], others) : []
+	for (const { id, number, pivotalId } of fromPivotal) {
+		if (!named.has(Number(pivotalId))) named.set(Number(pivotalId), { id, number })
+	}
+	return named
 }
 
 /** The stories an id names in one project: the one with that number here first, then any with it as their Pivotal id. */
@@ -112,7 +146,7 @@ export async function storyIdsForEach(
 		numbers.length === 0
 			? []
 			: prisma.story.findMany({ where: { projectId, number: { in: numbers } }, select: { id: true, number: true } }),
-		withPivotalId(prisma, [projectId], ids),
+		withPivotalIds(prisma, [projectId], ids),
 	])
 	return new Map(
 		ids.map(id => {
@@ -129,7 +163,7 @@ export async function findPivotalStory(
 	pivotalId: string,
 ): Promise<{ projectId: string; number: number } | null> {
 	const memberships = await prisma.projectMember.findMany({ where: { userId }, select: { projectId: true } })
-	const stories = await withPivotalId(
+	const stories = await withPivotalIds(
 		prisma,
 		memberships.map(m => m.projectId),
 		[pivotalId],

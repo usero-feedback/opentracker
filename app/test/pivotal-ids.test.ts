@@ -14,7 +14,15 @@ import { action as importAction } from '~/routes/tracker.import'
 import { loader as searchLoader } from '~/routes/tracker.$projectId_.search'
 import { apiKeyStorageFields } from '~/utils/api-auth.server'
 import { jsonToFormData } from '~/utils/deserialise'
-import { FILL_BATCH, fillPivotalIds, findPivotalStory, storyIdsFor, storyIdsForEach } from '~/utils/pivotal-id.server'
+import {
+	FILL_BATCH,
+	fillPivotalIds,
+	findPivotalStory,
+	MAX_NAMED,
+	storiesNamed,
+	storyIdsFor,
+	storyIdsForEach,
+} from '~/utils/pivotal-id.server'
 import { importExportStories, startExportImport } from '~/utils/project-export/import.server'
 import { EXPORT_PROJECT_SELECT, projectExportPieces } from '~/utils/project-export/export.server'
 import { readProjectExport } from '~/utils/project-export/format'
@@ -176,10 +184,12 @@ describe('a lookup', () => {
 		await project([{ number: 7, pivotalId: ID }])
 		const { client, sent, reset } = countingClient(test.db)
 		try {
+			const many = Array.from({ length: MAX_NAMED }, (_, i) => Number(ID) + i)
 			const looks = [
 				() => findPivotalStory(client, me.id, ID),
 				() => storyIdsFor(client, projectId, ID),
 				() => storyIdsForEach(client, projectId, [ID, '7', '8']),
+				() => storiesNamed(client, projectId, many),
 			]
 			for (const look of looks) {
 				reset()
@@ -195,6 +205,57 @@ describe('a lookup', () => {
 			}
 		} finally {
 			await client.$disconnect()
+		}
+	})
+})
+
+describe('the stories a push names', () => {
+	const numbersOf = async (projectId: string, ids: number[]) =>
+		Object.fromEntries([...(await storiesNamed(prisma, projectId, ids))].map(([id, story]) => [id, story.number]))
+
+	it('are the ones with that number here, then those with it as their Pivotal id', async () => {
+		const projectId = await project([
+			{ number: 1, pivotalId: ID },
+			{ number: 2, pivotalId: '1' },
+			{ number: 3, pivotalId: '55' },
+			{ number: 4, pivotalId: '55' },
+		])
+		await project([{ number: 9, pivotalId: '99' }])
+		// 1 is a number here and an old id there; two have 55, where /pivotal/55 opens the lower one too
+		expect(await numbersOf(projectId, [Number(ID), 1, 55, 99, 12345])).toEqual({ [ID]: 1, 1: 1, 55: 3 })
+		expect(await numbersOf(projectId, [])).toEqual({})
+	})
+
+	it('include those imported before ids were kept, filled in or not, in few reads', async () => {
+		const seeds: Seed[] = Array.from({ length: MAX_NAMED }, (_, i) => {
+			const id = String(Number(ID) + i)
+			return i % 2 === 0 ? { number: i + 1, description: NOTE(id) } : { number: i + 1, pivotalId: id }
+		})
+		const plain = { number: 90, description: 'Body\n\n---\n\nPivotal #777.' }
+		const mention = { number: 91, description: `Like [Pivotal #888](https://example.com) and Pivotal #999.` }
+		const projectId = await project([...seeds, plain, mention], { old: true })
+		const { client, count } = countingClient(test.db)
+		try {
+			const ids = seeds.map((_, i) => Number(ID) + i)
+			const found = await storiesNamed(client, projectId, ids)
+			expect(ids.map(id => found.get(id)?.number)).toEqual(seeds.map(s => s.number))
+			expect(count()).toBeLessThanOrEqual(6)
+		} finally {
+			await client.$disconnect()
+		}
+		expect(await numbersOf(projectId, [777, 888, 999])).toEqual({ 777: 90 })
+	})
+
+	it('are not every unfilled story whose id starts with a short number', async () => {
+		const seeds = Array.from({ length: 50 }, (_, i) => ({ number: 1000 + i, description: NOTE(`12${7000000 + i}`) }))
+		const projectId = await project(seeds, { old: true })
+		const read = vi.spyOn(prisma.story, 'findMany')
+		try {
+			expect(await numbersOf(projectId, [12])).toEqual({})
+			const rows = await Promise.all(read.mock.results.map(async r => (await r.value).length))
+			expect(rows).toEqual([0, 0, 0])
+		} finally {
+			read.mockRestore()
 		}
 	})
 })
