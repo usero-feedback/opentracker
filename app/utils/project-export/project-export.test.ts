@@ -301,7 +301,8 @@ describe('full project export', () => {
 
 	it('still hides links into private repositories from visitors once the copy is public', async () => {
 		const { file } = await exportProject(await seedProject(owner.id))
-		const privateRepos = [...file.project.privateRepos, ...Array.from({ length: 100 }, (_, i) => `https://GitHub.com/o/r${i}`)]
+		// Edited by hand, and more than one insert holds
+		const privateRepos = ['https://GitHub.com/O/R', ...Array.from({ length: 101 }, (_, i) => `https://github.com/o/r${i}`)]
 		const copyId = await importFile({ ...file, project: { ...file.project, privateRepos } }, owner)
 		await prisma.project.update({ where: { id: copyId }, data: { isPublic: true } })
 		const proofFor = async (cookie: string | null) => {
