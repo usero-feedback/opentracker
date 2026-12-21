@@ -16,7 +16,12 @@ datasource db {
 model User {
   id       String @id @default(cuid())
   email    String @unique
+  // Empty: no password, signs in with Google
   password String
+  // Google's "sub", which stays the same when the person changes their address
+  googleId String? @unique
+  // Raised to end every session signed in before
+  sessionVersion Int @default(0)
 
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt

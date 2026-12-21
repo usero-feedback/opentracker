@@ -30,6 +30,8 @@ class PasswordService {
 	}
 
 	async verifyPassword(storedHash: string, passwordAttempt: string): Promise<boolean> {
+		// A Google-only account has no password, so nothing matches it
+		if (storedHash === '') return false
 		const [saltHex, originalHash] = storedHash.split(':')
 		const matchResult = saltHex.match(/.{1,2}/g)
 		if (!matchResult) {

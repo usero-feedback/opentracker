@@ -48,7 +48,7 @@ export type WrapperLoaderData = {
 
 export const loader = async ({ request, context }: LoaderFunctionArgs) => {
 	const session = await getUserSession(request, context)
-	const [sessionUser, toast] = await Promise.all([getUserFromSession(session), getSessionToast(session)])
+	const [sessionUser, toast] = await Promise.all([getUserFromSession(session, context), getSessionToast(session)])
 
 	const loaderData: WrapperLoaderData = {
 		user: isNullOrUndefined(sessionUser) ? null : { id: sessionUser.id, email: sessionUser.email },

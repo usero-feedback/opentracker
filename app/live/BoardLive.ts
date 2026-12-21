@@ -81,9 +81,9 @@ export class BoardLive extends DurableObject<Env> {
 		return this.closeWhere(tag => tag === null || tag.access === 'public', 'Board is private')
 	}
 
-	/** Someone was removed from the project: their open boards lose the feed. */
+	/** Someone lost access, removed from the project or their sessions ended: their open boards lose the feed. */
 	async revokeUser(userId: string): Promise<number> {
-		return this.closeWhere(tag => tag?.userId === userId, 'Removed from project')
+		return this.closeWhere(tag => tag?.userId === userId, 'Access ended')
 	}
 
 	// Clients only ping, which the auto response answers; anything else is never broadcast and closes the socket

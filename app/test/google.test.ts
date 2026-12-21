@@ -1,0 +1,537 @@
+import type { PrismaClient } from '@prisma/client'
+import type { AppLoadContext } from 'react-router'
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
+import { z } from 'zod'
+import { passwordService } from '~/backend/passwordService'
+import { handleLiveSocket } from '~/live/socket.server'
+import { resetToolCallRateLimit } from '~/mcp/rateLimit'
+import { action as connectAction, loader as connectLoader } from '~/routes/_.auth.google.connect'
+import { action as loginAction, loader as loginLoader } from '~/routes/_.login'
+import { action as profileAction, loader as profileLoader } from '~/routes/_.profile'
+import { loader as signupLoader } from '~/routes/_.signup'
+import { loader as startLoader } from '~/routes/auth.google._index'
+import { loader as callbackLoader } from '~/routes/auth.google.callback'
+import { sameSitePath } from '~/types'
+import { getApiUser } from '~/utils/api-auth.server'
+import { createApiKey } from '~/utils/api-key-create.server'
+import { jsonToFormData } from '~/utils/deserialise'
+import { googleConfig, GoogleSignInError, identityFromIdToken } from '~/utils/google.server'
+import { linkGoogle, matchGoogleAccount, resetAndLinkGoogle } from '~/utils/googleAccount.server'
+import { ownerMembership } from '~/utils/members.server'
+import { AUTH_ATTEMPTS_PER_MINUTE } from '~/utils/rateLimit.server'
+import { createStorage, getUser, getUserSession } from '~/utils/session.server'
+import { sessionCookie, testContext } from './context'
+import { createTestDb } from './d1'
+
+vi.mock('@aws-sdk/client-ses', () => ({ SESClient: class {}, SendEmailCommand: class {} }))
+
+const ORIGIN = 'http://localhost:5173'
+const CLIENT = { GOOGLE_CLIENT_ID: 'client-id', GOOGLE_CLIENT_SECRET: 'client-secret' }
+const PASSWORD = 'correct horse'
+
+let prisma: PrismaClient
+let db: Awaited<ReturnType<typeof createTestDb>>['db']
+let dispose: () => Promise<void>
+let serial = 0
+
+beforeAll(async () => {
+	;({ prisma, db, dispose } = await createTestDb())
+}, 30_000)
+afterAll(async () => {
+	await prisma.$disconnect()
+	await dispose()
+})
+beforeEach(() => resetToolCallRateLimit())
+afterEach(() => {
+	vi.unstubAllGlobals()
+	vi.unstubAllEnvs()
+	vi.restoreAllMocks()
+})
+
+// A new one per request, as the Worker makes
+const fresh = (vars: Record<string, string> = CLIENT): AppLoadContext => testContext(db, vars)
+const newPerson = () => ({ googleId: `google-${++serial}`, email: `person-${serial}@example.com` })
+const passwordUser = async (email: string) =>
+	prisma.user.create({ data: { email, password: await passwordService.hashPassword(PASSWORD) } })
+
+function idToken(claims: Record<string, unknown>): string {
+	const part = (value: unknown) => Buffer.from(JSON.stringify(value)).toString('base64url')
+	return `${part({ alg: 'RS256' })}.${part(claims)}.signature`
+}
+
+const goodClaims = () => ({
+	iss: 'https://accounts.google.com',
+	aud: 'client-id',
+	exp: Math.floor(Date.now() / 1000) + 3600,
+	nonce: 'the-nonce',
+	sub: '1234',
+	email: ' Ann@Example.com '.trim(),
+	email_verified: true,
+})
+
+describe('id token', () => {
+	const read = (claims: Record<string, unknown>) =>
+		identityFromIdToken(idToken(claims), { clientId: 'client-id', nonce: 'the-nonce' })
+
+	it('gives the id and the normalised address, from either issuer spelling', () => {
+		expect(read(goodClaims())).toEqual({ googleId: '1234', email: 'ann@example.com' })
+		expect(read({ ...goodClaims(), iss: 'accounts.google.com' }).googleId).toBe('1234')
+	})
+
+	it.each([
+		['another issuer', { iss: 'https://evil.example' }],
+		['another client', { aud: 'other' }],
+		['an expired token', { exp: Math.floor(Date.now() / 1000) - 1 }],
+		['another nonce', { nonce: 'other' }],
+		['a missing nonce', { nonce: undefined }],
+		['an unverified address', { email_verified: false }],
+		['a verified flag that is not a boolean', { email_verified: 'true' }],
+		['a missing verified flag', { email_verified: undefined }],
+		['no subject', { sub: '' }],
+	])('refuses %s', (_, change) => {
+		expect(() => read({ ...goodClaims(), ...change })).toThrow(GoogleSignInError)
+	})
+
+	it('refuses something that is not a token, without repeating it', () => {
+		for (const junk of ['', 'secret-junk', 'a.!!.c']) {
+			expect(() => identityFromIdToken(junk, { clientId: 'client-id', nonce: 'the-nonce' })).toThrow(/^bad id token claims/)
+		}
+	})
+})
+
+describe('sameSitePath', () => {
+	it('keeps paths on this site', () => {
+		for (const path of ['/', '/tracker/abc?story=3#top', '/invite/a_b-c']) expect(sameSitePath(path)).toBe(path)
+	})
+
+	it('refuses everything a browser would take off it', () => {
+		const away = [
+			'https://evil.example',
+			'//evil.example',
+			'/\\evil.example',
+			'\\\\evil.example',
+			'/\t/evil.example',
+			'/\n\\evil.example',
+			'/.//evil.example',
+			'javascript:alert(1)',
+			'evil.example',
+			'',
+			null,
+		]
+		for (const value of away) expect(sameSitePath(value)).toBeNull()
+	})
+})
+
+describe('config', () => {
+	it('is off unless both keys are set, and then hides the button and 404s the routes', async () => {
+		expect(googleConfig(fresh())).not.toBeNull()
+		const incomplete: Record<string, string>[] = [{}, { GOOGLE_CLIENT_ID: 'a' }, { GOOGLE_CLIENT_SECRET: 'b' }]
+		for (const vars of incomplete) {
+			const request = () => new Request(`${ORIGIN}/login`)
+			expect((await loginLoader({ request: request(), params: {}, context: fresh(vars) })).google).toBe(false)
+			expect((await signupLoader({ request: request(), params: {}, context: fresh(vars) })).google).toBe(false)
+			for (const loader of [startLoader, callbackLoader, connectLoader]) {
+				await expect(loader({ request: request(), params: {}, context: fresh(vars) })).rejects.toMatchObject({ status: 404 })
+			}
+		}
+		expect((await loginLoader({ request: new Request(`${ORIGIN}/login`), params: {}, context: fresh() })).google).toBe(true)
+	})
+
+	it('follows the fake Google only on the dev server', () => {
+		vi.stubEnv('VITE_FAKE_GOOGLE_ORIGIN', 'http://localhost:1')
+		expect(googleConfig(fresh())?.tokenUrl).toBe('http://localhost:1/token')
+		vi.stubEnv('DEV', false)
+		expect(googleConfig(fresh())?.tokenUrl).toBe('https://oauth2.googleapis.com/token')
+		expect(googleConfig(fresh({}))).toBeNull()
+	})
+})
+
+describe('matching an account', () => {
+	it('creates one with no password, then finds it by Google id even after its address changed', async () => {
+		const person = newPerson()
+		const created = await matchGoogleAccount(prisma, person, null)
+		expect(created).toMatchObject({ status: 'signIn', created: true, user: { email: person.email } })
+		expect(await prisma.user.findUnique({ where: { googleId: person.googleId } })).toMatchObject({ password: '' })
+		const again = await matchGoogleAccount(prisma, { ...person, email: 'renamed@example.com' }, null)
+		expect(again).toMatchObject({ status: 'signIn', created: false, user: { email: person.email } })
+	})
+
+	it('asks before joining an account with the same address, and changes nothing', async () => {
+		const person = newPerson()
+		const user = await passwordUser(person.email)
+		expect(await matchGoogleAccount(prisma, person, null)).toEqual({ status: 'confirm', userId: user.id })
+		expect(await matchGoogleAccount(prisma, person, 'someone-else')).toEqual({ status: 'confirm', userId: user.id })
+		expect(await prisma.user.findUnique({ where: { id: user.id } })).toEqual(user)
+	})
+
+	it('links straight away when the browser is already signed in to it, keeping the password', async () => {
+		const person = newPerson()
+		const user = await passwordUser(person.email)
+		expect(await matchGoogleAccount(prisma, person, user.id)).toMatchObject({ status: 'signIn', created: false })
+		expect(await prisma.user.findUnique({ where: { id: user.id } })).toMatchObject({
+			googleId: person.googleId,
+			password: user.password,
+		})
+	})
+
+	it('never moves a link to another Google account, signed in or not', async () => {
+		const person = newPerson()
+		const user = await prisma.user.create({ data: { ...person, password: '' } })
+		const other = { googleId: 'another', email: person.email }
+		expect(await matchGoogleAccount(prisma, other, null)).toEqual({ status: 'linkedElsewhere' })
+		expect(await matchGoogleAccount(prisma, other, user.id)).toEqual({ status: 'linkedElsewhere' })
+		expect(await linkGoogle(prisma, user.id, 'another')).toBeNull()
+		expect(await resetAndLinkGoogle(prisma, user.id, 'another')).toBeNull()
+		expect(await prisma.user.findUnique({ where: { id: user.id } })).toEqual(user)
+	})
+
+	it('signs both in to one account when two callbacks race', async () => {
+		const person = newPerson()
+		const matches = await Promise.all([1, 2, 3].map(() => matchGoogleAccount(prisma, person, null)))
+		const ids = matches.map(m => (m.status === 'signIn' ? m.user.id : m.status))
+		expect(new Set(ids).size).toBe(1)
+		expect(matches.filter(m => m.status === 'signIn' && m.created)).toHaveLength(1)
+		expect(await prisma.user.count({ where: { email: person.email } })).toBe(1)
+	})
+
+	it('asks again when a reset stopped halfway, and finishes it then', async () => {
+		const person = newPerson()
+		const user = await passwordUser(person.email)
+		await prisma.user.update({ where: { id: user.id }, data: { password: '', sessionVersion: 1 } })
+		expect(await matchGoogleAccount(prisma, person, null)).toEqual({ status: 'confirm', userId: user.id })
+		expect(await resetAndLinkGoogle(prisma, user.id, person.googleId)).toMatchObject({ sessionVersion: 2 })
+	})
+})
+
+// A browser's cookies across requests
+function browser() {
+	const jar = new Map<string, string>()
+	const take = (headers: Headers) => {
+		for (const line of headers.getSetCookie()) {
+			const [pair, ...attributes] = line.split('; ')
+			const at = pair.indexOf('=')
+			if (attributes.includes('Max-Age=0')) jar.delete(pair.slice(0, at))
+			else jar.set(pair.slice(0, at), pair.slice(at + 1))
+		}
+	}
+	return {
+		jar,
+		take,
+		request: (path: string, body?: Record<string, unknown>) =>
+			new Request(`${ORIGIN}${path}`, {
+				method: body ? 'POST' : 'GET',
+				body: body ? jsonToFormData(body) : undefined,
+				headers: { Cookie: [...jar].map(([k, v]) => `${k}=${v}`).join('; ') },
+			}),
+	}
+}
+type Browser = ReturnType<typeof browser>
+
+const asResponse = (value: unknown): Response => {
+	if (!(value instanceof Response)) throw new Error('expected a Response')
+	return value
+}
+const location = (response: Response) => response.headers.get('Location')
+
+async function toastOf(b: Browser): Promise<string> {
+	const session = await getUserSession(b.request('/login'), fresh())
+	return z.object({ title: z.string() }).parse(session.get('toast')).title
+}
+
+async function start(b: Browser, search = ''): Promise<URL> {
+	const response = await startLoader({ request: b.request(`/auth/google${search}`), params: {}, context: fresh() })
+	b.take(response.headers)
+	return new URL(location(response) ?? '')
+}
+
+/** Google signs this person in: its token endpoint answers once the browser comes back. */
+async function comeBack(b: Browser, sentTo: URL, person: { googleId: string; email: string }): Promise<Response> {
+	const token = idToken({
+		...goodClaims(),
+		nonce: sentTo.searchParams.get('nonce'),
+		sub: person.googleId,
+		email: person.email,
+	})
+	vi.stubGlobal(
+		'fetch',
+		vi.fn(async () => Response.json({ id_token: token })),
+	)
+	return callback(b, `?code=the-code&state=${sentTo.searchParams.get('state')}`)
+}
+
+async function callback(b: Browser, search: string): Promise<Response> {
+	const response = await callbackLoader({ request: b.request(`/auth/google/callback${search}`), params: {}, context: fresh() })
+	b.take(response.headers)
+	return response
+}
+
+const signedInAs = async (b: Browser) => (await getUser(b.request('/'), fresh()))?.email ?? null
+
+describe('the trip to Google', () => {
+	it('starts with PKCE, state and nonce, and a cookie no script or other site can use', async () => {
+		const b = browser()
+		const response = await startLoader({ request: b.request('/auth/google'), params: {}, context: fresh() })
+		const url = new URL(location(response) ?? '')
+		expect(url.origin + url.pathname).toBe('https://accounts.google.com/o/oauth2/v2/auth')
+		expect(Object.fromEntries(url.searchParams)).toMatchObject({
+			client_id: 'client-id',
+			redirect_uri: `${ORIGIN}/auth/google/callback`,
+			response_type: 'code',
+			scope: 'openid email profile',
+			code_challenge_method: 'S256',
+		})
+		const cookie = response.headers.get('Set-Cookie') ?? ''
+		expect(cookie).toContain('HttpOnly')
+		expect(cookie).toContain('SameSite=Lax')
+		expect(cookie).not.toContain('Secure')
+	})
+
+	it('signs a new person up, lands them where they were going and clears its cookies', async () => {
+		const b = browser()
+		const person = newPerson()
+		const response = await comeBack(b, await start(b, '?redirectTo=%2Finvite%2Fabc'), person)
+		expect(location(response)).toBe('/invite/abc')
+		expect(await signedInAs(b)).toBe(person.email)
+		expect([...b.jar.keys()].filter(name => name.startsWith('__google'))).toEqual([])
+	})
+
+	it('sends the verifier that matches the challenge', async () => {
+		const b = browser()
+		const sentTo = await start(b)
+		await comeBack(b, sentTo, newPerson())
+		const init = vi.mocked(fetch).mock.calls[0]?.[1]
+		const body = z.instanceof(URLSearchParams).parse(init?.body)
+		const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(body.get('code_verifier') ?? ''))
+		expect(Buffer.from(digest).toString('base64url')).toBe(sentTo.searchParams.get('code_challenge'))
+	})
+
+	it('drops a redirect target on another site', async () => {
+		const b = browser()
+		const response = await comeBack(b, await start(b, '?redirectTo=%2F%5Cevil.example'), newPerson())
+		expect(location(response)).toBe('/tracker')
+	})
+
+	it('goes back to login with a reason, still heading to the same place, whenever it fails', async () => {
+		vi.spyOn(console, 'error').mockImplementation(() => {})
+		const back = '/login?redirectTo=%2Ftracker%2Fabc'
+		const begin = async () => {
+			const b = browser()
+			return { b, state: (await start(b, '?redirectTo=%2Ftracker%2Fabc')).searchParams.get('state') }
+		}
+
+		const cancelled = await begin()
+		expect(location(await callback(cancelled.b, `?error=access_denied&state=${cancelled.state}`))).toBe(back)
+		expect(await toastOf(cancelled.b)).toBe('Google sign-in was cancelled.')
+
+		const forged = await begin()
+		expect(location(await callback(forged.b, '?code=x&state=forged'))).toBe(back)
+		expect(await toastOf(forged.b)).toBe('Google sign-in failed. Try again.')
+
+		const down = await begin()
+		vi.stubGlobal('fetch', vi.fn().mockRejectedValue(new Error('unreachable')))
+		expect(location(await callback(down.b, `?code=x&state=${down.state}`))).toBe(back)
+		expect(await toastOf(down.b)).toBe('Google sign-in failed. Try again.')
+
+		const late = await begin()
+		vi.spyOn(Date, 'now').mockReturnValue(Date.now() + 11 * 60 * 1000)
+		expect(location(await callback(late.b, `?code=x&state=${late.state}`))).toBe(back)
+		vi.mocked(Date.now).mockRestore()
+		expect(await toastOf(late.b)).toBe('Google sign-in timed out. Try again.')
+
+		expect(location(await callback(browser(), '?code=x&state=y'))).toBe('/login')
+	})
+
+	it('never logs the code, the token or the secret', async () => {
+		const log = vi.spyOn(console, 'error').mockImplementation(() => {})
+		const b = browser()
+		const sentTo = await start(b)
+		vi.stubGlobal(
+			'fetch',
+			vi.fn(async () => Response.json({ id_token: idToken({ ...goodClaims(), sub: 'private-sub' }) })),
+		)
+		await callback(b, `?code=private-code&state=${sentTo.searchParams.get('state')}`)
+		const logged = log.mock.calls.flat().map(String).join(' ')
+		expect(logged).toContain('nonce does not match')
+		expect(logged).not.toMatch(/private-code|private-sub|client-secret|signature/)
+	})
+
+	it('limits callbacks per address', async () => {
+		for (let i = 0; i < AUTH_ATTEMPTS_PER_MINUTE; i++) await callback(browser(), '?code=x&state=y')
+		const b = browser()
+		await start(b, '?redirectTo=%2Ftracker%2Fabc')
+		expect(location(await callback(b, '?code=x&state=y'))).toBe('/login?redirectTo=%2Ftracker%2Fabc')
+		expect(await toastOf(b)).toContain('Too many requests')
+	})
+})
+
+describe('an account that already has a password', () => {
+	async function reachConnect() {
+		const person = newPerson()
+		const user = await passwordUser(person.email)
+		const b = browser()
+		const response = await comeBack(b, await start(b, '?redirectTo=%2Ftracker%2Fabc'), person)
+		expect(location(response)).toBe('/auth/google/connect')
+		expect(await signedInAs(b)).toBeNull()
+		return { person, user, b }
+	}
+	const connect = (b: Browser, body: Record<string, unknown>) =>
+		connectAction({ request: b.request('/auth/google/connect', body), params: {}, context: fresh() })
+	const passwordWorks = async (email: string) => {
+		vi.spyOn(console, 'error').mockImplementation(() => {})
+		const result = await loginAction({
+			request: browser().request('/login', { email, password: PASSWORD }),
+			params: {},
+			context: fresh(),
+		})
+		return result instanceof Response
+	}
+
+	it('stays signed out on a wrong password and links on the right one, ending nothing else', async () => {
+		vi.spyOn(console, 'error').mockImplementation(() => {})
+		const { person, user, b } = await reachConnect()
+		const elsewhere = await sessionCookie(fresh(), user)
+		expect(await connect(b, { type: 'password', password: 'wrong' })).not.toBeInstanceOf(Response)
+		expect(await prisma.user.findUnique({ where: { id: user.id } })).toEqual(user)
+
+		const response = asResponse(await connect(b, { type: 'password', password: PASSWORD }))
+		b.take(response.headers)
+		expect(location(response)).toBe('/tracker/abc')
+		expect(await signedInAs(b)).toBe(person.email)
+		expect(await passwordWorks(person.email)).toBe(true)
+		expect(await getUser(new Request(ORIGIN, { headers: { Cookie: elsewhere } }), fresh())).not.toBeNull()
+	})
+
+	it('without the password: links, and the old password, keys, sessions and live boards stop', async () => {
+		const { person, user, b } = await reachConnect()
+		const project = await prisma.project.create({
+			data: { name: 'Kept', userId: user.id, members: ownerMembership(user.id) },
+		})
+		const created = await createApiKey(prisma, user.id, 'agent')
+		if (!('apiKey' in created)) throw new Error('expected a key')
+		const withKey = () => new Request(ORIGIN, { headers: { Authorization: `Bearer ${created.apiKey}` } })
+		// One session from before versions existed, one from after
+		const storage = createStorage(fresh())
+		const legacy = await storage.getSession()
+		legacy.set('user', { id: user.id, email: user.email })
+		const old = [(await storage.commitSession(legacy)).split(';')[0], await sessionCookie(fresh(), user)]
+		const withCookie = (cookie: string) => new Request(ORIGIN, { headers: { Cookie: cookie } })
+		for (const cookie of old) expect(await getUser(withCookie(cookie), fresh())).not.toBeNull()
+		expect(await getApiUser(withKey(), fresh())).not.toBeNull()
+
+		const revoked: string[] = []
+		const context = fresh()
+		Object.assign(context.cloudflare.env, {
+			BOARD_LIVE: {
+				idFromName: (name: string) => name,
+				get: (id: string) => ({ revokeUser: async (userId: string) => revoked.push(`${id}:${userId}`) }),
+			},
+		})
+		const request = b.request('/auth/google/connect', { type: 'reset' })
+		const response = asResponse(await connectAction({ request, params: {}, context }))
+		b.take(response.headers)
+
+		expect(location(response)).toBe('/tracker/abc')
+		expect(await signedInAs(b)).toBe(person.email)
+		expect(revoked).toEqual([`${project.id}:${user.id}`])
+		for (const cookie of old) {
+			expect(await getUser(withCookie(cookie), fresh())).toBeNull()
+			const socket = new Request(`${ORIGIN}/tracker/${project.id}/live`, { headers: { Cookie: cookie, Upgrade: 'websocket' } })
+			expect((await handleLiveSocket(socket, fresh(), project.id)).status).toBe(404)
+		}
+		expect(await getApiUser(withKey(), fresh())).toBeNull()
+		expect(await passwordWorks(person.email)).toBe(false)
+		expect(await prisma.project.count({ where: { id: project.id } })).toBe(1)
+	})
+
+	it('ends a password login that read the account just before the reset', async () => {
+		const { person, user } = await reachConnect()
+		await resetAndLinkGoogle(prisma, user.id, person.googleId)
+		const cookie = await sessionCookie(fresh(), user)
+		expect(await getUser(new Request(ORIGIN, { headers: { Cookie: cookie } }), fresh())).toBeNull()
+	})
+
+	it('does the full reset even if the browser signed in to the account while the page was open', async () => {
+		const { user, b } = await reachConnect()
+		const [name, value] = (await sessionCookie(fresh(), user)).split(/=(.*)/)
+		b.jar.set(name, value)
+		asResponse(await connect(b, { type: 'reset' }))
+		expect(await prisma.user.findUnique({ where: { id: user.id } })).toMatchObject({ password: '', sessionVersion: 1 })
+	})
+
+	it('needs its own signed cookie: none, an old one or another cookie in its place goes back to login', async () => {
+		const { b } = await reachConnect()
+		const other = browser()
+		await start(other)
+		const swapped = browser()
+		swapped.jar.set('__google_pending', other.jar.get('__google_attempt') ?? '')
+		for (const jar of [browser(), swapped]) {
+			expect(location(asResponse(await connect(jar, { type: 'reset' })))).toBe('/login')
+		}
+		vi.spyOn(Date, 'now').mockReturnValue(Date.now() + 11 * 60 * 1000)
+		expect(location(asResponse(await connect(b, { type: 'reset' })))).toBe('/login?redirectTo=%2Ftracker%2Fabc')
+	})
+
+	it('shares the login limit', async () => {
+		vi.spyOn(console, 'error').mockImplementation(() => {})
+		const { b } = await reachConnect()
+		for (let i = 0; i < AUTH_ATTEMPTS_PER_MINUTE; i++) await connect(b, { type: 'password', password: 'wrong' })
+		expect(await connect(b, { type: 'password', password: PASSWORD })).toMatchObject({ init: { status: 429 } })
+	})
+})
+
+describe('a Google-only account', () => {
+	const post = async (user: { id: string; email: string }, body: Record<string, unknown>) => {
+		const headers = { Cookie: await sessionCookie(fresh(), user) }
+		const request = new Request(`${ORIGIN}/profile`, { method: 'POST', body: jsonToFormData(body), headers })
+		return profileAction({ request, params: {}, context: fresh() })
+	}
+
+	it('fails password login like any other, whatever is typed', async () => {
+		vi.spyOn(console, 'error').mockImplementation(() => {})
+		const person = newPerson()
+		await prisma.user.create({ data: { ...person, password: '' } })
+		expect(await passwordService.verifyPassword('', '')).toBe(false)
+		const b = browser()
+		const request = b.request('/login', { email: person.email, password: PASSWORD })
+		const result = await loginAction({ request, params: {}, context: fresh() })
+		if (result instanceof Response) throw new Error('expected a refusal')
+		b.take(new Headers(result.init?.headers))
+		expect(await toastOf(b)).toBe('Invalid email or password')
+	})
+
+	it('cannot be given a password by a session that is reset while the request runs', async () => {
+		vi.spyOn(console, 'error').mockImplementation(() => {})
+		const person = newPerson()
+		const user = await passwordUser(person.email)
+		vi.spyOn(passwordService, 'hashPassword').mockImplementationOnce(async () => {
+			await resetAndLinkGoogle(prisma, user.id, person.googleId)
+			return 'planted:hash'
+		})
+		await post(user, { type: 'setPassword', newPassword: PASSWORD })
+		expect(await prisma.user.findUnique({ where: { id: user.id } })).toMatchObject({ password: '', sessionVersion: 1 })
+	})
+
+	it('sets a first password once, and changes its address only with one', async () => {
+		vi.spyOn(console, 'error').mockImplementation(() => {})
+		const person = newPerson()
+		const user = await prisma.user.create({ data: { ...person, password: '' } })
+		const headers = { Cookie: await sessionCookie(fresh(), user) }
+		const load = () => profileLoader({ request: new Request(`${ORIGIN}/profile`, { headers }), params: {}, context: fresh() })
+		const change = { type: 'updateProfile', email: `new-${person.email}`, newPassword: 'another one' }
+		const stored = () => prisma.user.findUniqueOrThrow({ where: { id: user.id } })
+
+		expect((await load()).user.hasPassword).toBe(false)
+		await post(user, { ...change, currentPassword: 'anything' })
+		expect(await stored()).toEqual(user)
+
+		expect(await post(user, { type: 'setPassword', newPassword: PASSWORD })).toBeInstanceOf(Response)
+		expect((await load()).user.hasPassword).toBe(true)
+		const { password } = await stored()
+		expect(await passwordService.verifyPassword(password, PASSWORD)).toBe(true)
+
+		await post(user, { type: 'setPassword', newPassword: 'taken over' })
+		expect((await stored()).password).toBe(password)
+		expect(await post(user, { ...change, currentPassword: PASSWORD })).toBeInstanceOf(Response)
+		expect((await stored()).email).toBe(`new-${person.email}`)
+	})
+})

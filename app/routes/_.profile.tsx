@@ -17,7 +17,7 @@ import { createApiKey, renameApiKey } from '~/utils/api-key-create.server'
 import { getPrisma } from '~/utils/db.server'
 import { deserialise, jsonToFormData } from '~/utils/deserialise'
 import { normaliseEmail } from '~/utils/members.server'
-import { createUserSessionAndRedirect, requireUser } from '~/utils/session.server'
+import { createUserSessionAndRedirect, getUserSession, requireUser, sessionVersionOf } from '~/utils/session.server'
 import { showToastOnError } from '~/utils/showToastOnError'
 
 export const meta: MetaFunction = () => {
@@ -35,6 +35,9 @@ const ProfileUpdateSchema = z.object({
 })
 type ProfileUpdateSchema = z.infer<typeof ProfileUpdateSchema>
 
+const SetPasswordSchema = z.object({ newPassword: PasswordSchema })
+type SetPasswordSchema = z.infer<typeof SetPasswordSchema>
+
 const KeyNameSchema = z.string().trim().min(1, 'Name is required').max(KEY_NAME_MAX)
 
 const ActionSchema = z.discriminatedUnion('type', [
@@ -43,6 +46,10 @@ const ActionSchema = z.discriminatedUnion('type', [
 		email: EmailSchema,
 		currentPassword: z.string().min(1, 'Current password is required'),
 		newPassword: PasswordSchema.optional(),
+	}),
+	z.object({
+		type: z.literal('setPassword'),
+		newPassword: PasswordSchema,
 	}),
 	z.object({
 		type: z.literal('createApiKey'),
@@ -68,6 +75,7 @@ export const loader = async ({ request, context }: LoaderFunctionArgs) => {
 		select: {
 			id: true,
 			email: true,
+			password: true,
 			createdAt: true,
 			apiKeys: {
 				select: { id: true, name: true, prefix: true, lastUsedAt: true, createdAt: true },
@@ -86,6 +94,7 @@ export const loader = async ({ request, context }: LoaderFunctionArgs) => {
 		user: {
 			id: dbUser.id,
 			email: dbUser.email,
+			hasPassword: dbUser.password !== '',
 			createdAt: dbUser.createdAt.toISOString(),
 		},
 		apiKeys: dbUser.apiKeys.map(k => ({
@@ -119,6 +128,16 @@ export const action = ({ request, context }: ActionFunctionArgs) =>
 				// userId in the where so a user can only revoke their own keys.
 				await prisma.apiKey.deleteMany({ where: { id: parsed.id, userId: user.id } })
 				return { success: true }
+			} else if (parsed.type === 'setPassword') {
+				const password = await passwordService.hashPassword(parsed.newPassword)
+				const sessionVersion = sessionVersionOf(await getUserSession(request, context))
+				// Only a Google-only account has none, and a session ended while this ran can't give it one
+				const { count } = await prisma.user.updateMany({
+					where: { id: user.id, password: '', sessionVersion },
+					data: { password },
+				})
+				if (count === 0) throw new Error('This account already has a password')
+				return redirect('/profile?updated=true')
 			} else if (parsed.type === 'updateProfile') {
 				const existingUser = await prisma.user.findUnique({
 					where: { id: user.id },
@@ -128,6 +147,8 @@ export const action = ({ request, context }: ActionFunctionArgs) =>
 					throw new Error('User not found')
 				}
 
+				if (existingUser.password === '') throw new Error('Set a password before changing your email')
+
 				const isCorrectPassword = await passwordService.verifyPassword(existingUser.password, parsed.currentPassword)
 				if (!isCorrectPassword) {
 					throw new Error('Current password is incorrect')
@@ -135,12 +156,13 @@ export const action = ({ request, context }: ActionFunctionArgs) =>
 
 				const password = parsed.newPassword ? await passwordService.hashPassword(parsed.newPassword) : undefined
 				const updated = await prisma.user.update({
-					where: { id: user.id },
+					// Fails if the account was reset meanwhile, so this can't bring an ended session back
+					where: { id: user.id, sessionVersion: existingUser.sessionVersion },
 					data: { email: normaliseEmail(parsed.email), password },
 				})
 
 				// The session cookie carries the email, so refresh it after a change.
-				return createUserSessionAndRedirect({ id: updated.id, email: updated.email }, context, '/profile?updated=true', request)
+				return createUserSessionAndRedirect(updated, context, '/profile?updated=true', request)
 			}
 
 			return redirect('/profile')
@@ -149,28 +171,89 @@ export const action = ({ request, context }: ActionFunctionArgs) =>
 		context,
 	)
 
-export default function ProfilePage() {
-	const { user, apiKeys, mcpUrl } = useLoaderData<typeof loader>()
-	const [searchParams] = useSearchParams()
+function SetPasswordForm({ email }: { email: string }) {
 	const fetcher = useFetcher()
-	const logoutFetcher = useFetcher()
+	const {
+		handleSubmit,
+		register,
+		formState: { errors },
+	} = useForm<SetPasswordSchema>({ resolver: zodResolver(SetPasswordSchema), defaultValues: { newPassword: '' } })
 
+	return (
+		<form
+			onSubmit={handleSubmit(data => fetcher.submit(jsonToFormData({ type: 'setPassword', ...data }), { method: 'post' }))}
+			className='space-y-4'
+		>
+			<div className='space-y-2'>
+				<Label htmlFor='email'>Email Address</Label>
+				<Input id='email' value={email} readOnly disabled type='email' />
+			</div>
+			<div className='space-y-2'>
+				<Label htmlFor='newPassword'>New Password</Label>
+				<Input id='newPassword' {...register('newPassword')} type='password' autoComplete='new-password' />
+				<RHFError errors={errors} name='newPassword' />
+			</div>
+			<StatusButton type='submit' status={fetcher.state}>
+				Set password
+			</StatusButton>
+		</form>
+	)
+}
+
+function UpdateProfileForm({ email }: { email: string }) {
+	const fetcher = useFetcher()
 	const {
 		handleSubmit,
 		register,
 		formState: { errors },
 	} = useForm<ProfileUpdateSchema>({
 		resolver: zodResolver(ProfileUpdateSchema),
-		defaultValues: {
-			email: user.email,
-			currentPassword: '',
-			newPassword: '',
-		},
+		defaultValues: { email, currentPassword: '', newPassword: '' },
 	})
 
 	const onSubmit = (data: ProfileUpdateSchema) => {
 		fetcher.submit(jsonToFormData({ type: 'updateProfile', ...data }), { method: 'post' })
 	}
+
+	return (
+		<form onSubmit={handleSubmit(onSubmit)} className='space-y-4'>
+			<div className='space-y-2'>
+				<Label htmlFor='email'>Email Address</Label>
+				<Input id='email' {...register('email')} type='email' />
+				<RHFError errors={errors} name='email' />
+			</div>
+
+			<details className='group border rounded-lg p-4'>
+				<summary className='cursor-pointer list-none font-medium flex items-center justify-between'>
+					<span>Change Password</span>
+					<span className='text-xs text-muted-foreground'>(optional)</span>
+				</summary>
+				<div className='mt-4 space-y-4'>
+					<div className='space-y-2'>
+						<Label htmlFor='currentPassword'>Current Password</Label>
+						<Input id='currentPassword' {...register('currentPassword')} type='password' />
+						<RHFError errors={errors} name='currentPassword' />
+					</div>
+
+					<div className='space-y-2'>
+						<Label htmlFor='newPassword'>New Password</Label>
+						<Input id='newPassword' {...register('newPassword')} type='password' placeholder='Enter new password' />
+						<RHFError errors={errors} name='newPassword' />
+					</div>
+				</div>
+			</details>
+
+			<StatusButton type='submit' status={fetcher.state}>
+				Update Profile
+			</StatusButton>
+		</form>
+	)
+}
+
+export default function ProfilePage() {
+	const { user, apiKeys, mcpUrl } = useLoaderData<typeof loader>()
+	const [searchParams] = useSearchParams()
+	const logoutFetcher = useFetcher()
 
 	return (
 		<div className='container max-w-2xl mx-auto flex flex-col gap-6  px-4'>
@@ -193,37 +276,7 @@ export default function ProfilePage() {
 					<CardTitle>Account Information</CardTitle>
 				</CardHeader>
 				<CardContent>
-					<form onSubmit={handleSubmit(onSubmit)} className='space-y-4'>
-						<div className='space-y-2'>
-							<Label htmlFor='email'>Email Address</Label>
-							<Input id='email' {...register('email')} type='email' />
-							<RHFError errors={errors} name='email' />
-						</div>
-
-						<details className='group border rounded-lg p-4'>
-							<summary className='cursor-pointer list-none font-medium flex items-center justify-between'>
-								<span>Change Password</span>
-								<span className='text-xs text-muted-foreground'>(optional)</span>
-							</summary>
-							<div className='mt-4 space-y-4'>
-								<div className='space-y-2'>
-									<Label htmlFor='currentPassword'>Current Password</Label>
-									<Input id='currentPassword' {...register('currentPassword')} type='password' />
-									<RHFError errors={errors} name='currentPassword' />
-								</div>
-
-								<div className='space-y-2'>
-									<Label htmlFor='newPassword'>New Password</Label>
-									<Input id='newPassword' {...register('newPassword')} type='password' placeholder='Enter new password' />
-									<RHFError errors={errors} name='newPassword' />
-								</div>
-							</div>
-						</details>
-
-						<StatusButton type='submit' status={fetcher.state}>
-							Update Profile
-						</StatusButton>
-					</form>
+					{user.hasPassword ? <UpdateProfileForm email={user.email} /> : <SetPasswordForm email={user.email} />}
 				</CardContent>
 			</Card>
 

@@ -12,17 +12,25 @@ function clientIp(request: Request): string {
 	return request.headers.get('cf-connecting-ip') ?? 'unknown'
 }
 
-/** Per-IP limit for login and signup. Returns a 429 (with a toast flashed) once exceeded, otherwise null. */
-export async function authRateLimitResponse(request: Request, context: AppLoadContext, scope: 'login' | 'signup') {
+/** Counts one sign-in attempt from this IP; null while it is under the limit. */
+export function authRateLimitMessage(request: Request, scope: 'login' | 'signup' | 'google') {
 	const verdict = checkRateLimit(`${scope}:${clientIp(request)}`, AUTH_ATTEMPTS_PER_MINUTE)
 	if (verdict.allowed) return null
-	const message = tooManyRequests(verdict.retryAfterSeconds)
+	const { retryAfterSeconds } = verdict
+	return { message: tooManyRequests(retryAfterSeconds), retryAfterSeconds }
+}
+
+/** Per-IP limit for login and signup. Returns a 429 (with a toast flashed) once exceeded, otherwise null. */
+export async function authRateLimitResponse(request: Request, context: AppLoadContext, scope: 'login' | 'signup') {
+	const limited = authRateLimitMessage(request, scope)
+	if (!limited) return null
+	const { message, retryAfterSeconds } = limited
 	const session = await getUserSession(request, context)
 	flashToast(session, { title: message, variant: 'destructive' })
 	return data(message, {
 		status: 429,
 		headers: {
-			'Retry-After': String(verdict.retryAfterSeconds),
+			'Retry-After': String(retryAfterSeconds),
 			'Set-Cookie': await createStorage(context).commitSession(session),
 		},
 	})

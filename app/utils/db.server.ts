@@ -6,7 +6,12 @@ import { queueWebhooksThrough } from '~/webhooks/queue.server'
 
 export type { PrismaClient }
 
-export function getPrisma({ context }: { context: AppLoadContext }) {
+// One client per request, whichever loaders and helpers ask
+const clients = new WeakMap<AppLoadContext, PrismaClient>()
+
+export function getPrisma({ context }: { context: AppLoadContext }): PrismaClient {
+	const existing = clients.get(context)
+	if (existing) return existing
 	const adapter = new PrismaD1(context.cloudflare.env.DB)
 	// const prisma = new PrismaClient()
 	const prisma = new PrismaClient({ adapter })
@@ -14,5 +19,6 @@ export function getPrisma({ context }: { context: AppLoadContext }) {
 	if (import.meta.env.DEV) context.cloudflare.ctx.waitUntil(prisma.$connect())
 	notifyWritesThrough(prisma, context.liveChanges)
 	queueWebhooksThrough(prisma, context.webhookEvents)
+	clients.set(context, prisma)
 	return prisma
 }

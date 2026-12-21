@@ -11,6 +11,7 @@ import {
 import { z } from 'zod'
 import { getRedirectToFromSearchParams, redirectToKey } from '~/types'
 import { contextToBackendConfig } from '~/utils/backendConfig'
+import { getPrisma } from '~/utils/db.server'
 import { routes } from '~/utils/routes'
 import { signedInHintCookie } from '~/utils/signedInHint'
 import { BackendToastConfig } from '~/utils/ToasterTypes'
@@ -44,12 +45,32 @@ export function getUserSession(request: Request, context: AppLoadContext, storag
 
 export async function getUser(request: Request, context: AppLoadContext): Promise<UserSessionInfo | null> {
 	const session = await getUserSession(request, context)
-	return getUserFromSession(session)
+	return getUserFromSession(session, context)
 }
-export async function getUserFromSession(session: Session<SessionData, SessionData>) {
-	const raw = session.get(userKey)
-	const parsed = UserSessionInfo.safeParse(raw)
-	return parsed.success ? parsed.data : null
+export async function getUserFromSession(session: Session<SessionData, SessionData>, context: AppLoadContext) {
+	const user = UserSessionInfo.safeParse(session.get(userKey))
+	if (!user.success) return null
+	return sessionVersionOf(session) === (await currentSessionVersion(user.data.id, context)) ? user.data : null
+}
+
+/** The account version this session was made at; one that can't be read is -1, which no account has. */
+export function sessionVersionOf(session: Session<SessionData, SessionData>): number {
+	return SessionVersion.safeParse(session.get(sessionVersionKey)).data ?? -1
+}
+
+// Several loaders ask in one request; they share one read
+const currentVersions = new WeakMap<AppLoadContext, Map<string, Promise<number | null>>>()
+
+function currentSessionVersion(userId: string, context: AppLoadContext): Promise<number | null> {
+	const versions = currentVersions.get(context) ?? new Map<string, Promise<number | null>>()
+	currentVersions.set(context, versions)
+	const known = versions.get(userId)
+	if (known) return known
+	const read = getPrisma({ context })
+		.user.findUnique({ where: { id: userId }, select: { sessionVersion: true } })
+		.then(user => user?.sessionVersion ?? null)
+	versions.set(userId, read)
+	return read
 }
 
 export async function requireUser(request: Request, context: AppLoadContext, redirectTo?: string) {
@@ -78,7 +99,7 @@ export async function logout(request: Request, context: AppLoadContext) {
 export type SessionMutator = (s: Session<SessionData, SessionData>) => void
 
 export async function createUserSessionAndRedirect(
-	user: UserSessionInfo,
+	user: SignedInUser,
 	context: AppLoadContext,
 	redirectTo: string,
 	request?: Request,
@@ -89,25 +110,32 @@ export async function createUserSessionAndRedirect(
 	return response
 }
 
-function isSecureEnvironment(context: AppLoadContext): boolean {
+export function isSecureEnvironment(context: AppLoadContext): boolean {
 	// Safari drops Secure cookies on http://localhost, so nobody could sign in to a dev server
 	if (import.meta.env.DEV) return false
 	return !['dev', 'local'].includes(contextToBackendConfig(context).environment)
 }
-export async function createUserSession(user: UserSessionInfo, context: AppLoadContext, request?: Request) {
+export async function createUserSession(user: SignedInUser, context: AppLoadContext, request?: Request) {
 	const storage = createStorage(context)
 	// reuse the old session so we can do stuff like save the data wthe user filled out before logging in and carry it across
 	const session = await (request ? getUserSession(request, context) : storage.getSession())
-	session.set(userKey, user)
+	session.set(userKey, { id: user.id, email: user.email } satisfies UserSessionInfo)
+	session.set(sessionVersionKey, user.sessionVersion)
 	return session
 }
 const userKey = 'user'
+const sessionVersionKey = 'sessionVersion'
+// Sessions from before versions carry none and count as 0, as their accounts do
+const SessionVersion = z.number().int().default(0)
 
 export const UserSessionInfo = z.object({
 	id: z.string(),
 	email: z.string(),
 })
 export type UserSessionInfo = z.infer<typeof UserSessionInfo>
+
+/** The version comes from the same read that proved who they are, so a sign-in racing a reset is ended by it. */
+export type SignedInUser = UserSessionInfo & { sessionVersion: number }
 
 export async function updateSessionAndReturn<S = {}>(
 	context: AppLoadContext,

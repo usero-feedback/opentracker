@@ -26,7 +26,7 @@ export async function revokeViewers<Id>(env: LiveEnv<Id>, projectId: string): Pr
 	}
 }
 
-/** Closes a removed member's open boards. */
+/** Closes someone's open boards on a project. */
 export async function revokeUser<Id>(env: LiveEnv<Id>, projectId: string, userId: string): Promise<void> {
 	try {
 		await env.BOARD_LIVE.get(env.BOARD_LIVE.idFromName(projectId)).revokeUser(userId)

@@ -15,12 +15,14 @@ import { z } from 'zod'
 import { passwordService } from '~/backend/passwordService'
 import { RHFError } from '~/components/ErrorText'
 import { GeneralErrorBoundary } from '~/components/GeneralErrorBoundary'
+import { GoogleSignInLink } from '~/components/GoogleSignInLink'
 import { StatusButton } from '~/components/StatusButton'
 import { Input } from '~/components/ui/input'
 import { EmailSchema, getRedirectToFromSearchParams, PasswordSchema } from '~/types'
 import { trackEvent } from '~/utils/events.server'
 import { getPrisma } from '~/utils/db.server'
 import { deserialise, jsonToFormData } from '~/utils/deserialise'
+import { googleConfig } from '~/utils/google.server'
 import { inviteForRedirect, normaliseEmail } from '~/utils/members.server'
 import { authRateLimitResponse } from '~/utils/rateLimit.server'
 import { pageMeta } from '~/utils/seo'
@@ -40,6 +42,7 @@ export const meta: MetaFunction = () =>
 
 export const loader = async ({ request, context }: LoaderFunctionArgs) => ({
 	invite: await inviteForRedirect(getPrisma({ context }), getRedirectToFromSearchParams(new URL(request.url).searchParams)),
+	google: googleConfig(context) !== null,
 })
 
 export const action = async ({ request, context }: ActionFunctionArgs) => {
@@ -62,7 +65,7 @@ export const action = async ({ request, context }: ActionFunctionArgs) => {
 				// Track login event (non-blocking, uses waitUntil)
 				trackEvent('login', { method: 'email' }, request, context)
 
-				return createUserSessionAndRedirect({ id: existingUser.id, email: existingUser.email }, context, redirectTo, request)
+				return createUserSessionAndRedirect(existingUser, context, redirectTo, request)
 			} else {
 				throw invalid
 			}
@@ -75,7 +78,7 @@ export const action = async ({ request, context }: ActionFunctionArgs) => {
 export default function Component() {
 	const fetcher = useFetcher()
 	const [searchParams] = useSearchParams()
-	const { invite } = useLoaderData<typeof loader>()
+	const { invite, google } = useLoaderData<typeof loader>()
 	const prefillEmail = invite?.email ?? ''
 	const prefilled = prefillEmail !== ''
 	const [showPassword, setShowPassword] = useState(false)
@@ -134,6 +137,7 @@ export default function Component() {
 						Log In
 					</StatusButton>
 				</form>
+				{google && <GoogleSignInLink />}
 				<p className='mt-4 text-center text-sm'>
 					Don't have an account?{' '}
 					<Link to={`${routes.signup}?${searchParams.toString()}`} className='underline'>

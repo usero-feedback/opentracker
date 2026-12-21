@@ -16,7 +16,7 @@ export function normaliseEmail(email: string): string {
 	return email.trim().toLowerCase()
 }
 
-function base64Url(bytes: ArrayBuffer): string {
+export function base64Url(bytes: ArrayBuffer): string {
 	return btoa(String.fromCharCode(...new Uint8Array(bytes)))
 		.replace(/\+/g, '-')
 		.replace(/\//g, '_')
