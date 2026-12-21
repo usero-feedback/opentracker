@@ -52,6 +52,14 @@ export async function clipboardText(page: Page): Promise<string> {
 	}
 }
 
+// Reloads like the browser's own button; page.reload() adds a history entry in Firefox, so Back would lead to the same page
+export async function reloadInPlace(page: Page): Promise<void> {
+	const loaded = page.waitForEvent('load')
+	await page.evaluate(() => void setTimeout(() => location.reload()))
+	await loaded
+	await waitForHydration(page)
+}
+
 // Opens the board and waits for its live socket; the handshake finishes just after the socket is created
 export async function openBoard(page: Page, projectId: string, search = ''): Promise<void> {
 	const socket = page.waitForEvent('websocket', ws => ws.url().endsWith(`/tracker/${projectId}/live`))

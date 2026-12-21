@@ -7,6 +7,7 @@ import {
 	mcp,
 	openBoard,
 	PROJECT_URL,
+	reloadInPlace,
 	signupFreshUser,
 	waitForHydration,
 } from '../utils/fixtures'
@@ -95,8 +96,7 @@ test.describe('Back', () => {
 		await page.getByRole('button', { name: /^My work/ }).click()
 		await story(page, 'Mine').click()
 		await expect(close(page)).toBeVisible()
-		await page.reload()
-		await waitForHydration(page)
+		await reloadInPlace(page)
 		await expect(close(page)).toBeVisible()
 		await page.goBack()
 		await expect(page.getByRole('heading', { name: 'My work' })).toBeVisible()
