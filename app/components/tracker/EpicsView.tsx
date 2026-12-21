@@ -6,7 +6,9 @@ import {
 	TouchSensor,
 	useSensor,
 	useSensors,
+	type DragCancelEvent,
 	type DragEndEvent,
+	type DragStartEvent,
 } from '@dnd-kit/core'
 import { SortableContext, sortableKeyboardCoordinates, useSortable, verticalListSortingStrategy } from '@dnd-kit/sortable'
 import { CSS } from '@dnd-kit/utilities'
@@ -30,6 +32,7 @@ import { formatProjectedDate, type EpicProjection } from '~/utils/iteration-plan
 import { LIST_WINDOW } from '~/utils/list-window'
 import { useBoardViewer } from './BoardAccess'
 import { storyAnnouncements } from './dnd-announcements'
+import { refocusMoved, useKeyboardDragCancel } from './keyboard-drag'
 import { EpicIcon } from './EpicMark'
 import { SaveMark } from './SaveMark'
 import { ShowMore } from './ShowMore'
@@ -296,6 +299,7 @@ function EpicRow({ epic, projection, isOpen, onOpen, groups, renderStory }: Epic
 						{...attributes}
 						onClick={e => e.stopPropagation()}
 						aria-label={`Move ${epic.name}`}
+						data-epic-handle={epic.id}
 						className={cn(
 							'-ml-1.5 shrink-0 rounded text-slate-500 group-hover:text-slate-300 focus-visible:text-slate-200 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-slate-400',
 							!canDrag && 'invisible',
@@ -457,8 +461,23 @@ export function EpicsView({
 		return storyAnnouncements(id => names.get(id))
 	}, [epics])
 
-	const handleDragEnd = ({ active, over }: DragEndEvent) => {
+	const [movingByKeyboard, setMovingByKeyboard] = useState(false)
+	useKeyboardDragCancel(movingByKeyboard)
+	const list = useRef<HTMLUListElement>(null)
+	const handleDragStart = ({ activatorEvent }: DragStartEvent) => {
+		setMovingByKeyboard(activatorEvent instanceof KeyboardEvent)
+		onDragging(true)
+	}
+	const stopDragging = ({ active }: DragCancelEvent) => {
 		onDragging(false)
+		setMovingByKeyboard(false)
+		// Reordering the rows can drop the focus from the handle
+		if (movingByKeyboard) refocusMoved(() => list.current?.querySelector<HTMLElement>(`[data-epic-handle="${active.id}"]`))
+	}
+
+	const handleDragEnd = (event: DragEndEvent) => {
+		stopDragging(event)
+		const { active, over } = event
 		if (!over || over.id === active.id) return
 		const rank = shown.findIndex(e => e.id === over.id) + 1
 		if (rank === 0) return
@@ -494,13 +513,13 @@ export function EpicsView({
 					id='epics-dnd'
 					sensors={sensors}
 					collisionDetection={closestCenter}
-					onDragStart={() => onDragging(true)}
+					onDragStart={handleDragStart}
 					onDragEnd={handleDragEnd}
-					onDragCancel={() => onDragging(false)}
-					accessibility={{ announcements, screenReaderInstructions: epicInstructions }}
+					onDragCancel={stopDragging}
+					accessibility={{ announcements, screenReaderInstructions: epicInstructions, restoreFocus: false }}
 				>
 					<SortableContext items={shown.map(e => e.id)} strategy={verticalListSortingStrategy}>
-						<ul>
+						<ul ref={list}>
 							{shown.map(epic => (
 								<EpicRow
 									key={epic.id}

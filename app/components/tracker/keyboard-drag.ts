@@ -76,6 +76,15 @@ export function useKeyboardDragCancel(moving: boolean) {
 	}, [moving])
 }
 
+/** Gives the focus back to what was moved by keyboard, unless the person has gone on to something else. */
+export function refocusMoved(find: () => HTMLElement | null | undefined, onDialog?: () => void) {
+	if (pointerLast) return
+	requestAnimationFrame(() => {
+		if (document.activeElement === document.body) find()?.focus()
+		else if (document.activeElement?.closest('[role="dialog"]')) onDialog?.()
+	})
+}
+
 const ARROWS: readonly string[] = [KeyboardCode.Up, KeyboardCode.Down, KeyboardCode.Left, KeyboardCode.Right]
 
 /** Arrow keys step a picked up card from card to card; the pointer drops wherever it is. */

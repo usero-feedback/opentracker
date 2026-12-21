@@ -158,6 +158,51 @@ test.describe('Epics', () => {
 		await expect(story(page, 'Charge tax').getByRole('img', { name: 'Epic' })).toHaveCount(0)
 	})
 
+	test('an epic picked up by keyboard goes back when you turn to the mouse or a field', async ({ page }) => {
+		await signupFreshUser(page)
+		await createProject(page, 'Put back')
+		await waitForHydration(page)
+		await openView(page, 'Epics')
+		for (const name of ['First', 'Second', 'Third']) await addEpic(page, name)
+		let saves = 0
+		page.on('request', r => {
+			if (r.method() === 'POST' && (r.postData() ?? '').includes('updateEpic')) saves++
+		})
+		const handle = page.getByRole('button', { name: 'Move First' })
+		const pickUp = async () => {
+			await handle.focus()
+			await page.keyboard.press('Space')
+			await expect(handle).toHaveAttribute('aria-pressed', 'true')
+			await page.waitForTimeout(100)
+			await page.keyboard.press('ArrowDown')
+			await page.waitForTimeout(300)
+		}
+
+		await pickUp()
+		const field = page.getByRole('textbox', { name: 'New epic' })
+		await field.click()
+		await page.keyboard.type('a b')
+		await expect(field).toHaveValue('a b')
+		await expect(field).toBeFocused()
+		await expect(handle).not.toHaveAttribute('aria-pressed', 'true')
+
+		await pickUp()
+		await page.getByRole('button', { name: 'Open Third' }).click()
+		await expect(page.getByRole('button', { name: 'Close Third' })).toBeVisible()
+		await expect(handle).not.toHaveAttribute('aria-pressed', 'true')
+
+		// Dropped or put back by keyboard, its handle keeps the focus
+		await pickUp()
+		await page.keyboard.press('Escape')
+		await expect(handle).toBeFocused()
+		expect(saves).toBe(0)
+		expect(await epicOrder(page)).toEqual(['First', 'Second', 'Third'])
+		await pickUp()
+		await act(page, 'updateEpic', () => page.keyboard.press('Space'))
+		expect(await epicOrder(page)).toEqual(['Second', 'First', 'Third'])
+		await expect(handle).toBeFocused()
+	})
+
 	test('a refused reorder says so and puts the order back', async ({ page }) => {
 		await signupFreshUser(page)
 		await createProject(page, 'Refused')
