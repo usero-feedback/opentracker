@@ -34,6 +34,8 @@ export const TOO_MUCH = 'That is too much to search for at once. Use fewer words
 // D1 fails a statement with about 97 conditions in a row or 100 bound values
 const MAX_VALUES = 80
 const MAX_IDS = 40
+// Each of these reads the project's comments again: 26 of them read a million rows in a project of 20,000 stories
+const MAX_WORD_SCANS = 8
 // D1 fails a LIKE pattern over 50 bytes, and Prisma puts a % at each end
 const LIKE_BYTES = 48
 
@@ -251,10 +253,19 @@ function whereNode(node: SearchNode, term: (term: SearchTerm) => Where): Where {
 	}
 }
 
-/** How many values a filter binds, near enough. */
-function valuesIn(where: unknown): number {
-	if (Array.isArray(where)) return where.reduce((sum: number, item: unknown) => sum + valuesIn(item), 0)
-	return typeof where === 'object' && where !== null ? valuesIn(Object.values(where)) : 1
+/** How many values and conditions a filter has, near enough; an empty list or filter is still a condition. */
+function sizeOf(where: unknown): number {
+	const parts: unknown[] = typeof where === 'object' && where !== null ? Object.values(where) : []
+	return parts.length === 0 ? 1 : parts.reduce((sum: number, part) => sum + sizeOf(part), 0)
+}
+
+/** Words in an OR or excluded; the rest stop at the first a story lacks. */
+function wordScans(node: SearchNode | null, alone = false): number {
+	if (node === null) return 0
+	if (node.kind === 'and' || node.kind === 'or')
+		return node.nodes.reduce((sum, n) => sum + wordScans(n, alone || node.kind === 'or'), 0)
+	if (node.kind === 'not') return wordScans(node.node, true)
+	return alone && node.kind === 'text' ? 1 : 0
 }
 
 /** Every term must match and one of them rules accepted stories out, so there are none to count. */
@@ -273,7 +284,7 @@ export async function searchStories(
 ): Promise<SearchAnswer> {
 	const query = parseSearch(text)
 	if (query.root === null && !query.includeDone) return { ok: true, rows: [], total: 0, named: [], acceptedToo: 0 }
-	if (idsIn(query).length > MAX_IDS) return { ok: false, error: TOO_MUCH }
+	if (idsIn(query).length > MAX_IDS || wordScans(query.root) > MAX_WORD_SCANS) return { ok: false, error: TOO_MUCH }
 	const names = await lookUpNames(prisma, projectId, who, query)
 
 	const base: Where[] = [{ projectId }, filter, { state }]
@@ -283,7 +294,7 @@ export async function searchStories(
 		{ id: { notIn: lead } },
 		query.root === null ? {} : whereNode(query.root, term => whereTerm(term, names, projectId, who.access)),
 	]
-	if (valuesIn(matches) > MAX_VALUES) return { ok: false, error: TOO_MUCH }
+	if (sizeOf(matches) > MAX_VALUES) return { ok: false, error: TOO_MUCH }
 
 	// An id finds its story accepted or not; other accepted stories only when asked for
 	const includeDone = query.includeDone || state === 'accepted'

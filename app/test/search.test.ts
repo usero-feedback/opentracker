@@ -268,11 +268,17 @@ describe('odd input', () => {
 		const tooMuch = [
 			'a b c d e f g h i j k l m n o p q r s t u v w x y z a1 b1 c1',
 			`id:${Array.from({ length: 60 }, (_, i) => i).join(',')}`,
-			Array.from({ length: 40 }, () => 'x').join(' OR '),
+			'a OR b OR c OR d OR e OR f OR g OR h OR i',
+			'-a -b -c -d -e -f -g -h -i',
+			'card -(a b c d e f g h i)',
+			// An id nobody has is still a condition
+			'id:9 '.repeat(100).trim(),
 			`${'('.repeat(40)}${'a OR (b '.repeat(40)}`.trim(),
 		]
 		for (const query of tooMuch) expect(await ask(query), query.slice(0, 40)).toEqual({ query, error: TOO_MUCH })
 		// The most one search can hold still runs
+		expect(await numbers('zq OR zw OR zx OR zv OR zk OR zj OR zy OR stripe')).toEqual([1])
+		expect(await numbers(Array.from({ length: 70 }, () => 'name:card').join(' '))).toEqual([4, 1])
 		expect(await numbers('card '.repeat(24).trim())).toEqual([4, 2, 1])
 		expect((await board('x'.repeat(5000))).rows).toEqual([])
 	})
@@ -442,6 +448,45 @@ describe('MCP and REST', () => {
 	it('no longer fail on a search longer than D1 takes in one pattern', async () => {
 		expect(listed(await mcp({ search: LONG_PHRASE }))).toEqual([7])
 	})
+})
+
+describe('a project of 20,000 stories', () => {
+	it('is searched whole, in a few statements, and answers with one page', async () => {
+		const big = await prisma.project.create({ data: { name: 'Big', userId: users.ana.id, pivotalIdsFrom: null } })
+		const upTo = 'WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 20000)'
+		await test.db.batch([
+			test.db
+				.prepare(
+					`INSERT INTO Story (id, number, projectId, title, description, type, state, position, acceptedAt, updatedAt)
+					${upTo} SELECT 'big' || i, i, ?1, 'Story number ' || i, hex(randomblob(1000)) || iif(i % 5000 = 0, ' platypus', ''),
+					'feature', iif(i <= 19000, 'accepted', iif(i % 2, 'unstarted', 'unscheduled')), i, iif(i <= 19000, i, NULL), 0 FROM n`,
+				)
+				.bind(big.id),
+			test.db.prepare(
+				`INSERT INTO Comment (id, storyId, content, updatedAt)
+				${upTo} SELECT 'bigc' || i, 'big' || i, hex(randomblob(150)) || iif(i IN (3, 19500), ' wombat', ''), 0 FROM n`,
+			),
+		])
+		const { client, count, reset } = countingClient(test.db)
+		const find = async (query: string) => {
+			reset()
+			const found = await searchStories(client, big.id, query, { access: 'owner', userId: users.ana.id }, { limit: 200 })
+			expect(count(), query).toBeLessThanOrEqual(6)
+			if (!found.ok) throw new Error(found.error)
+			return { numbers: found.rows.map(r => r.number), total: found.total, acceptedToo: found.acceptedToo }
+		}
+		try {
+			expect(await find('platypus')).toEqual({ numbers: [20000], total: 1, acceptedToo: 3 })
+			expect(await find('platypus includedone:true')).toEqual({ numbers: [20000, 15000, 10000, 5000], total: 4, acceptedToo: 0 })
+			expect(await find('wombat')).toEqual({ numbers: [19500], total: 1, acceptedToo: 1 })
+			const everything = await find('story includedone:true')
+			expect(everything).toMatchObject({ total: 20000 })
+			expect(everything.numbers).toHaveLength(200)
+			expect(everything.numbers.slice(0, 2)).toEqual([19001, 19003])
+		} finally {
+			await client.$disconnect()
+		}
+	}, 60_000)
 })
 
 describe('the statements it sends', () => {
