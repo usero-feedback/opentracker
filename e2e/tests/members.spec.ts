@@ -53,6 +53,25 @@ async function acceptAsNewUser(browser: Browser, link: string, email: string, pr
 	return { page, close: () => context.close() }
 }
 
+// Keeps every change made on the Members page from reaching the server until released
+async function holdChanges(page: Page) {
+	const gate = Promise.withResolvers<void>()
+	await page.route(
+		url => url.pathname.endsWith('/members.data'),
+		async route => {
+			if (route.request().method() === 'POST') await gate.promise
+			await route.continue()
+		},
+	)
+	return {
+		release: async () => {
+			const saved = page.waitForResponse(r => r.request().method() === 'POST')
+			gate.resolve()
+			await saved
+		},
+	}
+}
+
 async function removeMember(page: Page, email: string) {
 	const name = email.slice(0, email.indexOf('@'))
 	const row = page
@@ -186,5 +205,30 @@ test.describe('Team members', () => {
 				expect.objectContaining({ field: 'owner', actor: ownerName, oldValue: memberEmail, newValue: null }),
 			]),
 		})
+	})
+
+	test('a role change shows at once and keeps the person in the list', async ({ page, browser }) => {
+		test.setTimeout(90_000)
+		await signupFreshUser(page)
+		const projectId = await createProject(page, 'Team board')
+		await page.goto(`/tracker/${projectId}/members`)
+		await waitForHydration(page)
+		const email = generateTestEmail()
+		const member = await acceptAsNewUser(browser, await invite(page, email, 'member'), email, projectId)
+		await member.close()
+		await page.reload()
+		await waitForHydration(page)
+
+		const role = page.getByRole('combobox', { name: `Role for ${email.slice(0, email.indexOf('@'))}` })
+		const held = await holdChanges(page)
+		await role.focus()
+		const sent = page.waitForRequest(r => r.method() === 'POST')
+		await role.selectOption('viewer')
+		await sent
+		await expect(role).toHaveValue('viewer')
+		await expect(role).toBeFocused()
+		await held.release()
+		await page.reload()
+		await expect(role).toHaveValue('viewer')
 	})
 })

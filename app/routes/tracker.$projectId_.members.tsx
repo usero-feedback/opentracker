@@ -1,7 +1,7 @@
 import { ArrowLeft, Check, Copy } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
 import type { ActionFunctionArgs, LoaderFunctionArgs, MetaFunction } from 'react-router'
-import { data, Link, redirect, useFetcher, useLoaderData } from 'react-router'
+import { data, Link, redirect, useFetcher, useLoaderData, type Fetcher } from 'react-router'
 import { z } from 'zod'
 import { GeneralErrorBoundary } from '~/components/GeneralErrorBoundary'
 import { cn } from '~/lib/utils'
@@ -9,7 +9,7 @@ import { EmailSchema } from '~/types'
 import { contextToBackendConfig } from '~/utils/backendConfig'
 import { boardAccess, canManage, displayName, MEMBER_ROLES, membershipOf, type MemberRole } from '~/utils/board-access'
 import { getPrisma } from '~/utils/db.server'
-import { deserialise, jsonToFormData } from '~/utils/deserialise'
+import { deserialise, formDataToJson, jsonToFormData } from '~/utils/deserialise'
 import { isEmailConfigured, sendEmailViaSES } from '~/utils/email.server'
 import { inviteEmail } from '~/utils/invite-email'
 import {
@@ -180,6 +180,9 @@ const quietButton =
 // A row's actions sit under the name on phones, lined up with it, and beside it from sm up
 const controls = '-ml-2 flex w-full items-center gap-1 pl-11 sm:ml-0 sm:w-auto sm:pl-0'
 
+/** The change on its way to the server, if there is one. */
+const pendingChange = ({ formData }: Fetcher): Record<string, unknown> => (formData?.has('json') ? formDataToJson(formData) : {})
+
 function useCopy() {
 	const [copied, setCopied] = useState<string | null>(null)
 	const copy = async (text: string) => {
@@ -334,9 +337,9 @@ function MemberRow({
 }) {
 	const fetcher = useFetcher<MembersActionData>()
 	const [confirming, setConfirming] = useState(false)
-	const pendingRole = fetcher.formData?.get('role')
-	const role = typeof pendingRole === 'string' ? RoleSchema.catch(member.role).parse(pendingRole) : member.role
-	const removing = fetcher.state !== 'idle' && fetcher.formData?.get('type') !== 'changeRole'
+	const pending = pendingChange(fetcher)
+	const role = pending.type === 'changeRole' ? RoleSchema.catch(member.role).parse(pending.role) : member.role
+	const removing = pending.type === 'remove' || pending.type === 'leave'
 	const leaveLabel = isMe ? 'Leave' : 'Remove'
 
 	if (removing) return null
@@ -418,7 +421,7 @@ function InviteRow({
 	const expires = new Date(invite.expiresAt)
 	const expired = expires.getTime() <= Date.now()
 	const busy = fetcher.state !== 'idle'
-	if (busy && fetcher.formData?.get('type') === 'revoke') return null
+	if (pendingChange(fetcher).type === 'revoke') return null
 
 	return (
 		<li className='py-3'>
