@@ -187,7 +187,7 @@ export default function Privacy() {
 									Receives the pages you open, what you do on them such as scrolling, and your browser and device. Page titles are
 									included, and a board's title is its name. If you're logged in it also receives your opentracker user id.
 								</p>
-								<p>Signing up and logging in are sent as events. The signup event includes your email address.</p>
+								<p>Signing up and logging in are sent as events.</p>
 							</Row>
 							<Row name='Sentry'>
 								<p>
