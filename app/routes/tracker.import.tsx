@@ -7,9 +7,9 @@ import {
 	abortImport,
 	ImportNotFoundError,
 	ImportRejectedError,
+	importEpics,
 	ImportRequestSchema,
 	importStories,
-	linkImportedBlockers,
 	startImport,
 } from '~/utils/pivotal-import/import.server'
 import { ExportImportRequestSchema, importExportStories, startExportImport } from '~/utils/project-export/import.server'
@@ -41,9 +41,9 @@ export const action = async ({ request, context }: ActionFunctionArgs) => {
 				return Response.json(
 					await importStories(prisma, user.id, input.projectId, input.stories, { secret, token: input.importToken }),
 				)
-			case 'links':
+			case 'epics':
 				return Response.json(
-					await linkImportedBlockers(prisma, user.id, input.projectId, input.numbers, { secret, token: input.importToken }),
+					await importEpics(prisma, user.id, input.projectId, input.epics, { secret, token: input.importToken }),
 				)
 			case 'startExport':
 				return Response.json(await startExportImport(prisma, user.id, input, secret))

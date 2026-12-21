@@ -32,6 +32,7 @@ afterAll(async () => {
 
 interface Seed {
 	title: string
+	pivotalId?: string
 	state: string
 	position: number
 	type?: string
@@ -56,6 +57,7 @@ async function seedProject(name: string, seeds: Seed[]): Promise<string> {
 			data: {
 				projectId: project.id,
 				number: i + 1,
+				pivotalId: seed.pivotalId,
 				title: seed.title,
 				description: seed.description ?? '',
 				type: seed.type ?? 'feature',
@@ -84,6 +86,7 @@ async function board(projectId: string) {
 	const db = createTrackerDb(prisma, projectId)
 	const shape = async (s: Story) => ({
 		number: s.number,
+		pivotalId: s.pivotalId,
 		title: s.title,
 		description: s.description,
 		type: s.type,
@@ -120,7 +123,14 @@ describe('CSV export', () => {
 				description: 'Line one, with a comma\n\n- [x] Parse it\n- [ ] Ship it\n\n"Quoted" end',
 				comments: ['First pass done', 'Looks off on Safari (Bob - Oct 1, 2024)'],
 			},
-			{ title: 'Payouts', state: 'unstarted', position: 3, points: 4, blockedReason: 'Waiting on "bank", keys' },
+			{
+				title: 'Payouts',
+				pivotalId: '187000109',
+				state: 'unstarted',
+				position: 3,
+				points: 4,
+				blockedReason: 'Waiting on "bank", keys',
+			},
 			{
 				title: 'Crash on save',
 				state: 'rejected',
@@ -167,6 +177,7 @@ describe('CSV export', () => {
 				pointScale: plan.pointScale,
 				estimateBugsAndChores: plan.estimateBugsAndChores,
 				labels: plan.labels,
+				nextStoryNumber: plan.stories.length + 1,
 			},
 			secret,
 			now,
@@ -225,7 +236,15 @@ describe('CSV export', () => {
 		const { projectId: copy, importToken } = await startImport(
 			prisma,
 			userId,
-			{ type: 'start', name: 'People copy', projectStart: null, iterationLength: null, velocity: null, labels: [] },
+			{
+				type: 'start',
+				name: 'People copy',
+				projectStart: null,
+				iterationLength: null,
+				velocity: null,
+				labels: [],
+				nextStoryNumber: 2,
+			},
 			secret,
 			now,
 		)
@@ -235,6 +254,18 @@ describe('CSV export', () => {
 			select: { requestedById: true, owners: { select: { userId: true } } },
 		})
 		expect(imported).toEqual({ requestedById: userId, owners: [{ userId }] })
+	})
+
+	it("adds a Pivotal Id column only for a project that has some, so Id is never taken for Pivotal's", async () => {
+		const url = 'http://localhost/tracker/p1'
+		const project = { name: 'Plain', url, calendar: fixedCalendar(daysAgo(60), 7) }
+		const plain = await loadExportStories(prisma, await seedProject('Plain', [{ title: 'Here', state: 'started', position: 0 }]))
+		const csv = exportPivotalCsv(project, plain)
+		expect(csv).not.toContain('Pivotal Id')
+		expect(buildImportPlan(parsePivotalCsv(csv), now).stories[0].pivotalId).toBeNull()
+
+		const mixed = exportPivotalCsv(project, [...plain, { ...plain[0], number: 2, pivotalId: '187000109' }])
+		expect(buildImportPlan(parsePivotalCsv(mixed), now).stories.map(s => s.pivotalId)).toEqual([null, '187000109'])
 	})
 
 	it('names the file the way the importer reads a project name back', () => {

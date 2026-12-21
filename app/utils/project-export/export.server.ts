@@ -97,6 +97,7 @@ async function loadPage(
 		select: {
 			id: true,
 			number: true,
+			pivotalId: true,
 			type: true,
 			title: true,
 			description: true,
@@ -161,6 +162,7 @@ async function loadPage(
 	return stories.map(story => ({
 		id: story.id,
 		number: story.number,
+		pivotalId: story.pivotalId,
 		type: StoryType.parse(story.type),
 		title: story.title,
 		description: story.description,

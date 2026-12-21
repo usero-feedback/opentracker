@@ -14,7 +14,7 @@ import {
 	pivotalCalendar,
 	pivotalVelocity,
 	projectNameFromFileName,
-	rewriteBlockerRefs,
+	linkToImported,
 	storyRefs,
 } from './mapping'
 import { parsePivotalCsv, type PivotalStory } from './pivotal'
@@ -25,6 +25,7 @@ function pivotal(overrides: Partial<PivotalStory>): PivotalStory {
 	return {
 		row: 2,
 		id: '',
+		pivotalId: '',
 		title: 'A story',
 		labels: [],
 		iteration: null,
@@ -269,6 +270,7 @@ describe('buildImportPlan on a full export', () => {
 			estimatesAdjusted: 0,
 			deadlinesDropped: 0,
 			epics: 1,
+			links: 0,
 		})
 		expect(plan.labels).toContain('billing v2')
 		expect(plan.epics).toHaveLength(1)
@@ -290,6 +292,7 @@ describe('buildImportPlan on a full export', () => {
 
 	it('numbers stories oldest first', () => {
 		expect(plan.stories[0].title).toBe('Mobile app')
+		expect(plan.stories.map(s => s.number)).toEqual(plan.stories.map((_, i) => i + 1))
 		expect(plan.stories.map(s => s.createdAt)).toEqual([...plan.stories.map(s => s.createdAt)].sort())
 	})
 
@@ -314,21 +317,36 @@ describe('buildImportPlan on a full export', () => {
 		])
 	})
 
-	it('keeps blocker ids as written and carries each Pivotal id, for the import to link once numbers exist (audit B3)', () => {
-		expect(byTitle('Invoice PDF export').blockedReason).toBe('#187000109')
-		expect(byTitle('CSV export of invoices').pivotalId).toBe('187000109')
+	it('names blockers by the number their story gets, in the blocked reason and the Blockers section only', () => {
+		const text = '#187000109'
+		const [first, second] = buildImportPlan(
+			[
+				pivotal({
+					id: '187000106',
+					description: `See ${text}`,
+					branches: [text],
+					blockers: [{ text: `${text} first`, resolved: true }],
+				}),
+				pivotal({ id: '187000109', blockers: [{ text: 'Waiting on #187000106', resolved: false }] }),
+			],
+			NOW,
+		).stories
+		expect(first.description).toBe(
+			`See ${text}\n\n---\n\nPivotal #187000106.\n\n**Blockers**\n- TR-2 first (resolved)\n\n**Branches**\n- \`${text}\``,
+		)
+		expect(second).toMatchObject({ number: 2, pivotalId: '187000109', blockedReason: 'Waiting on TR-1' })
 	})
 
-	it('rewrites the blocked reason and the Blockers section, and nothing else in the description', () => {
-		const refs = storyRefs(new Map([['187000109', 13]]))
-		const story = {
-			description: 'See #187000109 in the body\n\n---\n\n**Blockers**\n- #187000109 (resolved)\n\n**Branches**\n- `#187000109`',
-			blockedReason: 'Waiting on #187000109',
-		}
-		expect(rewriteBlockerRefs(story, refs)).toEqual({
-			description: 'See #187000109 in the body\n\n---\n\n**Blockers**\n- TR-13 (resolved)\n\n**Branches**\n- `#187000109`',
-			blockedReason: 'Waiting on TR-13',
-		})
+	it("takes an id for Pivotal's only when the file came from there", () => {
+		const url = 'https://tracker.example.com/tracker/p1?story=12'
+		const idOf = (row: Partial<PivotalStory>) => buildImportPlan([pivotal(row)], NOW).stories[0].pivotalId
+		expect(idOf({ id: '187000109', url: 'https://www.pivotaltracker.com/story/show/187000109' })).toBe('187000109')
+		expect(idOf({ id: '187000109' })).toBe('187000109')
+		expect(idOf({ id: 'ABC-1' })).toBeNull()
+		expect(idOf({ id: '12', url })).toBeNull()
+		expect(idOf({ id: '12', url, pivotalId: '187000109' })).toBe('187000109')
+		// Exported here before the column existed
+		expect(idOf({ id: '12', url, description: 'Body\n\n---\n\nPivotal #187000109.' })).toBe('187000109')
 	})
 
 	it('keeps the text of a blocker naming a story outside the file', () => {
@@ -343,7 +361,7 @@ describe('buildImportPlan on a full export', () => {
 	})
 
 	it('marks stories with an open blocker as blocked', () => {
-		expect(byTitle('Invoice PDF export').blockedReason).toBe('#187000109')
+		expect(byTitle('Invoice PDF export').blockedReason).toBe(`TR-${byTitle('CSV export of invoices').number}`)
 		expect(byTitle('Sign up with Google').blockedReason).toBeNull()
 	})
 
@@ -415,8 +433,45 @@ describe('owners and requesters from Pivotal names', () => {
 	})
 })
 
+describe('linkToImported', () => {
+	const link = (id: number) => `https://www.pivotaltracker.com/story/show/${id}`
+	const plan = buildImportPlan(
+		[
+			pivotal({
+				id: '187000101',
+				url: link(187000101),
+				description: `After ${link(187000102)}, not ${link(999)}`,
+				comments: [{ text: `Same as ${link(187000102)}`, author: 'Ana Lopez', date: NOW }],
+				tasks: [{ text: `Check ${link(187000102)}`, done: false }],
+			}),
+			pivotal({ id: '187000102', url: link(187000102) }),
+			pivotal({ type: 'epic', title: 'Billing', description: `Starts with ${link(187000101)}` }),
+		],
+		NOW,
+	)
+
+	it('points links in descriptions, comments and epics at the stories in the file, and counts them', () => {
+		const { stories, epics, links } = linkToImported(plan, number => `/s/${number}`)
+		expect(stories[0].description).toBe(
+			`After /s/2, not ${link(999)}\n\n---\n\n[Pivotal #187000101](${link(187000101)}).\n\n**Tasks**\n- [ ] Check /s/2`,
+		)
+		expect(stories[0].comments[0].content).toBe('**Ana Lopez**, 17 Dec 2026\n\nSame as /s/2')
+		// The note of where a story came from still names Pivotal
+		expect(stories[1].description).toBe(plan.stories[1].description)
+		expect(epics[0].description).toBe('Starts with /s/1')
+		expect(links).toBe(4)
+		expect(plan.summary.links).toBe(4)
+	})
+
+	it('leaves the plan itself as the file had it', () => {
+		linkToImported(plan, () => 'x')
+		expect(plan.stories[0].description).toContain(`After ${link(187000102)}`)
+	})
+})
+
 describe('chunkStories', () => {
 	const story = (comments: number, labels: number, owners = 0): ImportStory => ({
+		number: 1,
 		requestedBy: null,
 		ownedBy: Array.from({ length: owners }, (_, i) => `o${i}@example.com`),
 		pivotalId: null,

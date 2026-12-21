@@ -6,7 +6,15 @@ import { abortImport, ImportNotFoundError, importStories, startImport } from './
 
 const SECRET = 'test-secret'
 const NOW = new Date('2026-12-17T12:00:00Z')
-const start = { type: 'start' as const, name: 'Imported', projectStart: null, iterationLength: null, velocity: null, labels: [] }
+const start = {
+	type: 'start' as const,
+	name: 'Imported',
+	projectStart: null,
+	iterationLength: null,
+	velocity: null,
+	labels: [],
+	nextStoryNumber: 1,
+}
 
 describe('import token', () => {
 	it('is valid only for the same user, project and secret, within its lifetime', async () => {

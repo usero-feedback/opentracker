@@ -28,6 +28,7 @@ describe('create_story retry', () => {
 	const created: Story = {
 		id: 'ok',
 		number: 1,
+		pivotalId: null,
 		title: 't',
 		description: '',
 		type: 'feature',

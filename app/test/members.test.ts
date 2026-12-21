@@ -43,7 +43,7 @@ import { inviteEmail } from '~/utils/invite-email'
 import { createImportToken } from '~/utils/pivotal-import/import-token'
 import { userActor } from '~/utils/story-events.server'
 import { createTrackerDb } from '~/utils/tracker-db.server'
-import { ImportNotFoundError, linkImportedBlockers } from '~/utils/pivotal-import/import.server'
+import { importEpics, ImportNotFoundError } from '~/utils/pivotal-import/import.server'
 import { applyMigrations, createEmptyDb, createTestDb, MIGRATION_FILES } from './d1'
 import { sessionCookie, testContext } from './context'
 import { errorOf, mcpContext, okOf, runTool } from './mcp'
@@ -311,8 +311,8 @@ describe('board loader and resource routes by role', () => {
 		for (const who of WHO) {
 			const userId = users[who].id
 			const auth = { secret: SECRET, token: await createImportToken(SECRET, userId, projectId) }
-			const run = linkImportedBlockers(prisma, userId, projectId, [], auth)
-			if (who === 'owner' || who === 'member') await expect(run, who).resolves.toEqual({ linked: 0 })
+			const run = importEpics(prisma, userId, projectId, [], auth)
+			if (who === 'owner' || who === 'member') await expect(run, who).resolves.toEqual({ imported: 0 })
 			else await expect(run, who).rejects.toBeInstanceOf(ImportNotFoundError)
 		}
 	})

@@ -16,6 +16,7 @@ import {
 } from '../pivotal-import/chunks'
 import { createImportToken } from '../pivotal-import/import-token'
 import { createImportedEpics, createLabels, type ImportAuth, requireImportProject } from '../pivotal-import/import.server'
+import { importedPivotalId } from '../pivotal-id'
 import { serializeSchedule } from '../project-settings'
 import { type Actor, insertEventRows, type StoryChange, type StoryEventRow, userActor } from '../story-events.server'
 import {
@@ -93,6 +94,7 @@ export async function startExportImport(
 			pointScale: settings.pointScale,
 			estimateBugsAndChores: settings.estimateBugsAndChores,
 			nextStoryNumber: settings.nextStoryNumber,
+			pivotalIdsFrom: null,
 			createdAt: new Date(settings.createdAt),
 		},
 		select: { id: true },
@@ -192,6 +194,7 @@ export async function importExportStories(
 		storyRows.push({
 			id,
 			number: story.number,
+			pivotalId: story.pivotalId ?? importedPivotalId(story.description),
 			projectId,
 			title: story.title,
 			description: story.description,

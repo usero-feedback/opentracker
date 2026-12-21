@@ -7,6 +7,7 @@ import { escapeFormula } from './csv'
 
 export interface ExportStory {
 	number: number
+	pivotalId: string | null
 	title: string
 	description: string
 	type: string
@@ -62,6 +63,8 @@ export function exportPivotalCsv(project: ExportProject, stories: ExportStory[])
 	const commentColumns = Math.max(0, ...stories.map(s => s.comments.length))
 	// Pivotal always had at least one Owned By column
 	const ownerColumns = Math.max(1, ...stories.map(s => s.owners.length))
+	// Id is the number here, so a story from Pivotal carries its old id in a column of ours
+	const hasPivotalIds = stories.some(s => s.pivotalId !== null)
 	const header = [
 		'Id',
 		'Title',
@@ -83,6 +86,7 @@ export function exportPivotalCsv(project: ExportProject, stories: ExportStory[])
 		'Blocker',
 		'Blocker Status',
 		'Pull Request',
+		...(hasPivotalIds ? ['Pivotal Id'] : []),
 		...Array.from({ length: commentColumns }, () => 'Comment'),
 	]
 	const rows = boardOrder(stories).map(story => {
@@ -111,6 +115,7 @@ export function exportPivotalCsv(project: ExportProject, stories: ExportStory[])
 			story.blockedReason ?? '',
 			story.blockedReason === null ? '' : 'unresolved',
 			story.proofUrl ?? '',
+			...(hasPivotalIds ? [story.pivotalId ?? ''] : []),
 			...comments,
 			...Array.from({ length: commentColumns - comments.length }, () => ''),
 		]

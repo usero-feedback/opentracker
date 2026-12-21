@@ -3,6 +3,7 @@ import { BLOCKED_REASON_MAX } from '../blocked'
 import { deadlineArg } from '../deadline'
 import { EPIC_DESCRIPTION_MAX } from '../epics'
 import { DEFAULT_VELOCITY_WINDOW } from '../iterations'
+import { pivotalIdArg } from '../pivotal-id'
 import { MAX_OWNERS } from '../owners'
 import { DEFAULT_POINT_SCALE, POINT_SCALE_NAMES, VELOCITY_WINDOWS } from '../project-settings'
 import { proofUrlArg } from '../proof-url'
@@ -42,6 +43,8 @@ export const ExportCommentSchema = z.object({
 export const ExportStorySchema = z.object({
 	id,
 	number: z.number().int().min(1).max(10_000_000),
+	// Missing from a file made before stories kept it
+	pivotalId: pivotalIdArg.nullable().default(null),
 	type: z.enum(STORY_TYPES),
 	title: z.string().min(1).max(5000),
 	description: z.string().max(200_000),

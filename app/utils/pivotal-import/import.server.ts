@@ -21,10 +21,9 @@ import {
 	type PointScale,
 } from '../project-settings'
 import { proofUrlArg } from '../proof-url'
-import { eventRows, IMPORT_ACTOR, insertEventRows, type StoryChange, type StoryEventRow } from '../story-events.server'
-import { reserveStoryNumbers } from '../story-number'
+import { eventRows, IMPORT_ACTOR, insertEventRows, type StoryEventRow } from '../story-events.server'
+import { pivotalIdArg } from '../pivotal-id'
 import { createImportToken, isValidImportToken } from './import-token'
-import { rewriteBlockerRefs, storyRefs } from './mapping'
 import {
 	COMMENT_ROWS_PER_INSERT,
 	EPIC_ROWS_PER_INSERT,
@@ -42,10 +41,13 @@ const DEFAULT_ITERATION_LENGTH = 7
 const isoDate = z.iso.datetime()
 const labelName = z.string().trim().min(1).max(100)
 
-const pivotalIdArg = z.string().regex(/^\d{1,20}$/)
+const ImportEpicsSchema = z
+	.array(z.object({ label: labelName, description: z.string().max(EPIC_DESCRIPTION_MAX), createdAt: isoDate.nullable() }))
+	.max(2000)
 
 const ImportStorySchema = z
 	.object({
+		number: z.number().int().min(1).max(10_000_000),
 		pivotalId: pivotalIdArg.nullable().default(null),
 		title: z.string().trim().min(1).max(5000),
 		description: z.string().max(200_000),
@@ -82,11 +84,11 @@ export const ImportRequestSchema = z.discriminatedUnion('type', [
 		pointScale: z.enum(POINT_SCALE_NAMES).default(DEFAULT_POINT_SCALE),
 		estimateBugsAndChores: z.boolean().default(false),
 		labels: z.array(labelName).max(2000),
-		epics: z
-			.array(z.object({ label: labelName, description: z.string().max(EPIC_DESCRIPTION_MAX), createdAt: isoDate.nullable() }))
-			.max(2000)
-			.default([]),
+		// Past every story in the file, so one filed during the import can't take a number the file's text already names
+		nextStoryNumber: z.number().int().min(1).max(10_000_001),
 	}),
+	// After the start, because a description can link to stories on the new board
+	z.object({ type: z.literal('epics'), projectId: z.string().min(1), importToken: z.string().min(1), epics: ImportEpicsSchema }),
 	z.object({
 		type: z.literal('stories'),
 		projectId: z.string().min(1),
@@ -95,12 +97,6 @@ export const ImportRequestSchema = z.discriminatedUnion('type', [
 			.array(ImportStorySchema)
 			.min(1)
 			.refine(stories => insertCount(stories) <= MAX_INSERTS_PER_REQUEST, 'Too many stories in one request'),
-	}),
-	z.object({
-		type: z.literal('links'),
-		projectId: z.string().min(1),
-		importToken: z.string().min(1),
-		numbers: z.array(z.object({ pivotalId: pivotalIdArg, number: z.number().int().min(1) })).max(50_000),
 	}),
 	z.object({ type: z.literal('abort'), projectId: z.string().min(1), importToken: z.string().min(1) }),
 ])
@@ -125,7 +121,7 @@ async function requireImportToken(userId: string, projectId: string, auth: Impor
 	}
 }
 
-/** Creates the project with Pivotal's calendar and velocity, plus every label and epic in the export. */
+/** Creates the project with Pivotal's calendar and velocity, plus every label in the export. */
 export async function startImport(
 	prisma: PrismaClient,
 	userId: string,
@@ -134,12 +130,17 @@ export async function startImport(
 	now = new Date(),
 ): Promise<{ projectId: string; importToken: string }> {
 	const project = await prisma.project.create({
-		data: { ...importedProjectFields(input, now), name: input.name, userId, members: ownerMembership(userId) },
+		data: {
+			...importedProjectFields(input, now),
+			name: input.name,
+			userId,
+			members: ownerMembership(userId),
+			nextStoryNumber: input.nextStoryNumber,
+			pivotalIdsFrom: null,
+		},
 		select: { id: true },
 	})
-	const epics = input.epics ?? []
-	await createLabels(prisma, project.id, [...new Set([...input.labels, ...epics.map(e => e.label)])])
-	await createImportedEpics(prisma, project.id, epics, now)
+	await createLabels(prisma, project.id, [...new Set(input.labels)])
 	return { projectId: project.id, importToken: await createImportToken(secret, userId, project.id, now) }
 }
 
@@ -179,7 +180,7 @@ export function placement(
 	return { iteration: iterationNumberAt(calendar, acceptedAt), acceptedAt }
 }
 
-/** Inserts one chunk, numbering stories from the project's counter in the order given. */
+/** Inserts one chunk. */
 export async function importStories(
 	prisma: PrismaClient,
 	userId: string,
@@ -187,7 +188,7 @@ export async function importStories(
 	stories: ImportStoryInput[],
 	auth: ImportAuth,
 	now = new Date(),
-): Promise<{ imported: number; numbers: PivotalNumber[] }> {
+): Promise<{ imported: number }> {
 	const project = await requireImportProject(prisma, userId, projectId, auth, now)
 	const rules = { pointScale: pointScaleOf(project.pointScale), estimateBugsAndChores: project.estimateBugsAndChores }
 	for (const story of stories) {
@@ -202,9 +203,8 @@ export async function importStories(
 		projectId,
 		[...new Set(stories.flatMap(s => s.labels))].filter(name => !known.has(name)),
 	)
-	const [labels, first, members] = await Promise.all([
+	const [labels, members] = await Promise.all([
 		prisma.label.findMany({ where: { projectId }, select: { id: true, name: true } }),
-		reserveStoryNumbers(prisma, projectId, stories.length),
 		listMembers(prisma, projectId),
 	])
 	const labelIds = new Map(labels.map(l => [l.name, l.id]))
@@ -216,15 +216,14 @@ export async function importStories(
 	const labelRows: Prisma.StoryLabelCreateManyInput[] = []
 	const ownerRows: Prisma.StoryOwnerCreateManyInput[] = []
 	const createdEvents: StoryEventRow[] = []
-	const pivotalIdByStoryId = new Map<string, string>()
-	stories.forEach((story, i) => {
+	for (const story of stories) {
 		const id = crypto.randomUUID()
-		if (story.pivotalId !== null) pivotalIdByStoryId.set(id, story.pivotalId)
 		const createdAt = story.createdAt ? new Date(story.createdAt) : now
 		const { iteration, acceptedAt } = placement(story, calendar, now)
 		storyRows.push({
 			id,
-			number: first + i,
+			number: story.number,
+			pivotalId: story.pivotalId,
 			projectId,
 			title: story.title,
 			description: story.description,
@@ -264,71 +263,30 @@ export async function importStories(
 		// A millisecond apart keeps Pivotal's order
 		for (const [n, ownerId] of [...ownerIds].entries())
 			ownerRows.push({ storyId: id, userId: ownerId, createdAt: new Date(now.getTime() + n) })
-	})
-
-	const numbers: PivotalNumber[] = []
-	for (const rows of splitEvery(storyRows, STORY_ROWS_PER_INSERT)) {
-		const created = await prisma.story.createManyAndReturn({ data: rows, select: { id: true, number: true } })
-		for (const { id, number } of created) {
-			const pivotalId = pivotalIdByStoryId.get(id)
-			if (pivotalId !== undefined) numbers.push({ pivotalId, number })
-		}
 	}
+
+	for (const rows of splitEvery(storyRows, STORY_ROWS_PER_INSERT)) await prisma.story.createMany({ data: rows })
 	for (const rows of splitEvery(commentRows, COMMENT_ROWS_PER_INSERT)) await prisma.comment.createMany({ data: rows })
 	for (const rows of splitEvery(labelRows, LABEL_ROWS_PER_INSERT)) await prisma.storyLabel.createMany({ data: rows })
 	for (const rows of splitEvery(ownerRows, OWNER_ROWS_PER_INSERT)) await prisma.storyOwner.createMany({ data: rows })
 	await insertEventRows(prisma, createdEvents)
 	projectChanged(prisma, projectId)
 	queueWebhook(prisma, projectId, IMPORT_ACTOR, { kind: 'import', stories: stories.length })
-	return { imported: stories.length, numbers }
+	return { imported: stories.length }
 }
 
-export interface PivotalNumber {
-	pivotalId: string
-	number: number
-}
-
-/** After the last chunk: blockers naming a Pivotal id in the file now name the story number it got (TR-13). */
-export async function linkImportedBlockers(
+/** The export's epics, on labels the start already made. */
+export async function importEpics(
 	prisma: PrismaClient,
 	userId: string,
 	projectId: string,
-	numbers: PivotalNumber[],
+	epics: z.infer<typeof ImportEpicsSchema>,
 	auth: ImportAuth,
 	now = new Date(),
-): Promise<{ linked: number }> {
+): Promise<{ imported: number }> {
 	await requireImportProject(prisma, userId, projectId, auth, now)
-	const refs = storyRefs(new Map(numbers.map(n => [n.pivotalId, n.number])))
-	const candidates = await prisma.story.findMany({
-		where: { projectId, OR: [{ blockedReason: { contains: '#' } }, { description: { contains: '**Blockers**' } }] },
-		select: { id: true, description: true, blockedReason: true },
-	})
-	const changed = candidates.flatMap(story => {
-		const next = rewriteBlockerRefs(story, refs)
-		const blockedReason = next.blockedReason?.slice(0, BLOCKED_REASON_MAX) ?? null
-		return next.description === story.description && blockedReason === story.blockedReason
-			? []
-			: [{ id: story.id, description: next.description, blockedReason }]
-	})
-	const before = new Map(candidates.map(story => [story.id, story]))
-	// History rows go in after the loop, chunked, so a large links step stays inside the Worker's query cap
-	const events: StoryEventRow[] = []
-	for (const story of changed) {
-		await prisma.story.updateMany({
-			where: { id: story.id, projectId },
-			data: { description: story.description, blockedReason: story.blockedReason },
-		})
-		const old = before.get(story.id)
-		const changes: StoryChange[] = []
-		if (old && old.description !== story.description)
-			changes.push({ field: 'description', oldValue: old.description, newValue: story.description })
-		if (old && old.blockedReason !== story.blockedReason)
-			changes.push({ field: 'blockedReason', oldValue: old.blockedReason, newValue: story.blockedReason })
-		events.push(...eventRows(IMPORT_ACTOR, projectId, story.id, changes))
-	}
-	await insertEventRows(prisma, events)
-	if (changed.length > 0) projectChanged(prisma, projectId)
-	return { linked: changed.length }
+	await createImportedEpics(prisma, projectId, epics, now)
+	return { imported: epics.length }
 }
 
 export async function requireImportProject(prisma: PrismaClient, userId: string, projectId: string, auth: ImportAuth, now: Date) {

@@ -15,6 +15,8 @@ export interface PivotalStory {
 	/** Spreadsheet row number, header is row 1 */
 	row: number
 	id: string
+	/** The Pivotal Id column of a CSV opentracker exported, whose Id is the story's number there */
+	pivotalId: string
 	title: string
 	labels: string[]
 	iteration: number | null
@@ -139,6 +141,7 @@ export function parsePivotalCsv(text: string): PivotalStory[] {
 		return {
 			row,
 			id: first(cells, 'id'),
+			pivotalId: first(cells, 'pivotal id'),
 			title,
 			labels: [
 				...new Set(

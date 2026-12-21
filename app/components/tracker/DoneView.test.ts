@@ -10,6 +10,7 @@ function accepted(id: string, acceptedAt: string, points: number | null): Story 
 	return {
 		id,
 		number: 1,
+		pivotalId: null,
 		title: id,
 		description: '',
 		type: 'feature',

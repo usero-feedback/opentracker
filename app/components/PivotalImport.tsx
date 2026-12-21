@@ -6,9 +6,16 @@ import { cn } from '~/lib/utils'
 import { jsonToFormData } from '~/utils/deserialise'
 import { chunkExportStories, chunkStories } from '~/utils/pivotal-import/chunks'
 import { scaleValues, type PointScale } from '~/utils/project-settings'
-import { buildImportPlan, type ImportPlan, type ImportSummary, projectNameFromFileName } from '~/utils/pivotal-import/mapping'
+import {
+	buildImportPlan,
+	type ImportPlan,
+	type ImportSummary,
+	linkToImported,
+	projectNameFromFileName,
+} from '~/utils/pivotal-import/mapping'
 import { parsePivotalCsv, PivotalImportError } from '~/utils/pivotal-import/pivotal'
 import { ExportFileError, impossibleDeadline, nextNumberAfter, type ProjectExport, readProjectExport } from '~/utils/project-export/format'
+import { storyLink } from '~/utils/story-link'
 
 const MAX_FILE_BYTES = 50 * 1024 * 1024
 // A full export carries every story's history, so it runs larger than a Pivotal CSV
@@ -33,15 +40,14 @@ export function summaryLine(summary: ImportSummary): string {
 }
 
 /** The one line shown on the board after an import. */
-export function resultLine(summary: ImportSummary, pointScale: PointScale, blockersLinked = true): string {
+export function resultLine(summary: ImportSummary, pointScale: PointScale): string {
 	const changed = summary.estimatesAdjusted
 	const scale = scaleValues(pointScale).join(', ')
 	const estimates = changed > 0 ? ` ${count(changed, 'estimate', 'estimates')} rounded up to fit ${scale}.` : ''
 	const dropped = summary.deadlinesDropped
 	const why = dropped === 1 ? 'not a real date' : 'not real dates'
 	const deadlines = dropped > 0 ? ` ${count(dropped, 'deadline', 'deadlines')} left out, ${why}.` : ''
-	const blockers = blockersLinked ? '' : ' Blockers still name Pivotal ids.'
-	return `Imported ${summaryLine(summary)}.${estimates}${deadlines}${blockers}`
+	return `Imported ${summaryLine(summary)}.${estimates}${deadlines}`
 }
 
 function exportSummary(data: ProjectExport): ImportSummary {
@@ -53,6 +59,7 @@ function exportSummary(data: ProjectExport): ImportSummary {
 		estimatesAdjusted: 0,
 		deadlinesDropped: data.stories.filter(s => impossibleDeadline(s) !== null).length,
 		epics: data.epics.length,
+		links: 0,
 	}
 }
 
@@ -84,8 +91,6 @@ export async function readPivotalFile(file: File, memberEmails: readonly string[
 
 const ErrorResponse = z.object({ error: z.string() })
 const StartResponse = z.object({ projectId: z.string(), importToken: z.string() })
-const PivotalNumber = z.object({ pivotalId: z.string(), number: z.number() })
-const ChunkResponse = z.object({ numbers: z.array(PivotalNumber) })
 
 async function post(body: Record<string, unknown>): Promise<unknown> {
 	const response = await fetch(IMPORT_URL, { method: 'POST', body: jsonToFormData(body) })
@@ -97,10 +102,20 @@ async function post(body: Record<string, unknown>): Promise<unknown> {
 	return json
 }
 
+export interface ImportOptions {
+	/** Point links to Pivotal stories that are in the file at the imported ones */
+	rewriteLinks: boolean
+}
+
 /** Creates the project, then sends stories in D1-sized chunks; a failed chunk deletes the half-made project. */
-export function runImport(name: string, source: ImportSource, onProgress: (done: number) => void): Promise<string> {
+export function runImport(
+	name: string,
+	source: ImportSource,
+	options: ImportOptions,
+	onProgress: (done: number) => void,
+): Promise<string> {
 	return source.kind === 'pivotal'
-		? runPivotalImport(name, source.plan, onProgress)
+		? runPivotalImport(name, source.plan, options, onProgress)
 		: runExportImport(name, source.data, onProgress)
 }
 
@@ -140,7 +155,12 @@ export async function runExportImport(name: string, data: ProjectExport, onProgr
 	return projectId
 }
 
-export async function runPivotalImport(name: string, plan: ImportPlan, onProgress: (done: number) => void): Promise<string> {
+export async function runPivotalImport(
+	name: string,
+	plan: ImportPlan,
+	{ rewriteLinks }: ImportOptions,
+	onProgress: (done: number) => void,
+): Promise<string> {
 	const { projectId, importToken } = StartResponse.parse(
 		await post({
 			type: 'start',
@@ -151,14 +171,16 @@ export async function runPivotalImport(name: string, plan: ImportPlan, onProgres
 			pointScale: plan.pointScale,
 			estimateBugsAndChores: plan.estimateBugsAndChores,
 			labels: plan.labels,
-			epics: plan.epics,
+			nextStoryNumber: plan.stories.length + 1,
 		}),
 	)
-	const numbers: Array<z.infer<typeof PivotalNumber>> = []
+	const board = `${window.location.origin}/tracker/${projectId}`
 	try {
+		const { stories: linked, epics } = rewriteLinks ? linkToImported(plan, number => storyLink(board, number)) : plan
+		if (epics.length > 0) await post({ type: 'epics', projectId, importToken, epics })
 		let done = 0
-		for (const stories of chunkStories(plan.stories)) {
-			numbers.push(...ChunkResponse.parse(await post({ type: 'stories', projectId, importToken, stories })).numbers)
+		for (const stories of chunkStories(linked)) {
+			await post({ type: 'stories', projectId, importToken, stories })
 			done += stories.length
 			onProgress(done)
 		}
@@ -166,14 +188,7 @@ export async function runPivotalImport(name: string, plan: ImportPlan, onProgres
 		await post({ type: 'abort', projectId, importToken }).catch(() => undefined)
 		throw error
 	}
-	// Blockers can name stories from any chunk, so they are linked once every story has its number; the import stands either way
-	const linked =
-		numbers.length === 0 ||
-		(await post({ type: 'links', projectId, importToken, numbers }).then(
-			() => true,
-			() => false,
-		))
-	sessionStorage.setItem(importResultKey(projectId), resultLine(plan.summary, plan.pointScale, linked))
+	sessionStorage.setItem(importResultKey(projectId), resultLine(plan.summary, plan.pointScale))
 	return projectId
 }
 

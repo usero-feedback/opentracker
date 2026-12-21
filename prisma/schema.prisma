@@ -140,6 +140,8 @@ model Project {
   estimateBugsAndChores Boolean         @default(false)
   // Story numbers are never reused, even after the newest story is deleted
   nextStoryNumber  Int             @default(1)
+  // Stories imported before pivotalId existed get theirs from their description, from this number on; null once all have
+  pivotalIdsFrom   Int?            @default(0)
   // Anyone can view the board read-only; only the owner can change it
   isPublic         Boolean         @default(false)
   createdAt        DateTime        @default(now())
@@ -151,6 +153,8 @@ model Project {
 model Story {
   id             String       @id @default(cuid())
   number         Int
+  // Its id in Pivotal Tracker, digits only, for a story that came from there
+  pivotalId      String?
   projectId      String
   project        Project      @relation(fields: [projectId], references: [id], onDelete: Cascade)
   title          String
@@ -181,6 +185,7 @@ model Story {
   updatedAt      DateTime     @updatedAt
 
   @@unique([projectId, number])
+  @@index([projectId, pivotalId])
   @@index([projectId])
   // Board order within a state (next_story, list_stories, column reads); replaces [projectId, state]
   @@index([projectId, state, position])

@@ -1,20 +1,20 @@
-import { describe, expect, it, vi } from 'vitest'
+import { describe, expect, it } from 'vitest'
 import fixture from '../../../e2e/fixtures/acme_web_20250320_0915.csv?raw'
-import { chunkStories, EVENT_ROWS_PER_INSERT } from './chunks'
+import { chunkStories, MAX_INSERTS_PER_REQUEST } from './chunks'
 import { computeVelocity, fixedCalendar } from '../iterations'
-import { createTestDb } from '~/test/d1'
+import { countingClient, createTestDb } from '~/test/d1'
 import { listEpics } from '../epics.server'
 import { createTrackerDb } from '../tracker-db.server'
 import {
 	importedProjectFields,
+	importEpics,
 	ImportRejectedError,
 	ImportRequestSchema,
 	importStories,
-	linkImportedBlockers,
 	placement,
 	startImport,
 } from './import.server'
-import { buildImportPlan } from './mapping'
+import { buildImportPlan, linkToImported } from './mapping'
 import { parsePivotalCsv } from './pivotal'
 
 const NOW = new Date('2026-12-17T12:00:00Z')
@@ -87,7 +87,11 @@ describe('ImportRequestSchema', () => {
 			iterationLength: plan.iterationLength,
 			velocity: plan.velocity,
 			labels: plan.labels,
+			nextStoryNumber: plan.stories.length + 1,
 		}
+		expect(ImportRequestSchema.safeParse({ type: 'epics', projectId: 'p1', importToken: 't', epics: plan.epics }).success).toBe(
+			true,
+		)
 		expect(ImportRequestSchema.safeParse(start).success).toBe(true)
 		for (const stories of chunkStories(plan.stories)) {
 			expect(ImportRequestSchema.safeParse({ type: 'stories', projectId: 'p1', importToken: 't', stories }).success).toBe(true)
@@ -124,7 +128,14 @@ describe('importStories point scale', () => {
 		try {
 			const secret = 'test-secret'
 			const user = await prisma.user.create({ data: { email: 'scale@example.com', password: 'x' } })
-			const start = { type: 'start' as const, name: 'Fib', projectStart: null, iterationLength: null, velocity: null }
+			const start = {
+				type: 'start' as const,
+				name: 'Fib',
+				projectStart: null,
+				iterationLength: null,
+				velocity: null,
+				nextStoryNumber: 2,
+			}
 			const fib = await startImport(prisma, user.id, { ...start, pointScale: 'fibonacci', labels: [] }, secret, NOW)
 			const [story] = buildImportPlan(parsePivotalCsv(fixture), NOW).stories
 			const feature = { ...story, type: 'feature' as const, labels: [], comments: [] }
@@ -145,7 +156,7 @@ describe('importStories point scale', () => {
 	})
 })
 
-describe('startImport epics', () => {
+describe('importEpics', () => {
 	it("creates each epic on the label its stories carry, in the file's order", async () => {
 		const { prisma, dispose } = await createTestDb()
 		try {
@@ -155,9 +166,17 @@ describe('startImport epics', () => {
 			// Past one insert, and past the 98 values D1 binds in a query
 			const count = 120
 			const epics = Array.from({ length: count }, (_, i) => ({ label: `epic ${count - i}`, description: '', createdAt: null }))
-			const start = { type: 'start' as const, name: 'Epics', projectStart: null, iterationLength: null, velocity: null }
-			const input = { ...start, labels: [`epic ${count}`], epics: [...epics, epics[0]] }
+			const start = {
+				type: 'start' as const,
+				name: 'Epics',
+				projectStart: null,
+				iterationLength: null,
+				velocity: null,
+				nextStoryNumber: 2,
+			}
+			const input = { ...start, labels: epics.map(e => e.label) }
 			const { projectId, importToken } = await startImport(prisma, user.id, input, secret, NOW)
+			await importEpics(prisma, user.id, projectId, [...epics, epics[0]], { secret, token: importToken }, NOW)
 			const feature = { ...story, points: null, labels: [`epic ${count}`] }
 			await importStories(prisma, user.id, projectId, [feature], { secret, token: importToken }, NOW)
 
@@ -173,63 +192,29 @@ describe('startImport epics', () => {
 	})
 })
 
-describe('linkImportedBlockers', () => {
-	it('writes the history of a large links step in a few chunked inserts, not one per story', async () => {
-		const { prisma, dispose } = await createTestDb()
-		try {
-			const secret = 'test-secret'
-			const user = await prisma.user.create({ data: { email: 'links@example.com', password: 'x' } })
-			const start = { type: 'start' as const, name: 'Links', projectStart: null, iterationLength: null, velocity: null }
-			const { projectId, importToken } = await startImport(prisma, user.id, { ...start, labels: [] }, secret, NOW)
-			const count = 200
-			await prisma.story.createMany({
-				data: Array.from({ length: count }, (_, i) => ({
-					projectId,
-					number: i + 1,
-					title: `Story ${i + 1}`,
-					type: 'feature',
-					blockedReason: `Waiting on #${9000 + i}`,
-				})),
-			})
-			const numbers = Array.from({ length: count }, (_, i) => ({ pivotalId: String(9000 + i), number: i + 1 }))
-			const inserts = vi.spyOn(prisma.storyEvent, 'createMany')
+describe('importStories numbers', () => {
+	const start = {
+		type: 'start' as const,
+		name: 'Acme',
+		projectStart: null,
+		iterationLength: null,
+		velocity: null,
+		pointScale: 'fibonacci' as const,
+		estimateBugsAndChores: true,
+	}
+	const secret = 'test-secret'
 
-			expect(await linkImportedBlockers(prisma, user.id, projectId, numbers, { secret, token: importToken }, NOW)).toEqual({
-				linked: count,
-			})
-			expect(inserts.mock.calls.length).toBe(Math.ceil(count / EVENT_ROWS_PER_INSERT))
-			expect(await prisma.storyEvent.count({ where: { projectId, field: 'blockedReason', actorLabel: 'import' } })).toBe(count)
-		} finally {
-			await prisma.$disconnect()
-			await dispose()
-		}
-	}, 30_000)
-
-	it('links blockers to the numbers stories got, even when a story created mid-import leaves a gap (audit B3)', async () => {
+	it('keeps the numbers the file was given when a story is filed mid-import, so TR-n names the right one (audit B3)', async () => {
 		const plan = buildImportPlan(parsePivotalCsv(fixture), NOW)
 		const { prisma, dispose } = await createTestDb()
 		try {
-			const secret = 'test-secret'
 			const user = await prisma.user.create({ data: { email: 'import@example.com', password: 'x' } })
-			const start = {
-				type: 'start' as const,
-				name: 'Acme',
-				projectStart: null,
-				iterationLength: null,
-				velocity: null,
-				pointScale: plan.pointScale,
-				estimateBugsAndChores: plan.estimateBugsAndChores,
-			}
-			const { projectId, importToken } = await startImport(prisma, user.id, { ...start, labels: plan.labels }, secret, NOW)
+			const nextStoryNumber = plan.stories.length + 1
+			const input = { ...start, labels: plan.labels, nextStoryNumber }
+			const { projectId, importToken } = await startImport(prisma, user.id, input, secret, NOW)
 			const auth = { secret, token: importToken }
-			const blocked = plan.stories.findIndex(s => s.title === 'Invoice PDF export')
-			const blocker = plan.stories.findIndex(s => s.title === 'CSV export of invoices')
-			// The blocked story goes in the first chunk and its blocker in the second, with a live story numbered in between
-			const split = Math.min(blocked, blocker) + 1
-			expect(blocked).toBeLessThan(split)
-
-			const first = await importStories(prisma, user.id, projectId, plan.stories.slice(0, split), auth, NOW)
-			await createTrackerDb(prisma, projectId).createStory({
+			await importStories(prisma, user.id, projectId, plan.stories.slice(0, 5), auth, NOW)
+			const filed = await createTrackerDb(prisma, projectId).createStory({
 				title: 'Filed during the import',
 				description: '',
 				type: 'chore',
@@ -240,35 +225,62 @@ describe('linkImportedBlockers', () => {
 				deadline: null,
 				labels: [],
 			})
-			const second = await importStories(prisma, user.id, projectId, plan.stories.slice(split), auth, NOW)
-			const numbers = [...first.numbers, ...second.numbers]
-			await linkImportedBlockers(prisma, user.id, projectId, numbers, auth, NOW)
+			await importStories(prisma, user.id, projectId, plan.stories.slice(5), auth, NOW)
 
-			const csvExport = await prisma.story.findFirstOrThrow({ where: { projectId, title: 'CSV export of invoices' } })
-			expect(csvExport.number).toBe(blocker + 2)
+			expect(filed.number).toBe(nextStoryNumber)
+			const blocker = await prisma.story.findFirstOrThrow({ where: { projectId, title: 'CSV export of invoices' } })
+			expect(blocker.pivotalId).toBe('187000109')
 			const invoice = await prisma.story.findFirstOrThrow({ where: { projectId, title: 'Invoice PDF export' } })
-			expect(invoice.blockedReason).toBe(`TR-${csvExport.number}`)
-			expect(numbers).toContainEqual({ pivotalId: '187000109', number: csvExport.number })
-
-			// History names the import for the story it created and the link it rewrote
-			const events = await prisma.storyEvent.findMany({
-				where: { storyId: invoice.id },
-				orderBy: { createdAt: 'asc' },
-				select: { field: true, actorLabel: true, actorUserId: true, newValue: true },
-			})
-			expect(events[0]).toEqual({ field: 'created', actorLabel: 'import', actorUserId: null, newValue: 'Invoice PDF export' })
-			expect(events).toContainEqual({
-				field: 'blockedReason',
-				actorLabel: 'import',
-				actorUserId: null,
-				newValue: `TR-${csvExport.number}`,
-			})
+			expect(invoice.blockedReason).toBe(`TR-${blocker.number}`)
 			expect(await prisma.storyEvent.count({ where: { projectId, field: 'created', actorLabel: 'import' } })).toBe(
 				plan.stories.length,
 			)
+			// Nothing left for the backfill of older imports
+			expect((await prisma.project.findUniqueOrThrow({ where: { id: projectId } })).pivotalIdsFrom).toBeNull()
 		} finally {
 			await prisma.$disconnect()
 			await dispose()
 		}
 	})
+
+	it('imports thousands of linked stories with every chunk inside its query budget', async () => {
+		const count = 3000
+		const link = (i: number) => `https://www.pivotaltracker.com/story/show/${187000000 + i}`
+		const rows = Array.from(
+			{ length: count },
+			(_, i) =>
+				`${187000000 + i},Story ${i},api,feature,1,${i % 2 ? 'accepted' : 'unstarted'},p1 - High,"May 1, 2024","May 3, 2024",After ${link((i + 1) % count)},${link(i)},#${187000000 + ((i + 1) % count)},unresolved,https://github.com/a/b/pull/${i},"Like ${link((i + 2) % count)} (Ana - May 2, 2024)"`,
+		)
+		const header =
+			'Id,Title,Labels,Type,Estimate,Current State,Priority,Created at,Accepted at,Description,URL,Blocker,Blocker Status,Pull Request,Comment'
+		const plan = buildImportPlan(parsePivotalCsv([header, ...rows].join('\n')), NOW)
+		expect(plan.summary.links).toBe(count * 2)
+		const { stories } = linkToImported(plan, number => `https://t.example/tracker/p1?story=${number}`)
+
+		const { prisma, db, dispose } = await createTestDb()
+		const counter = countingClient(db)
+		try {
+			const user = await prisma.user.create({ data: { email: 'big@example.com', password: 'x' } })
+			const input = { ...start, labels: plan.labels, nextStoryNumber: count + 1 }
+			const { projectId, importToken } = await startImport(prisma, user.id, input, secret, NOW)
+			const chunks = chunkStories(stories)
+			expect(chunks.length).toBeGreaterThan(1)
+			for (const chunk of chunks) {
+				counter.reset()
+				await importStories(counter.client, user.id, projectId, chunk, { secret, token: importToken }, NOW)
+				// Its access, label and member reads come on top of the inserts
+				expect(counter.count()).toBeLessThanOrEqual(MAX_INSERTS_PER_REQUEST + 10)
+			}
+			expect(await prisma.story.count({ where: { projectId, pivotalId: { not: null } } })).toBe(count)
+			expect(await prisma.story.findFirstOrThrow({ where: { projectId, pivotalId: '187000000' } })).toMatchObject({
+				number: 1,
+				blockedReason: 'TR-2',
+				description: expect.stringMatching(/^After https:\/\/t\.example\/tracker\/p1\?story=2\n/),
+			})
+		} finally {
+			await counter.client.$disconnect()
+			await prisma.$disconnect()
+			await dispose()
+		}
+	}, 120_000)
 })

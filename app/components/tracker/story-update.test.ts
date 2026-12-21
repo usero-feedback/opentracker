@@ -5,6 +5,7 @@ import type { Story } from './types'
 const story: Story = {
 	id: 's1',
 	number: 1,
+	pivotalId: null,
 	title: 'Old title',
 	description: 'Old description',
 	type: 'feature',

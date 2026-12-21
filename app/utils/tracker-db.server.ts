@@ -92,6 +92,8 @@ function mapComment(c: { id: string; content: string; createdAt: Date; author: {
 export interface Story {
 	id: string
 	number: number
+	/** Its id in Pivotal Tracker; null when it didn't come from there */
+	pivotalId: string | null
 	title: string
 	description: string
 	type: StoryType
@@ -193,6 +195,7 @@ export type TextEdits = Partial<Record<'title' | 'description', { text: string; 
 function mapStory(record: {
 	id: string
 	number: number
+	pivotalId: string | null
 	title: string
 	description: string
 	type: string
@@ -229,6 +232,7 @@ function mapStory(record: {
 	return {
 		id: record.id,
 		number: record.number,
+		pivotalId: record.pivotalId,
 		title: record.title,
 		description: record.description,
 		type: record.type as StoryType,
@@ -254,6 +258,7 @@ function mapStory(record: {
 interface ListRecord {
 	id: string
 	number: number
+	pivotalId: string | null
 	title: string
 	description: string
 	type: string
@@ -286,6 +291,7 @@ function mapStoryWithoutComments(record: ListRecord, commentCount: number): Stor
 	return {
 		id: record.id,
 		number: record.number,
+		pivotalId: record.pivotalId,
 		title: record.title,
 		description: record.description,
 		type: record.type as StoryType,

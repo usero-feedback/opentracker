@@ -98,6 +98,7 @@ export default function NewProject() {
 	const [pivotalFile, setPivotalFile] = useState<PivotalFile | null>(null)
 	const [progress, setProgress] = useState<ImportProgress>(null)
 	const [importError, setImportError] = useState<string | null>(null)
+	const [rewriteLinks, setRewriteLinks] = useState(true)
 	// The name we filled in from a file, so picking another file can replace it but never a typed name
 	const prefilledName = useRef('')
 	const {
@@ -142,7 +143,7 @@ export default function NewProject() {
 		setImportError(null)
 		setProgress({ done: 0, total })
 		try {
-			const projectId = await runImport(data.name, pivotalFile.source, done => setProgress({ done, total }))
+			const projectId = await runImport(data.name, pivotalFile.source, { rewriteLinks }, done => setProgress({ done, total }))
 			navigate(`/tracker/${projectId}`)
 		} catch (error) {
 			setImportError(error instanceof Error ? error.message : 'Saving the import failed. Try again.')
@@ -158,6 +159,7 @@ export default function NewProject() {
 			: pivotalFile
 				? 'Import'
 				: 'Create project'
+	const linkCount = pivotalFile?.status === 'ready' ? pivotalFile.summary.links : 0
 	const choosing = !pivotalFile && !fromScratch
 
 	return (
@@ -203,6 +205,21 @@ export default function NewProject() {
 							/>
 							<RHFError errors={errors} name='name' />
 						</div>
+
+						{linkCount > 0 && (
+							<label className='flex items-center gap-2 text-sm text-slate-300'>
+								<input
+									type='checkbox'
+									checked={rewriteLinks}
+									disabled={progress !== null}
+									onChange={e => setRewriteLinks(e.target.checked)}
+									className='h-4 w-4 accent-blue-500'
+								/>
+								{linkCount === 1
+									? 'Point 1 Pivotal link at the imported story'
+									: `Point ${linkCount.toLocaleString('en-US')} Pivotal links at the imported stories`}
+							</label>
+						)}
 
 						{/* An import takes these from the export */}
 						{!pivotalFile && (

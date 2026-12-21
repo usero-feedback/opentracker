@@ -4,23 +4,18 @@ export const CREATE_ATTEMPTS = 6
 
 /** Takes the project's next story number. Call inside createWithRetry: two callers can still race to the same number. */
 export async function reserveStoryNumber(prisma: PrismaClient, projectId: string): Promise<number> {
-	return reserveStoryNumbers(prisma, projectId, 1)
-}
-
-/** Takes `count` consecutive story numbers off the project's counter and returns the first. */
-export async function reserveStoryNumbers(prisma: PrismaClient, projectId: string, count: number): Promise<number> {
 	const [counter, newest] = await Promise.all([
 		prisma.project.update({
 			where: { id: projectId },
-			data: { nextStoryNumber: { increment: count } },
+			data: { nextStoryNumber: { increment: 1 } },
 			select: { nextStoryNumber: true },
 		}),
 		prisma.story.findFirst({ where: { projectId }, orderBy: { number: 'desc' }, select: { number: true } }),
 	])
-	const first = counter.nextStoryNumber - count
+	const first = counter.nextStoryNumber - 1
 	if (!newest || newest.number < first) return first
 	// Rows written around the counter (seed data, moved stories) leave it behind; catch it up
-	await prisma.project.update({ where: { id: projectId }, data: { nextStoryNumber: newest.number + 1 + count } })
+	await prisma.project.update({ where: { id: projectId }, data: { nextStoryNumber: newest.number + 2 } })
 	return newest.number + 1
 }
 

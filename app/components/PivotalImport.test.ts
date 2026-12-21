@@ -14,6 +14,7 @@ function stubImportServer(failing: string[]) {
 	const sent: string[] = []
 	const bodies: unknown[] = []
 	const stored = new Map<string, string>()
+	vi.stubGlobal('window', { location: { origin: 'https://t.example' } })
 	vi.stubGlobal('sessionStorage', { setItem: (key: string, value: string) => stored.set(key, value) })
 	vi.stubGlobal('fetch', async (_url: string, init: { body: FormData }) => {
 		const body = Body.parse(JSON.parse(String(init.body.get('json'))))
@@ -22,7 +23,6 @@ function stubImportServer(failing: string[]) {
 		bodies.push(body)
 		if (failing.includes(type)) return Response.json({ error: 'Nope' }, { status: 500 })
 		if (type === 'start' || type === 'startExport') return Response.json({ projectId: 'p1', importToken: 't' })
-		if (type === 'stories') return Response.json({ imported: 1, numbers: [{ pivotalId: '187000109', number: 7 }] })
 		return Response.json({ ok: true })
 	})
 	return { sent, bodies, stored }
@@ -35,25 +35,34 @@ afterEach(() => {
 describe('runPivotalImport', () => {
 	const plan = buildImportPlan(parsePivotalCsv(fixture))
 
-	it('links blockers after the last chunk', async () => {
+	const options = { rewriteLinks: true }
+
+	it('reserves the numbers its stories carry, then sends epics and stories', async () => {
 		const { sent, bodies, stored } = stubImportServer([])
-		expect(await runPivotalImport('Acme', plan, () => undefined)).toBe('p1')
-		expect(bodies[0]).toMatchObject({ epics: [{ label: 'billing v2' }] })
-		expect(sent.at(-1)).toBe('links')
-		expect(stored.get(importResultKey('p1'))).not.toContain('Blockers')
+		expect(await runPivotalImport('Acme', plan, options, () => undefined)).toBe('p1')
+		expect(sent).toEqual(['start', 'epics', 'stories'])
+		expect(bodies[0]).toMatchObject({ nextStoryNumber: 17 })
+		expect(bodies[1]).toMatchObject({ epics: [{ label: 'billing v2' }] })
+		expect(stored.get(importResultKey('p1'))).toMatch(/^Imported 16 stories/)
 	})
 
-	it('keeps a finished import when linking blockers fails, and says so quietly', async () => {
-		const { sent, stored } = stubImportServer(['links'])
-		expect(await runPivotalImport('Acme', plan, () => undefined)).toBe('p1')
-		expect(sent).not.toContain('abort')
-		expect(stored.get(importResultKey('p1'))).toContain('Blockers still name Pivotal ids.')
+	it('points Pivotal links at the new board, or leaves them when asked to', async () => {
+		const link = 'https://www.pivotaltracker.com/story/show/187000109'
+		const csv = `Id,Title,Type,Current State,Description\n187000108,One,feature,unstarted,See ${link}\n187000109,Two,feature,accepted,`
+		const linked = buildImportPlan(parsePivotalCsv(csv))
+		const sentWith = async (rewriteLinks: boolean) => {
+			const { bodies } = stubImportServer([])
+			await runPivotalImport('Acme', linked, { rewriteLinks }, () => undefined)
+			return JSON.stringify(bodies.at(-1))
+		}
+		expect(await sentWith(true)).toContain('See https://t.example/tracker/p1?story=2')
+		expect(await sentWith(false)).toContain(`See ${link}`)
 	})
 
-	it('still deletes the half-made project when a chunk fails', async () => {
-		const { sent } = stubImportServer(['stories'])
-		await expect(runPivotalImport('Acme', plan, () => undefined)).rejects.toThrow('Nope')
-		expect(sent).toEqual(['start', 'stories', 'abort'])
+	it.each(['epics', 'stories'])('deletes the half-made project when sending %s fails', async type => {
+		const { sent } = stubImportServer([type])
+		await expect(runPivotalImport('Acme', plan, options, () => undefined)).rejects.toThrow('Nope')
+		expect(sent.slice(-2)).toEqual([type, 'abort'])
 	})
 })
 
@@ -83,6 +92,7 @@ describe('runExportImport', () => {
 			{
 				id: 's1',
 				number: 1,
+				pivotalId: null,
 				type: 'feature',
 				title: 'One',
 				description: '',

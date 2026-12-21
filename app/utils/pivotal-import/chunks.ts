@@ -1,8 +1,8 @@
 import type { ImportStory } from './mapping'
 
-// D1 caps a statement at 98 bound values; rows per INSERT for each table's column count
+// D1 caps a statement at 98 bound values; rows per INSERT for each table's column count. Prisma splits a longer one, uncounted
 const BIND_LIMIT = 98
-export const STORY_ROWS_PER_INSERT = Math.floor(BIND_LIMIT / 15)
+export const STORY_ROWS_PER_INSERT = Math.floor(BIND_LIMIT / 19)
 export const COMMENT_ROWS_PER_INSERT = Math.floor(BIND_LIMIT / 5)
 export const LABEL_ROWS_PER_INSERT = Math.floor(BIND_LIMIT / 2)
 export const NEW_LABEL_ROWS_PER_INSERT = Math.floor(BIND_LIMIT / 5)
@@ -14,7 +14,7 @@ export const REMOVAL_ROWS_PER_INSERT = Math.floor(BIND_LIMIT / 9)
 export const OWNER_ROWS_PER_INSERT = Math.floor(BIND_LIMIT / 3)
 export const DELIVERY_ROWS_PER_INSERT = Math.floor(BIND_LIMIT / 6)
 // A full export's story rows also carry startedAt and startedByKeyId, its comments their id and author
-export const EXPORT_STORY_ROWS_PER_INSERT = Math.floor(BIND_LIMIT / 20)
+export const EXPORT_STORY_ROWS_PER_INSERT = Math.floor(BIND_LIMIT / 21)
 export const EXPORT_COMMENT_ROWS_PER_INSERT = Math.floor(BIND_LIMIT / 6)
 
 // A Worker invocation may run 1000 D1 queries; one request stays far below that

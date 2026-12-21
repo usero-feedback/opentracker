@@ -1,9 +1,11 @@
 import { BLOCKED_REASON_MAX } from '../blocked'
 import { normaliseLabelName } from '../label-colors'
+import { importedPivotalId, pivotalIdArg } from '../pivotal-id'
 import { matchesMember, MAX_OWNERS } from '../owners'
 import { isProofUrl } from '../proof-url'
 import { DEFAULT_POINT_SCALE, isOnScale, scaleValues, type PointScale } from '../project-settings'
 import type { StoryState, StoryType } from '../tracker-db.server'
+import { rewriteStoryLinks } from './links'
 import type { PivotalStory } from './pivotal'
 
 export interface ImportComment {
@@ -13,7 +15,8 @@ export interface ImportComment {
 }
 
 export interface ImportStory {
-	/** The Pivotal id, so blockers naming it can point at the story number it gets here */
+	/** Its number on the new board, known up front so other stories' text can name it */
+	number: number
 	pivotalId: string | null
 	title: string
 	description: string
@@ -46,6 +49,8 @@ export interface ImportSummary {
 	/** Deadlines in an opentracker export that are no real date */
 	deadlinesDropped: number
 	epics: number
+	/** Links in descriptions and comments to Pivotal stories that are in the file */
+	links: number
 }
 
 /** An epic row, named by its label here. */
@@ -67,7 +72,7 @@ export interface ImportPlan {
 	labels: string[]
 	/** In the file's order */
 	epics: ImportEpic[]
-	/** Oldest first: the order story numbers are handed out */
+	/** Oldest first, numbered from 1 */
 	stories: ImportStory[]
 	summary: ImportSummary
 }
@@ -138,23 +143,18 @@ export function storyRefs(numberByPivotalId: ReadonlyMap<string, number>): Story
 
 const keepRefs: StoryRefs = text => text
 
-/** Applies refs to the blocked reason and the description's Blockers section, once the imported stories have numbers. */
-export function rewriteBlockerRefs(
-	story: { description: string; blockedReason: string | null },
-	refs: StoryRefs,
-): { description: string; blockedReason: string | null } {
-	const description = story.description
-		.split('\n\n')
-		.map(section => (section.startsWith('**Blockers**\n') ? refs(section) : section))
-		.join('\n\n')
-	return { description, blockedReason: story.blockedReason === null ? null : refs(story.blockedReason) }
+/** A file opentracker exported links back to itself, so its ids are story numbers there, not Pivotal's. */
+const isFromPivotal = (story: Pick<PivotalStory, 'url'>) => !story.url || /pivotaltracker\.com/i.test(story.url)
+
+/** The story's id in Pivotal, if it ever had one. */
+function pivotalIdOf(story: PivotalStory): string | null {
+	const id = isFromPivotal(story) ? story.id : story.pivotalId
+	return pivotalIdArg.safeParse(id).success ? id : importedPivotalId(story.description)
 }
 
 export function buildDescription(story: PivotalStory, originalEstimate: number | null, refs = keepRefs): string {
 	const facts: string[] = []
-	// A file opentracker exported links back to itself, so there is no Pivotal story to point at
-	const fromPivotal = !story.url || /pivotaltracker\.com/i.test(story.url)
-	const link = !fromPivotal
+	const link = !isFromPivotal(story)
 		? ''
 		: story.url && story.id
 			? `[Pivotal #${story.id}](${story.url})`
@@ -254,18 +254,25 @@ export function importEpics(rows: PivotalStory[]): ImportEpic[] {
 /** memberEmails: who will be on the new project, so their names become owners and requesters instead of a note. */
 export function buildImportPlan(pivotal: PivotalStory[], now = new Date(), memberEmails: readonly string[] = []): ImportPlan {
 	const isMember = (name: string) => memberEmails.some(email => matchesMember(name, email))
-	const summary: ImportSummary = { stories: 0, labels: 0, comments: 0, estimatesAdjusted: 0, deadlinesDropped: 0, epics: 0 }
+	const summary: ImportSummary = { stories: 0, labels: 0, comments: 0, estimatesAdjusted: 0, deadlinesDropped: 0, epics: 0, links: 0 }
 	const labels = new Set<string>()
 	const rows = pivotal.map((story, fileIndex) => ({ story, fileIndex }))
+
+	const storyRows = rows.filter(({ story }) => story.type !== 'epic')
+	const numbered = [...storyRows].sort(
+		(a, b) =>
+			(a.story.createdAt?.getTime() ?? Infinity) - (b.story.createdAt?.getTime() ?? Infinity) || a.fileIndex - b.fileIndex,
+	)
+	const numberByRow = new Map(numbered.map(({ fileIndex }, i) => [fileIndex, i + 1]))
+	const numberByFileId = new Map<string, number>()
+	numbered.forEach(({ story }, i) => {
+		if (!numberByFileId.has(story.id)) numberByFileId.set(story.id, i + 1)
+	})
+	const refs = storyRefs(numberByFileId)
 
 	const epics = importEpics(pivotal)
 	for (const { story } of rows) for (const label of story.labels) labels.add(label)
 	for (const epic of epics) labels.add(epic.label)
-	const storyRows = rows.filter(({ story }) => story.type !== 'epic')
-
-	// Stories are numbered in this order; blocker ids are rewritten to those numbers once the import has them
-	const byCreated = (a: { story: PivotalStory; fileIndex: number }, b: { story: PivotalStory; fileIndex: number }) =>
-		(a.story.createdAt?.getTime() ?? Infinity) - (b.story.createdAt?.getTime() ?? Infinity) || a.fileIndex - b.fileIndex
 
 	const typeOf = (story: PivotalStory): StoryType => (story.type === 'epic' ? 'feature' : story.type)
 	const estimated = storyRows.filter(({ story }) => story.estimate !== null && typeOf(story) !== 'release')
@@ -294,9 +301,10 @@ export function buildImportPlan(pivotal: PivotalStory[], now = new Date(), membe
 			ownedBy: story.ownedBy.filter(n => !isMember(n)),
 		}
 		const importStory: ImportStory = {
+			number: numberByRow.get(fileIndex) ?? 0,
 			title: story.title,
-			pivotalId: /^\d+$/.test(story.id) ? story.id : null,
-			description: buildDescription(unmatched, change === 'none' ? null : story.estimate),
+			pivotalId: pivotalIdOf(story),
+			description: buildDescription(unmatched, change === 'none' ? null : story.estimate, refs),
 			requestedBy,
 			ownedBy,
 			type,
@@ -307,7 +315,7 @@ export function buildImportPlan(pivotal: PivotalStory[], now = new Date(), membe
 			deadline: type === 'release' && story.deadline ? story.deadline.toISOString().slice(0, 10) : null,
 			createdAt: story.createdAt?.toISOString() ?? null,
 			acceptedAt: acceptedAt?.toISOString() ?? null,
-			blockedReason: blockedReason(story),
+			blockedReason: blockedReason(story, refs),
 			proofUrl: importProofUrl(story),
 			labels: story.labels,
 			comments,
@@ -326,8 +334,6 @@ export function buildImportPlan(pivotal: PivotalStory[], now = new Date(), membe
 	)
 	for (const list of [byColumn('icebox'), current, done]) list.forEach((m, i) => (m.importStory.position = i))
 
-	const numbered = [...mapped].sort(byCreated)
-
 	const calendar = pivotalCalendar(pivotal, now)
 	const velocity = pivotalVelocity(
 		mapped.map(m => ({ iteration: m.story.iteration, state: m.importStory.state, points: m.importStory.points })),
@@ -336,6 +342,8 @@ export function buildImportPlan(pivotal: PivotalStory[], now = new Date(), membe
 	summary.stories = mapped.length
 	summary.labels = labels.size
 	summary.epics = epics.length
+	const stories = mapped.map(m => m.importStory).sort((a, b) => a.number - b.number)
+	summary.links = linkToImported({ stories, epics }, () => '').links
 	return {
 		projectStart: calendar.projectStart?.toISOString() ?? null,
 		iterationLength: calendar.iterationLength,
@@ -344,9 +352,35 @@ export function buildImportPlan(pivotal: PivotalStory[], now = new Date(), membe
 		velocity,
 		labels: [...labels],
 		epics,
-		stories: numbered.map(m => m.importStory),
+		stories,
 		summary,
 	}
+}
+
+/** The plan's text with links to Pivotal stories that are in the file pointing at their new URL. */
+export function linkToImported(
+	plan: Pick<ImportPlan, 'stories' | 'epics'>,
+	urlOf: (storyNumber: number) => string,
+): Pick<ImportPlan, 'stories' | 'epics'> & { links: number } {
+	const numbers = new Map<string, number>()
+	for (const { pivotalId, number } of plan.stories)
+		if (pivotalId !== null && !numbers.has(pivotalId)) numbers.set(pivotalId, number)
+	let links = 0
+	const linked = (text: string) => {
+		const rewritten = rewriteStoryLinks(text, id => {
+			const number = numbers.get(id)
+			return number === undefined ? undefined : urlOf(number)
+		})
+		links += rewritten.links
+		return rewritten.text
+	}
+	const stories = plan.stories.map(story => ({
+		...story,
+		description: linked(story.description),
+		comments: story.comments.map(comment => ({ ...comment, content: linked(comment.content) })),
+	}))
+	const epics = plan.epics.map(epic => ({ ...epic, description: linked(epic.description) }))
+	return { stories, epics, links }
 }
 
 function joinNames(names: string[]): string {

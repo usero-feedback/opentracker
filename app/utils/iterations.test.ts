@@ -198,6 +198,7 @@ describe('groupStoriesIntoIterations', () => {
 	const story = (points: number, state: StoryState = 'unstarted'): Story => ({
 		id: `s${++n}`,
 		number: n,
+		pivotalId: null,
 		title: `Story ${n}`,
 		description: '',
 		type: 'feature',

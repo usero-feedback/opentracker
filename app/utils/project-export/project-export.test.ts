@@ -1,10 +1,9 @@
-import { PrismaD1 } from '@prisma/adapter-d1'
-import { PrismaClient } from '@prisma/client'
+import type { PrismaClient } from '@prisma/client'
 import type { AppLoadContext } from 'react-router'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { loader as exportLoader } from '~/routes/tracker.$projectId_.export[.]json'
 import { sessionCookie, testContext } from '~/test/context'
-import { createTestDb } from '~/test/d1'
+import { countingClient, createTestDb } from '~/test/d1'
 import { chunkExportStories, exportInsertCount, MAX_INSERTS_PER_REQUEST } from '../pivotal-import/chunks'
 import { fixedCalendar, replanCalendar } from '../iterations'
 import { ownerMembership } from '../members.server'
@@ -76,26 +75,6 @@ async function importFile(
 		options.afterChunk?.()
 	}
 	return projectId
-}
-
-/** A Prisma client over the test D1 that counts the statements it sends. */
-function countingClient(): { client: PrismaClient; count: () => number; reset: () => void } {
-	let statements = 0
-	const target = db.db
-	const counted = new Proxy(target, {
-		get(obj, prop) {
-			if (prop === 'prepare') {
-				return (sql: string) => {
-					statements++
-					return obj.prepare(sql)
-				}
-			}
-			const value: unknown = Reflect.get(obj, prop)
-			return typeof value === 'function' ? value.bind(obj) : value
-		},
-	})
-	const client = new PrismaClient({ adapter: new PrismaD1(counted) })
-	return { client, count: () => statements, reset: () => (statements = 0) }
 }
 
 /** A board with every kind of story, comment and history row the export has to carry. */
@@ -409,7 +388,7 @@ describe('full project export', () => {
 			})
 		}
 
-		const counter = countingClient()
+		const counter = countingClient(db.db)
 		try {
 			const { file } = await exportProject(project.id, counter.client)
 			const exportQueries = counter.count()
@@ -446,6 +425,7 @@ describe('full project export', () => {
 const story: ExportStory = {
 	id: 's1',
 	number: 1,
+	pivotalId: null,
 	type: 'feature',
 	title: 'One',
 	description: '',
@@ -573,7 +553,7 @@ describe('the busiest story', () => {
 		const chunks = chunkExportStories(big.stories)
 		expect(chunks.map(c => c.map(s => s.number))).toEqual([[2], [1]])
 
-		const counter = countingClient()
+		const counter = countingClient(db.db)
 		try {
 			let busiest = 0
 			const copyId = await importFile(big, owner, {

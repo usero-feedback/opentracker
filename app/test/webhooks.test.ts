@@ -273,7 +273,7 @@ describe('every write path queues its events once', () => {
 		const { projectId: imported, importToken } = await startImport(
 			prisma,
 			users.owner.id,
-			{ type: 'start', name: 'Old', projectStart: null, iterationLength: null, velocity: null, labels: [] },
+			{ type: 'start', name: 'Old', projectStart: null, iterationLength: null, velocity: null, labels: [], nextStoryNumber: 4 },
 			'secret',
 		)
 		await prisma.webhook.create({ data: { projectId: imported, slot: 1, url: HOOK_URL, secret: SECRET } })
@@ -295,7 +295,7 @@ describe('every write path queues its events once', () => {
 			requestedBy: null,
 			ownedBy: [],
 		} as const
-		const stories = ['A', 'B', 'C'].map(title => ({ ...row, title, labels: [], comments: [], ownedBy: [] }))
+		const stories = ['A', 'B', 'C'].map((title, i) => ({ ...row, number: i + 1, title, labels: [], comments: [], ownedBy: [] }))
 		await importStories(prisma, users.owner.id, imported, stories, { secret: 'secret', token: importToken })
 		expect(await received()).toMatchObject([
 			{ event: 'import', actor: { type: 'import', name: 'Pivotal import' }, import: { stories: 3 } },
