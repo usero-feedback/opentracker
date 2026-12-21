@@ -1,11 +1,12 @@
 import { describe, expect, it } from 'vitest'
 import {
 	appendPosition,
+	applyDrop,
 	compareCurrentOrder,
 	comparePosition,
-	currentDropPosition,
 	dropLanding,
-	dropPosition,
+	dropSlot,
+	dropSpot,
 	endPosition,
 	MIN_GAP,
 	sameColumnPlacement,
@@ -22,6 +23,77 @@ const col = (...stories: Array<[string, number, StoryState?]>) =>
 // Sort by position and read back the ids, the way the board renders a column
 const order = (stories: Array<{ id: string; position: number }>) =>
 	[...stories].sort((a, b) => a.position - b.position).map(s => s.id)
+
+describe('a drop on a list that has changed since', () => {
+	// Each card's position is its place in the alphabet, unless it was moved
+	const list = (ids: string, moved: Record<string, number> = {}) =>
+		[...ids].map(id => ({ id, position: moved[id] ?? id.charCodeAt(0) - 97 }))
+	// The order once x lands in the spot, or null when it stays put
+	const land = (now: string, above: string, below: string, moved: Record<string, number> = {}) => {
+		const at = ((list(above[0] ?? 'a')[0]?.position ?? 0) + (list(below[0] ?? 'z')[0]?.position ?? 0)) / 2
+		const slot = dropSlot(list(now, moved), 'x', { above: [...above], below: [...below], at })
+		if (slot === null) return null
+		const others = now.replace('x', '')
+		return `${others.slice(0, slot)}x${others.slice(slot)}`
+	}
+
+	it('remembers what stood around it in its own group, nearest first', () => {
+		const column = col(['w', 9, 'started'], ...[...'abcdefgh'].map((id, i): [string, number] => [id, i]))
+		expect(dropSpot(column, 'h', 'unstarted', 'g', 'before')).toEqual({ above: [...'fedcb'], below: ['g'], at: 5.5 })
+		expect(dropSpot(column, 'h', 'unstarted', 'w', 'before')).toEqual({ above: [], below: [...'abcde'], at: -1 })
+		expect(dropSpot(column, 'x', 'unstarted', 'gone', 'before')).toBeNull()
+	})
+
+	it('finds the same spot, whoever joined, left or moved', () => {
+		expect(land('abcdx', 'ba', 'cd')).toBe('abxcd')
+		// b was accepted or deleted, then moved to either end
+		expect(land('acdx', 'ba', 'cd')).toBe('axcd')
+		expect(land('acdxb', 'ba', 'cd')).toBe('axcdb')
+		expect(land('bacdx', 'ba', 'cd')).toBe('baxcd')
+		expect(land('cabdx', 'ba', 'cd')).toBe('cabxd')
+		// n is new
+		expect(land('abncdx', 'ba', 'cd')).toBe('abxncd')
+	})
+
+	it('goes by the position it saw when its two neighbours have swapped', () => {
+		expect(land('acbdx', 'ba', 'cd', { c: 0.5 })).toBe('acbxd')
+		expect(land('acbdx', 'ba', 'cd', { b: 2.5 })).toBe('axcbd')
+		expect(land('acxbd', 'ba', 'cd', { c: 0.5 })).toBe('acbxd')
+	})
+
+	it('goes to the very top or bottom when dropped there', () => {
+		expect(land('nabx', '', 'ab')).toBe('xnab')
+		expect(land('xabn', 'ba', '')).toBe('abnx')
+	})
+
+	it('stays put when it is there already, or nothing it saw is left', () => {
+		expect(land('abxcd', 'ba', 'cd')).toBeNull()
+		expect(land('abnxcd', 'ba', 'cd', { n: 1.2 })).toBeNull()
+		expect(land('mxn', 'ba', 'cd')).toBeNull()
+		// From another column it still has to go somewhere
+		expect(land('mn', 'ba', 'cd')).toBe('xmn')
+		expect(land('', 'ba', 'cd')).toBe('x')
+	})
+
+	it('shows the drop with room made for it, and nothing once it has landed', () => {
+		const crowded = col(['a', 0], ['b', 1], ['c', 1], ['d', 1 + 1e-9], ['e', 5], ['x', 9])
+		const drop = { from: 'current', column: 'current', above: ['b', 'a'], below: ['c', 'd', 'e'], at: 1 } as const
+		const changed = applyDrop(crowded, 'x', { ...drop, above: [...drop.above], below: [...drop.below] })
+		const after = crowded.map(s => changed.find(c => c.id === s.id) ?? s)
+		expect(order(after)).toEqual([...'abxcde'])
+		expect(changed.map(s => s.id)).toEqual(['x', 'c', 'd'])
+		expect(applyDrop(after, 'x', { ...drop, above: [...drop.above], below: [...drop.below] })).toEqual([])
+	})
+
+	it('leaves a story alone that was accepted, or that someone took out of the column it was moved within', () => {
+		const spot = { above: [], below: ['a'], at: -1 }
+		const within = { ...spot, from: 'icebox', column: 'icebox' } as const
+		expect(applyDrop(col(['a', 0, 'unscheduled'], ['x', 1, 'started']), 'x', within)).toEqual([])
+		expect(applyDrop(col(['a', 0, 'unscheduled'], ['x', 1, 'accepted']), 'x', within)).toEqual([])
+		const across = { ...spot, from: 'icebox', column: 'current' } as const
+		expect(applyDrop(col(['a', 0], ['x', 1, 'unscheduled']), 'x', across)).toMatchObject([{ state: 'unstarted', position: -1 }])
+	})
+})
 
 describe('dropLanding', () => {
 	const column = col(['w1', 5, 'started'], ['w2', 6, 'finished'], ['u1', 1], ['u2', 2])
@@ -107,52 +179,40 @@ describe('transitionPosition', () => {
 	})
 })
 
-describe('dropPosition', () => {
+describe('a drop', () => {
+	type Card = { id: string; position: number; state: StoryState }
+	// Drop, then read the column back in the board's display order
+	const drop = (column: Card[], id: string, state: StoryState, overId: string | null, placement: DropPlacement) => {
+		const spot = dropSpot(column, id, state, overId, placement)
+		if (!spot) throw new Error('not a drop target')
+		const list = column.some(s => s.id === id) ? column : [...column, { id, position: 0, state: 'unscheduled' as const }]
+		const changed = applyDrop(list, id, { ...spot, from: column === list ? 'current' : 'icebox', column: 'current' })
+		return list
+			.map(s => changed.find(c => c.id === s.id) ?? s)
+			.sort(compareCurrentOrder)
+			.map(s => s.id)
+	}
 	const column = col(['a', 0], ['b', 1], ['c', 2])
 
-	it('drops before the top card from another column', () => {
-		const position = dropPosition(column, 'x', 'a', 'before')
-		expect(position).not.toBeNull()
-		expect(order([...column, { id: 'x', position: position ?? NaN }])).toEqual(['x', 'a', 'b', 'c'])
+	it('goes before the top card, between two, and after the last, from another column', () => {
+		expect(drop(column, 'x', 'unstarted', 'a', 'before')).toEqual(['x', 'a', 'b', 'c'])
+		expect(drop(column, 'x', 'unstarted', 'b', 'after')).toEqual(['a', 'b', 'x', 'c'])
+		expect(drop(column, 'x', 'unstarted', 'c', 'after')).toEqual(['a', 'b', 'c', 'x'])
 	})
 
-	it('drops after a card, between it and the next', () => {
-		expect(dropPosition(column, 'x', 'b', 'after')).toBe(1.5)
-		expect(dropPosition(column, 'x', 'c', 'after')).toBe(3)
-	})
-
-	it('moves a card up to the very top of its own column', () => {
-		const placement = sameColumnPlacement(column, 'c', 'a')
-		expect(placement).toBe('before')
-		const position = dropPosition(column, 'c', 'a', placement)
-		expect(order(column.map(s => (s.id === 'c' ? { ...s, position: position ?? NaN } : s)))).toEqual(['c', 'a', 'b'])
-	})
-
-	it('moves a card down past the target in its own column', () => {
-		const placement = sameColumnPlacement(column, 'a', 'c')
-		expect(placement).toBe('after')
-		const position = dropPosition(column, 'a', 'c', placement)
-		expect(order(column.map(s => (s.id === 'a' ? { ...s, position: position ?? NaN } : s)))).toEqual(['b', 'c', 'a'])
-	})
-
-	it('returns null when the target is not in the column', () => {
-		expect(dropPosition(column, 'x', 'missing', 'before')).toBeNull()
+	it('takes the place of the card it is over in its own column', () => {
+		const up = sameColumnPlacement(column, 'c', 'a')
+		const down = sameColumnPlacement(column, 'a', 'c')
+		expect([up, down]).toEqual(['before', 'after'])
+		expect(drop(column, 'c', 'unstarted', 'a', up)).toEqual(['c', 'a', 'b'])
+		expect(drop(column, 'a', 'unstarted', 'c', down)).toEqual(['b', 'c', 'a'])
 	})
 
 	it('ends a column one past its last card', () => {
 		expect(endPosition(column)).toBe(3)
 		expect(endPosition([])).toBe(0)
 	})
-})
 
-describe('currentDropPosition', () => {
-	type Card = { id: string; position: number; state: StoryState }
-	// Drop, then read the column back in the board's display order
-	const drop = (column: Card[], id: string, state: StoryState, overId: string | null, placement: DropPlacement) => {
-		const position = currentDropPosition(column, id, state, overId, placement)
-		if (position === null) throw new Error('not a drop target')
-		return [...column.filter(s => s.id !== id), { id, position, state }].sort(compareCurrentOrder).map(s => s.id)
-	}
 	const current = col(['invoice', 0, 'started'], ['invite', 1, 'finished'], ['csv', 2, 'rejected'], ['audit', 3], ['usage', 4])
 
 	it('lands an unstarted story dropped among work in progress just below it (audit B1)', () => {
@@ -190,7 +250,7 @@ describe('currentDropPosition', () => {
 	})
 
 	it('is null for a target outside the column', () => {
-		expect(currentDropPosition(legacy, 'u2', 'unstarted', 'gone', 'before')).toBeNull()
+		expect(dropSpot(legacy, 'u2', 'unstarted', 'gone', 'before')).toBeNull()
 	})
 })
 

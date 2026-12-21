@@ -1,6 +1,6 @@
 import { test, expect, type Locator, type Page, type Request } from '@playwright/test'
 import { z } from 'zod'
-import { boardActionSaved as saved, createProject, signupFreshUser, waitForHydration } from '../utils/fixtures'
+import { boardActionSaved as saved, createProject, mcp, signupFreshUser, waitForHydration } from '../utils/fixtures'
 
 type Column = 'current-column' | 'icebox-column'
 
@@ -412,6 +412,79 @@ test.describe('Board logic', () => {
 		await page.keyboard.press('Space')
 		await expect(page.locator('[aria-live="polite"]').filter({ hasText: 'U2 was not moved.' })).toHaveCount(1)
 		await expectColumn(page, 'current-column', ['W', 'U1', 'U2'])
+	})
+
+	test('a drop lands where it was made while an agent makes room there, and never jumps', async ({ page }) => {
+		test.setTimeout(60_000)
+		const projectId = new URL(page.url()).pathname.split('/').pop() ?? ''
+		const key = await createApiKey(page)
+		const ids = new Map<string, string>()
+		for (const title of ['A', 'B', 'C', 'D', 'E', 'N', 'M', 'X', 'Y']) {
+			ids.set(title, await mcpStoryId(page, key, { projectId, title, type: 'chore' }))
+		}
+		const idOf = (title: string) => ids.get(title) ?? ''
+		// B, C and D share a spot, as after many moves to one place. Sent the way older tabs send a move
+		for (const [title, order] of Object.entries({ A: 0, B: 1, C: 1, D: 1.00000001, E: 5, N: 6, M: 7, X: 8, Y: 9 })) {
+			await page.evaluate(
+				async ({ url, json }) => {
+					const body = new FormData()
+					body.set('json', json)
+					await fetch(url, { method: 'POST', body })
+				},
+				{
+					url: `/tracker/${projectId}.data`,
+					json: JSON.stringify({ type: 'reorder', storyId: idOf(title), order, column: 'icebox' }),
+				},
+			)
+		}
+		await page.goto(`/tracker/${projectId}`)
+		await waitForHydration(page)
+		await expectColumn(page, 'icebox-column', ['A', 'B', 'C', 'D', 'E', 'N', 'M', 'X', 'Y'])
+		const agent = (title: string, beforeStoryId: string) =>
+			mcp(page, key, 'reorder_story', { projectId, storyId: idOf(title), beforeStoryId: idOf(beforeStoryId) })
+		// Every order the column shows from here on
+		const watch = () =>
+			column(page, 'icebox-column').evaluate(el => {
+				const seen: string[] = []
+				Object.assign(window, { seen })
+				const look = () => {
+					const order = [...el.querySelectorAll('[aria-label^="Story: "]')]
+						.map(card => (card.getAttribute('aria-label') ?? '').slice(-1))
+						.join('')
+					if (seen.at(-1) !== order) seen.push(order)
+				}
+				new MutationObserver(look).observe(el, { childList: true, subtree: true, attributes: true })
+			})
+		const seen = () => page.evaluate(() => ('seen' in window && Array.isArray(window.seen) ? window.seen.join(' ') : ''))
+
+		// By keyboard: X goes above E, while the agent's N pushes C and D down
+		await pickUp(page, 'X')
+		for (let i = 0; i < 3; i++) await page.keyboard.press('ArrowUp')
+		await expect(said(page)).toHaveText('Next to E in Icebox.')
+		await agent('N', 'C')
+		let done = saved(page, 'reorder')
+		await page.keyboard.press('Space')
+		await done
+		await expectColumn(page, 'icebox-column', ['A', 'B', 'N', 'C', 'D', 'X', 'E', 'M', 'Y'])
+
+		// By mouse, with the answer held back: the board shows the drop at once and never another order
+		await agent('M', 'C')
+		await expectColumn(page, 'icebox-column', ['A', 'B', 'N', 'M', 'C', 'D', 'X', 'E', 'Y'])
+		await page.route(/\/tracker\/[^/]+\.data/, async route => {
+			if (!(route.request().postData() ?? '').includes('reorder')) return route.fallback()
+			await new Promise(resolve => setTimeout(resolve, 600))
+			await route.continue()
+		})
+		done = saved(page, 'reorder')
+		await drag(page, story(page, 'Y'), story(page, 'C'), 'top', false)
+		await watch()
+		const landed = ['A', 'B', 'N', 'M', 'Y', 'C', 'D', 'X', 'E']
+		expect(await titles(page, 'icebox-column')).toEqual(landed)
+		await done
+		await page.waitForTimeout(500)
+		expect(await seen()).toMatch(/^(ABNMYCDXE)?$/)
+		await reload(page)
+		await expectColumn(page, 'icebox-column', landed)
 	})
 
 	test('an accepted card opens from the keyboard and does not claim to move or to be disabled', async ({ page }) => {

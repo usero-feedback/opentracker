@@ -5,7 +5,7 @@ import { notifyWritesThrough } from '~/live/notify.server'
 import { createTestDb } from '~/test/d1'
 import { errorOf, mcpContext, okOf, runTool } from '~/test/mcp'
 import { placeStory } from '~/utils/place-story.server'
-import { currentDropPosition } from '~/utils/story-position'
+import { applyDrop, compareCurrentOrder, dropSpot } from '~/utils/story-position'
 import { createTrackerDb } from '~/utils/tracker-db.server'
 import type { McpContext } from '../types'
 import { getPlan } from './getPlan'
@@ -179,10 +179,13 @@ describe('reorder_story and the board', () => {
 			const current = await db.getCurrentStories()
 			const card = current.find(s => s.id === idOf(`s${dragged}`))
 			if (!card) throw new Error('story lost')
-			const position = currentDropPosition(current, card.id, card.state, idOf(`s${over}`), placement)
-			const dropped = current.map(s => (s.id === card.id ? { ...s, position: position ?? NaN } : s))
-			const wip = (state: string) => Number(state === 'unstarted')
-			const expected = dropped.sort((a, b) => wip(a.state) - wip(b.state) || a.position - b.position).map(s => s.title)
+			const spot = dropSpot(current, card.id, card.state, idOf(`s${over}`), placement)
+			if (!spot) throw new Error('nowhere to drop')
+			const changed = applyDrop(current, card.id, { ...spot, from: 'current', column: 'current' })
+			const expected = current
+				.map(s => changed.find(c => c.id === s.id) ?? s)
+				.sort(compareCurrentOrder)
+				.map(s => s.title)
 			await moved(`s${dragged}`, { [placement]: `s${over}` })
 			expect(await backlog()).toEqual(expected)
 		}
@@ -326,7 +329,7 @@ describe('reorder_story under pressure', () => {
 			},
 		}
 		const result = await placeStory(prisma, racing, projectId, id, { placement: 'top', column: 'icebox' })
-		expect(result).toEqual({ ok: false, error: 'Accepted stories cannot be moved' })
+		expect(result).toEqual({ ok: false, reason: 'accepted', error: 'Accepted stories cannot be moved' })
 		expect(await prisma.story.findUniqueOrThrow({ where: { id } })).toMatchObject({ state: 'accepted', iteration: 1 })
 	})
 })

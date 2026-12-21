@@ -1,4 +1,4 @@
-import { useState, useEffect, useLayoutEffect, useRef, useMemo, useCallback } from 'react'
+import { startTransition, useState, useEffect, useLayoutEffect, useRef, useMemo, useCallback } from 'react'
 import { flushSync } from 'react-dom'
 import type {
 	ActionFunctionArgs,
@@ -29,6 +29,7 @@ import {
 import { Menu, Search } from 'lucide-react'
 import { z } from 'zod'
 import { Button } from '~/components/ui/button'
+import { placeStory } from '~/utils/place-story.server'
 import { createTrackerDb, type NewStory, type TextEdits } from '~/utils/tracker-db.server'
 import { BLOCKED_REASON_MAX } from '~/utils/blocked'
 import { deadlineArg } from '~/utils/deadline'
@@ -36,12 +37,14 @@ import { normaliseLabelName } from '~/utils/label-colors'
 import {
 	compareCurrentOrder,
 	comparePosition,
-	currentDropPosition,
+	applyDrop,
+	DROP_CONTEXT,
 	dropLanding,
-	dropPosition,
-	endPosition,
+	dropSpot,
 	isCurrentColumnState,
 	sameColumnPlacement,
+	type BoardColumn,
+	type Drop,
 	type DropPlacement,
 } from '~/utils/story-position'
 import { ACTION_TO_STATE, applyStoryState, isTransitionAction } from '~/utils/story-state'
@@ -373,8 +376,14 @@ const ActionSchema = z.discriminatedUnion('type', [
 	z.object({
 		type: z.literal('reorder'),
 		storyId: z.string(),
-		order: z.number(),
 		column: z.enum(['current', 'icebox']),
+		// Where it was dropped: what stood around it, nearest first, and its position there
+		from: z.enum(['current', 'icebox']).optional(),
+		above: z.array(z.string()).max(DROP_CONTEXT).optional(),
+		below: z.array(z.string()).max(DROP_CONTEXT).optional(),
+		at: z.number().optional(),
+		// A tab opened before drops said that sends the position it worked out instead
+		order: z.number().optional(),
 	}),
 	z.object({
 		type: z.literal('setVelocity'),
@@ -434,6 +443,19 @@ const ActionSchema = z.discriminatedUnion('type', [
 		epicId: z.string(),
 	}),
 ])
+
+function dropRefusal(reason: 'missing' | 'accepted' | 'elsewhere' | 'busy', column: BoardColumn): string {
+	switch (reason) {
+		case 'missing':
+			return 'This story was deleted or moved to another project.'
+		case 'accepted':
+			return 'This story has been accepted, so it stays in Done.'
+		case 'elsewhere':
+			return `Someone moved this story to ${column === 'icebox' ? 'Current / Backlog' : 'the Icebox'} meanwhile, so it stays there.`
+		case 'busy':
+			return 'Others kept moving stories at the same time. Try again.'
+	}
+}
 
 export const ACTION_INTENTS = ActionSchema.options.map(option => option.shape.type.value)
 
@@ -612,8 +634,21 @@ export const action = async ({ params, request, context }: ActionFunctionArgs) =
 				break
 			}
 			case 'reorder': {
-				const result = await trackerDb.reorderStory(actionData.storyId, actionData.order, actionData.column)
-				if ('error' in result) return data({ error: result.error }, { status: result.status })
+				const { storyId, column, from, above, below, at, order } = actionData
+				if (from && above && below && at !== undefined) {
+					const placed = await placeStory(prisma, trackerDb, projectId, storyId, {
+						placement: 'spot',
+						from,
+						column,
+						above,
+						below,
+						at,
+					})
+					if (!placed.ok) return data({ error: dropRefusal(placed.reason, column) }, { status: 409 })
+				} else if (order !== undefined) {
+					const result = await trackerDb.reorderStory(storyId, order, column)
+					if ('error' in result) return data({ error: result.error }, { status: result.status })
+				} else return data({ error: 'Invalid action data' }, { status: 400 })
 				break
 			}
 			case 'addComment': {
@@ -688,31 +723,6 @@ export const action = async ({ params, request, context }: ActionFunctionArgs) =
 	} catch (error) {
 		return data({ error: error instanceof Error ? error.message : 'An error occurred' }, { status: 500 })
 	}
-}
-
-// CRITICAL FIX #1: Move usePendingReorders hook outside component
-function usePendingReorders() {
-	const fetchers = useFetchers()
-	return fetchers
-		.filter(f => {
-			// Only include if actively submitting (not idle)
-			if (f.state === 'idle') return false
-			if (!f.formData) return false
-			try {
-				const data = formDataToJson(f.formData)
-				return data.type === 'reorder'
-			} catch {
-				return false
-			}
-		})
-		.map(f => {
-			const data = formDataToJson(f.formData!)
-			return {
-				storyId: data.storyId as string,
-				order: Number(data.order),
-				column: data.column === 'icebox' ? ('icebox' as const) : ('current' as const),
-			}
-		})
 }
 
 function usePendingCreates() {
@@ -806,14 +816,9 @@ function usePendingTransitions() {
 		})
 }
 
-// Pending reorder type for state-based tracking
-interface PendingReorder {
+interface PendingReorder extends Drop {
 	storyId: string
-	order: number
-	column: BoardColumn
 }
-
-type BoardColumn = 'current' | 'icebox'
 
 // A card scrolled to stops below the sticky iteration header, not under it
 const UNDER_HEADER = 'scroll-mt-9'
@@ -880,86 +885,66 @@ export default function Tracker() {
 	})
 	const { storyNumber: expandedStoryNumber, epicId: openEpicId, changeView, openEpic } = boardUrl
 
-	// State-based pending reorders tracking (survives formData clearing during React Router's loading phase)
+	// Moves shown before the board has them, kept until it does
 	const [pendingReordersMap, setPendingReordersMap] = useState<Map<string, PendingReorder>>(new Map())
 
-	const pendingReordersFromFetchers = usePendingReorders()
 	const pendingCreates = usePendingCreates()
 	const pendingDeletes = usePendingDeletes()
 	const pendingTransitions = usePendingTransitions()
 
-	// Merge fetcher-based and state-based pending reorders
-	// State-based persists through React Router's loading phase when formData is cleared
-	const pendingReorders = useMemo(() => {
-		const byStoryId = new Map<string, PendingReorder>()
-		// State-based first (fallback)
-		for (const [, reorder] of pendingReordersMap) {
-			byStoryId.set(reorder.storyId, reorder)
-		}
-		// Fetcher-based overwrites (more current if available)
-		for (const reorder of pendingReordersFromFetchers) {
-			byStoryId.set(reorder.storyId, reorder)
-		}
-		return Array.from(byStoryId.values())
-	}, [pendingReordersMap, pendingReordersFromFetchers])
-
-	// Clear a pending reorder once the server copy is in the target column at the target position
-	useEffect(() => {
-		if (pendingReordersMap.size === 0) return
-
-		const allServerStories = [...currentStories, ...iceboxStories]
-		const serverByStoryId = new Map(allServerStories.map(s => [s.id, s]))
-
-		const toRemove: string[] = []
-		for (const [storyId, pending] of pendingReordersMap) {
-			const serverStory = serverByStoryId.get(storyId)
-			if (serverStory) {
-				const column: BoardColumn = serverStory.state === 'unscheduled' ? 'icebox' : 'current'
-				if (column === pending.column && serverStory.position === pending.order) toRemove.push(storyId)
-			}
-		}
-
-		if (toRemove.length > 0) {
-			setPendingReordersMap(prev => {
-				const next = new Map(prev)
-				for (const id of toRemove) {
-					next.delete(id)
-				}
-				return next
-			})
-		}
-	}, [currentStories, iceboxStories, pendingReordersMap])
-
-	// Also clear pending reorders when all fetchers are idle (handles errors and edge cases)
-	const allFetchersIdle = useFetchers().every(f => f.state === 'idle')
-	useEffect(() => {
-		if (allFetchersIdle && pendingReordersMap.size > 0) {
-			// All fetchers are done, server data is authoritative - clear all pending
-			setPendingReordersMap(new Map())
-		}
-	}, [allFetchersIdle, pendingReordersMap])
+	const pendingReorders = useMemo(() => [...pendingReordersMap.values()], [pendingReordersMap])
 
 	const { toast } = useToast()
 	const allFetchers = useFetchers()
 
 	// A fetcher per story, so a drag of another card never aborts this one
 	const queuedReorders = useRef<Map<string, PendingReorder>>(new Map())
+	// Sent and not yet reloaded; a fetcher shows up in the list only a render or more after it is sent
+	const sentReorders = useRef<Map<string, PendingReorder>>(new Map())
+	const [landedReorders, setLandedReorders] = useState<PendingReorder[]>([])
 	const sendReorder = useCallback(
-		(move: PendingReorder) =>
-			submit(jsonToFormData({ type: 'reorder', storyId: move.storyId, order: move.order, column: move.column }), {
+		(move: PendingReorder) => {
+			sentReorders.current.set(move.storyId, move)
+			void submit(jsonToFormData({ type: 'reorder', ...move }), {
 				method: 'POST',
 				navigate: false,
 				fetcherKey: reorderFetcherKey(move.storyId),
-			}),
+			}).finally(() => {
+				// In a transition, as the router's own updates are, so it never renders before the board that has the move
+				startTransition(() => setLandedReorders(prev => [...prev.filter(m => sentReorders.current.get(m.storyId) === m), move]))
+			})
+		},
 		[submit],
 	)
+	// Answered once it is past submitting; the board reloads after that
+	const isUnanswered = (storyId: string) =>
+		sentReorders.current.has(storyId) && allFetchers.find(f => f.key === reorderFetcherKey(storyId))?.state !== 'loading'
 	useEffect(() => {
+		for (const move of landedReorders) {
+			if (sentReorders.current.get(move.storyId) === move) sentReorders.current.delete(move.storyId)
+		}
 		for (const [storyId, move] of queuedReorders.current) {
-			if (allFetchers.some(f => f.key === reorderFetcherKey(storyId) && f.state === 'submitting')) continue
+			if (isUnanswered(storyId)) continue
 			queuedReorders.current.delete(storyId)
 			sendReorder(move)
 		}
-	}, [allFetchers, sendReorder])
+	}, [allFetchers, landedReorders, sendReorder])
+
+	// A move is shown until the board has it, or until nothing is on its way that could still bring it
+	useEffect(() => {
+		const board = [...currentStories, ...iceboxStories]
+		const isIdle = allFetchers.every(f => f.state === 'idle')
+		const done = [...pendingReordersMap].filter(
+			([storyId, move]) =>
+				!sentReorders.current.has(storyId) &&
+				!queuedReorders.current.has(storyId) &&
+				(isIdle || applyDrop(board, storyId, move).length === 0),
+		)
+		if (done.length === 0) return
+		setPendingReordersMap(
+			prev => new Map([...prev].filter(([storyId, move]) => !done.some(d => d[0] === storyId && d[1] === move))),
+		)
+	}, [currentStories, iceboxStories, pendingReordersMap, allFetchers, landedReorders])
 
 	// Map-based optimistic merge
 	const { optimisticCurrentStories, optimisticIceboxStories, optimisticAcceptedStories } = useMemo(() => {
@@ -973,15 +958,7 @@ export default function Tracker() {
 		}
 
 		for (const pending of pendingReorders) {
-			const story = byId.get(pending.storyId)
-			if (story) {
-				const toIcebox = pending.column === 'icebox'
-				byId.set(pending.storyId, {
-					...story,
-					position: pending.order,
-					state: toIcebox ? 'unscheduled' : story.state === 'unscheduled' ? 'unstarted' : story.state,
-				})
-			}
+			for (const story of applyDrop([...byId.values()], pending.storyId, pending)) byId.set(story.id, story)
 		}
 
 		// Apply pending state transitions optimistically (keep position unchanged)
@@ -1421,10 +1398,14 @@ export default function Tracker() {
 
 	const moveStory = (move: PendingReorder) => {
 		setMoveNote('')
-		// Store in state-based map BEFORE submitting (survives formData clearing)
-		setPendingReordersMap(prev => new Map(prev).set(move.storyId, move))
+		// The latest move goes last, as it was made on top of the others
+		setPendingReordersMap(prev => {
+			const next = new Map(prev)
+			next.delete(move.storyId)
+			return next.set(move.storyId, move)
+		})
 		// One move per story on the wire, so a quick second move can't land before the first
-		if (allFetchers.some(f => f.key === reorderFetcherKey(move.storyId) && f.state === 'submitting')) {
+		if (isUnanswered(move.storyId)) {
 			queuedReorders.current.set(move.storyId, move)
 		} else {
 			sendReorder(move)
@@ -1445,9 +1426,9 @@ export default function Tracker() {
 	}, [allFetchers])
 	const handlePlan = (story: Story) => {
 		const top = optimisticCurrentStories.find(s => s.state === 'unstarted')
-		const order = currentDropPosition(optimisticCurrentStories, story.id, 'unstarted', top?.id ?? null, 'before')
-		if (order === null) return
-		moveStory({ storyId: story.id, order, column: 'current' })
+		const spot = dropSpot(optimisticCurrentStories, story.id, 'unstarted', top?.id ?? null, 'before')
+		if (!spot) return
+		moveStory({ storyId: story.id, from: 'icebox', column: 'current', ...spot })
 		setMoveNote(`Planned ${story.title}`)
 		setRevealStoryId(story.id)
 		// The card leaves with its button, so focus goes on to the next icebox card on screen, in the column or an epic
@@ -1499,19 +1480,12 @@ export default function Tracker() {
 
 		const drop = event.over && dropAt(event.active, event.over)
 		if (!drop) return
-		const { story: currentStory, fromColumn, toColumn, target, state, overId, placement } = drop
-		const storyId = currentStory.id
-		const order =
-			toColumn === 'current'
-				? currentDropPosition(target, storyId, state, overId, placement)
-				: overId === null
-					? endPosition(target.filter(s => s.id !== storyId))
-					: dropPosition(target, storyId, overId, placement)
-		if (order === null) return
+		const { story, fromColumn, toColumn, target, state, overId, placement } = drop
+		const landing = dropLanding(target, story.id, state, overId, placement)
+		const spot = dropSpot(target, story.id, state, overId, placement)
+		if (!landing || !spot || (fromColumn === toColumn && !landing.moved)) return
 
-		if (currentStory.position === order && fromColumn === toColumn) return
-
-		moveStory({ storyId, order, column: toColumn })
+		moveStory({ storyId: story.id, from: fromColumn, column: toColumn, ...spot })
 
 		const isTargetIcebox = toColumn === 'icebox'
 		// Mobile: auto-switch tab to follow the dragged story
