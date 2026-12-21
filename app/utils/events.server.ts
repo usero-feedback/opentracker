@@ -86,13 +86,15 @@ async function sendToGA(
 
 	const url = `https://www.google-analytics.com/mp/collect?measurement_id=${measurementId}&api_secret=${apiSecret}`
 
+	// Google Analytics must never receive personal details
+	const { email: _email, ...gaParams } = params
 	const payload = {
 		client_id: clientId,
 		events: [
 			{
 				name: eventName,
 				params: {
-					...params,
+					...gaParams,
 					...(sessionId && { session_id: sessionId }),
 				},
 			},
