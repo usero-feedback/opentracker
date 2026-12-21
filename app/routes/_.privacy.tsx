@@ -52,7 +52,7 @@ function Section({ id, title, children }: { id: string; title: string; children:
 }
 
 function Rows({ children }: { children: ReactNode }) {
-	return <dl className='divide-y divide-slate-800 border-y border-slate-800'>{children}</dl>
+	return <dl className='mb-6 divide-y divide-slate-800 border-y border-slate-800'>{children}</dl>
 }
 
 function Row({ name, children }: { name: ReactNode; children: ReactNode }) {
@@ -68,7 +68,7 @@ export default function Privacy() {
 	return (
 		<>
 			<main className='px-6 pt-10 pb-24 md:pt-16'>
-				<article className='mx-auto max-w-[44rem] leading-[1.7] text-slate-300 md:text-[1.0625rem]'>
+				<article className='mx-auto max-w-[44rem] leading-[1.7] text-pretty text-slate-300 md:text-[1.0625rem]'>
 					<h1 className='text-4xl font-semibold tracking-tight text-slate-50 md:text-5xl'>Privacy</h1>
 					<p className='mt-4 text-sm text-slate-400'>
 						Last updated <time dateTime={PRIVACY_UPDATED}>{formatPostDate(PRIVACY_UPDATED)}</time>
@@ -92,8 +92,8 @@ export default function Privacy() {
 							</Row>
 							<Row name='Your boards'>
 								<p>
-									Everything you and your team put on them: stories, comments, labels, epics and settings. Each story also keeps a
-									history of what changed, when and who changed it, including the old text.
+									Everything you and your team put on them: stories, comments, labels, epics and settings. Each story also keeps
+									its history: what changed, when, who changed it and the old text.
 								</p>
 							</Row>
 							<Row name='Invites'>
