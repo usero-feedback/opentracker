@@ -13,6 +13,8 @@ const DEFAULT_FUTURE_ITERATIONS = 4
 const MAX_FUTURE_ITERATIONS = 26
 // Caps for the whole answer, so a big project still fits in an agent's context
 const MAX_STORIES = 100
+// With futureIterations left out: unestimated stories take no room, so hundreds can share the current iteration
+const DEFAULT_MAX_STORIES = 40
 const MAX_RELEASES = 25
 const MAX_UNESTIMATED = 10
 const TEXT_MAX = 120
@@ -33,7 +35,7 @@ async function storyDetails(ctx: McpContext, ids: string[]) {
 
 export const getPlan = defineTool({
 	name: 'get_plan',
-	description: `The plan the board shows: the current iteration and the ones after it, filled from the backlog in board order at the current velocity, with every open release against its deadline. Use it for "will this release make its deadline, and what should move?". velocity is the one the board plans with (set by hand, or the average of recent iterations). Each iteration has startDate and endDate (YYYY-MM-DD, both included), capacity (the velocity), points planned, storyCount and its stories in board order; points include acceptedPoints, already accepted in the current iteration, whose stories are not listed. points can pass capacity: work in progress always stays in the current iteration, and a story bigger than the velocity gets an iteration of its own. Blocked stories are planned like any other; blockedReason says why. releases are in board order, however far out: projectedDate is the same as in list_stories, late and daysLate compare it with deadline and are null without one of the two; a release in the icebox (state unscheduled) has no projectedDate until it is scheduled, and accepted ones are left out. unestimated counts the stories in the plan that still need points; the plan gives them no room, so dates after them are optimistic. A release waits for every story above it: to bring a late one in, reorder_story moves the stories it doesn't need below it (afterStoryId = the release's id) or into the icebox, and update_story gives points or changes the release's deadline; then call get_plan again for the new dates. To save room the answer lists at most ${MAX_STORIES} stories, ${MAX_RELEASES} releases and ${MAX_UNESTIMATED} unestimated stories and cuts titles and reasons at ${TEXT_MAX} characters. notShown says what was left out and how to read it; it is empty when nothing was.`,
+	description: `The plan the board shows: the current iteration and the ones after it, filled from the backlog in board order at the current velocity, with every open release against its deadline. Use it for "will this release make its deadline, and what should move?". velocity is the one the board plans with (set by hand, or the average of recent iterations). Each iteration has startDate and endDate (YYYY-MM-DD, both included), capacity (the velocity), points planned, storyCount and its stories in board order; points include acceptedPoints, already accepted in the current iteration, whose stories are not listed. points can pass capacity: work in progress always stays in the current iteration, and a story bigger than the velocity gets an iteration of its own. Blocked stories are planned like any other; blockedReason says why. releases are in board order, however far out: projectedDate is the same as in list_stories, late and daysLate compare it with deadline and are null without one of the two; a release in the icebox (state unscheduled) has no projectedDate until it is scheduled, and accepted ones are left out. unestimated counts the stories in the plan that still need points; the plan gives them no room, so dates after them are optimistic. A release waits for every story above it: to bring a late one in, reorder_story moves the stories it doesn't need below it (afterStoryId = the release's id) or into the icebox, and update_story gives points or changes the release's deadline; then call get_plan again for the new dates. move_story is not for this: it sends a story to another project. To save room the answer lists at most ${DEFAULT_MAX_STORIES} stories (${MAX_STORIES} when you pass futureIterations), ${MAX_RELEASES} releases and ${MAX_UNESTIMATED} unestimated stories; notShown says which of those were left out and how to read them, and is empty when none were. A title or blockedReason over ${TEXT_MAX} characters is cut and ends in "…"; get_story has it whole.`,
 	inputSchema: {
 		projectId: projectIdArg,
 		futureIterations: z
@@ -41,8 +43,10 @@ export const getPlan = defineTool({
 			.int()
 			.min(0)
 			.max(MAX_FUTURE_ITERATIONS)
-			.default(DEFAULT_FUTURE_ITERATIONS)
-			.describe('How many iterations after the current one to return.'),
+			.optional()
+			.describe(
+				`How many iterations after the current one to return, ${DEFAULT_FUTURE_ITERATIONS} if left out. Passing it also lists up to ${MAX_STORIES} stories instead of ${DEFAULT_MAX_STORIES}.`,
+			),
 	},
 	readOnly: true,
 	handler: async ({ projectId, futureIterations }, ctx) => {
@@ -73,11 +77,11 @@ export const getPlan = defineTool({
 			totalPoints: 0,
 			acceptedPoints: 0,
 		}
-		const future = iterations.slice(1, 1 + futureIterations)
+		const future = iterations.slice(1, 1 + (futureIterations ?? DEFAULT_FUTURE_ITERATIONS))
 		const hiddenIterations = Math.max(0, iterations.length - 1) - future.length
 
 		const inIterations = [current, ...future].flatMap(iteration => iteration.stories)
-		const listed = inIterations.slice(0, MAX_STORIES)
+		const listed = inIterations.slice(0, futureIterations === undefined ? DEFAULT_MAX_STORIES : MAX_STORIES)
 		const releases = [...planned.filter(s => s.type === 'release'), ...iceboxReleases]
 		const listedReleases = releases.slice(0, MAX_RELEASES)
 		const unestimated = planned.filter(s => s.points === null && isEstimable(s.type, access.project))
@@ -122,7 +126,7 @@ export const getPlan = defineTool({
 		if (listedUnestimated.length < unestimated.length) {
 			const types = access.project.estimateBugsAndChores ? 'features, bugs and chores' : 'features'
 			notShown.push(
-				`Unestimated stories: ${unestimated.length - listedUnestimated.length} of ${unestimated.length}. They are the ${types} with points null in list_stories.`,
+				`Unestimated stories: ${unestimated.length - listedUnestimated.length} of ${unestimated.length}. The rest are the ${types} with points null in list_stories, leaving out state unscheduled: the icebox is not in the plan.`,
 			)
 		}
 

@@ -359,4 +359,28 @@ describe('get_plan on a big project', () => {
 		expect(notShown[2]).toContain('offset 25.')
 		expect(await next({ type: 'release', offset: 25 })).toBe(all.filter(s => s.type === 'release')[25].id)
 	}, 60_000)
+
+	it('stays small by default when nothing is estimated and everything lands in the current iteration', async () => {
+		const long = 'A long title that says the same thing over and over again. '.repeat(8)
+		const projectId = await project({ velocity: 10 }, [
+			...Array.from({ length: 300 }, (_, i): StoryFields => ({
+				title: `${i} ${long}`,
+				blockedReason: long,
+				type: i % 10 === 9 ? 'release' : 'feature',
+			})),
+			{ title: 'Iced', state: 'unscheduled' },
+		])
+		const result = await plan(projectId)
+		expect(result.currentIteration.storyCount).toBe(300)
+		expect(result.currentIteration.stories).toHaveLength(40)
+		expect(result.futureIterations).toEqual([])
+		expect(JSON.stringify(result, null, 2).length).toBeLessThan(33_000)
+		expect(result.unestimated.count).toBe(270)
+		expect(result.notShown).toEqual([
+			expect.stringContaining('260 of 300. Read on in the same order with list_stories, offset 40,'),
+			expect.stringContaining('5 of 30'),
+			expect.stringMatching(/260 of 270.*leaving out state unscheduled/),
+		])
+		expect((await plan(projectId, { futureIterations: 4 })).currentIteration.stories).toHaveLength(100)
+	}, 60_000)
 })
