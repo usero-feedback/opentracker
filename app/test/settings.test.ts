@@ -123,6 +123,19 @@ describe('who can open settings', () => {
 		}
 		expect((await prisma.project.findUniqueOrThrow({ where: { id: projectId } })).name).toBe('Acme')
 	})
+
+	it('tells a stranger nothing: a private project looks missing, a public one only says no', async () => {
+		const open = async (id: string) => {
+			const url = `http://localhost/tracker/${id}/settings`
+			const strangers = new Request(url, { headers: { Cookie: users.stranger.cookie } })
+			const page = await settle(() => settingsLoader({ request: strangers, params: { projectId: id }, context }))
+			if (!(page instanceof Response)) throw new Error('settings opened for a stranger')
+			return { status: page.status, text: await page.text() }
+		}
+		expect(await open(projectId)).toEqual(await open('no-such-project'))
+		await prisma.project.update({ where: { id: projectId }, data: { isPublic: true } })
+		expect(await open(projectId)).toEqual({ status: 403, text: 'Only owners can change settings' })
+	})
 })
 
 describe('changing the iteration length', () => {
