@@ -107,7 +107,7 @@ Without both keys the button is hidden and email and password work as usual.
 1. In the [Google Cloud console](https://console.cloud.google.com/auth/clients), create an OAuth client of type Web application.
 2. Add the redirect URI `https://your-tracker.example.com/auth/google/callback`, and `http://localhost:5173/auth/google/callback`
    for local dev. It must match the address people use exactly.
-3. On the consent screen, add the scopes `openid`, `email` and `profile`, then publish the app so anyone can sign in.
+3. On the consent screen, add the scopes `openid` and `email`, then publish the app so anyone can sign in.
 4. Set both keys: `npx wrangler secret put GOOGLE_CLIENT_ID` and `npx wrangler secret put GOOGLE_CLIENT_SECRET`, or put them in
    `.dev.vars` for local dev.
 

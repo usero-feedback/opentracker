@@ -69,7 +69,7 @@ export async function googleAuthUrl(
 		client_id: config.clientId,
 		redirect_uri: input.redirectUri,
 		response_type: 'code',
-		scope: 'openid email profile',
+		scope: 'openid email',
 		state: input.state,
 		nonce: input.nonce,
 		code_challenge: base64Url(challenge),

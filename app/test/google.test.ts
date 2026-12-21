@@ -299,7 +299,7 @@ describe('the trip to Google', () => {
 			client_id: 'client-id',
 			redirect_uri: `${ORIGIN}/auth/google/callback`,
 			response_type: 'code',
-			scope: 'openid email profile',
+			scope: 'openid email',
 			code_challenge_method: 'S256',
 		})
 		const cookie = response.headers.get('Set-Cookie') ?? ''
