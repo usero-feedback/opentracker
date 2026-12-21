@@ -12,7 +12,9 @@ function ErrorView({ withHeader }: { withHeader: boolean }) {
 	const stack = import.meta.env.DEV && error instanceof Error ? error.stack : undefined
 	if (!notFound) console.error('ErrorBoundary:', errorToString(error))
 
-	const title = notFound ? 'Page not found' : 'Something went wrong'
+	// The same whether the id is wrong or the story is in a project that isn't theirs
+	const byPivotalId = pathname.startsWith('/pivotal/')
+	const title = !notFound ? 'Something went wrong' : byPivotalId ? 'Story not found' : 'Page not found'
 	const home = signedIn ? { to: '/tracker?list', label: 'Your projects' } : { to: '/', label: 'opentracker home' }
 
 	return (
@@ -32,12 +34,12 @@ function ErrorView({ withHeader }: { withHeader: boolean }) {
 						{notFound ? '404' : isRouteErrorResponse(error) ? error.status : 'Error'}
 					</p>
 					<h1 className='text-2xl font-semibold tracking-tight text-slate-50'>{title}</h1>
-					<p className='mt-2 text-sm leading-relaxed text-slate-400'>
+					<p className='mt-2 text-pretty text-sm leading-relaxed text-slate-400'>
 						{!notFound
 							? 'Reload the page, or try again in a minute.'
 							: pathname.startsWith('/tracker/')
 								? "This project doesn't exist, or it isn't shared with you."
-								: pathname.startsWith('/pivotal/')
+								: byPivotalId
 									? 'None of your projects has a story with this Pivotal id.'
 									: 'Check the link and try again.'}
 					</p>

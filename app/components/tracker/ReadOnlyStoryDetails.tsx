@@ -10,6 +10,7 @@ import { Monogram } from './OwnerStack'
 import { BlockedBanner } from './Blocked'
 import { CommentSection } from './CommentSection'
 import { EpicMark } from './EpicMark'
+import { PivotalId } from './PivotalId'
 import { StoryHistory } from './StoryHistory'
 import type { Story } from './types'
 
@@ -53,7 +54,6 @@ export function ReadOnlyStoryDetails({ story, onClose }: { story: Story; onClose
 					<span aria-live='polite'>{copied ? 'Copied' : 'Copy link'}</span>
 				</button>
 				<div className='flex-1' />
-				{story.pivotalId !== null && <span className='text-xs text-slate-500'>Pivotal #{story.pivotalId}</span>}
 				<button
 					type='button'
 					onClick={onClose}
@@ -136,6 +136,14 @@ export function ReadOnlyStoryDetails({ story, onClose }: { story: Story; onClose
 						</span>
 					</dd>
 				</div>
+				{story.pivotalId !== null && (
+					<div className='flex items-center border-t border-slate-700 px-3 py-2'>
+						<dt className={rowLabel}>Pivotal id</dt>
+						<dd>
+							<PivotalId id={story.pivotalId} />
+						</dd>
+					</div>
+				)}
 			</dl>
 
 			<div className='px-3 py-3 border-b border-slate-700'>

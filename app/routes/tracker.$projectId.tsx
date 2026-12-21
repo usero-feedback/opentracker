@@ -1764,7 +1764,7 @@ export default function Tracker() {
 											)}
 
 											<div className='flex-1 overflow-y-auto'>
-												<FoundById stories={foundOutsideIcebox} onOpen={openFound} />
+												<FoundById search={searchQuery} stories={foundOutsideIcebox} onOpen={openFound} />
 												<DroppableColumn id='icebox-column' stories={shownIceboxStories}>
 													{iceboxCards}
 													{projectIsEmpty ? (
@@ -1810,7 +1810,7 @@ export default function Tracker() {
 										{!readOnly && <AddStoryRow column='icebox' onAdded={handleAdded} onDetails={openDetails} />}
 
 										<div className='flex-1 overflow-y-auto'>
-											<FoundById stories={foundOutsideIcebox} onOpen={openFound} />
+											<FoundById search={searchQuery} stories={foundOutsideIcebox} onOpen={openFound} />
 											<DroppableColumn id='icebox-column' stories={shownIceboxStories}>
 												{iceboxCards}
 												{visibleIceboxStories.length === 0 && foundOutsideIcebox.length === 0 && (
@@ -1904,7 +1904,7 @@ export default function Tracker() {
 											className={`flex-1 overflow-y-auto ${allDoneStories === null ? 'animate-pulse' : ''}`}
 											aria-busy={allDoneStories === null}
 										>
-											<FoundById stories={foundOutside(foundById, filteredDoneStories)} onOpen={openFound} />
+											<FoundById search={searchQuery} stories={foundOutside(foundById, filteredDoneStories)} onOpen={openFound} />
 											<DroppableColumn id='done-column' stories={shownDoneStories}>
 												<DoneView
 													stories={shownDoneStories}

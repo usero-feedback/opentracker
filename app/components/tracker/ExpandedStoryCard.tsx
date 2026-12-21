@@ -22,6 +22,7 @@ import { StoryLabels } from './StoryLabels'
 import { DraftNote } from './DraftNote'
 import { forgetStory, useKeptFocus, wasFocused } from './open-fields'
 import { fieldFetcherKey, useAutosaveField } from './use-autosave-field'
+import { PivotalId } from './PivotalId'
 import { OwnersField, RequesterField } from './StoryPeople'
 import type { Story, StoryType, StoryState, Label } from './types'
 
@@ -213,7 +214,6 @@ export function ExpandedStoryDetails({ story, allLabels, onClose }: ExpandedStor
 						</button>
 					)}
 					<div className='flex-1' />
-					{story.pivotalId !== null && <span className='text-xs text-slate-500'>Pivotal #{story.pivotalId}</span>}
 					<button
 						type='button'
 						onClick={onClose}
@@ -418,6 +418,12 @@ export function ExpandedStoryDetails({ story, allLabels, onClose }: ExpandedStor
 
 					<RequesterField story={story} />
 					<OwnersField story={story} />
+					{story.pivotalId !== null && (
+						<div className='flex items-center gap-2 border-t border-slate-700 px-3 py-2'>
+							<span className={rowLabel}>Pivotal id</span>
+							<PivotalId id={story.pivotalId} />
+						</div>
+					)}
 				</div>
 
 				{/* Description */}

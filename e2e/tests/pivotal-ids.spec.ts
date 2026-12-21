@@ -1,5 +1,5 @@
 import { expect, test, type Page } from '@playwright/test'
-import { PROJECT_URL, signupFreshUser, useFreshClientIp, waitForHydration } from '../utils/fixtures'
+import { clipboardText, PROJECT_URL, signupFreshUser, useFreshClientIp, waitForHydration } from '../utils/fixtures'
 
 const link = (id: number) => `https://www.pivotaltracker.com/story/show/${id}`
 
@@ -28,18 +28,26 @@ async function runImport(page: Page): Promise<string> {
 	return new URL(page.url()).pathname
 }
 
+// The same for an id nobody has and for a story in someone else's project
+async function expectNotFound(page: Page): Promise<void> {
+	await expect(page.getByRole('main')).toHaveText(
+		'404Story not foundNone of your projects has a story with this Pivotal id.Your projects',
+	)
+}
+
 test.describe('Old Pivotal ids', () => {
 	test('links between imported stories work, and an old id finds its story by search and by address', async ({ page }) => {
 		await signupFreshUser(page)
 		await waitForHydration(page)
 		await pick(page)
-		await expect(page.getByRole('checkbox', { name: 'Point 2 Pivotal links at the imported stories' })).toBeChecked()
+		await expect(page.getByRole('checkbox', { name: 'Point 2 old Pivotal links at the new stories' })).toBeChecked()
 		const board = await runImport(page)
 
 		// Follow the rewritten link to the accepted story
 		const invoices = story(page, 'Send invoices')
 		await invoices.getByText('Send invoices', { exact: true }).click()
-		await expect(invoices.getByText('Pivotal #187000102', { exact: true }).first()).toBeVisible()
+		await invoices.getByRole('button', { name: 'Copy Pivotal id 187000102' }).click()
+		expect(await clipboardText(page)).toBe('187000102')
 		const origin = new URL(page.url()).origin
 		await expect(invoices.locator(`a[href="${link(99)}"]`)).toBeVisible()
 		// Comments show a bare URL as text
@@ -59,6 +67,7 @@ test.describe('Old Pivotal ids', () => {
 		const found = page.getByRole('list', { name: 'Found by id' }).getByRole('button')
 		await expect(found).toHaveCount(1)
 		await expect(found).toContainText('Take card payments')
+		await expect(found).toContainText('Was Pivotal 187000101, now in Done')
 		await found.click()
 		await expect(page).toHaveURL(/view=done/)
 		await expect(payments.getByLabel('Story title')).toHaveValue('Take card payments')
@@ -75,7 +84,7 @@ test.describe('Old Pivotal ids', () => {
 		await expect(page).toHaveURL(`${board}?view=done&story=1`)
 		await expect(payments.getByLabel('Story title')).toHaveValue('Take card payments')
 		await page.goto('/pivotal/99')
-		await expect(page.getByText('None of your projects has a story with this Pivotal id.')).toBeVisible()
+		await expectNotFound(page)
 	})
 
 	test('signed out, an old address leads through login to the story; someone else sees what a wrong id shows', async ({
@@ -84,7 +93,7 @@ test.describe('Old Pivotal ids', () => {
 		const { email, password } = await signupFreshUser(page)
 		await waitForHydration(page)
 		await pick(page)
-		await page.getByRole('checkbox', { name: 'Point 2 Pivotal links at the imported stories' }).uncheck()
+		await page.getByRole('checkbox', { name: 'Point 2 old Pivotal links at the new stories' }).uncheck()
 		const board = await runImport(page)
 		const invoices = story(page, 'Send invoices')
 		await invoices.getByText('Send invoices', { exact: true }).click()
@@ -93,7 +102,7 @@ test.describe('Old Pivotal ids', () => {
 		await page.context().clearCookies()
 		await signupFreshUser(page)
 		await page.goto('/pivotal/187000101')
-		await expect(page.getByText('None of your projects has a story with this Pivotal id.')).toBeVisible()
+		await expectNotFound(page)
 
 		await page.context().clearCookies()
 		await useFreshClientIp(page)

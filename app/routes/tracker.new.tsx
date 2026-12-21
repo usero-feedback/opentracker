@@ -207,17 +207,17 @@ export default function NewProject() {
 						</div>
 
 						{linkCount > 0 && (
-							<label className='flex items-center gap-2 text-sm text-slate-300'>
+							<label className='flex w-fit cursor-pointer items-start gap-2.5 text-sm text-slate-300'>
 								<input
 									type='checkbox'
 									checked={rewriteLinks}
 									disabled={progress !== null}
 									onChange={e => setRewriteLinks(e.target.checked)}
-									className='h-4 w-4 accent-blue-500'
+									className='mt-0.5 h-4 w-4 shrink-0 accent-blue-500'
 								/>
 								{linkCount === 1
-									? 'Point 1 Pivotal link at the imported story'
-									: `Point ${linkCount.toLocaleString('en-US')} Pivotal links at the imported stories`}
+									? 'Point 1 old Pivotal link at the new story'
+									: `Point ${linkCount.toLocaleString('en-US')} old Pivotal links at the new stories`}
 							</label>
 						)}
 
