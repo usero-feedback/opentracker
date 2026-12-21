@@ -1,7 +1,7 @@
 import { ArrowLeft, Check, Copy } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
 import type { ActionFunctionArgs, LoaderFunctionArgs, MetaFunction } from 'react-router'
-import { data, Link, redirect, useFetcher, useLoaderData, type Fetcher } from 'react-router'
+import { data, Link, redirect, useFetcher, useFetchers, useLoaderData, type Fetcher } from 'react-router'
 import { z } from 'zod'
 import { GeneralErrorBoundary } from '~/components/GeneralErrorBoundary'
 import { cn } from '~/lib/utils'
@@ -230,7 +230,7 @@ function inviteNote(sent: InviteEmailOutcome, email: string): string {
 	}
 }
 
-function InviteForm() {
+function InviteForm({ invites }: { invites: ReadonlyArray<{ id: string; link: string }> }) {
 	const fetcher = useFetcher<MembersActionData>({ key: 'invite' })
 	const [email, setEmail] = useState('')
 	const [role, setRole] = useState<MemberRole>('member')
@@ -238,6 +238,10 @@ function InviteForm() {
 	const { copied, copy } = useCopy()
 	const result = fetcher.state === 'idle' && fetcher.data?.type === 'invited' ? fetcher.data : null
 	const sending = fetcher.state !== 'idle'
+	const changes = useFetchers().map(pendingChange)
+	const isRevoking = (id: string) => changes.some(change => change.type === 'revoke' && change.inviteId === id)
+	// Gone once the invite is revoked or used
+	const offered = result && invites.some(i => i.link === result.link && !isRevoking(i.id)) ? result : null
 
 	useEffect(() => {
 		if (result) {
@@ -297,27 +301,27 @@ function InviteForm() {
 			</form>
 			<ErrorLine fetcher={fetcher} />
 
-			{result && (
+			{offered && (
 				<div className='mt-4 rounded-lg border border-dashed border-emerald-500/40 bg-emerald-500/[0.06] p-3 motion-safe:animate-in motion-safe:fade-in'>
 					<p aria-live='polite' className='flex items-center gap-2 text-xs text-emerald-200'>
 						<span aria-hidden className='h-1.5 w-1.5 rounded-full bg-emerald-400' />
-						{inviteNote(result.sent, result.email)}
+						{inviteNote(offered.sent, offered.email)}
 					</p>
 					<div className='mt-2 flex items-stretch gap-2'>
 						<input
 							readOnly
-							value={result.link}
-							aria-label={`Invite link for ${result.email}`}
+							value={offered.link}
+							aria-label={`Invite link for ${offered.email}`}
 							onFocus={e => e.currentTarget.select()}
 							className='h-9 min-w-0 flex-1 rounded-md border border-slate-700 bg-slate-900 px-2.5 text-xs text-slate-300 focus:border-slate-500 focus:outline-none'
 						/>
 						<button
 							type='button'
-							onClick={() => copy(result.link)}
+							onClick={() => copy(offered.link)}
 							className='inline-flex h-9 items-center gap-1.5 rounded-md bg-slate-100 px-3 text-xs font-medium text-slate-900 transition-colors hover:bg-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-slate-400'
 						>
-							{copied === result.link ? <Check className='h-3.5 w-3.5 text-emerald-600' /> : <Copy className='h-3.5 w-3.5' />}
-							<span aria-live='polite'>{copied === result.link ? 'Copied' : 'Copy link'}</span>
+							{copied === offered.link ? <Check className='h-3.5 w-3.5 text-emerald-600' /> : <Copy className='h-3.5 w-3.5' />}
+							<span aria-live='polite'>{copied === offered.link ? 'Copied' : 'Copy link'}</span>
 						</button>
 					</div>
 				</div>
@@ -487,7 +491,7 @@ export default function Members() {
 				</Link>
 				<h1 className='mt-6 text-2xl font-semibold tracking-tight text-slate-50'>Members</h1>
 
-				{manage && <InviteForm />}
+				{manage && <InviteForm invites={invites} />}
 
 				<section aria-labelledby='people-heading' className='mt-10'>
 					<h2 id='people-heading' className='text-sm font-medium text-slate-200'>

@@ -231,4 +231,31 @@ test.describe('Team members', () => {
 		await page.reload()
 		await expect(role).toHaveValue('viewer')
 	})
+
+	test('revoking an invite takes its link off the page at once', async ({ page }) => {
+		await signupFreshUser(page)
+		const projectId = await createProject(page, 'Team board')
+		await page.goto(`/tracker/${projectId}/members`)
+		await waitForHydration(page)
+		const [first, second] = [generateTestEmail(), generateTestEmail()]
+		await invite(page, first, 'member')
+		await invite(page, second, 'member')
+		const row = (email: string) => page.getByRole('button', { name: `Revoke invite for ${email}` })
+		const offered = page.getByRole('textbox', { name: `Invite link for ${second}` })
+
+		// Another invite's revoke leaves it alone
+		await row(first).click()
+		await expect(row(first)).toHaveCount(0)
+		await expect(offered).toBeVisible()
+
+		const held = await holdChanges(page)
+		const sent = page.waitForRequest(r => r.method() === 'POST')
+		await row(second).click()
+		await sent
+		await expect(row(second)).toHaveCount(0)
+		await expect(offered).toHaveCount(0)
+		await held.release()
+		await expect(page.getByRole('heading', { name: /^Invited/ })).toHaveCount(0)
+		await expect(offered).toHaveCount(0)
+	})
 })
