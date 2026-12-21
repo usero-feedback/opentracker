@@ -22,9 +22,12 @@ describe('GoogleAnalytics', () => {
 		'/tracker/import?x=1',
 	])('is on on %s', path => expect(HIDDEN_FROM_ANALYTICS.test(path)).toBe(false))
 
-	it('checks the address at every send', () => {
-		expect(renderToStaticMarkup(<GoogleAnalytics gaId='G-TEST' />)).toContain(
-			`'ga-disable-G-TEST', { get: () => ${String(HIDDEN_FROM_ANALYTICS)}.test(`,
-		)
+	it('checks the address at every send, and never loads when the visit starts on a hidden page', () => {
+		const html = renderToStaticMarkup(<GoogleAnalytics gaId='G-TEST' />)
+		expect(html).toContain(`const hidden = () => ${String(HIDDEN_FROM_ANALYTICS)}.test(`)
+		expect(html).toContain("'ga-disable-G-TEST', { get: hidden }")
+		expect(html).toContain('if (hidden()) return;')
+		// Set once, it would go out with every later page
+		expect(html).not.toContain('page_path')
 	})
 })
