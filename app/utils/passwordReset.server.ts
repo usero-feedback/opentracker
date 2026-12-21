@@ -1,0 +1,160 @@
+import type { Prisma, PrismaClient } from '@prisma/client'
+import { createCookie, type AppLoadContext } from 'react-router'
+import { z } from 'zod'
+import { passwordService } from '~/backend/passwordService'
+import { NO_RESET, revokeKeysAndInvites } from '~/utils/accountAccess.server'
+import { contextToBackendConfig } from '~/utils/backendConfig'
+import { getPrisma } from '~/utils/db.server'
+import { isEmailConfigured, sendEmailViaSES } from '~/utils/email.server'
+import { errorToString } from '~/utils/errorToString'
+import { randomToken } from '~/utils/google.server'
+import { hashInviteToken as sha256 } from '~/utils/members.server'
+import { passwordResetEmail } from '~/utils/password-reset-email'
+import { routes } from '~/utils/routes'
+import { isSecureEnvironment, type SignedInUser } from '~/utils/session.server'
+
+const MINUTE_MS = 60 * 1000
+const HOUR_MS = 60 * MINUTE_MS
+const DAY_MS = 24 * HOUR_MS
+export const RESET_LINK_MS = HOUR_MS
+
+/** Needs working email; the dev server has none and logs the link instead. */
+export function canResetPassword(context: AppLoadContext): boolean {
+	return import.meta.env.DEV || isEmailConfigured(context)
+}
+
+export function requirePasswordReset(context: AppLoadContext): void {
+	if (!canResetPassword(context)) throw new Response('Not found', { status: 404 })
+}
+
+/** For both pages: nothing they link to or load learns their address, and no cache keeps them. */
+export const privatePageHeaders = { 'Referrer-Policy': 'no-referrer', 'Cache-Control': 'no-store' }
+
+export const RESET_EMAIL_LIMITS = { address: { perHour: 5, perDay: 10 }, ip: { perTenMinutes: 10, perDay: 50 } } as const
+
+/** recent: this address got one in the last minute, and its link still works. */
+export type ResetEmailVerdict = 'send' | 'recent' | 'limited'
+
+/** Counts the same for an address without an account, so the limits don't tell which have one. */
+export async function claimResetEmail(
+	prisma: PrismaClient,
+	{ email, ip, secret }: { email: string; ip: string; secret: string },
+	now = new Date(),
+): Promise<ResetEmailVerdict> {
+	const [emailHash, ipHash] = await Promise.all([
+		sha256(`${secret}:password-reset-email:${email}`),
+		sha256(`${secret}:password-reset-ip:${ip}`),
+	])
+	const ago = (ms: number) => new Date(now.getTime() - ms)
+	const asked = await prisma.passwordResetAsk.create({ data: { emailHash, ipHash, createdAt: now }, select: { id: true } })
+	// Only asks logged up to this one count, so of a burst sent at once the first goes out
+	const countSince = (who: Prisma.PasswordResetAskWhereInput, ms: number) =>
+		prisma.passwordResetAsk.count({
+			where: { ...who, OR: [{ createdAt: { gt: ago(ms), lt: now } }, { createdAt: now, id: { lte: asked.id } }] },
+		})
+	const [lastMinute, addressHour, addressDay, ipTen, ipDay] = await Promise.all([
+		countSince({ emailHash }, MINUTE_MS),
+		countSince({ emailHash }, HOUR_MS),
+		countSince({ emailHash }, DAY_MS),
+		countSince({ ipHash }, 10 * MINUTE_MS),
+		countSince({ ipHash }, DAY_MS),
+		prisma.passwordResetAsk.deleteMany({ where: { createdAt: { lte: ago(DAY_MS) } } }),
+	])
+	const { address, ip: perIp } = RESET_EMAIL_LIMITS
+	const limited =
+		addressHour > address.perHour || addressDay > address.perDay || ipTen > perIp.perTenMinutes || ipDay > perIp.perDay
+	if (!limited && lastMinute === 1) return 'send'
+	await prisma.passwordResetAsk.deleteMany({ where: { id: asked.id } })
+	return limited ? 'limited' : 'recent'
+}
+
+/** A new link for the account at this address, replacing any before it; null when there is none. */
+export async function createReset(prisma: PrismaClient, email: string, now = new Date()): Promise<string | null> {
+	const token = randomToken()
+	const { count } = await prisma.user.updateMany({
+		where: { email },
+		data: { resetTokenHash: await sha256(token), resetExpiresAt: new Date(now.getTime() + RESET_LINK_MS) },
+	})
+	return count > 0 ? token : null
+}
+
+/** Run after the response, whose timing then says nothing about the account. Never throws. */
+export async function sendResetEmail(email: string, request: Request, context: AppLoadContext): Promise<void> {
+	try {
+		const token = await createReset(getPrisma({ context }), email)
+		if (token === null) return
+		// Browsers never send the part after #, so the token stays out of request logs and referrers
+		const url = new URL(`${routes.resetPassword}#${token}`, request.url)
+		if (import.meta.env.DEV) console.log(`Password reset link for ${email}: ${url.href}`)
+		else url.protocol = 'https:'
+		await sendEmailViaSES({ to: email, ...passwordResetEmail(url.href) }, context)
+	} catch (error) {
+		console.error('Password reset email failed:', errorToString(error))
+	}
+}
+
+export interface OpenReset {
+	id: string
+	email: string
+	sessionVersion: number
+	apiKeys: number
+	openInvites: number
+}
+
+/** The account a link opens, without using the link up; null when it is used, replaced, expired or made up. */
+export async function findReset(prisma: PrismaClient, token: string, now = new Date()): Promise<OpenReset | null> {
+	const user = await prisma.user.findUnique({
+		where: { resetTokenHash: await sha256(token), resetExpiresAt: { gt: now } },
+		select: {
+			id: true,
+			email: true,
+			sessionVersion: true,
+			_count: { select: { apiKeys: true, sentInvites: { where: { acceptedAt: null } } } },
+		},
+	})
+	if (!user) return null
+	const { _count, ...account } = user
+	return { ...account, apiKeys: _count.apiKeys, openInvites: _count.sentInvites }
+}
+
+/** Sets the password and ends every other way in; null when the link doesn't work. Google stays connected. */
+export async function resetPassword(prisma: PrismaClient, token: string, newPassword: string): Promise<SignedInUser | null> {
+	const [account, password] = await Promise.all([findReset(prisma, token), passwordService.hashPassword(newPassword)])
+	if (!account) return null
+	const { id, email, sessionVersion } = account
+	const { count } = await prisma.user.updateMany({
+		where: { id, sessionVersion, resetTokenHash: await sha256(token) },
+		data: { password, sessionVersion: { increment: 1 } },
+	})
+	if (count === 0) return null
+	// D1 has no transactions, so the link is used up last: after a failure here it still works and finishes the job
+	await revokeKeysAndInvites(prisma, id)
+	const user = { id, email, sessionVersion: sessionVersion + 1 }
+	// Of two uses at once, the later to set its password raised the version, and only that one gets past here
+	const used = await prisma.user.updateMany({ where: { id, sessionVersion: user.sessionVersion }, data: NO_RESET })
+	return used.count > 0 ? user : null
+}
+
+// Kept in the asking browser, not in the email, so nobody can choose where someone else's link leads
+function destinationCookie(context: AppLoadContext) {
+	const name = '__reset_destination'
+	return createCookie(name, {
+		httpOnly: true,
+		sameSite: 'lax',
+		secure: isSecureEnvironment(context),
+		path: '/',
+		maxAge: RESET_LINK_MS / 1000,
+		secrets: [`${contextToBackendConfig(context).sessionSecret}:${name}`],
+	})
+}
+
+export const rememberDestination = (redirectTo: string | null, context: AppLoadContext): Promise<string> =>
+	destinationCookie(context).serialize({ redirectTo })
+
+export const forgetDestination = (context: AppLoadContext): Promise<string> =>
+	destinationCookie(context).serialize('', { maxAge: 0 })
+
+export async function readDestination(request: Request, context: AppLoadContext): Promise<string | null> {
+	const value: unknown = await destinationCookie(context).parse(request.headers.get('Cookie'))
+	return z.object({ redirectTo: z.string().nullable() }).safeParse(value).data?.redirectTo ?? null
+}

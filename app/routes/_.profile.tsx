@@ -14,6 +14,7 @@ import { Input } from '~/components/ui/input'
 import { Label } from '~/components/ui/label'
 import { passwordService } from '~/backend/passwordService'
 import { EmailSchema, PasswordSchema } from '~/types'
+import { NO_RESET } from '~/utils/accountAccess.server'
 import { createApiKey, renameApiKey } from '~/utils/api-key-create.server'
 import { getPrisma } from '~/utils/db.server'
 import { deserialise, jsonToFormData } from '~/utils/deserialise'
@@ -154,7 +155,7 @@ export const action = ({ request, context }: ActionFunctionArgs) =>
 				const { count } = await prisma.user.updateMany({
 					where: { id: user.id, password: '', sessionVersion },
 					// Logs out every other browser; this one gets a new session below
-					data: { password, sessionVersion: { increment: 1 } },
+					data: { ...NO_RESET, password, sessionVersion: { increment: 1 } },
 				})
 				if (count === 0) throw new Error('This account already has a password')
 				const renewed = { ...user, sessionVersion: sessionVersion + 1 }
@@ -183,7 +184,7 @@ export const action = ({ request, context }: ActionFunctionArgs) =>
 				const updated = await prisma.user.update({
 					// Fails if the account was reset or linked meanwhile, so neither check above can be outrun
 					where: { id: user.id, sessionVersion: existingUser.sessionVersion, AND: { googleId: existingUser.googleId } },
-					data: { email, password, sessionVersion: password ? { increment: 1 } : undefined },
+					data: { ...NO_RESET, email, password, sessionVersion: password ? { increment: 1 } : undefined },
 				})
 
 				// The session carries the email and version, so refresh it after a change.

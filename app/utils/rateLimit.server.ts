@@ -8,20 +8,20 @@ export const API_REQUESTS_PER_MINUTE = MCP_TOOL_CALLS_PER_MINUTE
 
 const tooManyRequests = (retryAfterSeconds: number) => `Too many requests. Try again in ${retryAfterSeconds}s.`
 
-function clientIp(request: Request): string {
+export function clientIp(request: Request): string {
 	return request.headers.get('cf-connecting-ip') ?? 'unknown'
 }
 
 /** Counts one sign-in attempt from this IP; null while it is under the limit. */
-export function authRateLimitMessage(request: Request, scope: 'login' | 'signup' | 'google') {
+export function authRateLimitMessage(request: Request, scope: 'login' | 'signup' | 'google' | 'reset') {
 	const verdict = checkRateLimit(`${scope}:${clientIp(request)}`, AUTH_ATTEMPTS_PER_MINUTE)
 	if (verdict.allowed) return null
 	const { retryAfterSeconds } = verdict
 	return { message: tooManyRequests(retryAfterSeconds), retryAfterSeconds }
 }
 
-/** Per-IP limit for login and signup. Returns a 429 (with a toast flashed) once exceeded, otherwise null. */
-export async function authRateLimitResponse(request: Request, context: AppLoadContext, scope: 'login' | 'signup') {
+/** Per-IP limit for login, signup and password resets. Returns a 429 (with a toast flashed) once exceeded, otherwise null. */
+export async function authRateLimitResponse(request: Request, context: AppLoadContext, scope: 'login' | 'signup' | 'reset') {
 	const limited = authRateLimitMessage(request, scope)
 	if (!limited) return null
 	const { message, retryAfterSeconds } = limited

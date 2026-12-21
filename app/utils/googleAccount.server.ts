@@ -1,4 +1,5 @@
 import { Prisma, type PrismaClient } from '@prisma/client'
+import { NO_RESET, revokeKeysAndInvites } from '~/utils/accountAccess.server'
 import type { GoogleIdentity } from '~/utils/google.server'
 import type { SignedInUser } from '~/utils/session.server'
 
@@ -59,13 +60,9 @@ export async function resetAndLinkGoogle(
 	// D1 has no transactions, so the link goes last: a failure halfway asks again instead of leaving a key working
 	const { count } = await prisma.user.updateMany({
 		where: { id: userId, email: google.email, googleId: null },
-		data: { password: '', sessionVersion: { increment: 1 } },
+		data: { ...NO_RESET, password: '', sessionVersion: { increment: 1 } },
 	})
 	if (count === 0) return null
-	await Promise.all([
-		prisma.apiKey.deleteMany({ where: { userId } }),
-		// Else a second account of theirs could still join
-		prisma.projectInvite.deleteMany({ where: { invitedByUserId: userId, acceptedAt: null } }),
-	])
+	await revokeKeysAndInvites(prisma, userId)
 	return linkGoogle(prisma, userId, google)
 }
