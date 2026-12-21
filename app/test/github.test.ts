@@ -7,6 +7,7 @@ import { z } from 'zod'
 import { applyPush, MAX_STORIES } from '~/github/apply.server'
 import { oncePerRef } from '~/github/claims.server'
 import { MAX_LISTED } from '~/github/comment'
+import { recordDelivery } from '~/github/connection.server'
 import { MAX_BODY_BYTES } from '~/github/delivery.server'
 import { PushPayload } from '~/github/payload'
 import { isSigned } from '~/github/signature.server'
@@ -270,6 +271,13 @@ describe('settings', () => {
 		secret = await turnOn()
 		await push([message])
 		expect(await commentsOf(story.id)).toHaveLength(1)
+	})
+
+	it('doesn’t credit a new secret with a delivery the old one signed', async () => {
+		const { secretSalt } = await lastDelivery()
+		await settings('renewGitHubSecret')
+		await recordDelivery(prisma, projectId, secretSalt, { event: 'push', error: null })
+		expect(await lastDelivery()).toMatchObject({ lastAt: null, lastEvent: null })
 	})
 
 	it('is for owners', async () => {

@@ -55,7 +55,8 @@ test.describe('GitHub commits', () => {
 
 		await page.goto(`/tracker/${projectId}?story=1`)
 		await waitForHydration(page)
-		const comments = page.getByLabel('Comments', { exact: true })
+		// The feedback widget has a Comments box too
+		const comments = story.getByLabel('Comments', { exact: true })
 		await expect(comments).toContainText('octocat (GitHub)')
 		await expect(comments).toContainText('[Finishes #1] Round tax to cents, Ana Lopez')
 		await expect(comments).not.toContainText('Forged')

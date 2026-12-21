@@ -100,5 +100,7 @@ describe('posts from another site', () => {
 		expect(await send(LOGIN, { Origin }, 'GET')).toBe(200)
 		expect(await send('https://tracker.usero.io/mcp', { Origin })).toBe(200)
 		expect(await send('https://tracker.usero.io/api/projects/abc/stories', { Origin })).toBe(200)
+		// GitHub's deliveries, which are signed
+		expect(await send('https://tracker.usero.io/api/github/abc', { 'User-Agent': 'GitHub-Hookshot/044aadd' })).toBe(200)
 	})
 })
