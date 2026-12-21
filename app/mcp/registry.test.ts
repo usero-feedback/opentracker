@@ -66,6 +66,7 @@ describe('MCP tool definitions', () => {
 			'create_story',
 			'move_story',
 			'next_story',
+			'reorder_story',
 			'update_epic',
 			'update_project',
 			'update_story',

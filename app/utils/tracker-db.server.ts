@@ -703,6 +703,8 @@ export function createTrackerDb(
 				priority?: boolean
 				acceptedAt?: Date | null
 			},
+			/** Only while the story is still in this state; false when it isn't */
+			onlyFrom?: StoryState,
 		): Promise<boolean> {
 			// Leaving accepted clears the acceptance date so velocity stops counting it
 			const acceptedAt = fields.state !== undefined && fields.state !== 'accepted' ? null : fields.acceptedAt
@@ -713,7 +715,7 @@ export function createTrackerDb(
 					? await prisma.story.findFirst({ where: { id, projectId }, select: { state: true, priority: true } })
 					: null
 			const result = await prisma.story.updateMany({
-				where: { id, projectId },
+				where: { id, projectId, state: onlyFrom },
 				data: {
 					...fields,
 					acceptedAt,
@@ -846,23 +848,38 @@ export function createTrackerDb(
 			position: number,
 			column: 'current' | 'icebox',
 		): Promise<{ ok: true } | { error: string; status: number }> {
-			const story = await this.getStoryState(id)
-			if (!story) return { error: 'Story not found', status: 404 }
-			if (story.state === 'accepted') return { error: 'Accepted stories cannot be moved', status: 400 }
+			for (let attempt = 0; attempt < 3; attempt++) {
+				const story = await this.getStoryState(id)
+				if (!story) return { error: 'Story not found', status: 404 }
+				if (story.state === 'accepted') return { error: 'Accepted stories cannot be moved', status: 400 }
 
-			if (column === 'icebox') {
-				await this.updateStoryFields(id, { position, iteration: null, state: 'unscheduled' })
-			} else if (story.state === 'unscheduled' || story.iteration === null) {
-				const iteration = await this.currentIteration()
-				await this.updateStoryFields(id, {
-					position,
-					iteration,
-					state: story.state === 'unscheduled' ? 'unstarted' : story.state,
-				})
-			} else {
-				await this.updateStoryFields(id, { position })
+				const fields: Parameters<typeof this.updateStoryFields>[1] = { position }
+				if (column === 'icebox') {
+					fields.iteration = null
+					fields.state = 'unscheduled'
+				} else if (story.state === 'unscheduled' || story.iteration === null) {
+					fields.iteration = await this.currentIteration()
+					fields.state = story.state === 'unscheduled' ? 'unstarted' : story.state
+				}
+				// Started or accepted since the read: look again rather than put it back
+				if (await this.updateStoryFields(id, fields, story.state)) return { ok: true }
 			}
-			return { ok: true }
+			return { error: 'Someone else is changing this story. Try again.', status: 409 }
+		},
+
+		/** Room above this story: moves it and everything below it in its column down one, in one statement, so the order never changes. */
+		async makeRoomAbove(story: { number: number; position: number }, column: 'current' | 'icebox'): Promise<void> {
+			const { number, position } = story
+			await prisma.story.updateMany({
+				where: {
+					projectId,
+					state: column === 'icebox' ? 'unscheduled' : { in: [...CURRENT_COLUMN_STATES] },
+					// Equal positions stand in number order
+					OR: [{ position: { gt: position } }, { position, number: { gte: number } }],
+				},
+				data: { position: { increment: 1 } },
+			})
+			changed()
 		},
 
 		// Toggle priority - returns boolean since we don't need story back

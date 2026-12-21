@@ -97,13 +97,13 @@ export function dropPosition(
 
 // Current shows work in progress above unstarted stories, so a drop goes between neighbours in the dragged story's own
 // group in display order; a drop across into the other group lands at its edge. overId null drops at the column's end.
-export function currentDropPosition(
-	column: ReadonlyArray<Positioned & { id: string; state: StoryState }>,
+export function dropNeighbours<T extends Ordered & { state: StoryState }>(
+	column: readonly T[],
 	draggedId: string,
 	draggedState: StoryState,
 	overId: string | null,
 	placement: DropPlacement,
-): number | null {
+): { above: T | undefined; below: T | undefined } | null {
 	const list = column.filter(s => s.id !== draggedId).sort(compareCurrentOrder)
 	const overIndex = overId === null ? list.length : list.findIndex(s => s.id === overId)
 	if (overIndex === -1) return null
@@ -112,11 +112,22 @@ export function currentDropPosition(
 	const wipCount = list.filter(s => isWorkInProgress(s.state)).length
 	const group = list.filter(s => isWorkInProgress(s.state) === wip)
 	const index = wip ? Math.min(slot, wipCount) : Math.max(0, slot - wipCount)
-	const prev = group[index - 1]?.position
-	const next = group[index]?.position
-	if (prev === undefined && next === undefined) return endPosition(list)
-	if (prev === undefined) return (next ?? 0) - 1
-	return between(prev, next)
+	return { above: group[index - 1], below: group[index] }
+}
+
+/** The position for a drop in Current; null when the target is not in the column. */
+export function currentDropPosition(
+	column: ReadonlyArray<Ordered & { state: StoryState }>,
+	draggedId: string,
+	draggedState: StoryState,
+	overId: string | null,
+	placement: DropPlacement,
+): number | null {
+	const neighbours = dropNeighbours(column, draggedId, draggedState, overId, placement)
+	if (!neighbours) return null
+	const { above, below } = neighbours
+	if (above) return between(above.position, below?.position)
+	return below ? below.position - 1 : endPosition(column.filter(s => s.id !== draggedId))
 }
 
 /** Same column: the sortable list shows the card taking the target's slot, so moving down lands after it. */

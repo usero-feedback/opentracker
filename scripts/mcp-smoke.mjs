@@ -205,6 +205,43 @@ check(
 	shortPlan,
 )
 
+// Acting on the plan: Launch comes in a week once it no longer waits for "Next week"
+const nextWeek = wholePlan.futureIterations?.[0].stories[0]
+const reordered = await call('reorder_story', { projectId: plan.id, storyId: nextWeek?.id, afterStoryId: later.id })
+check(
+	'reorder_story puts a story right after another',
+	reordered.above?.id === later.id && reordered.below?.title === 'No points yet' && reordered.note === null,
+	reordered,
+)
+const pulledIn = await call('get_plan', { projectId: plan.id })
+check(
+	'get_plan then has the release on time',
+	pulledIn.releases?.[1].projectedDate === soonDate && pulledIn.releases[1].late === false,
+	pulledIn.releases,
+)
+const iced = await call('reorder_story', { projectId: plan.id, storyId: nextWeek?.id, to: 'icebox_top' })
+check('reorder_story into the icebox unschedules it', iced.story?.state === 'unscheduled' && iced.above === null, iced)
+const plannedAgain = await call('reorder_story', { projectId: plan.id, storyId: nextWeek?.id, to: 'backlog_top' })
+check(
+	'reorder_story to the top of the backlog schedules it',
+	plannedAgain.story?.state === 'unstarted' && plannedAgain.below?.title === 'This week',
+	plannedAgain,
+)
+const twoPlaces = await call('reorder_story', { projectId: plan.id, storyId: later.id, beforeStoryId: soon.id, to: 'icebox_top' })
+check('two places at once is a readable error', twoPlaces.error?.includes('exactly one'), twoPlaces)
+const newDeadline = await call('update_story', { projectId: plan.id, storyId: later.id, deadline: laterDate })
+check('update_story changes a deadline', newDeadline.deadline === laterDate, newDeadline)
+const noDeadline = await call('update_story', { projectId: plan.id, storyId: later.id, deadline: null })
+check('update_story clears a deadline', noDeadline.deadline === null, noDeadline)
+const notRelease = await call('update_story', { projectId: plan.id, storyId: nextWeek?.id, deadline: laterDate })
+check('a deadline on a feature is a readable error', notRelease.error?.includes('Only releases'), notRelease)
+const planProject = (await call('list_projects', {})).projects?.find(p => p.id === plan.id)
+check(
+	'list_projects gives the velocity get_plan does, and the starting one',
+	planProject?.velocity === wholePlan.velocity && planProject.initialVelocity === 10,
+	planProject,
+)
+
 // Projects and moves: a scratch project per run, so the board under test only loses the stories moved out of it
 const scratch = await call('create_project', { name: `smoke ${Date.now()}`, iterationLengthDays: 14 })
 check(
