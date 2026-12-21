@@ -122,7 +122,7 @@ function Asked({ email, onChange }: { email: string; onChange: () => void }) {
 			</h1>
 			<p className='mt-3 text-balance text-sm leading-relaxed text-slate-300'>
 				If <span className='font-medium text-slate-50 [overflow-wrap:anywhere]'>{email}</span> has an account, a link to set a new
-				password is on its way. It works for 1 hour.
+				password is on its way.
 			</p>
 			<p className='mt-8 text-sm'>
 				Wrong address?{' '}

@@ -110,7 +110,7 @@ function ResetLink({ token }: { token: string }) {
 					<div className='text-center'>
 						<h1 className='text-3xl font-semibold tracking-tight text-slate-50'>This link doesn't work</h1>
 						<p className='mt-3 text-balance text-sm leading-relaxed text-slate-300'>
-							A link works once, for 1 hour, and only the newest one works.
+							It may be used, too old, or replaced by a newer one.
 						</p>
 						<ForgotPasswordLink redirectTo={null} className={cn(buttonVariants(), primary, 'mt-8')}>
 							Get a new link
