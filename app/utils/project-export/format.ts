@@ -22,7 +22,7 @@ const person = z.string().max(500)
 
 export const STORY_TYPES = ['feature', 'bug', 'chore', 'release'] as const
 export const STORY_STATES = ['unscheduled', 'unstarted', 'started', 'finished', 'delivered', 'accepted', 'rejected'] as const
-export const ACTOR_TYPES = ['person', 'agent', 'import'] as const
+export const ACTOR_TYPES = ['person', 'agent', 'import', 'github'] as const
 
 export const ExportHistorySchema = z.object({
 	at: iso,
@@ -36,6 +36,8 @@ export const ExportHistorySchema = z.object({
 export const ExportCommentSchema = z.object({
 	id,
 	author: person.nullable(),
+	// Whose push or pull request left it; missing from files made before that existed
+	githubLogin: person.nullable().default(null),
 	body: z.string().max(200_000),
 	createdAt: iso,
 })

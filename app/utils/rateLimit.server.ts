@@ -45,9 +45,28 @@ export async function authRateLimitResponse(request: Request, context: AppLoadCo
 	})
 }
 
-/** Per-API-key limit for REST routes. Throws a JSON 429 once exceeded. */
+// GitHub sends every project's deliveries from a few addresses, so an address gets far more than a project
+export const GITHUB_POSTS_PER_MINUTE = 600
+export const GITHUB_DELIVERIES_PER_MINUTE = 120
+
+/** Before the signature is checked: by address only, so nobody can use up a project's own limit. */
+export function requireGitHubPostLimit(request: Request): void {
+	requireRateLimit(`github-ip:${clientIp(request)}`, GITHUB_POSTS_PER_MINUTE)
+}
+
+/** For a delivery whose signature is good. */
+export function requireGitHubDeliveryLimit(projectId: string): void {
+	requireRateLimit(`github:${projectId}`, GITHUB_DELIVERIES_PER_MINUTE)
+}
+
+/** Per-API-key limit for REST routes. */
 export function requireApiRateLimit(apiKeyId: string): void {
-	const verdict = checkRateLimit(`api:${apiKeyId}`, API_REQUESTS_PER_MINUTE)
+	requireRateLimit(`api:${apiKeyId}`, API_REQUESTS_PER_MINUTE)
+}
+
+/** Throws a JSON 429 once exceeded. */
+function requireRateLimit(key: string, limit: number): void {
+	const verdict = checkRateLimit(key, limit)
 	if (verdict.allowed) return
 	throw new Response(JSON.stringify({ error: tooManyRequests(verdict.retryAfterSeconds) }), {
 		status: 429,

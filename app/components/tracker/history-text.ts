@@ -62,6 +62,7 @@ export function describeChange(entry: Pick<HistoryEntry, 'field' | 'oldValue' | 
 			if (to === null) return { text: 'unblocked this', detail: null }
 			return { text: 'changed why this is blocked', detail: 'text' }
 		case 'proofUrl':
+			if (hidden) return { text: 'changed the proof link', detail: null }
 			if (from === null) return { text: 'added a proof link', detail: 'text' }
 			if (to === null) return { text: 'removed the proof link', detail: 'text' }
 			return { text: 'changed the proof link', detail: 'text' }

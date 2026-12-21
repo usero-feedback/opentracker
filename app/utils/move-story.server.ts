@@ -1,4 +1,5 @@
 import type { PrismaClient } from '@prisma/client'
+import { carryPrivateRepo } from '~/github/repos.server'
 import { projectChanged } from '~/live/notify.server'
 import { queueWebhook } from '~/webhooks/queue.server'
 import { iterationNumberAt } from './iterations'
@@ -78,6 +79,7 @@ export async function moveStory(
 	])
 	const calendar = projectCalendar(project)
 	const currentIteration = iterationNumberAt(calendar, new Date())
+	await carryPrivateRepo(prisma, fromProjectId, toProjectId, story.proofUrl)
 
 	const fields =
 		placement.column === 'icebox'

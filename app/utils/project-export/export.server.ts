@@ -5,9 +5,9 @@ import { startWeekday } from '../iterations'
 import { listMembers } from '../members.server'
 import { exportFileName } from '../pivotal-import/export.server'
 import { CALENDAR_SELECT, pointScaleOf, projectCalendar } from '../project-settings'
+import { eventGitHubLogin } from '../story-events.server'
 import { isStoryField } from '../story-fields'
 import {
-	type ActorType,
 	EXPORT_FORMAT,
 	EXPORT_VERSION,
 	type ExportEpic,
@@ -64,9 +64,15 @@ function exportProject(project: ExportProjectRow, now: Date): ExportProject {
 	}
 }
 
-export function actorTypeOf(event: { actorUserId: string | null; actorKeyId: string | null }): ActorType {
-	if (event.actorKeyId !== null) return 'agent'
-	return event.actorUserId === null ? 'import' : 'person'
+function exportActor(event: {
+	actorUserId: string | null
+	actorKeyId: string | null
+	actorLabel: string
+}): Pick<ExportHistory, 'actor' | 'actorType'> {
+	if (event.actorKeyId !== null) return { actor: event.actorLabel, actorType: 'agent' }
+	if (event.actorUserId !== null) return { actor: event.actorLabel, actorType: 'person' }
+	const login = eventGitHubLogin(event)
+	return login === null ? { actor: event.actorLabel, actorType: 'import' } : { actor: login, actorType: 'github' }
 }
 
 function groupBy<T>(rows: T[], key: (row: T) => string): Map<string, T[]> {
@@ -133,7 +139,7 @@ async function loadPage(
 		prisma.comment.findMany({
 			where: inPage,
 			orderBy: [{ createdAt: 'asc' }, { id: 'asc' }],
-			select: { id: true, storyId: true, content: true, authorId: true, createdAt: true },
+			select: { id: true, storyId: true, content: true, authorId: true, githubLogin: true, createdAt: true },
 		}),
 		prisma.storyEvent.findMany({
 			where: inPage,
@@ -193,6 +199,7 @@ async function loadPage(
 		comments: (commentsByStory.get(story.id) ?? []).map(c => ({
 			id: c.id,
 			author: emailOf(c.authorId),
+			githubLogin: c.githubLogin,
 			body: c.content,
 			createdAt: c.createdAt.toISOString(),
 		})),
@@ -201,8 +208,7 @@ async function loadPage(
 				? [
 						{
 							at: e.createdAt.toISOString(),
-							actor: e.actorLabel,
-							actorType: actorTypeOf(e),
+							...exportActor(e),
 							field: e.field,
 							from: e.oldValue,
 							to: e.newValue,

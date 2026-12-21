@@ -1,4 +1,5 @@
 import type { Prisma, PrismaClient } from '@prisma/client'
+import { githubLoginOf } from '~/github/actor'
 import { keyDisplayName } from '~/utils/agent-presence'
 import { displayName } from '~/utils/board-access'
 import { OWNERS_INCLUDE } from '~/utils/owners.server'
@@ -24,7 +25,7 @@ export interface WebhookPayload {
 		| 'batch'
 	at: string
 	project: { id: string; name: string }
-	actor: { type: 'person' | 'agent' | 'import'; name: string }
+	actor: { type: 'person' | 'agent' | 'import' | 'github'; name: string }
 	story?: StorySnapshot & { url: string }
 	changes?: Array<{ field: string; from: Value; to: Value }>
 	comment?: { id: string; content: string }
@@ -75,6 +76,8 @@ export async function storySnapshots(
 function actorPayload(actor: Actor): WebhookPayload['actor'] {
 	if (actor.keyId !== null) return { type: 'agent', name: keyDisplayName(actor.label) }
 	if (actor.userId === null && actor.label === IMPORT_ACTOR.label) return { type: 'import', name: 'Pivotal import' }
+	const login = githubLoginOf(actor)
+	if (login !== null) return { type: 'github', name: login }
 	return { type: 'person', name: displayName(actor.label) }
 }
 

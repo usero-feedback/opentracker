@@ -23,8 +23,7 @@ export const loader = async ({ params, request, context }: LoaderFunctionArgs) =
 	const access = boardAccess(project)
 	if (!access) throw new Response('Project not found', { status: 404 })
 
-	const comments = await createTrackerDb(prisma, projectId).getStoryComments(storyId)
-	return data({ comments: seesNames(access) ? comments : comments.map(c => ({ ...c, author: null })) })
+	return data({ comments: await createTrackerDb(prisma, projectId).getStoryComments(storyId, { isPublic: !seesNames(access) }) })
 }
 
 // A failed load says so in a toast; thrown, it would replace the whole board with the error page

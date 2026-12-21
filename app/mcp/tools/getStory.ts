@@ -1,6 +1,6 @@
 import { keyDisplayName } from '~/utils/agent-presence'
 import { loadProjectedDates, projectedDay } from '~/utils/projected-dates.server'
-import type { StoredEvent } from '~/utils/story-events.server'
+import { eventGitHubLogin, type StoredEvent } from '~/utils/story-events.server'
 import { createTrackerDb } from '~/utils/tracker-db.server'
 import { clip, projectIdArg, requireProjectAccess, serializeStory, storyIdArg, type StoryProject } from '../access'
 import { defineTool, type McpContext } from '../types'
@@ -9,11 +9,17 @@ const HISTORY_LIMIT = 20
 // Descriptions are stored whole; an agent rarely needs more than the start of each version
 const HISTORY_VALUE_MAX = 500
 
+function actorOf(event: StoredEvent) {
+	if (event.actorKeyId !== null) return { actor: keyDisplayName(event.actorLabel), actorType: 'apiKey' }
+	if (event.actorUserId !== null) return { actor: keyDisplayName(event.actorLabel), actorType: 'person' }
+	const login = eventGitHubLogin(event)
+	return login === null ? { actor: event.actorLabel, actorType: 'import' } : { actor: login, actorType: 'github' }
+}
+
 export function serializeHistory(events: StoredEvent[]) {
 	return events.map(event => ({
 		at: event.createdAt.toISOString(),
-		actor: event.actorUserId === null && event.actorKeyId === null ? event.actorLabel : keyDisplayName(event.actorLabel),
-		actorType: event.actorKeyId !== null ? 'apiKey' : event.actorUserId !== null ? 'person' : 'import',
+		...actorOf(event),
 		field: event.field,
 		oldValue: clip(event.oldValue, HISTORY_VALUE_MAX),
 		newValue: clip(event.newValue, HISTORY_VALUE_MAX),
@@ -35,7 +41,7 @@ export async function fullStory(ctx: McpContext, project: StoryProject, storyId:
 
 export const getStory = defineTool({
 	name: 'get_story',
-	description: `One story in full: fields (pivotalId is its old Pivotal Tracker id, or null), label names, every comment oldest first, and history: the newest ${HISTORY_LIMIT} changes, newest first, each with at, actor (API key name, person, or "import"), actorType, field (created, title, description, type, points, priority, deadline, blockedReason, proofUrl, state, label, project, owner, requester, imported) and oldValue/newValue as text (null for none; a label or owner change has the name or email on one side; long values are cut at ${HISTORY_VALUE_MAX} characters). A rejected story carries rejectionReason, the newest "Rejected: " comment without the prefix (null when the reviewer gave none). A release in the current iteration or backlog has projectedDate, as in list_stories.`,
+	description: `One story in full: fields (pivotalId is its old Pivotal Tracker id, or null), label names, every comment oldest first, and history: the newest ${HISTORY_LIMIT} changes, newest first, each with at, actor (API key name, person, GitHub login, or "import"), actorType (apiKey, person, github or import), field (created, title, description, type, points, priority, deadline, blockedReason, proofUrl, state, label, project, owner, requester, imported) and oldValue/newValue as text (null for none; a label or owner change has the name or email on one side; long values are cut at ${HISTORY_VALUE_MAX} characters). A rejected story carries rejectionReason, the newest "Rejected: " comment without the prefix (null when the reviewer gave none). A release in the current iteration or backlog has projectedDate, as in list_stories.`,
 	inputSchema: { projectId: projectIdArg, storyId: storyIdArg },
 	readOnly: true,
 	handler: async (args, ctx) => {

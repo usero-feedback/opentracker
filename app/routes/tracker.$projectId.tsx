@@ -62,6 +62,7 @@ import { namesStory, parseStoryParam } from '~/utils/story-link'
 import { needsBoardLoad } from '~/utils/board-url'
 import { hasId, idInSearch } from '~/utils/pivotal-id'
 import { fillPivotalIdsLater } from '~/utils/pivotal-id.server'
+import { privateProofHider } from '~/github/repos.server'
 import { useBoardUrl } from '~/hooks/use-board-url'
 import { useLiveBoard } from '~/hooks/use-live-board'
 import { boardCache } from '~/live/board-cache'
@@ -233,14 +234,19 @@ export const loader = async ({ params, request, context }: LoaderFunctionArgs) =
 
 		if (project.pivotalIdsFrom !== null && access !== 'public') fillPivotalIdsLater(context, projectId)
 
+		const hidePrivateProof = access === 'public' ? await privateProofHider(prisma, projectId) : null
+		const shown = (stories: typeof loaded) => {
+			const visible = storiesFor(access, counted(stories))
+			return hidePrivateProof ? visible.map(hidePrivateProof) : visible
+		}
 		return data<TrackerLoaderData>({
-			currentStories: storiesFor(access, counted(currentStories)),
-			iceboxStories: storiesFor(access, counted(iceboxStories)),
-			acceptedStories: storiesFor(access, counted(acceptedStories)),
-			doneStories: doneStories && storiesFor(access, counted(doneStories)),
+			currentStories: shown(currentStories),
+			iceboxStories: shown(iceboxStories),
+			acceptedStories: shown(acceptedStories),
+			doneStories: doneStories && shown(doneStories),
 			labels,
 			epics,
-			epicAccepted: openEpicId === null ? null : { epicId: openEpicId, stories: storiesFor(access, counted(epicAccepted)) },
+			epicAccepted: openEpicId === null ? null : { epicId: openEpicId, stories: shown(epicAccepted) },
 			stats,
 			project: {
 				name: project.name,
@@ -259,7 +265,7 @@ export const loader = async ({ params, request, context }: LoaderFunctionArgs) =
 			},
 			velocityData,
 			linkedNumber: linked?.number ?? null,
-			linkedStory: unlisted ? (storiesFor(access, counted([unlisted]))[0] ?? null) : null,
+			linkedStory: unlisted ? (shown([unlisted])[0] ?? null) : null,
 			missingStory:
 				storyParam && !linked
 					? { number: missingNumber, existed: missingNumber === null || missingNumber < project.nextStoryNumber }

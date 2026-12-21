@@ -4,10 +4,13 @@ import type { ActionFunctionArgs, ClientActionFunctionArgs, LoaderFunctionArgs, 
 import { data, Form, isRouteErrorResponse, Link, redirect, useFetcher, useLoaderData } from 'react-router'
 import { z } from 'zod'
 import { RootErrorBoundary } from '~/components/GeneralErrorBoundary'
+import { GitHubSection } from '~/components/GitHubSection'
 import { WebhooksSection } from '~/components/WebhooksSection'
+import { connectGitHub, disconnectGitHub, githubStatus, renewGitHubSecret } from '~/github/connection.server'
 import { useLeaveGuard } from '~/hooks/use-leave-guard'
 import { cn } from '~/lib/utils'
 import { projectChanged } from '~/live/notify.server'
+import { contextToBackendConfig } from '~/utils/backendConfig'
 import { boardAccess, canManage, membershipOf } from '~/utils/board-access'
 import { getPrisma } from '~/utils/db.server'
 import { deserialise, jsonToFormData } from '~/utils/deserialise'
@@ -91,16 +94,19 @@ function savedSettings(project: SettingsRow, now: Date): ProjectSettings {
 export const loader = async ({ params, request, context }: LoaderFunctionArgs) => {
 	const { prisma, project } = await requireOwner(request, context, params.projectId ?? '')
 	const now = new Date()
-	const [storyCount, webhooks, webhooksPaused] = await Promise.all([
+	const [storyCount, webhooks, webhooksPaused, github] = await Promise.all([
 		prisma.story.count({ where: { projectId: project.id } }),
 		listWebhooks(prisma, project.id),
 		deliveriesPaused(prisma, project.id, now),
+		githubStatus(prisma, project.id),
 	])
 	return {
 		now,
 		storyCount,
 		webhooks,
 		webhooksPaused,
+		github,
+		githubPayloadUrl: `${new URL(request.url).origin}/api/github/${project.id}`,
 		calendar: projectCalendar(project),
 		project: { id: project.id, name: project.name },
 		settings: savedSettings(project, now),
@@ -114,6 +120,9 @@ const SettingsAction = z.discriminatedUnion('type', [
 	z.object({ type: z.literal('addWebhook'), url: z.string().trim() }),
 	z.object({ type: z.literal('deleteWebhook'), id: z.string() }),
 	z.object({ type: z.literal('enableWebhook'), id: z.string() }),
+	z.object({ type: z.literal('connectGitHub') }),
+	z.object({ type: z.literal('renewGitHubSecret') }),
+	z.object({ type: z.literal('disconnectGitHub') }),
 ])
 
 export type SettingsActionData =
@@ -121,6 +130,7 @@ export type SettingsActionData =
 	/** Someone else got there first; `now` is what they made it */
 	| { type: 'overtaken'; error: string; now: Partial<ProjectSettings> }
 	| { type: 'webhookAdded'; url: string; secret: string }
+	| { type: 'githubSecret'; secret: string }
 	| { type: 'error'; error: string }
 
 export const action = async ({ params, request, context }: ActionFunctionArgs) => {
@@ -148,6 +158,17 @@ export const action = async ({ params, request, context }: ActionFunctionArgs) =
 	}
 	if (input.type === 'deleteWebhook' || input.type === 'enableWebhook') {
 		await (input.type === 'deleteWebhook' ? deleteWebhook : enableWebhook)(prisma, project.id, input.id)
+		return data<SettingsActionData>({ type: 'saved' })
+	}
+	if (input.type === 'connectGitHub' || input.type === 'renewGitHubSecret') {
+		const makeSecret = input.type === 'connectGitHub' ? connectGitHub : renewGitHubSecret
+		const secret = await makeSecret(prisma, project.id, contextToBackendConfig(context).sessionSecret)
+		if (secret !== null) return data<SettingsActionData>({ type: 'githubSecret', secret })
+		const error = input.type === 'connectGitHub' ? 'This is already on.' : 'This is off.'
+		return data<SettingsActionData>({ type: 'error', error }, { status: 409 })
+	}
+	if (input.type === 'disconnectGitHub') {
+		await disconnectGitHub(prisma, project.id)
 		return data<SettingsActionData>({ type: 'saved' })
 	}
 
@@ -576,7 +597,8 @@ function DeleteProject({ name, storyCount }: { name: string; storyCount: number 
 }
 
 export default function Settings() {
-	const { project, settings, calendar, now, storyCount, webhooks, webhooksPaused } = useLoaderData<typeof loader>()
+	const { project, settings, calendar, now, storyCount, webhooks, webhooksPaused, github, githubPayloadUrl } =
+		useLoaderData<typeof loader>()
 
 	return (
 		<div className="min-h-screen bg-slate-950 text-slate-200 font-['JetBrains_Mono',_'SF_Mono',_'Fira_Code',_monospace]">
@@ -591,6 +613,8 @@ export default function Settings() {
 				<h1 className='mt-6 text-2xl font-semibold tracking-tight text-slate-50'>Settings</h1>
 
 				<SettingsForm saved={settings} calendar={calendar} now={now} />
+
+				<GitHubSection status={github} payloadUrl={githubPayloadUrl} now={now} />
 
 				<WebhooksSection webhooks={webhooks} paused={webhooksPaused} now={now} />
 

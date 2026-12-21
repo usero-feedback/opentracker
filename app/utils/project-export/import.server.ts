@@ -1,5 +1,6 @@
 import type { Prisma, PrismaClient } from '@prisma/client'
 import { z } from 'zod'
+import { githubActor } from '~/github/actor'
 import { projectChanged } from '~/live/notify.server'
 import { queueWebhook } from '~/webhooks/queue.server'
 import { listMembers, type MemberRow, normaliseEmail, ownerMembership } from '../members.server'
@@ -137,6 +138,8 @@ function historyActor(entry: ExportHistory, userId: string, findMember: FindMemb
 	switch (entry.actorType) {
 		case 'import':
 			return { userId: null, keyId: null, label: entry.actor }
+		case 'github':
+			return githubActor(entry.actor)
 		case 'person':
 			return { userId: findMember(entry.actor)?.userId ?? UNMATCHED_ACTOR_ID, keyId: null, label: entry.actor }
 		case 'agent': {
@@ -220,6 +223,7 @@ export async function importExportStories(
 				storyId: id,
 				content: comment.body,
 				authorId: comment.author === null ? null : (findMember(comment.author)?.userId ?? null),
+				githubLogin: comment.githubLogin,
 				createdAt: new Date(comment.createdAt),
 			})
 		}

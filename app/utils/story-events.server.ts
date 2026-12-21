@@ -1,11 +1,12 @@
 import type { PrismaClient } from '@prisma/client'
+import { githubLoginOf, githubName } from '~/github/actor'
 import { queueStoryWebhooks, queueWebhook } from '~/webhooks/queue.server'
 import { keyDisplayName } from './agent-presence'
 import { seesNames, type BoardAccess, type MemberRole } from './board-access'
 import { EVENT_ROWS_PER_INSERT, REMOVAL_ROWS_PER_INSERT, splitEvery } from './pivotal-import/chunks'
 import { isStoryField, type StoryField } from './story-fields'
 
-/** Who is making a change: a person on the board, an API key (MCP or REST), or the Pivotal import. */
+/** Who is making a change: a person on the board, an API key (MCP or REST), the Pivotal import, or someone on GitHub. */
 export interface Actor {
 	userId: string | null
 	keyId: string | null
@@ -180,7 +181,12 @@ export async function withKeyNames<T extends StoredEvent>(prisma: PrismaClient, 
 	return events.map(e => ({ ...e, actorLabel: names.get(e.actorKeyId ?? '') ?? e.actorLabel }))
 }
 
-export type ActorKind = 'you' | 'person' | 'agent' | 'import'
+/** The GitHub login behind a recorded change, or null when something else made it. */
+export function eventGitHubLogin(event: Pick<StoredEvent, 'actorUserId' | 'actorKeyId' | 'actorLabel'>): string | null {
+	return githubLoginOf({ userId: event.actorUserId, keyId: event.actorKeyId, label: event.actorLabel })
+}
+
+export type ActorKind = 'you' | 'person' | 'agent' | 'import' | 'github'
 
 export interface HistoryEntry {
 	id: string
@@ -261,7 +267,7 @@ const ROLE_LABEL: Record<MemberRole, string> = { owner: 'Owner', member: 'Member
 
 function actorKindOf(event: StoredEvent, reader: HistoryReader): ActorKind {
 	if (event.actorKeyId !== null) return 'agent'
-	if (event.actorUserId === null) return 'import'
+	if (event.actorUserId === null) return eventGitHubLogin(event) === null ? 'import' : 'github'
 	return event.actorUserId === reader.userId ? 'you' : 'person'
 }
 
@@ -273,6 +279,8 @@ function actorNameOf(event: StoredEvent, kind: ActorKind, reader: HistoryReader)
 			return named ? keyDisplayName(event.actorLabel) : 'Agent'
 		case 'import':
 			return event.actorLabel === IMPORT_ACTOR.label ? 'Pivotal import' : 'Someone'
+		case 'github':
+			return named ? githubName(eventGitHubLogin(event) ?? '') : 'GitHub'
 		case 'you':
 			return 'You'
 		case 'person': {
@@ -283,10 +291,11 @@ function actorNameOf(event: StoredEvent, kind: ActorKind, reader: HistoryReader)
 	}
 }
 
-// Text written before a board went public, other projects' names and people's emails stay with the team
+// Text written before a board went public, other projects' names, people's emails and private repositories stay with the team
 const HIDDEN_FROM_VIEWERS: ReadonlySet<StoryField> = new Set([
 	'title',
 	'description',
+	'proofUrl',
 	'project',
 	'owner',
 	'requester',

@@ -167,7 +167,13 @@ async function seedProject(userId: string): Promise<string> {
 		data: [
 			{ id: `${project.id}-c-b`, storyId: started.id, content: 'Second, same millisecond', createdAt: same },
 			{ id: `${project.id}-c-a`, storyId: started.id, content: 'First, same millisecond', authorId: userId, createdAt: same },
-			{ id: `${project.id}-c-c`, storyId: started.id, content: 'Later', createdAt: new Date('2025-02-04T00:00:00Z') },
+			{
+				id: `${project.id}-c-c`,
+				storyId: started.id,
+				content: 'Later',
+				githubLogin: 'octocat',
+				createdAt: new Date('2025-02-04T00:00:00Z'),
+			},
 		],
 	})
 	const event = { storyId: started.id, projectId: project.id, createdAt: same }
@@ -202,6 +208,7 @@ async function seedProject(userId: string): Promise<string> {
 				oldValue: 'Bug',
 				newValue: 'Started by an agent',
 			},
+			{ ...event, id: `${project.id}-e-f`, actorLabel: 'github:octocat', field: 'state', newValue: 'finished' },
 		],
 	})
 	return project.id
@@ -251,7 +258,9 @@ describe('full project export', () => {
 			['agent', 'claude-laptop'],
 			['person', 'pip@example.com'],
 			['agent', 'old-agent'],
+			['github', 'octocat'],
 		])
+		expect(started.comments.map(c => c.githubLogin)).toEqual([null, null, 'octocat'])
 		expect(first.file.epics.map(e => [e.label, e.description, e.createdAt])).toEqual([
 			['ux', 'Make it **nice**', '2025-01-08T00:00:00.000Z'],
 			['api', null, '2025-01-07T00:00:00.000Z'],
@@ -413,7 +422,8 @@ describe('full project export', () => {
 			})
 			expect(chunks.length).toBeGreaterThan(1)
 			expect(busiest).toBeGreaterThan(0)
-			expect(busiest).toBeLessThanOrEqual(MAX_INSERTS_PER_REQUEST + 10)
+			// Eleven of its own: starting the project, and reading its labels, keys and members
+			expect(busiest).toBeLessThanOrEqual(MAX_INSERTS_PER_REQUEST + 11)
 			expect(await prisma.story.count({ where: { projectId: copyId } })).toBe(count)
 			expect(await prisma.storyEvent.count({ where: { projectId: copyId } })).toBe(count * 4)
 		} finally {
@@ -502,8 +512,10 @@ describe('readProjectExport', () => {
 
 	it('reads a file made before owners and project settings were exported', () => {
 		const { owners: _owners, ...old } = story
-		const read = readProjectExport({ ...file, stories: [old] })
+		const comments = [{ id: 'c1', author: null, body: 'Hi', createdAt: NOW.toISOString() }]
+		const read = readProjectExport({ ...file, stories: [{ ...old, comments }] })
 		expect(read.stories[0].owners).toEqual([])
+		expect(read.stories[0].comments[0].githubLogin).toBeNull()
 		expect(read.epics).toEqual([])
 		expect(read.project).toMatchObject({
 			iterationSchedule: null,
@@ -538,7 +550,13 @@ describe('the busiest story', () => {
 		const at = NOW.toISOString()
 		const busy: ExportStory = {
 			...story,
-			comments: Array.from({ length: 2000 }, (_, i) => ({ id: `c${i}`, author: null, body: `Comment ${i}`, createdAt: at })),
+			comments: Array.from({ length: 2000 }, (_, i) => ({
+				id: `c${i}`,
+				author: null,
+				githubLogin: null,
+				body: `Comment ${i}`,
+				createdAt: at,
+			})),
 			history: Array.from({ length: 6000 }, (_, i) => ({
 				at,
 				actor: owner.email,

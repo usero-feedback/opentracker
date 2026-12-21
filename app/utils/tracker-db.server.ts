@@ -4,6 +4,7 @@
 import { Prisma, type PrismaClient } from '@prisma/client'
 import { keyDisplayName } from './agent-presence'
 import { displayName } from './board-access'
+import { githubLoginOf, githubName } from '~/github/actor'
 import { commentCounts } from './comment-counts.server'
 import { readChunks } from './id-chunks'
 import { iterationNumberAt } from './iterations'
@@ -85,8 +86,23 @@ export interface Comment {
 
 const COMMENTS_INCLUDE = { orderBy: { createdAt: 'asc' }, include: { author: { select: { email: true } } } } as const
 
-function mapComment(c: { id: string; content: string; createdAt: Date; author: { email: string } | null }): Comment {
-	return { id: c.id, content: c.content, author: c.author ? displayName(c.author.email) : null, createdAt: c.createdAt }
+interface CommentRecord {
+	id: string
+	content: string
+	createdAt: Date
+	author: { email: string } | null
+	githubLogin: string | null
+}
+
+function mapComment({ id, content, createdAt, author, githubLogin }: CommentRecord): Comment {
+	const name = githubLogin === null ? null : githubName(githubLogin)
+	return { id, content, author: author ? displayName(author.email) : name, createdAt }
+}
+
+/** For the public: no names, and nothing a commit or pull request said, since its repository may be private. */
+function mapPublicComment(c: CommentRecord): Comment {
+	const content = c.githubLogin === null ? c.content : 'Linked to GitHub.'
+	return { id: c.id, content, author: null, createdAt: c.createdAt }
 }
 
 export interface Story {
@@ -222,12 +238,7 @@ function mapStory(record: {
 			color: string
 		}
 	}>
-	comments: Array<{
-		id: string
-		content: string
-		createdAt: Date
-		author: { email: string } | null
-	}>
+	comments: CommentRecord[]
 }): Story {
 	return {
 		id: record.id,
@@ -333,10 +344,15 @@ export async function getListStories(prisma: PrismaClient, ids: readonly string[
 
 // actor: who is making the changes, for story history and as the author of stories and comments; its key, if any, is recorded on any story it starts.
 // record false: internal re-placement (a move between projects) that is not a change of its own
+// movesFrom: states a story may be in for its state, place or priority to be written, checked by every such write itself
 export function createTrackerDb(
 	prisma: PrismaClient,
 	projectId: string,
-	{ actor = UNKNOWN_ACTOR, record = true }: { actor?: Actor; record?: boolean } = {},
+	{
+		actor = UNKNOWN_ACTOR,
+		record = true,
+		movesFrom,
+	}: { actor?: Actor; record?: boolean; movesFrom?: readonly StoryState[] } = {},
 ) {
 	const actorKeyId = actor.keyId
 	const actorUserId = actor.userId
@@ -462,7 +478,7 @@ export function createTrackerDb(
 		},
 
 		// Get comments for a story (lazy-loaded when story is expanded)
-		async getStoryComments(storyId: string): Promise<Comment[]> {
+		async getStoryComments(storyId: string, { isPublic = false }: { isPublic?: boolean } = {}): Promise<Comment[]> {
 			// Verify story belongs to this project
 			const story = await prisma.story.findFirst({
 				where: { id: storyId, projectId },
@@ -474,7 +490,7 @@ export function createTrackerDb(
 			}
 
 			const comments = await prisma.comment.findMany({ where: { storyId }, ...COMMENTS_INCLUDE })
-			return comments.map(mapComment)
+			return comments.map(isPublic ? mapPublicComment : mapComment)
 		},
 
 		/** Newest first; empty for a story outside this project. */
@@ -729,7 +745,7 @@ export function createTrackerDb(
 					? await prisma.story.findFirst({ where: { id, projectId }, select: { state: true, priority: true } })
 					: null
 			const result = await prisma.story.updateMany({
-				where: { id, projectId, state: onlyFrom },
+				where: { id, projectId, state: { equals: onlyFrom, in: movesFrom ? [...movesFrom] : undefined } },
 				data: {
 					...fields,
 					acceptedAt,
@@ -745,6 +761,17 @@ export function createTrackerDb(
 				await ownIfUnowned(prisma, actor, projectId, id)
 			}
 			return true
+		},
+
+		/** Sets the proof link unless the story has one. */
+		async addProof(id: string, proofUrl: string): Promise<void> {
+			const added = await prisma.story.updateMany({
+				where: { id, projectId, proofUrl: null },
+				data: { proofUrl, updatedAt: new Date() },
+			})
+			if (added.count === 0) return
+			changed()
+			await recordChanges(id, [{ field: 'proofUrl', oldValue: null, newValue: proofUrl }])
 		},
 
 		/** Replaces the owners; the caller has resolved them to people who may own stories here. */
@@ -1000,7 +1027,7 @@ export function createTrackerDb(
 		// Comments
 		async addComment(storyId: string, content: string): Promise<Comment> {
 			const comment = await prisma.comment.create({
-				data: { storyId, content, authorId: actorUserId },
+				data: { storyId, content, authorId: actorUserId, githubLogin: githubLoginOf(actor) },
 				include: COMMENTS_INCLUDE.include,
 			})
 			changed()
