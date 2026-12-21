@@ -52,7 +52,7 @@ export const action = async ({ request, context }: ActionFunctionArgs) => {
 			const input = await deserialise(request, ConnectRequest)
 			const prisma = getPrisma({ context })
 			// Matched again, since the account may have changed while the page was open
-			const match = await matchGoogleAccount(prisma, google, null)
+			const match = await matchGoogleAccount(prisma, google)
 			if (match.status !== 'confirm') return finishGoogleSignIn(match, google, google.redirectTo, request, context)
 
 			const { userId } = match
@@ -62,9 +62,7 @@ export const action = async ({ request, context }: ActionFunctionArgs) => {
 				if (!correct) throw new Error('Incorrect password')
 			}
 			const user =
-				input.type === 'password'
-					? await linkGoogle(prisma, userId, google.googleId)
-					: await resetAndLinkGoogle(prisma, userId, google.googleId)
+				input.type === 'password' ? await linkGoogle(prisma, userId, google) : await resetAndLinkGoogle(prisma, userId, google)
 			if (!user) throw new Error('Something changed while connecting. Try again.')
 			if (input.type === 'reset') {
 				const boards = await prisma.projectMember.findMany({ where: { userId }, select: { projectId: true } })

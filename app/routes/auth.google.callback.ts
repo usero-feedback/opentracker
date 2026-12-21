@@ -11,7 +11,6 @@ import {
 import { matchGoogleAccount } from '~/utils/googleAccount.server'
 import { backToLogin, clearGoogleCookies, finishGoogleSignIn, pendingCookie, readAttempt } from '~/utils/googleSignIn.server'
 import { authRateLimitMessage } from '~/utils/rateLimit.server'
-import { getUser } from '~/utils/session.server'
 
 // Google sends the browser back here
 export const loader = async ({ request, context }: LoaderFunctionArgs): Promise<Response> => {
@@ -32,8 +31,7 @@ export const loader = async ({ request, context }: LoaderFunctionArgs): Promise<
 	try {
 		const idToken = await fetchIdToken(config, { code, codeVerifier: attempt.codeVerifier, redirectUri: redirectUri(request) })
 		const google = identityFromIdToken(idToken, { clientId: config.clientId, nonce: attempt.nonce })
-		const sessionUser = await getUser(request, context)
-		const match = await matchGoogleAccount(getPrisma({ context }), google, sessionUser?.id ?? null)
+		const match = await matchGoogleAccount(getPrisma({ context }), google)
 		if (match.status !== 'confirm') return await finishGoogleSignIn(match, google, redirectTo, request, context)
 
 		const response = redirect('/auth/google/connect')

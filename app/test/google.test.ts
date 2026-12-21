@@ -149,45 +149,33 @@ describe('config', () => {
 describe('matching an account', () => {
 	it('creates one with no password, then finds it by Google id even after its address changed', async () => {
 		const person = newPerson()
-		const created = await matchGoogleAccount(prisma, person, null)
+		const created = await matchGoogleAccount(prisma, person)
 		expect(created).toMatchObject({ status: 'signIn', created: true, user: { email: person.email } })
 		expect(await prisma.user.findUnique({ where: { googleId: person.googleId } })).toMatchObject({ password: '' })
-		const again = await matchGoogleAccount(prisma, { ...person, email: 'renamed@example.com' }, null)
+		const again = await matchGoogleAccount(prisma, { ...person, email: 'renamed@example.com' })
 		expect(again).toMatchObject({ status: 'signIn', created: false, user: { email: person.email } })
 	})
 
 	it('asks before joining an account with the same address, and changes nothing', async () => {
 		const person = newPerson()
 		const user = await passwordUser(person.email)
-		expect(await matchGoogleAccount(prisma, person, null)).toEqual({ status: 'confirm', userId: user.id })
-		expect(await matchGoogleAccount(prisma, person, 'someone-else')).toEqual({ status: 'confirm', userId: user.id })
+		expect(await matchGoogleAccount(prisma, person)).toEqual({ status: 'confirm', userId: user.id })
 		expect(await prisma.user.findUnique({ where: { id: user.id } })).toEqual(user)
 	})
 
-	it('links straight away when the browser is already signed in to it, keeping the password', async () => {
-		const person = newPerson()
-		const user = await passwordUser(person.email)
-		expect(await matchGoogleAccount(prisma, person, user.id)).toMatchObject({ status: 'signIn', created: false })
-		expect(await prisma.user.findUnique({ where: { id: user.id } })).toMatchObject({
-			googleId: person.googleId,
-			password: user.password,
-		})
-	})
-
-	it('never moves a link to another Google account, signed in or not', async () => {
+	it('never moves a link to another Google account', async () => {
 		const person = newPerson()
 		const user = await prisma.user.create({ data: { ...person, password: '' } })
 		const other = { googleId: 'another', email: person.email }
-		expect(await matchGoogleAccount(prisma, other, null)).toEqual({ status: 'linkedElsewhere' })
-		expect(await matchGoogleAccount(prisma, other, user.id)).toEqual({ status: 'linkedElsewhere' })
-		expect(await linkGoogle(prisma, user.id, 'another')).toBeNull()
-		expect(await resetAndLinkGoogle(prisma, user.id, 'another')).toBeNull()
+		expect(await matchGoogleAccount(prisma, other)).toEqual({ status: 'linkedElsewhere' })
+		expect(await linkGoogle(prisma, user.id, other)).toBeNull()
+		expect(await resetAndLinkGoogle(prisma, user.id, other)).toBeNull()
 		expect(await prisma.user.findUnique({ where: { id: user.id } })).toEqual(user)
 	})
 
 	it('signs both in to one account when two callbacks race', async () => {
 		const person = newPerson()
-		const matches = await Promise.all([1, 2, 3].map(() => matchGoogleAccount(prisma, person, null)))
+		const matches = await Promise.all([1, 2, 3].map(() => matchGoogleAccount(prisma, person)))
 		const ids = matches.map(m => (m.status === 'signIn' ? m.user.id : m.status))
 		expect(new Set(ids).size).toBe(1)
 		expect(matches.filter(m => m.status === 'signIn' && m.created)).toHaveLength(1)
@@ -198,8 +186,8 @@ describe('matching an account', () => {
 		const person = newPerson()
 		const user = await passwordUser(person.email)
 		await prisma.user.update({ where: { id: user.id }, data: { password: '', sessionVersion: 1 } })
-		expect(await matchGoogleAccount(prisma, person, null)).toEqual({ status: 'confirm', userId: user.id })
-		expect(await resetAndLinkGoogle(prisma, user.id, person.googleId)).toMatchObject({ sessionVersion: 2 })
+		expect(await matchGoogleAccount(prisma, person)).toEqual({ status: 'confirm', userId: user.id })
+		expect(await resetAndLinkGoogle(prisma, user.id, person)).toMatchObject({ sessionVersion: 2 })
 	})
 })
 
@@ -445,17 +433,30 @@ describe('an account that already has a password', () => {
 
 	it('ends a password login that read the account just before the reset', async () => {
 		const { person, user } = await reachConnect()
-		await resetAndLinkGoogle(prisma, user.id, person.googleId)
+		await resetAndLinkGoogle(prisma, user.id, person)
 		const cookie = await sessionCookie(fresh(), user)
 		expect(await getUser(new Request(ORIGIN, { headers: { Cookie: cookie } }), fresh())).toBeNull()
 	})
 
-	it('does the full reset even if the browser signed in to the account while the page was open', async () => {
-		const { user, b } = await reachConnect()
+	it('asks even a browser logged in to the account, since someone else may have logged it in', async () => {
+		const person = newPerson()
+		const user = await passwordUser(person.email)
+		const b = browser()
 		const [name, value] = (await sessionCookie(fresh(), user)).split(/=(.*)/)
 		b.jar.set(name, value)
-		asResponse(await connect(b, { type: 'reset' }))
-		expect(await prisma.user.findUnique({ where: { id: user.id } })).toMatchObject({ password: '', sessionVersion: 1 })
+		expect(location(await comeBack(b, await start(b), person))).toBe('/auth/google/connect')
+		expect(await prisma.user.findUnique({ where: { id: user.id } })).toEqual(user)
+	})
+
+	it('does not link an account whose address changed while the password was checked', async () => {
+		vi.spyOn(console, 'error').mockImplementation(() => {})
+		const { user, b } = await reachConnect()
+		vi.spyOn(passwordService, 'verifyPassword').mockImplementationOnce(async () => {
+			await prisma.user.update({ where: { id: user.id }, data: { email: `victim-${user.email}` } })
+			return true
+		})
+		expect(await connect(b, { type: 'password', password: PASSWORD })).not.toBeInstanceOf(Response)
+		expect(await prisma.user.findUnique({ where: { id: user.id } })).toMatchObject({ googleId: null })
 	})
 
 	it('needs its own signed cookie: none, an old one or another cookie in its place goes back to login', async () => {
@@ -504,7 +505,7 @@ describe('a Google-only account', () => {
 		const person = newPerson()
 		const user = await passwordUser(person.email)
 		vi.spyOn(passwordService, 'hashPassword').mockImplementationOnce(async () => {
-			await resetAndLinkGoogle(prisma, user.id, person.googleId)
+			await resetAndLinkGoogle(prisma, user.id, person)
 			return 'planted:hash'
 		})
 		await post(user, { type: 'setPassword', newPassword: PASSWORD })

@@ -4,7 +4,7 @@ import type { SignedInUser } from '~/utils/session.server'
 
 export type GoogleMatch =
 	| { status: 'signIn'; user: SignedInUser; created: boolean }
-	/** The account was opened without proving the address, so whoever holds it may not be this person */
+	/** The account was opened without proving the address, so whoever holds it, or is logged in to it, may not be this person */
 	| { status: 'confirm'; userId: string }
 	| { status: 'linkedElsewhere' }
 
@@ -22,18 +22,16 @@ async function unlessRaced<T>(write: Promise<T>): Promise<T | null> {
 }
 
 /** Links only an account no Google identity has, and never moves a link. */
-export function linkGoogle(prisma: PrismaClient, userId: string, googleId: string): Promise<SignedInUser | null> {
+export function linkGoogle(prisma: PrismaClient, userId: string, google: GoogleIdentity): Promise<SignedInUser | null> {
+	const { googleId, email } = google
 	return unlessRaced(
-		prisma.user.update({ where: { id: userId, AND: { googleId: null } }, data: { googleId }, select: SIGNED_IN }),
+		// The address too, in case it changed while the password was checked
+		prisma.user.update({ where: { id: userId, email, AND: { googleId: null } }, data: { googleId }, select: SIGNED_IN }),
 	)
 }
 
-/** Finds, links or creates the account for a Google identity: by Google id, then by address, then new. */
-export async function matchGoogleAccount(
-	prisma: PrismaClient,
-	google: GoogleIdentity,
-	sessionUserId: string | null,
-): Promise<GoogleMatch> {
+/** Finds or creates the account for a Google identity: by Google id, then by address, then new. */
+export async function matchGoogleAccount(prisma: PrismaClient, google: GoogleIdentity): Promise<GoogleMatch> {
 	const { googleId, email } = google
 	for (let tries = 0; tries < MAX_TRIES; tries++) {
 		const linked = await prisma.user.findUnique({ where: { googleId }, select: SIGNED_IN })
@@ -43,25 +41,27 @@ export async function matchGoogleAccount(
 		if (sameEmail) {
 			if (sameEmail.googleId === googleId) continue
 			if (sameEmail.googleId !== null) return { status: 'linkedElsewhere' }
-			if (sameEmail.id !== sessionUserId) return { status: 'confirm', userId: sameEmail.id }
+			return { status: 'confirm', userId: sameEmail.id }
 		}
 
-		const user = sameEmail
-			? await linkGoogle(prisma, sameEmail.id, googleId)
-			: await unlessRaced(prisma.user.create({ data: { email, googleId, password: '' }, select: SIGNED_IN }))
-		if (user) return { status: 'signIn', user, created: sameEmail === null }
+		const user = await unlessRaced(prisma.user.create({ data: { email, googleId, password: '' }, select: SIGNED_IN }))
+		if (user) return { status: 'signIn', user, created: true }
 	}
 	throw new Error('The account kept changing during Google sign-in')
 }
 
 /** For someone Google vouches for who doesn't know the password: whoever set it loses every way in. Projects stay. */
-export async function resetAndLinkGoogle(prisma: PrismaClient, userId: string, googleId: string): Promise<SignedInUser | null> {
+export async function resetAndLinkGoogle(
+	prisma: PrismaClient,
+	userId: string,
+	google: GoogleIdentity,
+): Promise<SignedInUser | null> {
 	// D1 has no transactions, so the link goes last: a failure halfway asks again instead of leaving a key working
 	const { count } = await prisma.user.updateMany({
-		where: { id: userId, googleId: null },
+		where: { id: userId, email: google.email, googleId: null },
 		data: { password: '', sessionVersion: { increment: 1 } },
 	})
 	if (count === 0) return null
 	await prisma.apiKey.deleteMany({ where: { userId } })
-	return linkGoogle(prisma, userId, googleId)
+	return linkGoogle(prisma, userId, google)
 }
