@@ -128,6 +128,33 @@ describe('board loader queries', () => {
 	})
 })
 
+describe('updateStoryFields', () => {
+	// movesFrom is for a whole database handle (GitHub), onlyFrom for one write (reordering); a write has to pass both
+	it.each([
+		{ state: 'started', movesFrom: undefined, onlyFrom: undefined, moves: true },
+		{ state: 'started', movesFrom: ['started', 'rejected'], onlyFrom: undefined, moves: true },
+		{ state: 'accepted', movesFrom: ['started', 'rejected'], onlyFrom: undefined, moves: false },
+		{ state: 'started', movesFrom: undefined, onlyFrom: 'started', moves: true },
+		{ state: 'accepted', movesFrom: undefined, onlyFrom: 'started', moves: false },
+		{ state: 'started', movesFrom: ['started', 'rejected'], onlyFrom: 'started', moves: true },
+		{ state: 'rejected', movesFrom: ['started', 'rejected'], onlyFrom: 'started', moves: false },
+		{ state: 'accepted', movesFrom: ['started', 'rejected'], onlyFrom: 'accepted', moves: false },
+	] as const)(
+		'from $state, with movesFrom $movesFrom and onlyFrom $onlyFrom: $moves',
+		async ({ state, movesFrom, onlyFrom, moves }) => {
+			const { userId } = await prisma.project.findUniqueOrThrow({ where: { id: projectId } })
+			const project = await prisma.project.create({ data: { name: 'Guards', userId } })
+			const { id } = await prisma.story.create({
+				data: { projectId: project.id, number: 1, title: 'Tax', type: 'feature', state, iteration: 1 },
+			})
+			const db = createTrackerDb(prisma, project.id, { movesFrom })
+			expect(await db.updateStoryFields(id, { state: 'finished' }, onlyFrom)).toBe(moves)
+			expect((await db.getStoryState(id))?.state).toBe(moves ? 'finished' : state)
+			expect(await db.getStoryHistory(id, 10)).toHaveLength(moves ? 1 : 0)
+		},
+	)
+})
+
 describe('createStory', () => {
 	it('places a story created in progress where a transition would, not at the end of Current', async () => {
 		const owner = await prisma.user.create({ data: { email: 'create@example.com', password: 'x' } })
