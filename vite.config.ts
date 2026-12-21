@@ -5,6 +5,11 @@ import tailwindcss from '@tailwindcss/vite'
 import { visualizer } from 'rollup-plugin-visualizer'
 import { defineConfig, type Plugin, type PluginOption } from 'vite'
 import tsconfigPaths from 'vite-tsconfig-paths'
+import { unstable_readConfig } from 'wrangler'
+
+// Self-hosters replace or delete this route to deploy at all, so their builds never publish our privacy policy.
+const { routes = [] } = unstable_readConfig({ config: 'wrangler.jsonc' }, { hideWarnings: true })
+const hostedSite = routes.some(route => (typeof route === 'string' ? route : route.pattern).startsWith('tracker.usero.io/'))
 
 // Dev resolves packages' "browser" builds (the AWS SDK's), as wrangler's bundler does for the deployed Worker.
 const browserFieldInWorker: Plugin = {
@@ -28,6 +33,7 @@ export default defineConfig(({ command, isSsrBuild, isPreview }) => {
 			? [cloudflare({ viteEnvironment: { name: 'ssr' }, inspectorPort: false }), browserFieldInWorker]
 			: []
 	return {
+		define: { 'import.meta.env.HOSTED_SITE': JSON.stringify(hostedSite) },
 		build: {
 			rollupOptions: isSsrBuild
 				? {

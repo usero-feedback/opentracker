@@ -1,5 +1,5 @@
 import { lastModified, posts, type BlogPost } from './posts'
-import { SITE_URL } from '~/utils/seo'
+import { HOSTED_SITE, PRIVACY_UPDATED, SITE_URL } from '~/utils/seo'
 
 // Bump when the home page copy changes, so the sitemap's lastmod stays honest.
 export const HOME_UPDATED = '2026-12-17'
@@ -8,11 +8,12 @@ function escapeXml(text: string): string {
 	return text.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&apos;')
 }
 
-export function buildSitemap(list: BlogPost[] = posts): string {
+export function buildSitemap(list: BlogPost[] = posts, hostedSite = HOSTED_SITE): string {
 	const newestPost = list.map(lastModified).sort().at(-1) ?? HOME_UPDATED
 	const entries = [
 		{ loc: `${SITE_URL}/`, lastmod: HOME_UPDATED },
 		{ loc: `${SITE_URL}/blog`, lastmod: newestPost },
+		...(hostedSite ? [{ loc: `${SITE_URL}/privacy`, lastmod: PRIVACY_UPDATED }] : []),
 		...list.map(post => ({ loc: `${SITE_URL}/blog/${post.slug}`, lastmod: lastModified(post) })),
 	]
 	const urls = entries.map(

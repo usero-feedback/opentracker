@@ -108,6 +108,9 @@ and `GOOGLE_CLIENT_SECRET` for Google sign-in (see below), `SENTRY_DSN`, `GOOGLE
 `wrangler.jsonc`: `DASHBOARD_URL`, `GOOGLE_ANALYTICS_ID`, `EMAIL_FROM`, `ADMIN_EMAIL`, `USERO_CLIENT_ID` (set to `""` to hide the
 feedback widget).
 
+The privacy policy at `/privacy` and its footer link are for tracker.usero.io only. They disappear once `routes` in
+`wrangler.jsonc` is your own domain or gone, so publish your own policy if you need one.
+
 Email sends project invites (from `EMAIL_FROM`, the moment the owner invites), password reset links and admin notifications (new
 signups and the like, to `ADMIN_EMAIL`). Leave `EMAIL_FROM` or the SES keys unset and it logs instead of sending; invites still
 work through the link the Members page shows. `EMAIL_FROM` takes a bare address or a named one

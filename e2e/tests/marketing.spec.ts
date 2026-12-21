@@ -41,6 +41,15 @@ test.describe('Home page and blog', () => {
 		expect(jsonLd).toContain('"@type":"Article"')
 	})
 
+	test('the footer links the privacy policy', async ({ page }) => {
+		await page.goto('/')
+		await waitForHydration(page)
+		await page.getByRole('contentinfo').getByRole('link', { name: 'Privacy' }).click()
+		await expect(page).toHaveURL(/\/privacy$/)
+		await expect(page.getByRole('heading', { level: 1 })).toHaveText('Privacy')
+		await expect(page.locator('link[rel="canonical"]')).toHaveAttribute('href', 'https://tracker.usero.io/privacy')
+	})
+
 	test('sitemap, RSS and markdown variants are served', async ({ request }) => {
 		const sitemap = await (await request.get('/sitemap.xml')).text()
 		expect(sitemap).toContain('<loc>https://tracker.usero.io/blog/pivotal-tracker-alternatives</loc>')

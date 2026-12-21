@@ -3,6 +3,10 @@ import type { MetaDescriptor } from 'react-router'
 // Canonical origin for every public page, self-hosted copies included, so search engines index one copy.
 export const SITE_URL = 'https://tracker.usero.io'
 export const SITE_NAME = 'opentracker'
+/** Our own deployment, not a self-hosted copy: only it has the privacy policy */
+export const HOSTED_SITE = import.meta.env.HOSTED_SITE
+// Bump whenever the wording of /privacy changes; it is the date on the page and the sitemap's lastmod.
+export const PRIVACY_UPDATED = '2026-12-21'
 export const DEFAULT_OG_IMAGE = {
 	url: `${SITE_URL}/imgs/og-opentracker-board.jpg`,
 	width: 1200,

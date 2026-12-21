@@ -11,6 +11,7 @@
 	// Self-hosters: replace with your own route (or drop it and use the workers.dev URL).
 	// Custom domain tracker.usero.io is set in the dashboard. The explicit route is needed too:
 	// the zone's */* route to the main Usero app otherwise wins over the custom domain.
+	// This route also turns on /privacy and its footer link, which are ours alone (vite.config.ts).
 	"routes": [{ "pattern": "tracker.usero.io/*", "zone_name": "usero.io" }],
 
 	"dev": {

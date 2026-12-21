@@ -1,5 +1,6 @@
 import { Link } from 'react-router'
 import { Wordmark } from '~/components/Wordmark'
+import { HOSTED_SITE } from '~/utils/seo'
 
 export const GITHUB_URL = 'https://github.com/usero-feedback/opentracker'
 
@@ -22,6 +23,11 @@ export function SiteFooter() {
 					<a href={GITHUB_URL} target='_blank' rel='noreferrer' className='hover:text-slate-100 transition-colors'>
 						GitHub
 					</a>
+					{HOSTED_SITE && (
+						<Link to='/privacy' prefetch='intent' className='hover:text-slate-100 transition-colors'>
+							Privacy
+						</Link>
+					)}
 					<Link to='/login' className='hover:text-slate-100 transition-colors'>
 						Log in
 					</Link>
