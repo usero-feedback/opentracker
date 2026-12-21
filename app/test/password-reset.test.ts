@@ -12,9 +12,9 @@ import { action as resetAction, headers as resetHeaders, loader as resetLoader }
 import { getApiUser } from '~/utils/api-auth.server'
 import { createApiKey } from '~/utils/api-key-create.server'
 import { jsonToFormData } from '~/utils/deserialise'
-import { resetAndLinkGoogle } from '~/utils/googleAccount.server'
+import { linkGoogle, matchGoogleAccount, resetAndLinkGoogle } from '~/utils/googleAccount.server'
 import { pendingCookie } from '~/utils/googleSignIn.server'
-import { ownerMembership } from '~/utils/members.server'
+import { createInvite, ownerMembership } from '~/utils/members.server'
 import { claimResetEmail, createReset, findReset, RESET_EMAIL_LIMITS, resetPassword } from '~/utils/passwordReset.server'
 import { AUTH_ATTEMPTS_PER_MINUTE } from '~/utils/rateLimit.server'
 import { getUser, getUserSession } from '~/utils/session.server'
@@ -474,6 +474,26 @@ describe('setting the password', () => {
 		expect(await passwordWorks(user.email, NEW_PASSWORD)).toBe(true)
 	})
 
+	it('is the way out for a Google-connected account whose password someone else set', async () => {
+		// They signed up with the address first, so the owner could only connect Google with that password
+		const user = await passwordUser()
+		const google = { googleId: `g-${++serial}`, email: user.email, authoritative: true }
+		expect(await linkGoogle(prisma, user.id, google)).not.toBeNull()
+		await createApiKey(prisma, user, 'theirs')
+		const theirSession = await sessionCookie(fresh().context, user)
+		expect(await sessionWorks(theirSession)).toBe(true)
+		expect(await passwordWorks(user.email, PASSWORD)).toBe(true)
+
+		const b = browser()
+		await ask(b, user.email)
+		expect((await save(b, lastToken(user.email))).location).toBe('/tracker')
+		expect(await passwordWorks(user.email, PASSWORD)).toBe(false)
+		expect(await sessionWorks(theirSession)).toBe(false)
+		expect(await prisma.apiKey.count({ where: { userId: user.id } })).toBe(0)
+		expect(await passwordWorks(user.email, NEW_PASSWORD)).toBe(true)
+		expect(await matchGoogleAccount(prisma, google)).toMatchObject({ status: 'signIn', created: false, user: { id: user.id } })
+	})
+
 	it('lands where the asking browser was going, only there and only once', async () => {
 		const user = await passwordUser()
 		const b = browser()
@@ -598,6 +618,28 @@ describe('races', () => {
 		})
 		expect(await createApiKey(raced as unknown as PrismaClient, user, 'planted')).toEqual({ sessionEnded: true })
 		expect(await prisma.apiKey.count({ where: { userId: user.id } })).toBe(0)
+	})
+})
+
+describe('an invite sent while the password is reset', () => {
+	it('is removed again', async () => {
+		const user = await passwordUser()
+		const project = await prisma.project.create({ data: { name: 'Team', userId: user.id, members: ownerMembership(user.id) } })
+		const token = String(await createReset(prisma, user.email))
+		const raced = prisma.$extends({
+			query: {
+				projectInvite: {
+					create: async ({ args, query }) => {
+						await resetPassword(prisma, token, NEW_PASSWORD)
+						return query(args)
+					},
+				},
+			},
+		})
+		const invite = { projectId: project.id, email: newEmail(), role: 'owner', invitedBy: user, secret: 's' } as const
+		expect(await createInvite(raced as unknown as PrismaClient, invite)).toMatchObject({ ok: false })
+		expect(await stored(user.id)).toMatchObject({ sessionVersion: 1 })
+		expect(await prisma.projectInvite.count({ where: { projectId: project.id } })).toBe(0)
 	})
 })
 
