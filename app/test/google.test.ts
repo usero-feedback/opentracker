@@ -629,14 +629,17 @@ describe('a Google-only account', () => {
 		]) {
 			const elsewhere = await sessionCookie(fresh(), await stored())
 			const b = browser()
-			b.take(asResponse(await post(await stored(), body)).headers)
+			const response = asResponse(await post(await stored(), body))
+			b.take(response.headers)
+			expect(location(response)).toBe('/profile?updated=password')
 			expect(await signedIn(elsewhere)).toBe(false)
 			expect(await signedInAs(b)).toBe(person.email)
 		}
 
 		const other = await passwordUser(newPerson().email)
 		const elsewhere = await sessionCookie(fresh(), other)
-		expect(await post(other, { ...change, email: `moved-${other.email}` })).toBeInstanceOf(Response)
+		const moved = asResponse(await post(other, { ...change, email: `moved-${other.email}` }))
+		expect(location(moved)).toBe('/profile?updated=true')
 		expect(await signedIn(elsewhere)).toBe(true)
 	})
 

@@ -158,7 +158,7 @@ export const action = ({ request, context }: ActionFunctionArgs) =>
 				})
 				if (count === 0) throw new Error('This account already has a password')
 				const renewed = { ...user, sessionVersion: sessionVersion + 1 }
-				return createUserSessionAndRedirect(renewed, context, '/profile?updated=true', request)
+				return createUserSessionAndRedirect(renewed, context, '/profile?updated=password', request)
 			} else if (parsed.type === 'updateProfile') {
 				const existingUser = await prisma.user.findUnique({
 					where: { id: user.id },
@@ -187,7 +187,8 @@ export const action = ({ request, context }: ActionFunctionArgs) =>
 				})
 
 				// The session carries the email and version, so refresh it after a change.
-				return createUserSessionAndRedirect(updated, context, '/profile?updated=true', request)
+				const saved = password ? 'password' : 'true'
+				return createUserSessionAndRedirect(updated, context, `/profile?updated=${saved}`, request)
 			}
 
 			return redirect('/profile')
