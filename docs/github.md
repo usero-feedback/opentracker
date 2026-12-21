@@ -17,7 +17,8 @@ It is Pivotal Tracker's, so old habits work.
 - Several stories in one bracket: `[Finishes #12 #13]`. For different words, use two brackets: `[Finishes #12] [Delivers #13]`.
 - The brackets are required. `Fixes #12` without them is GitHub's own way to close issue 12, which is rarely story 12.
 - The bracket holds only the word and the numbers. `[WIP #12]` does nothing, and neither does a markdown link like `[#12](...)`.
-- A revert (`Revert "[Finishes #12] Round tax"`) links the story without moving it.
+- A revert (`Revert "[Finishes #12] Round tax"`) links the story without moving it, also when it is merged or squashed.
+- Code between backticks and HTML comments are skipped, in commit messages and pull requests, so either can explain the syntax.
 
 A story only moves forward. An accepted or delivered story stays where it is, a rejected one can be finished again, and one in the
 icebox moves when you finish or deliver it but not when you only name it. A number no story has is ignored.
@@ -56,9 +57,11 @@ The same words work in the title or the body, when the pull request is opened an
 comment, and the pull request becomes its proof link if it has none.
 
 - A draft counts once it is marked ready for review.
-- One from someone who can't push to the repository counts only when it is merged. Otherwise anyone could move the stories of a public
-  repository.
-- Text in HTML comments and code is skipped, so a template can explain the syntax.
+- On opening, one counts if its branch is in the repository itself, or if GitHub calls its author an owner, collaborator or member of
+  the organisation. A member counts even without push access to that repository.
+- Anyone else's counts only when someone merges it. Otherwise any stranger could move the stories of a public repository.
+- Merging takes a stranger's words as they are, in the pull request and in its commits, so read them for brackets first. History
+  credits whoever merged; the comment names the author.
 
 ## Who did it
 
@@ -79,8 +82,11 @@ into a repository GitHub calls private is hidden from them too. Everyone on the 
 - **Settings says to set the content type:** GitHub's form offers another one first. Choose `application/json`.
 - **Settings says stories were not updated:** press Redeliver on that delivery in GitHub. What already worked isn't repeated.
 - **It worked, but the story is where it was:** check the branch, the brackets, and that the story isn't further along already.
+- **GitHub says 202, but Settings never shows it:** the work was cut off halfway. Wait a minute, then press Redeliver.
+- **GitHub says 429:** the project had more than 120 deliveries in a minute, or a body over 256 KB came from an address that had just
+  sent 60 bad signatures. Press Redeliver a minute later.
 
-GitHub never sends a failed delivery again by itself. Bodies over 5 MB are refused, and a project takes 120 deliveries a minute.
+GitHub never sends a failed delivery again by itself. Bodies over 5 MB are refused.
 
 ## Self-hosting
 
