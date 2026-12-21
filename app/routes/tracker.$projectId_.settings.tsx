@@ -21,7 +21,7 @@ import {
 } from '~/utils/iterations'
 import {
 	CALENDAR_SELECT,
-	changedSettings,
+	editedSettings,
 	followSaved,
 	ITERATION_WEEKS,
 	overtakenMessage,
@@ -342,7 +342,7 @@ function SettingsForm({ saved, calendar, now }: { saved: ProjectSettings; calend
 		setEdit(current => followSaved({ ...current, base: { ...current.base, ...landed } }, saved))
 	}, [fetcher.state, answer, sending, saved])
 
-	const changes = changedSettings(base, { ...settings, name: settings.name.trim() })
+	const changes = editedSettings(edit)
 	const dirty = Object.keys(changes).length > 0
 	useLeaveGuard(dirty, saving)
 	const justSaved = !dirty && !saving && answer?.type === 'saved'
@@ -363,7 +363,7 @@ function SettingsForm({ saved, calendar, now }: { saved: ProjectSettings; calend
 	const submit = (event: React.FormEvent) => {
 		event.preventDefault()
 		if (!dirty || saving) return
-		set('name', settings.name.trim())
+		if (changes.name !== undefined) set('name', changes.name)
 		setSending({ changes, before: answer })
 		fetcher.submit(jsonToFormData({ type: 'save', ...changes, base }), { method: 'POST' })
 	}

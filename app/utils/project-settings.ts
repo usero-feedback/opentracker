@@ -129,6 +129,12 @@ export function followSaved({ settings, base }: SettingsEdit, saved: ProjectSett
 	return next
 }
 
+/** What to save: the edited settings, the name without stray spaces unless they were there already. */
+export function editedSettings({ settings, base }: SettingsEdit): Partial<ProjectSettings> {
+	const name = settings.name === base.name ? base.name : settings.name.trim()
+	return changedSettings(base, { ...settings, name })
+}
+
 /** The settings in `edited` that someone else changed since the edit began, as they are now. */
 export function overtakenSettings(
 	edited: Partial<ProjectSettings>,

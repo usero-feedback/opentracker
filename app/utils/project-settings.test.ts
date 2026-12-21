@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { followSaved, overtakenMessage, overtakenSettings, type ProjectSettings } from './project-settings'
+import { editedSettings, followSaved, overtakenMessage, overtakenSettings, type ProjectSettings } from './project-settings'
 
 const saved: ProjectSettings = {
 	name: 'Acme',
@@ -24,6 +24,15 @@ describe('followSaved', () => {
 	it('keeps a half-cleared velocity', () => {
 		const edit = { settings: { ...saved, initialVelocity: NaN }, base: saved }
 		expect(followSaved(edit, saved).settings.initialVelocity).toBeNaN()
+	})
+})
+
+describe('editedSettings', () => {
+	it('is nothing on a page just opened, even for a name saved with a stray space', () => {
+		const spaced = { ...saved, name: 'Acme ' }
+		expect(editedSettings({ settings: spaced, base: spaced })).toEqual({})
+		expect(editedSettings({ settings: { ...spaced, name: ' Acme Ltd ' }, base: spaced })).toEqual({ name: 'Acme Ltd' })
+		expect(editedSettings({ settings: { ...saved, name: 'Acme ' }, base: saved })).toEqual({})
 	})
 })
 
