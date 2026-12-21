@@ -191,6 +191,30 @@ describe('matching an account', () => {
 		expect(await prisma.user.count({ where: { email: person.email } })).toBe(1)
 	})
 
+	it('cancels the unaccepted invites the account sent, and no others', async () => {
+		const person = newPerson()
+		const [user, teammate] = await Promise.all([passwordUser(person.email), passwordUser(newPerson().email)])
+		const project = await prisma.project.create({ data: { name: 'Team', userId: user.id, members: ownerMembership(user.id) } })
+		const invite = (email: string, invitedByUserId: string, acceptedAt: Date | null = null) =>
+			prisma.projectInvite.create({
+				data: {
+					projectId: project.id,
+					email,
+					role: 'owner',
+					tokenHash: `${project.id}:${email}`,
+					invitedByUserId,
+					expiresAt: new Date(Date.now() + 60_000),
+					acceptedAt,
+				},
+			})
+		await invite('open@example.com', user.id)
+		await invite('joined@example.com', user.id, new Date())
+		await invite('theirs@example.com', teammate.id)
+		await resetAndLinkGoogle(prisma, user.id, person)
+		const left = await prisma.projectInvite.findMany({ where: { projectId: project.id }, orderBy: { email: 'asc' } })
+		expect(left.map(i => i.email)).toEqual(['joined@example.com', 'theirs@example.com'])
+	})
+
 	it('asks again when a reset stopped halfway, and finishes it then', async () => {
 		const person = newPerson()
 		const user = await passwordUser(person.email)

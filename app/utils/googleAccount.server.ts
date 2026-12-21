@@ -62,6 +62,10 @@ export async function resetAndLinkGoogle(
 		data: { password: '', sessionVersion: { increment: 1 } },
 	})
 	if (count === 0) return null
-	await prisma.apiKey.deleteMany({ where: { userId } })
+	await Promise.all([
+		prisma.apiKey.deleteMany({ where: { userId } }),
+		// Else a second account of theirs could still join
+		prisma.projectInvite.deleteMany({ where: { invitedByUserId: userId, acceptedAt: null } }),
+	])
 	return linkGoogle(prisma, userId, google)
 }
