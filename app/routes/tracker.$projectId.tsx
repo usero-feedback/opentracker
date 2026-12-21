@@ -1197,6 +1197,15 @@ export default function Tracker() {
 		// The limits, because a card past the cut is only drawn once its list has widened
 	}, [scrollToStory, expandedStoryNumber, activeView, allDoneStories, backlogLimit, iceboxLimit, doneLimit])
 
+	// Closing a story takes the focused control with it, so the focus goes back to its card, wherever that is now
+	const lastExpanded = useRef(expandedStoryNumber)
+	useEffect(() => {
+		const closed = lastExpanded.current
+		lastExpanded.current = expandedStoryNumber
+		if (closed === null || expandedStoryNumber !== null || document.activeElement !== document.body) return
+		document.querySelector<HTMLElement>(`[data-card="${closed}"]`)?.focus()
+	}, [expandedStoryNumber])
+
 	const handleSelectStory = (id: string, multi: boolean) => {
 		setSelectedStories(prev => {
 			const next = new Set(prev)

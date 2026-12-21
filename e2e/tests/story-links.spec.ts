@@ -89,6 +89,57 @@ test.describe('Back', () => {
 		await expect(page).toHaveURL(/\/tracker\?list$/)
 	})
 
+	test('closing a story puts the focus back on its card, unless something else has it', async ({ page }) => {
+		const { projectId, create } = await setup(page)
+		await create('First')
+		await create('Second')
+		await create('Mine', { state: 'started', owners: ['me'] })
+		await openBoard(page, projectId)
+		const first = story(page, 'First')
+
+		await first.focus()
+		await page.keyboard.press('Enter')
+		await first.getByRole('button', { name: 'Copy link to story' }).focus()
+		await page.keyboard.press('Escape')
+		await expect(close(page)).toHaveCount(0)
+		await expect(first).toBeFocused()
+
+		// Esc in the title undoes the edit first, then closes
+		await page.keyboard.press('Enter')
+		await first.getByLabel('Story title').focus()
+		await page.keyboard.press('Escape')
+		await expect(close(page)).toBeVisible()
+		await page.keyboard.press('Escape')
+		await expect(first).toBeFocused()
+
+		// Back and the X close it too
+		await page.keyboard.press('Enter')
+		await close(page).focus()
+		await page.goBack()
+		await expect(first).toBeFocused()
+		await page.keyboard.press('Enter')
+		await close(page).press('Enter')
+		await expect(first).toBeFocused()
+
+		await page.keyboard.press('Enter')
+		await expect(close(page)).toBeVisible()
+		await story(page, 'Second').focus()
+		await page.keyboard.press('Enter')
+		await expect(story(page, 'Second').getByLabel('Story title')).toBeVisible()
+		await expect(story(page, 'Second')).toBeFocused()
+
+		// Opened in My work, it goes back to the card there
+		await page.goto(`/tracker/${projectId}?view=mine`)
+		await waitForHydration(page)
+		await story(page, 'Mine').focus()
+		await page.keyboard.press('Enter')
+		await expect(page).not.toHaveURL(/view=mine/)
+		await close(page).focus()
+		await page.keyboard.press('Escape')
+		await expect(page).toHaveURL(/view=mine/)
+		await expect(story(page, 'Mine')).toBeFocused()
+	})
+
 	test('from a story opened in My work goes back to My work, and a reload keeps both', async ({ page }) => {
 		const { projectId, create } = await setup(page)
 		await create('Mine', { state: 'started' })

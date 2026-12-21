@@ -229,6 +229,7 @@ export function StoryCard({
 	return (
 		<div
 			ref={isDragOverlay ? undefined : setNodeRef}
+			data-card={story.number}
 			style={style}
 			className={cn(
 				'@container group relative border-b select-none transition-colors duration-150 touch-manipulation',
