@@ -20,6 +20,9 @@ export function SiteFooter() {
 					<Link to='/blog' prefetch='intent' className='hover:text-slate-100 transition-colors'>
 						Blog
 					</Link>
+					<Link to='/changelog' prefetch='intent' className='hover:text-slate-100 transition-colors'>
+						Changelog
+					</Link>
 					<a href={GITHUB_URL} target='_blank' rel='noreferrer' className='hover:text-slate-100 transition-colors'>
 						GitHub
 					</a>

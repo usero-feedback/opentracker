@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// postbuild: renders the home page and the blog through the built Worker into build/client, served before the Worker runs.
+// postbuild: renders every page in the sitemap through the built Worker into build/client, served before the Worker runs.
 // A page that fails a check stays SSR; any other failure leaves every page SSR. The build stays green either way.
 import { spawn } from 'node:child_process'
 import { closeSync, existsSync, mkdirSync, openSync, readdirSync, readFileSync, readSync, rmSync, writeFileSync } from 'node:fs'
@@ -219,7 +219,7 @@ async function main() {
 	resetToSsr()
 	const target = process.env.PRERENDER_ENV ?? 'prod'
 	if (process.env.PRERENDER_SKIP === '1') {
-		console.log('prerender: skipped (PRERENDER_SKIP=1); the home page and blog stay SSR')
+		console.log('prerender: skipped (PRERENDER_SKIP=1); every page stays SSR')
 		return
 	}
 	try {
@@ -228,9 +228,7 @@ async function main() {
 	} catch (error) {
 		resetToSsr()
 		const message = error instanceof Error ? error.message : String(error)
-		console.error(
-			`\n${'!'.repeat(72)}\nWARNING: pages were NOT prerendered, the home page and blog stay SSR\n${message}\n${'!'.repeat(72)}\n`,
-		)
+		console.error(`\n${'!'.repeat(72)}\nWARNING: pages were NOT prerendered, they all stay SSR\n${message}\n${'!'.repeat(72)}\n`)
 		if (process.env.GITHUB_ACTIONS) console.log(`::warning title=Prerender skipped::${message.split('\n')[0]}`)
 	}
 }

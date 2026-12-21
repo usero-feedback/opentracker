@@ -50,6 +50,27 @@ test.describe('Home page and blog', () => {
 		await expect(page.locator('link[rel="canonical"]')).toHaveAttribute('href', 'https://tracker.usero.io/privacy')
 	})
 
+	test('the changelog says when it was last updated, newest week first, and is linked from the footer', async ({
+		page,
+		request,
+	}) => {
+		await page.goto('/blog')
+		await waitForHydration(page)
+		await page.getByRole('contentinfo').getByRole('link', { name: 'Changelog' }).click()
+		await expect(page).toHaveURL(/\/changelog$/)
+		await expect(page.getByRole('heading', { level: 1 })).toHaveText('Changelog')
+		await expect(page.locator('link[rel="canonical"]')).toHaveAttribute('href', 'https://tracker.usero.io/changelog')
+
+		const dates = await page.locator('main h3 time').evaluateAll(times => times.map(time => time.getAttribute('datetime')))
+		expect(dates).toEqual([...dates].sort().reverse())
+		await expect(page.locator('main p time').first()).toHaveAttribute('datetime', dates[0] ?? 'no entries')
+
+		const rss = await request.get('/changelog/rss.xml')
+		expect(rss.headers()['content-type']).toContain('application/rss+xml')
+		expect(await rss.text()).toContain(`https://tracker.usero.io/changelog#${dates[0]}`)
+		expect(await (await request.get('/sitemap.xml')).text()).toContain('<loc>https://tracker.usero.io/changelog</loc>')
+	})
+
 	test('sitemap, RSS and markdown variants are served', async ({ request }) => {
 		const sitemap = await (await request.get('/sitemap.xml')).text()
 		expect(sitemap).toContain('<loc>https://tracker.usero.io/blog/pivotal-tracker-alternatives</loc>')

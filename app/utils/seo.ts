@@ -59,12 +59,12 @@ export function pageMeta({
 	return meta
 }
 
-export function feedLink(): MetaDescriptor {
+export function feedLink(title = 'opentracker blog', path = '/blog/rss.xml'): MetaDescriptor {
 	return {
 		tagName: 'link',
 		rel: 'alternate',
 		type: 'application/rss+xml',
-		title: 'opentracker blog',
-		href: `${SITE_URL}/blog/rss.xml`,
+		title,
+		href: `${SITE_URL}${path}`,
 	}
 }
