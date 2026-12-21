@@ -72,7 +72,7 @@ function runAfter<T extends object>(statement: T, before: () => Promise<void>): 
 export function countingClient(
 	db: D1,
 	before?: (sql: string) => Promise<void>,
-): { client: PrismaClient; count: () => number; sent: () => string[]; reset: () => void } {
+): { client: PrismaClient; db: D1; count: () => number; sent: () => string[]; reset: () => void } {
 	let statements: string[] = []
 	const counted = new Proxy(db, {
 		get(obj, prop) {
@@ -88,5 +88,5 @@ export function countingClient(
 		},
 	})
 	const client = new PrismaClient({ adapter: new PrismaD1(counted) })
-	return { client, count: () => statements.length, sent: () => statements, reset: () => (statements = []) }
+	return { client, db: counted, count: () => statements.length, sent: () => statements, reset: () => (statements = []) }
 }

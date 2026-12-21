@@ -5,8 +5,8 @@ import { readChunks } from './id-chunks'
 import { importedPivotalId } from './pivotal-id'
 import { splitEvery } from './pivotal-import/chunks'
 
-// One UPDATE a story, since each gets its own value; with the request's own reads this stays well inside D1's 1000 queries
-export const FILL_BATCH = 400
+// One UPDATE a story, since each gets its own value. Cloudflare's free plan runs 50 queries a request, and a board uses about 30
+export const FILL_BATCH = 15
 // A Worker holds six connections open at once
 const UPDATES_AT_ONCE = 6
 // More than any real project has with one id
@@ -57,7 +57,7 @@ export async function fillPivotalIds(prisma: PrismaClient, projectId: string): P
 		await prisma.project.updateMany({ where: { id: projectId, pivotalIdsFrom: from }, data: { pivotalIdsFrom } })
 }
 
-/** After the response. A batch that fails is tried again on a later load. */
+/** After the response. Call it once the request's own reads are done, so it only ever spends queries they left. */
 export function fillPivotalIdsLater(context: AppLoadContext, projectId: string): void {
 	const fill = fillPivotalIds(getPrisma({ context }), projectId).catch((error: unknown) =>
 		console.error(`fillPivotalIds failed (projectId=${projectId}):`, error),

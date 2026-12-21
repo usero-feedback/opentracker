@@ -319,6 +319,24 @@ describe('stories imported before ids were kept', () => {
 		expect(await prisma.storyEvent.count({ where: { projectId } })).toBe(0)
 	})
 
+	it('leave the board every query it needs, and fit beside it in the 50 of a free plan', async () => {
+		const open = Array.from({ length: 200 }, (_, i) => ({ number: i + 1, state: i % 2 ? 'unstarted' : 'unscheduled' }))
+		const done = Array.from({ length: 200 }, (_, i) => ({ number: i + 201, description: NOTE(String(187000000 + i)) }))
+		const projectId = await project([...open, ...done], { old: true })
+		const { db, sent } = countingClient(test.db)
+		const counted = testContext(db)
+		counted.cloudflare.ctx.waitUntil = promise => void waiting.push(promise)
+		await boardLoader({ request: await request(`/tracker/${projectId}`, me), params: { projectId }, context: counted })
+		await Promise.all(waiting.splice(0))
+		const queries = sent()
+		expect(queries.length).toBeLessThanOrEqual(50)
+		const firstFill = queries.findIndex(sql => sql.startsWith('UPDATE'))
+		expect(firstFill).toBeGreaterThan(20)
+		// The board has read everything by then
+		expect(queries.slice(firstFill).every(sql => sql.startsWith('UPDATE'))).toBe(true)
+		expect(Object.values(await idsOf(projectId)).filter(id => id !== null)).toHaveLength(FILL_BATCH)
+	})
+
 	const EDIT = new Date('2026-05-01T10:00:00.000Z')
 	const cursor = async (projectId: string) =>
 		(await prisma.project.findUniqueOrThrow({ where: { id: projectId } })).pivotalIdsFrom
@@ -414,8 +432,6 @@ describe('stories imported before ids were kept', () => {
 			}
 			// Two reads and the cursor, plus one write a story
 			expect(batches).toEqual([3, FILL_BATCH + 3, 13])
-			// D1 allows 1000 in one invocation, and the board's own reads share it
-			expect(Math.max(...batches)).toBeLessThan(900)
 			const ids = await idsOf(projectId)
 			expect(imported.every((s, i) => ids[s.number] === String(187000000 + i))).toBe(true)
 			expect(unclear.every(s => ids[s.number] === null)).toBe(true)

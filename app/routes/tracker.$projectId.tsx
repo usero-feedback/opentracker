@@ -180,7 +180,6 @@ export const loader = async ({ params, request, context }: LoaderFunctionArgs) =
 		if (!user) throw redirect(getLoginRedirectString(request))
 		throw new Response('Project not found', { status: 404 })
 	}
-	if (project.pivotalIdsFrom !== null && access !== 'public') fillPivotalIdsLater(context, projectId)
 
 	try {
 		const trackerDb = createTrackerDb(prisma, projectId)
@@ -228,6 +227,8 @@ export const loader = async ({ params, request, context }: LoaderFunctionArgs) =
 			startDate: iterationStartDate(calendar, iteration),
 			endDate: iterationEndDate(calendar, iteration),
 		}))
+
+		if (project.pivotalIdsFrom !== null && access !== 'public') fillPivotalIdsLater(context, projectId)
 
 		return data<TrackerLoaderData>({
 			currentStories: storiesFor(access, counted(currentStories)),
