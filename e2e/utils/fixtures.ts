@@ -24,10 +24,12 @@ const isPageLoad = (r: Request): boolean => r.method() === 'GET' && r.url().incl
 // The same, leaving out a reload of just the session
 export const isBoardLoad = (r: Request): boolean => isPageLoad(r) && new URL(r.url()).searchParams.get('_routes') !== 'root'
 
-// Resolves once a board action of this type has been saved and the loader has revalidated
-export function boardActionSaved(page: Page, type: string): Promise<void> {
-	const isAction = (method: string, body: string | null) =>
-		method === 'POST' && (body ?? '').includes(`%22type%22%3A%22${type}%22`)
+// Resolves once a board action of this type, with this in its JSON, has been saved and the loader has revalidated
+export function boardActionSaved(page: Page, type: string, having = ''): Promise<void> {
+	const isAction = (method: string, body: string | null) => {
+		const json = method === 'POST' ? (new URLSearchParams(body ?? '').get('json') ?? '') : ''
+		return json.includes(`"type":"${type}"`) && json.includes(having)
+	}
 	return (async () => {
 		await page.waitForResponse(r => isAction(r.request().method(), r.request().postData()))
 		await page.waitForResponse(r => isPageLoad(r.request()))

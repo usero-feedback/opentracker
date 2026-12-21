@@ -1,4 +1,4 @@
-import { test, expect, type Locator, type Page } from '@playwright/test'
+import { test, expect, type Locator, type Page, type Request } from '@playwright/test'
 import { z } from 'zod'
 import {
 	boardActionSaved,
@@ -16,7 +16,12 @@ const story = (page: Page, title: string): Locator => page.getByRole('button', {
 const description = (page: Page): Locator => page.getByRole('textbox', { name: 'Description' })
 const comment = (page: Page): Locator => page.getByRole('textbox', { name: 'New comment' })
 const Id = z.object({ id: z.string() })
-const Saved = z.object({ title: z.string(), description: z.string(), comments: z.array(z.object({ content: z.string() })) })
+const Saved = z.object({
+	title: z.string(),
+	description: z.string(),
+	points: z.number().nullable(),
+	comments: z.array(z.object({ content: z.string() })),
+})
 
 async function setup(page: Page, fields: Record<string, unknown> = {}) {
 	await signupFreshUser(page)
@@ -33,12 +38,95 @@ async function setup(page: Page, fields: Record<string, unknown> = {}) {
 	}
 }
 
+const storedDrafts = (page: Page): Promise<string[]> =>
+	page.evaluate(() => Object.keys(localStorage).filter(key => key.startsWith('draft:')))
+
 async function typeDescription(page: Page, text: string): Promise<void> {
 	await page.getByRole('button', { name: 'Edit description' }).click()
 	await description(page).click()
 	await page.keyboard.press('ControlOrMeta+End')
 	await page.keyboard.type(text)
 }
+
+// Keeps the save that sends this from reaching the server until released, even if the page has given up on it
+async function holdSave(page: Page, field: string, value: string) {
+	const isIt = (r: Request) =>
+		r.method() === 'POST' && (new URLSearchParams(r.postData() ?? '').get('json') ?? '').includes(`"${field}":"${value}"`)
+	const gate = Promise.withResolvers<void>()
+	const landed = Promise.withResolvers<void>()
+	const sent = page.waitForRequest(isIt)
+	await page.route(/\/tracker\/[^/]+\.data/, async route => {
+		if (!isIt(route.request())) return route.fallback()
+		await gate.promise
+		const response = await route.fetch()
+		landed.resolve()
+		await route.fulfill({ response }).catch(() => {})
+	})
+	return { sent, landed: landed.promise, release: gate.resolve }
+}
+
+test.describe('An edit undone while its save is on the way', () => {
+	test('is saved undone once the field is left', async ({ page }) => {
+		const { projectId, saved } = await setup(page)
+		await openBoard(page, projectId)
+		await story(page, 'Checkout').click()
+		const title = page.getByLabel('Story title')
+		const save = await holdSave(page, 'title', 'Checkout flow')
+		await title.fill('Checkout flow')
+		await title.blur()
+		await save.sent
+		await title.fill('Checkout')
+		await title.blur()
+		const undone = boardActionSaved(page, 'update', '"title":"Checkout"')
+		save.release()
+		await undone
+		await save.landed
+		expect((await saved()).title).toBe('Checkout')
+		await expect(title).toHaveValue('Checkout')
+		await expect.poll(() => storedDrafts(page)).toEqual([])
+	})
+
+	test('is saved undone when the card is closed straight away', async ({ page }) => {
+		const { projectId, saved } = await setup(page, { description: 'Agreed text' })
+		await openBoard(page, projectId)
+		await story(page, 'Checkout').click()
+		const save = await holdSave(page, 'description', 'Agreed text, and more')
+		await typeDescription(page, ', and more')
+		await description(page).blur()
+		await save.sent
+		await description(page).fill('Agreed text')
+		await page.getByRole('button', { name: 'Close story' }).click()
+		await expect(description(page)).toBeHidden()
+		const undone = boardActionSaved(page, 'update', '"description":"Agreed text"')
+		save.release()
+		await undone
+		await save.landed
+		expect((await saved()).description).toBe('Agreed text')
+		await expect.poll(() => storedDrafts(page)).toEqual([])
+	})
+
+	test('is saved undone for a picked value too, the card closed', async ({ page }) => {
+		const { projectId, saved } = await setup(page, { type: 'feature', points: 1 })
+		await openBoard(page, projectId)
+		await story(page, 'Checkout').click()
+		const points = page.getByRole('combobox', { name: 'Points' })
+		const pick = async (option: RegExp) => {
+			await points.click()
+			await page.getByRole('option', { name: option }).click()
+		}
+		const save = await holdSave(page, 'points', '2')
+		await pick(/^2\b/)
+		await save.sent
+		await pick(/^1\b/)
+		await page.getByRole('button', { name: 'Close story' }).click()
+		await expect(points).toBeHidden()
+		const undone = boardActionSaved(page, 'update', '"points":"1"')
+		save.release()
+		await undone
+		await save.landed
+		expect((await saved()).points).toBe(1)
+	})
+})
 
 test.describe('Typing is never lost', () => {
 	test('a description and title being typed are saved on the way out with Back', async ({ page }) => {
@@ -94,9 +182,7 @@ test.describe('Typing is never lost', () => {
 		// Saved, so nothing is left to restore
 		await page.reload()
 		await waitForHydration(page)
-		expect(await page.evaluate(() => Object.keys(localStorage).filter(key => key.startsWith('draft:')))).toEqual([
-			expect.stringMatching(/:comment$/),
-		])
+		expect(await storedDrafts(page)).toEqual([expect.stringMatching(/:comment$/)])
 	})
 
 	test('a half-written comment survives closing the card and Back, and is never posted for you', async ({ page }) => {

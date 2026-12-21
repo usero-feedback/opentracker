@@ -46,7 +46,7 @@ export function savedVersion(field: DraftField, versions: readonly string[], sav
 
 /** Someone else changed the saved text since the typing started, so saving the draft would overwrite them. */
 export function isOvertaken(field: DraftField, draft: Draft, saved: string): boolean {
-	if (trimmed(field, draft.text) === trimmed(field, draft.base)) return false
+	if (draft.sent.length === 0 && trimmed(field, draft.text) === trimmed(field, draft.base)) return false
 	return savedVersion(field, [draft.text, draft.base, ...draft.sent], saved) === undefined
 }
 

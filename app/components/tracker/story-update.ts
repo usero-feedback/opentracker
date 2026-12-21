@@ -43,7 +43,8 @@ export function fieldUpdate(
 	{ text, base, sent }: Pick<Draft, 'text' | 'base' | 'sent'>,
 ): StoryUpdate | null {
 	const next = wireValue(field, text)
-	if (next === wireValue(field, base)) return null
+	// Back where it began, but an earlier version that was sent may be saved by now
+	if (next === wireValue(field, base) && sent.length === 0) return null
 	// An emptied title keeps the saved one
 	if (field === 'title' && next === '') return null
 	if (field === 'title') return { title: next, baseTitle: base, sent }

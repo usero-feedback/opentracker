@@ -39,6 +39,11 @@ describe('isOvertaken', () => {
 	it('has nothing to protect when the typing was undone', () => {
 		expect(isOvertaken('title', draft('Pay', 'Pay'), 'Pay by bank')).toBe(false)
 	})
+
+	it('protects someone else’s text from an undo of a version already sent', () => {
+		expect(isOvertaken('title', draft('Pay', 'Pay', ['Pay by card']), 'Pay by card')).toBe(false)
+		expect(isOvertaken('title', draft('Pay', 'Pay', ['Pay by card']), 'Pay by bank')).toBe(true)
+	})
 })
 
 describe('savedVersion', () => {

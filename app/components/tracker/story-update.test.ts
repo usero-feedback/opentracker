@@ -45,6 +45,15 @@ describe('fieldUpdate', () => {
 		expect(update('title', ' New ', 'Old title', ['Ne'])).toEqual({ title: 'New', baseTitle: 'Old title', sent: ['Ne'] })
 	})
 
+	it('sends an undo of a version that was already sent', () => {
+		expect(update('title', 'Old title', 'Old title', ['New'])).toEqual({
+			title: 'Old title',
+			baseTitle: 'Old title',
+			sent: ['New'],
+		})
+		expect(update('points', '2', '2', ['3'])).toEqual({ points: '2' })
+	})
+
 	it('clears points, a deadline or a proof link with an empty string', () => {
 		expect(update('points', 'unestimated', '2')).toEqual({ points: '' })
 		expect(update('deadline', '', '2027-01-31')).toEqual({ deadline: '' })

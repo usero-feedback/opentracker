@@ -57,6 +57,9 @@ export function useAutosaveField(story: Story, field: EditableField): AutosaveFi
 	const [landed, setLanded] = useState<string | null>(null)
 	// `before` is the fetcher's last answer when it was sent, so only a new one counts
 	const sending = useRef<{ text: string; over: string; before: unknown } | null>(null)
+	const settled = useRef<Promise<void>>(Promise.resolve())
+	// An undo left in the field waits for the save it undoes, which could otherwise land last
+	const undoWaits = useRef(false)
 
 	const inFlight = fetcher.state !== 'idle'
 	const pendingRaw = inFlight && fetcher.formData ? formDataToJson(fetcher.formData)[field] : undefined
@@ -70,7 +73,7 @@ export function useAutosaveField(story: Story, field: EditableField): AutosaveFi
 		editRef.current = next
 		setEditState(next)
 		if (drafted === null) return
-		if (next && (next.held || next.text !== next.base)) writeDraft(story.id, drafted, userId, next)
+		if (next && (next.held || next.sent.length > 0 || next.text !== next.base)) writeDraft(story.id, drafted, userId, next)
 		else clearDraft(story.id, drafted, userId)
 	}
 
@@ -86,11 +89,14 @@ export function useAutosaveField(story: Story, field: EditableField): AutosaveFi
 		const sent = sending.current
 		if (!sent || sent.before === result) return
 		sending.current = null
+		const undone = undoWaits.current
+		undoWaits.current = false
 		const failed = actionError(result)
 		if (failed !== null) {
 			// The edit stays in the field, so nothing typed is lost
 			setStatus('error')
 			setError(failed)
+			if (undone) commitRef.current()
 			return
 		}
 		const current = editRef.current
@@ -100,6 +106,7 @@ export function useAutosaveField(story: Story, field: EditableField): AutosaveFi
 		if (sent.over === saved) setLanded(sent.text)
 		setStatus('saved')
 		setError(null)
+		if (undone) commitRef.current()
 		const timer = setTimeout(() => setStatus(current => (current === 'saved' ? 'idle' : current)), SAVED_FOR_MS)
 		return () => clearTimeout(timer)
 	}, [inFlight, result])
@@ -109,17 +116,26 @@ export function useAutosaveField(story: Story, field: EditableField): AutosaveFi
 
 	const send = (draft: Draft) => {
 		// Enter then blur: the first already sent it
-		if (draft.text === sending.current?.text) return
+		if (draft.text === sending.current?.text) {
+			if (undoWaits.current) setEdit(draft)
+			undoWaits.current = false
+			return
+		}
 		const update = fieldUpdate(field, draft)
 		if (!update) {
 			setEdit(null)
 			if (status === 'error') setStatus('idle')
 			return
 		}
+		if (sending.current && !fieldUpdate(field, { ...draft, sent: [] })) {
+			undoWaits.current = true
+			setEdit(draft)
+			return
+		}
 		setEdit(markSent(draft))
 		sending.current = { text: draft.text, over: saved, before: result }
 		setStatus('saving')
-		void submit(jsonToFormData({ type: 'update', storyId: story.id, ...update }), {
+		settled.current = submit(jsonToFormData({ type: 'update', storyId: story.id, ...update }), {
 			method: 'POST',
 			// Named, because a card that is leaving saves from the next page
 			action: `/tracker/${projectId}`,
@@ -140,9 +156,24 @@ export function useAutosaveField(story: Story, field: EditableField): AutosaveFi
 	const commitRef = useRef(commit)
 	commitRef.current = commit
 
+	// With the card gone, no effect sees the save land
+	const leave = () => {
+		commitRef.current()
+		if (!undoWaits.current) return
+		void settled.current.then(() => {
+			sending.current = null
+			commitRef.current()
+		})
+	}
+
 	// Before paint, so a reopened card never flashes the saved text first
 	useLayoutEffect(() => {
-		if (drafted === null) return
+		// A picked value is not stored, so its waiting undo goes out even when the card only moved
+		if (drafted === null) {
+			return () => {
+				if (undoWaits.current) leave()
+			}
+		}
 		const stored = editRef.current === null ? readDraft(story.id, drafted, userId) : null
 		// A card that only moved goes on with its edit; a reopened one asks what became of the story meanwhile
 		const next = !stored ? null : isOpen(key) ? 'resume' : onReopen(drafted, stored, saved, updatedAt)
@@ -155,7 +186,7 @@ export function useAutosaveField(story: Story, field: EditableField): AutosaveFi
 			if (pending !== null) sending.current ??= { text: pending, over: saved, before: MOVED }
 			if (!wasFocused(key)) commitRef.current()
 		}
-		return trackOpen(key, story.id, () => commitRef.current())
+		return trackOpen(key, story.id, leave)
 	}, [drafted, key, story.id, userId])
 
 	// The board caught up with the draft, as when a save sent on leaving lands after a reload
@@ -201,6 +232,7 @@ export function useAutosaveField(story: Story, field: EditableField): AutosaveFi
 		overtaken,
 		saved,
 		change: next => {
+			undoWaits.current = false
 			setEdit({ ...(editRef.current ?? startDraft(next, shown)), text: next })
 			if (status === 'error') setStatus('idle')
 		},
