@@ -13,8 +13,8 @@ export function passwordResetEmail(url: string): { subject: string; previewText:
 <p style="margin:0 0 28px;font-size:15px;line-height:1.6;color:#45423c;">Someone asked for a new password for your opentracker account.</p>
 <a href="${url}" style="display:inline-block;background:#1c1b19;color:#ffffff;text-decoration:none;font-size:15px;font-weight:600;padding:12px 22px;border-radius:7px;">Set a new password</a>
 </td></tr>
-<tr><td style="padding:28px 36px 32px;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Helvetica,Arial,sans-serif;font-size:12px;line-height:1.6;color:#8a857a;">
-The link works once, for 1 hour. If you didn't ask for this, ignore it and nothing changes.
+<tr><td style="padding:28px 36px 32px;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Helvetica,Arial,sans-serif;font-size:13px;line-height:1.6;color:#6b675e;">
+The link works once, for 1 hour. If you didn't ask for it, ignore this email and your password stays the same.
 </td></tr>
 </table>
 </td></tr>
@@ -25,6 +25,6 @@ The link works once, for 1 hour. If you didn't ask for this, ignore it and nothi
 
 Set a new password: ${url}
 
-The link works once, for 1 hour. If you didn't ask for this, ignore it and nothing changes.`
+The link works once, for 1 hour. If you didn't ask for it, ignore this email and your password stays the same.`
 	return { subject: 'Set a new opentracker password', previewText: 'The link works once, for 1 hour.', html, text }
 }
