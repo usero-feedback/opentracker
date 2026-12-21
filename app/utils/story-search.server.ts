@@ -109,11 +109,11 @@ interface Person {
 	email: string
 }
 
-/** Everyone who owns or asked for a story here. Reads every story, so only when a search needs it. */
-async function peopleOnStories(prisma: PrismaClient, projectId: string): Promise<Person[]> {
+/** Everyone who owns a story here and, for the team, who asked for one. Reads every story, so only when a search needs it. */
+async function peopleOnStories(prisma: PrismaClient, projectId: string, access: BoardAccess): Promise<Person[]> {
 	const [owners, requesters] = await Promise.all([
 		prisma.storyOwner.groupBy({ by: ['userId'], where: { story: { projectId } } }),
-		prisma.story.groupBy({ by: ['requestedById'], where: { projectId } }),
+		seesNames(access) ? prisma.story.groupBy({ by: ['requestedById'], where: { projectId } }) : [],
 	])
 	const ids = new Set([...owners.map(o => o.userId), ...requesters.flatMap(r => r.requestedById ?? [])])
 	return readChunks([...ids], chunk => prisma.user.findMany({ where: { id: { in: chunk } }, select: { id: true, email: true } }))
@@ -132,7 +132,7 @@ async function findPeople(
 	if (others.length === 0) return new Map(mine)
 
 	if (!seesNames(access)) {
-		const people = await peopleOnStories(prisma, projectId)
+		const people = await peopleOnStories(prisma, projectId, access)
 		return new Map([
 			...mine,
 			...others.map((name): [string, string[]] => [name, idsOf(people, p => initialsOf(p.email) === name.toUpperCase())]),
@@ -149,7 +149,7 @@ async function findPeople(
 	})
 	const team = members.map(m => m.user)
 	// Someone who left still owns what they finished
-	const former = others.every(name => team.some(isNamed(name))) ? [] : await peopleOnStories(prisma, projectId)
+	const former = others.every(name => team.some(isNamed(name))) ? [] : await peopleOnStories(prisma, projectId, access)
 	return new Map([
 		...mine,
 		...others.map((name): [string, string[]] => {

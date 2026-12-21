@@ -346,6 +346,21 @@ describe('visitors to a public board', () => {
 		expect(await numbers('owner:susan includedone:true', users.gone)).toEqual([])
 	})
 
+	it('can’t tell from a search that is too much how many hidden requesters share some initials', async () => {
+		const { id } = await prisma.project.create({
+			data: { name: 'Asked', userId: users.ana.id, isPublic: true, pivotalIdsFrom: null },
+		})
+		for (let i = 1; i <= 6; i++) {
+			const asker = await prisma.user.create({ data: { email: `zoe.quinn${i}@example.com`, password: 'x' } })
+			await prisma.story.create({
+				data: { projectId: id, number: i, title: 'T', type: 'bug', state: 'started', requestedById: asker.id },
+			})
+		}
+		const repeated = (initials: string) =>
+			searchStories(prisma, id, `owner:${initials} `.repeat(30), { access: 'public', userId: null }, { limit: 5 })
+		expect(await repeated('ZQ')).toEqual(await repeated('XX'))
+	})
+
 	it('get one answer about who asked for a story, whatever the truth is', async () => {
 		const everything = await numbers('includedone:true', null)
 		for (const name of ['rob', 'RO', users.rob.email, users.rob.id, 'nobody', 'me', '""']) {
