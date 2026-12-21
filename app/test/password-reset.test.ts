@@ -178,6 +178,21 @@ async function logIn(email: string, password: string) {
 }
 const passwordWorks = async (email: string, password: string) => (await logIn(email, password)).location !== null
 
+/** The test database, with every query that mentions this table failing. */
+const withBroken = (table: string) =>
+	new Proxy(db, {
+		get(target, key) {
+			if (key === 'prepare') {
+				return (sql: string) => {
+					if (sql.includes(`\`${table}\``)) throw new Error(`${table} is broken`)
+					return target.prepare(sql)
+				}
+			}
+			const value: unknown = Reflect.get(target, key)
+			return typeof value === 'function' ? value.bind(target) : value
+		},
+	})
+
 /** The test database, with writes to accounts never finishing. */
 const withStuckAccounts = () =>
 	new Proxy(db, {
@@ -456,7 +471,13 @@ describe('setting the password', () => {
 		Object.assign(context.cloudflare.env, {
 			BOARD_LIVE: {
 				idFromName: (name: string) => name,
-				get: (id: string) => ({ revokeUser: async (userId: string) => revoked.push(`${id}:${userId}`) }),
+				get: (id: string) => ({
+					revokeUser: async (userId: string) => {
+						// Slow enough to be lost unless the Worker is told to wait
+						await new Promise(resolve => setTimeout(resolve, 200))
+						revoked.push(`${id}:${userId}`)
+					},
+				}),
 			},
 		})
 		const b = browser()
@@ -537,6 +558,19 @@ describe('setting the password', () => {
 		const forged = browser()
 		forged.jar.set('__reset_destination', Buffer.from(JSON.stringify({ redirectTo: '//evil.example' })).toString('base64'))
 		expect((await save(forged, String(await createReset(prisma, user.email)))).location).toBe('/tracker')
+	})
+
+	it('succeeds even when closing the open boards fails, and logs that', async () => {
+		const user = await passwordUser()
+		const token = String(await createReset(prisma, user.email))
+		const { context, settled } = fresh(PROD, withBroken('ProjectMember'))
+		const b = browser()
+		expect((await post(b, { type: 'save', token, password: NEW_PASSWORD }, context)).location).toBe('/tracker')
+		await settled()
+		expect(await signedInAs(b)).toBe(user.email)
+		expect(vi.mocked(console.error).mock.calls.flat().map(String).join(' ')).toMatch(
+			/Closing open boards failed.*ProjectMember is broken/s,
+		)
 	})
 
 	it('refuses a short password and keeps the link', async () => {

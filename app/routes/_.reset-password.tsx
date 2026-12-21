@@ -11,7 +11,7 @@ import { StatusButton } from '~/components/StatusButton'
 import { Button, buttonVariants } from '~/components/ui/button'
 import { cn } from '~/lib/utils'
 import { PasswordSchema } from '~/types'
-import { closeOpenBoards } from '~/utils/accountAccess.server'
+import { closeOpenBoardsLater } from '~/utils/accountAccess.server'
 import { getPrisma } from '~/utils/db.server'
 import { deserialise, jsonToFormData } from '~/utils/deserialise'
 import {
@@ -66,7 +66,7 @@ export const action = async ({ request, context }: ActionFunctionArgs) => {
 			}
 			const user = await resetPassword(prisma, input.token, input.password)
 			if (!user) return { status: 'dead' } satisfies LinkState
-			await closeOpenBoards(prisma, context, user.id)
+			closeOpenBoardsLater(prisma, context, user.id)
 			const destination = (await readDestination(request, context)) ?? routes.tracker
 			const response = await createUserSessionAndRedirect(user, context, destination, request)
 			response.headers.append('Set-Cookie', await forgetDestination(context))

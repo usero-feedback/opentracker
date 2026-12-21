@@ -9,7 +9,7 @@ import { GeneralErrorBoundary } from '~/components/GeneralErrorBoundary'
 import { PasswordInput } from '~/components/PasswordInput'
 import { StatusButton } from '~/components/StatusButton'
 import { UnderPassword } from '~/components/UnderPassword'
-import { closeOpenBoards } from '~/utils/accountAccess.server'
+import { closeOpenBoardsLater } from '~/utils/accountAccess.server'
 import { getPrisma } from '~/utils/db.server'
 import { deserialise, jsonToFormData } from '~/utils/deserialise'
 import { requireGoogleConfig } from '~/utils/google.server'
@@ -74,7 +74,7 @@ export const action = async ({ request, context }: ActionFunctionArgs) => {
 				user = await resetAndLinkGoogle(prisma, userId, google)
 			}
 			if (!user) throw new Error('Something changed while connecting. Try again.')
-			if (input.type === 'reset') await closeOpenBoards(prisma, context, userId)
+			if (input.type === 'reset') closeOpenBoardsLater(prisma, context, userId)
 			return finishGoogleSignIn({ status: 'signIn', user, created: false }, google, google.redirectTo, request, context)
 		},
 		request,

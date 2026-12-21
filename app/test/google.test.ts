@@ -473,15 +473,24 @@ describe('an account that already has a password', () => {
 
 		const revoked: string[] = []
 		const context = fresh()
+		const background: Promise<unknown>[] = []
+		context.cloudflare.ctx.waitUntil = promise => void background.push(promise)
 		Object.assign(context.cloudflare.env, {
 			BOARD_LIVE: {
 				idFromName: (name: string) => name,
-				get: (id: string) => ({ revokeUser: async (userId: string) => revoked.push(`${id}:${userId}`) }),
+				get: (id: string) => ({
+					revokeUser: async (userId: string) => {
+						// Slow enough to be lost unless the Worker is told to wait
+						await new Promise(resolve => setTimeout(resolve, 200))
+						revoked.push(`${id}:${userId}`)
+					},
+				}),
 			},
 		})
 		const request = b.request('/auth/google/connect', { type: 'reset' })
 		const response = asResponse(await connectAction({ request, params: {}, context }))
 		b.take(response.headers)
+		await Promise.all(background)
 
 		expect(location(response)).toBe('/tracker/abc')
 		expect(await signedInAs(b)).toBe(person.email)
