@@ -148,7 +148,7 @@ export default function Privacy() {
 							<Row name='Public boards'>
 								<p>
 									Boards are private unless an owner makes them public. Anyone with the link can then read the stories, comments,
-									epics and history without an account.
+									epics and history without an account. Search engines can list them.
 								</p>
 								<p>
 									Visitors see initials for story owners and no names on comments. In the history, old titles and descriptions are
@@ -184,8 +184,8 @@ export default function Privacy() {
 							</Row>
 							<Row name='Google Analytics'>
 								<p>
-									Receives the pages you open, what you do on them such as scrolling, and your browser and device. Page titles are
-									included, and a board's title is its name. If you're logged in it also receives your opentracker user id.
+									Receives the pages you open, what you do on them such as scrolling, and your browser and device. It's off on
+									boards and invite pages. If you're logged in it also receives your opentracker user id.
 								</p>
 								<p>Signing up and logging in are sent as events.</p>
 							</Row>
