@@ -218,6 +218,15 @@ describe('matching an account', () => {
 		expect(left.map(i => i.email)).toEqual(['joined@example.com', 'theirs@example.com'])
 	})
 
+	it('does not reset an account whose address is no longer the one Google vouched for', async () => {
+		const person = newPerson()
+		const user = await passwordUser(person.email)
+		await createApiKey(prisma, user, 'agent')
+		expect(await resetAndLinkGoogle(prisma, user.id, { ...person, email: `old-${person.email}` })).toBeNull()
+		expect(await prisma.user.findUnique({ where: { id: user.id } })).toEqual(user)
+		expect(await prisma.apiKey.count({ where: { userId: user.id } })).toBe(1)
+	})
+
 	it('asks again when a reset stopped halfway, and finishes it then', async () => {
 		const person = newPerson()
 		const user = await passwordUser(person.email)
