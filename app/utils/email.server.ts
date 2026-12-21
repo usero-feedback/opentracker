@@ -110,7 +110,7 @@ export async function sendEmailViaSES(emailData: EmailData, context: AppLoadCont
 		const response = await ses.send(command)
 
 		if (response.MessageId) {
-			console.log(`Email sent successfully to ${emailData.to}, MessageId: ${response.MessageId}`)
+			console.log(`Email sent, MessageId: ${response.MessageId}`)
 			return true
 		} else {
 			console.error('Failed to send email - no MessageId returned')
