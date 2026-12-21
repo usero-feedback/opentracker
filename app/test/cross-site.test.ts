@@ -52,9 +52,14 @@ describe('posts from another site', () => {
 			'https://ab12-leantracker.x.workers.dev/login',
 			{ Origin: 'https://ab12-leantracker.x.workers.dev' },
 		],
+		[
+			'the dev server, which gets an internal Host',
+			'http://localhost:5173/login',
+			{ Origin: 'http://localhost:5173', Host: '127.0.0.1:60938' },
+		],
 		['a self-hosted copy', 'https://board.example.org/login', { Origin: 'https://board.example.org' }],
 		[
-			'the dev server, whose URL lacks the port',
+			'the dev server when only the URL lacks the port',
 			'http://localhost/login',
 			{ Origin: 'http://localhost:5173', Host: 'localhost:5173' },
 		],
