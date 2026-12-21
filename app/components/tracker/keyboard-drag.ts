@@ -52,7 +52,8 @@ export function useKeyboardDragCancel(moving: boolean) {
 			pointerLast = true
 		}
 		const onKey = (event: KeyboardEvent) => {
-			if (event.code !== KeyboardCode.Space) pointerLast = false
+			// Not the Escape sent below, which no one pressed
+			if (event.isTrusted && event.code !== KeyboardCode.Space) pointerLast = false
 		}
 		window.addEventListener('pointerdown', onPointer, true)
 		window.addEventListener('keydown', onKey, true)

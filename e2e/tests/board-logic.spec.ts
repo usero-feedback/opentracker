@@ -329,6 +329,15 @@ test.describe('Board logic', () => {
 		await expect(story(page, 'A').getByLabel('Story title')).toBeVisible()
 		await closeButton.click()
 
+		// A click on an empty part of the board counts as the mouse too
+		await pickUp(page, 'A')
+		await page.locator('[data-column="current-column"]').click()
+		await expect(said(page)).toHaveText('Moving A was cancelled.')
+		await story(page, 'A').focus()
+		await page.keyboard.press('Space')
+		await page.waitForTimeout(200)
+		await expect(said(page)).toHaveText('Moving A was cancelled.')
+
 		await pickUp(page, 'A')
 		await page.keyboard.press('ArrowDown')
 		await search.click()
