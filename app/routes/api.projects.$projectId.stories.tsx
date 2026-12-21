@@ -8,6 +8,7 @@ import { apiProjectRead, queryOf } from '~/utils/api-read.server'
 import { canEdit, isMemberRole } from '~/utils/board-access'
 import { getPrisma } from '~/utils/db.server'
 import { checkPoints } from '~/utils/project-settings.server'
+import { requireApiSearchLimit } from '~/utils/rateLimit.server'
 import { keyActor } from '~/utils/story-events.server'
 import { createTrackerDb } from '~/utils/tracker-db.server'
 
@@ -36,7 +37,11 @@ const ListStoriesQuery = z.strictObject({
 })
 
 export const loader = (args: LoaderFunctionArgs) =>
-	apiProjectRead(args, 400, async (ctx, { project }) => storyPage(ctx, project, ListStoriesQuery.parse(queryOf(args.request))))
+	apiProjectRead(args, 400, async (ctx, { project }) => {
+		const query = ListStoriesQuery.parse(queryOf(args.request))
+		if (query.query !== undefined || query.search !== undefined) requireApiSearchLimit(ctx.user.id)
+		return storyPage(ctx, project, query)
+	})
 
 export async function action({ params, request, context }: ActionFunctionArgs) {
 	// Only allow POST requests

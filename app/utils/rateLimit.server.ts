@@ -70,6 +70,11 @@ export function requireApiRateLimit(apiKeyId: string): void {
 	requireRateLimit(`api:${apiKeyId}`, API_REQUESTS_PER_MINUTE)
 }
 
+/** One search can read a whole project, so more keys don't mean more searches. */
+export function requireApiSearchLimit(userId: string): void {
+	requireRateLimit(`api-search:${userId}`, API_REQUESTS_PER_MINUTE)
+}
+
 /** Throws a JSON 429 once exceeded. */
 function requireRateLimit(key: string, limit: number): void {
 	const verdict = checkRateLimit(key, limit)

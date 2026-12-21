@@ -506,6 +506,27 @@ describe('MCP and REST', () => {
 		}
 	})
 
+	it('count a person’s REST searches across all their keys, and nothing else they read', async () => {
+		const second = `lt_${crypto.randomUUID()}`
+		await prisma.apiKey.create({ data: { userId: users.ana.id, name: 'second', ...(await apiKeyStorageFields(second)) } })
+		const get = async (key: string, params: Record<string, string>) => {
+			const request = new Request(`http://localhost/api/x?${new URLSearchParams(params)}`, {
+				headers: { Authorization: `Bearer ${key}` },
+			})
+			return restStories({ request, params: { projectId }, context }).then(
+				() => 200,
+				(thrown: unknown) => (thrown instanceof Response ? thrown.status : 500),
+			)
+		}
+		for (let i = 0; i < 60; i++)
+			expect([await get(apiKey, { query: 'card' }), await get(second, { search: 'card' })]).toEqual([200, 200])
+		for (const key of [apiKey, second]) {
+			expect(await get(key, { query: 'card' })).toBe(429)
+			expect(await get(key, { search: 'card' })).toBe(429)
+			expect(await get(key, { type: 'bug' })).toBe(200)
+		}
+	}, 30_000)
+
 	it('refuse too much with a reason, and leave a plain list as it was', async () => {
 		const query = 'a '.repeat(40).trim()
 		expect(errorOf(await runTool(listStories, { projectId, query }, agent))).toBe(TOO_MUCH)

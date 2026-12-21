@@ -377,7 +377,8 @@ async function createStoryFromFeedback(feedback) {
 
 ## Rate Limits
 
-About 120 requests a minute per key. Past that you get a 429 with `Retry-After` in seconds.
+About 120 requests a minute per key, and 120 searches (`query` or `search`) a minute per person, whichever of their keys they use.
+Past either you get a 429 with `Retry-After` in seconds.
 
 ## Support
 

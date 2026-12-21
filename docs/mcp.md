@@ -72,7 +72,7 @@ returns `owners`, the emails of the people doing it. Starting a story that has n
 Someone who leaves the project, is removed or becomes a viewer comes off its unaccepted stories, as an `owner` change in each
 one's `history`; accepted stories keep their owners.
 
-Rate limit: 120 tool calls per minute per key, per Worker isolate.
+Rate limit: 120 tool calls per minute per person, whichever of their keys they use, per Worker isolate.
 
 ## Local smoke test
 
