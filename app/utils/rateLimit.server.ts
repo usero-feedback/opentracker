@@ -8,8 +8,17 @@ export const API_REQUESTS_PER_MINUTE = MCP_TOOL_CALLS_PER_MINUTE
 
 const tooManyRequests = (retryAfterSeconds: number) => `Too many requests. Try again in ${retryAfterSeconds}s.`
 
+/** IPv6 by its /64, since one connection holds a whole one. */
+function network(ip: string): string {
+	if (!ip.includes(':') || ip.includes('.')) return ip
+	const [head, tail] = ip.split('::').map(part => part.split(':').filter(Boolean))
+	const zeros = tail ? Array<string>(8 - head.length - tail.length).fill('0') : []
+	return [...head, ...zeros, ...(tail ?? [])].slice(0, 4).join(':')
+}
+
+/** Who to count a request against. */
 export function clientIp(request: Request): string {
-	return request.headers.get('cf-connecting-ip') ?? 'unknown'
+	return network(request.headers.get('cf-connecting-ip') ?? 'unknown')
 }
 
 /** Counts one sign-in attempt from this IP; null while it is under the limit. */

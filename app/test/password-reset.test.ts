@@ -16,7 +16,7 @@ import { linkGoogle, matchGoogleAccount, resetAndLinkGoogle } from '~/utils/goog
 import { pendingCookie } from '~/utils/googleSignIn.server'
 import { createInvite, ownerMembership } from '~/utils/members.server'
 import { claimResetEmail, createReset, findReset, RESET_EMAIL_LIMITS, resetPassword } from '~/utils/passwordReset.server'
-import { AUTH_ATTEMPTS_PER_MINUTE } from '~/utils/rateLimit.server'
+import { AUTH_ATTEMPTS_PER_MINUTE, clientIp } from '~/utils/rateLimit.server'
 import { getUser, getUserSession } from '~/utils/session.server'
 import { sessionCookie, testContext } from './context'
 import { createTestDb } from './d1'
@@ -341,6 +341,16 @@ describe('limits', () => {
 		}
 		expect(ses.send).toHaveBeenCalledTimes(1)
 		expect(await check(token)).toMatchObject({ status: 'open' })
+	})
+
+	it('counts a whole IPv6 /64 as one, however it is written, and IPv4 by address', () => {
+		const from = (ip: string) => clientIp(new Request(ORIGIN, { headers: { 'cf-connecting-ip': ip } }))
+		const mine = from('2001:db8:1:2:3:4:5:6')
+		for (const ip of ['2001:db8:1:2::', '2001:db8:1:2::9', '2001:db8:1:2:ffff::1']) expect(from(ip)).toBe(mine)
+		for (const ip of ['2001:db8:1:3::9', '2001:db8:1::2', '2001:db8::1:2:3:4']) expect(from(ip)).not.toBe(mine)
+		expect(from('2001:db8::1')).toBe(from('2001:db8:0:0:9::'))
+		expect(from('::1')).toBe(from('0:0:0:0:0:0:0:1'))
+		expect(new Set(['10.0.0.1', '10.0.0.2', '::ffff:10.0.0.1', '::ffff:10.0.0.2'].map(from)).size).toBe(4)
 	})
 
 	it('limits both pages per IP before touching the database', async () => {
