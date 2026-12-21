@@ -43,6 +43,8 @@ export interface ImportSummary {
 	comments: number
 	/** Estimates rounded up onto the chosen scale (13 became 8) */
 	estimatesAdjusted: number
+	/** Deadlines in an opentracker export that are no real date */
+	deadlinesDropped: number
 	epics: number
 }
 
@@ -252,7 +254,7 @@ export function importEpics(rows: PivotalStory[]): ImportEpic[] {
 /** memberEmails: who will be on the new project, so their names become owners and requesters instead of a note. */
 export function buildImportPlan(pivotal: PivotalStory[], now = new Date(), memberEmails: readonly string[] = []): ImportPlan {
 	const isMember = (name: string) => memberEmails.some(email => matchesMember(name, email))
-	const summary: ImportSummary = { stories: 0, labels: 0, comments: 0, estimatesAdjusted: 0, epics: 0 }
+	const summary: ImportSummary = { stories: 0, labels: 0, comments: 0, estimatesAdjusted: 0, deadlinesDropped: 0, epics: 0 }
 	const labels = new Set<string>()
 	const rows = pivotal.map((story, fileIndex) => ({ story, fileIndex }))
 

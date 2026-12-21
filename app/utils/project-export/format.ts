@@ -51,7 +51,11 @@ export const ExportStorySchema = z.object({
 	iteration: z.number().int().min(-1_000_000).max(1_000_000).nullable(),
 	position: z.number().finite(),
 	labels: z.array(labelName).max(100),
-	deadline: deadlineArg.nullable(),
+	// Older versions saved dates that don't exist; impossibleDeadline finds them, and the import leaves only the date out
+	deadline: z
+		.string()
+		.regex(/^\d{4}-\d{2}-\d{2}$/, 'Use a YYYY-MM-DD date.')
+		.nullable(),
 	blockedReason: z.string().max(BLOCKED_REASON_MAX).nullable(),
 	proofUrl: proofUrlArg.nullable(),
 	requester: person.nullable(),
@@ -164,6 +168,11 @@ export function readProjectExport(raw: unknown): ProjectExport {
 		throw new ExportFileError(`This export can't be imported: ${issue.message}${where}.`)
 	}
 	return parsed.data
+}
+
+/** A release's deadline that is no real date, such as 2026-02-31, which an import leaves out; null when there is none. */
+export function impossibleDeadline({ type, deadline }: Pick<ExportStory, 'type' | 'deadline'>): string | null {
+	return type === 'release' && deadline !== null && !deadlineArg.safeParse(deadline).success ? deadline : null
 }
 
 /** The story number a new project starts handing out, so nothing filed during the import collides with an imported one. */

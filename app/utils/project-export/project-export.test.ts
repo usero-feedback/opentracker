@@ -534,6 +534,25 @@ describe('readProjectExport', () => {
 	})
 })
 
+describe('a deadline that is no real date', () => {
+	it('is left out on its own, and kept as text in the history of the story', async () => {
+		const release = { ...story, type: 'release' as const, state: 'unstarted' as const, requester: 'gone@example.com' }
+		const stories = [
+			{ ...release, deadline: '2026-02-31' },
+			{ ...release, id: 's2', number: 2, deadline: '2026-13-01', requester: null },
+			{ ...release, id: 's3', number: 3, deadline: '2028-02-29', requester: null },
+		]
+		const copyId = await importFile(readProjectExport({ ...file, stories }), owner)
+		const { file: copy } = await exportProject(copyId)
+		expect(copy.stories.map(s => [s.title, s.deadline, s.history.at(-1)?.to])).toEqual([
+			['One', null, 'Not on this project: requester gone@example.com. Deadline left out, not a real date: 2026-02-31'],
+			['One', null, 'Deadline left out, not a real date: 2026-13-01'],
+			['One', '2028-02-29', null],
+		])
+		expect(() => readProjectExport({ ...file, stories: [{ ...release, deadline: 'soon' }] })).toThrow('stories.0.deadline')
+	})
+})
+
 describe('the busiest story', () => {
 	it('imports alone in one request when its history is over the usual chunk budget', async () => {
 		const at = NOW.toISOString()

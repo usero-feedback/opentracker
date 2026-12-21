@@ -73,14 +73,16 @@ One row per change to one field. `from` and `to` are text, `null` meaning none.
   null → name, removed is name → null), owner (the same, with emails), requester (emails), project (moved between projects),
   imported.
 - `imported`: the story came from a JSON import. `from` is its id in the exported project. `to` names the people the import
-  couldn't match, such as `Not on this project: requester sam@example.com; comments 4, 6 by sam@example.com`, or is null.
-  Comments are numbered oldest first.
+  couldn't match, such as `Not on this project: requester sam@example.com; comments 4, 6 by sam@example.com`, and a
+  deadline it left out, such as `Deadline left out, not a real date: 2026-02-31`, or is null. Comments are numbered oldest first.
 
 ## Importing
 
 - The project starts private, whatever `isPublic` says. Ids are new; each story's old id is kept in its `imported` history row.
 - Requesters, owners, comment authors and the people in history match the new project's members by email. The importer is the
   only member at that point, so everyone else stays as text in the story's `imported` row, and their history keeps their name.
+- Older versions let a release have a `deadline` that is no real date, such as 2026-02-31. The import leaves out just that date,
+  counts it in the result line and keeps it as text in the story's `imported` row.
 - Agents in history and `startedBy` match your API keys by name; anyone else's keep their name in history.
 - Stories go up in chunks that fit a Worker request, like the Pivotal CSV import. If a chunk fails the half-made project is
   deleted. One story can carry up to 2,000 comments and 6,000 history rows.

@@ -25,6 +25,7 @@ import {
 	ExportProjectSchema,
 	type ExportStory,
 	ExportStorySchema,
+	impossibleDeadline,
 } from './format'
 
 // Marks a history actor with no match here: a person or key the importer doesn't have keeps its name and kind
@@ -121,6 +122,15 @@ export function unmatchedPeople(story: ExportStory, findMember: FindMember): str
 	return parts.length === 0 ? null : `Not on this project: ${parts.join('; ')}`
 }
 
+/** What the import couldn't bring over for this story, for its "imported" row; null when it all came. */
+function leftOut(story: ExportStory, findMember: FindMember): string | null {
+	const people = unmatchedPeople(story, findMember)
+	const deadline = impossibleDeadline(story)
+	if (deadline === null) return people
+	const note = `Deadline left out, not a real date: ${deadline}`
+	return people === null ? note : `${people}. ${note}`
+}
+
 function historyActor(entry: ExportHistory, userId: string, findMember: FindMember, keyIds: Map<string, string>): Actor {
 	switch (entry.actorType) {
 		case 'import':
@@ -191,7 +201,7 @@ export async function importExportStories(
 			priority: story.priority,
 			iteration: story.iteration,
 			position: story.position,
-			deadline: release ? story.deadline : null,
+			deadline: release && impossibleDeadline(story) === null ? story.deadline : null,
 			acceptedAt: story.acceptedAt === null ? null : new Date(story.acceptedAt),
 			startedAt: story.startedAt === null ? null : new Date(story.startedAt),
 			startedByKeyId: story.startedBy === null ? null : (keyIds.get(story.startedBy) ?? null),
@@ -237,7 +247,7 @@ export async function importExportStories(
 			const change = { field: entry.field, oldValue: entry.from, newValue: entry.to }
 			events.push(event(historyActor(entry, user.id, findMember, keyIds), change, new Date(entry.at)))
 		}
-		const imported: StoryChange = { field: 'imported', oldValue: story.id, newValue: unmatchedPeople(story, findMember) }
+		const imported: StoryChange = { field: 'imported', oldValue: story.id, newValue: leftOut(story, findMember) }
 		events.push(event(userActor(user), imported, now))
 	}
 

@@ -267,6 +267,7 @@ describe('buildImportPlan on a full export', () => {
 			labels: 11,
 			comments: 10,
 			estimatesAdjusted: 0,
+			deadlinesDropped: 0,
 			epics: 1,
 		})
 		expect(plan.labels).toContain('billing v2')

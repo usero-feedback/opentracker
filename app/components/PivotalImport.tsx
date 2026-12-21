@@ -8,7 +8,7 @@ import { chunkExportStories, chunkStories } from '~/utils/pivotal-import/chunks'
 import { scaleValues, type PointScale } from '~/utils/project-settings'
 import { buildImportPlan, type ImportPlan, type ImportSummary, projectNameFromFileName } from '~/utils/pivotal-import/mapping'
 import { parsePivotalCsv, PivotalImportError } from '~/utils/pivotal-import/pivotal'
-import { ExportFileError, nextNumberAfter, type ProjectExport, readProjectExport } from '~/utils/project-export/format'
+import { ExportFileError, impossibleDeadline, nextNumberAfter, type ProjectExport, readProjectExport } from '~/utils/project-export/format'
 
 const MAX_FILE_BYTES = 50 * 1024 * 1024
 // A full export carries every story's history, so it runs larger than a Pivotal CSV
@@ -37,8 +37,11 @@ export function resultLine(summary: ImportSummary, pointScale: PointScale, block
 	const changed = summary.estimatesAdjusted
 	const scale = scaleValues(pointScale).join(', ')
 	const estimates = changed > 0 ? ` ${count(changed, 'estimate', 'estimates')} rounded up to fit ${scale}.` : ''
+	const dropped = summary.deadlinesDropped
+	const why = dropped === 1 ? 'not a real date' : 'not real dates'
+	const deadlines = dropped > 0 ? ` ${count(dropped, 'deadline', 'deadlines')} left out, ${why}.` : ''
 	const blockers = blockersLinked ? '' : ' Blockers still name Pivotal ids.'
-	return `Imported ${summaryLine(summary)}.${estimates}${blockers}`
+	return `Imported ${summaryLine(summary)}.${estimates}${deadlines}${blockers}`
 }
 
 function exportSummary(data: ProjectExport): ImportSummary {
@@ -48,6 +51,7 @@ function exportSummary(data: ProjectExport): ImportSummary {
 		labels: data.labels.length,
 		comments,
 		estimatesAdjusted: 0,
+		deadlinesDropped: data.stories.filter(s => impossibleDeadline(s) !== null).length,
 		epics: data.epics.length,
 	}
 }

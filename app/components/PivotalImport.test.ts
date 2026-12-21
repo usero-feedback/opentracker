@@ -119,6 +119,17 @@ describe('runExportImport', () => {
 		expect(stored.get(importResultKey('p1'))).toBe('Imported 1 story, 1 epic, 1 label, 1 comment.')
 	})
 
+	it('says how many deadlines it left out because they are no real date', async () => {
+		const { stored } = stubImportServer([])
+		const [first] = data.stories
+		const release = { ...first, type: 'release' as const, comments: [] }
+		const stories = [first, { ...release, number: 2, deadline: '2026-02-31' }, { ...release, number: 3, deadline: '2027-01-10' }]
+		await runExportImport('Acme', { ...data, stories }, () => undefined)
+		expect(stored.get(importResultKey('p1'))).toBe(
+			'Imported 3 stories, 1 epic, 1 label, 1 comment. 1 deadline left out, not a real date.',
+		)
+	})
+
 	it('deletes the half-made project when a chunk fails', async () => {
 		const { sent } = stubImportServer(['exportStories'])
 		await expect(runExportImport('Acme', data, () => undefined)).rejects.toThrow('Nope')
