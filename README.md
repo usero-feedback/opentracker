@@ -90,14 +90,30 @@ npx wrangler secret put SESSION_SECRET
 npm run deploy
 ```
 
-Optional secrets (`wrangler secret put`): `SES_AWS_ACCESS_KEY_ID` and `SES_AWS_SECRET_ACCESS_KEY` for email, `SENTRY_DSN`,
-`GOOGLE_ANALYTICS_API_SECRET`. Optional vars in `wrangler.jsonc`: `DASHBOARD_URL`, `GOOGLE_ANALYTICS_ID`, `EMAIL_FROM`,
-`ADMIN_EMAIL`, `USERO_CLIENT_ID` (set to `""` to hide the feedback widget).
+Optional secrets (`wrangler secret put`): `SES_AWS_ACCESS_KEY_ID` and `SES_AWS_SECRET_ACCESS_KEY` for email, `GOOGLE_CLIENT_ID`
+and `GOOGLE_CLIENT_SECRET` for Google sign-in (see below), `SENTRY_DSN`, `GOOGLE_ANALYTICS_API_SECRET`. Optional vars in
+`wrangler.jsonc`: `DASHBOARD_URL`, `GOOGLE_ANALYTICS_ID`, `EMAIL_FROM`, `ADMIN_EMAIL`, `USERO_CLIENT_ID` (set to `""` to hide the
+feedback widget).
 
 Email sends project invites (from `EMAIL_FROM`, the moment the owner invites) and admin notifications (new signups and the like,
 to `ADMIN_EMAIL`). Leave `EMAIL_FROM` or the SES keys unset and it logs instead of sending; invites still work through the link
 the Members page shows. `EMAIL_FROM` takes a bare address or a named one (`opentracker <notifications@usero.io>`), and local dev
 (`ENVIRONMENT` dev or local) never sends.
+
+## Sign in with Google (optional)
+
+Without both keys the button is hidden and email and password work as usual.
+
+1. In the [Google Cloud console](https://console.cloud.google.com/auth/clients), create an OAuth client of type Web application.
+2. Add the redirect URI `https://your-tracker.example.com/auth/google/callback`, and `http://localhost:5173/auth/google/callback`
+   for local dev. It must match the address people use exactly.
+3. On the consent screen, add the scopes `openid`, `email` and `profile`, then publish the app so anyone can sign in.
+4. Set both keys: `npx wrangler secret put GOOGLE_CLIENT_ID` and `npx wrangler secret put GOOGLE_CLIENT_SECRET`, or put them in
+   `.dev.vars` for local dev.
+
+If an account with that email already exists, the person enters its password once to connect Google. Someone who doesn't know it
+can connect anyway: that removes the password, deletes the account's API keys and logs out every other browser, and keeps its
+projects.
 
 ## Migrations
 

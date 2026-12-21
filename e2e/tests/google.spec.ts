@@ -1,0 +1,179 @@
+import { randomUUID } from 'node:crypto'
+import { test, expect, type Browser, type Page } from '@playwright/test'
+import { GOOGLE_ON, startFakeGoogle, type FakePerson } from '../utils/fakeGoogle'
+import {
+	createApiKey,
+	createProject,
+	fillAuthForm,
+	generateTestEmail,
+	openBoard,
+	signupFreshUser,
+	useFreshClientIp,
+	waitForHydration,
+} from '../utils/fixtures'
+
+test.skip(!GOOGLE_ON, 'needs the dev server pointed at the fake Google')
+
+let google: Awaited<ReturnType<typeof startFakeGoogle>>
+test.beforeAll(async () => {
+	google = await startFakeGoogle()
+})
+test.afterAll(() => google.stop())
+
+const personFor = (email = generateTestEmail()): FakePerson => ({ sub: randomUUID(), email })
+
+async function continueWithGoogle(page: Page, person: FakePerson | 'cancel', path = '/login') {
+	google.next(person)
+	await useFreshClientIp(page)
+	await page.goto(path)
+	await page.getByRole('link', { name: 'Continue with Google' }).click()
+}
+
+async function newVisitor(browser: Browser) {
+	const context = await browser.newContext({ baseURL: test.info().project.use.baseURL })
+	return { page: await context.newPage(), close: () => context.close() }
+}
+
+async function expectSignedInAs(page: Page, email: string) {
+	await page.goto('/profile')
+	await expect(page.locator('#email')).toHaveValue(email)
+}
+
+test('signs up from the signup page, logs out and signs back in to the same account', async ({ page }) => {
+	const person = personFor()
+	await continueWithGoogle(page, person, '/signup')
+	await page.waitForURL('/tracker/new')
+	const projectId = await createProject(page, 'Mine')
+
+	await page.goto('/profile')
+	await waitForHydration(page)
+	await page.getByRole('button', { name: 'Log out' }).click()
+	await page.waitForURL('/')
+	await continueWithGoogle(page, person, `/login?redirectTo=/tracker/${projectId}`)
+	await page.waitForURL(`/tracker/${projectId}`)
+	await expectSignedInAs(page, person.email)
+})
+
+test('a Google-only account can set a first password', async ({ page }) => {
+	await continueWithGoogle(page, personFor())
+	await page.waitForURL('/tracker/new')
+	await page.goto('/profile')
+	await waitForHydration(page)
+	await expect(page.locator('#email')).toBeDisabled()
+	await page.getByLabel('New Password').fill('FirstPassword1!')
+	await page.getByRole('button', { name: 'Set password' }).click()
+	await page.waitForURL('/profile?updated=true')
+	await expect(page.locator('#email')).toBeEnabled()
+})
+
+test('connects to an account with a password once the password is given', async ({ page, browser }) => {
+	const { email, password } = await signupFreshUser(page)
+	const person = personFor(email)
+	const visitor = await newVisitor(browser)
+	await continueWithGoogle(visitor.page, person)
+	await visitor.page.waitForURL('/auth/google/connect')
+	await waitForHydration(visitor.page)
+
+	await visitor.page.getByPlaceholder('Password').fill('NotThePassword1!')
+	await visitor.page.getByRole('button', { name: 'Connect Google' }).click()
+	await expect(visitor.page.getByText('Incorrect password', { exact: true })).toBeVisible()
+
+	await visitor.page.getByPlaceholder('Password').fill(password)
+	await visitor.page.getByRole('button', { name: 'Connect Google' }).click()
+	await visitor.page.waitForURL('/tracker/new')
+	await expectSignedInAs(visitor.page, email)
+	// The first browser stays logged in
+	await expectSignedInAs(page, email)
+	await visitor.close()
+
+	const later = await newVisitor(browser)
+	await continueWithGoogle(later.page, person)
+	await later.page.waitForURL('/tracker/new')
+	await later.close()
+})
+
+test('links without asking when the browser is already logged in to the account', async ({ page }) => {
+	const { email } = await signupFreshUser(page)
+	await continueWithGoogle(page, personFor(email))
+	await page.waitForURL('/tracker/new')
+	await expectSignedInAs(page, email)
+})
+
+test('connecting without the password ends the old session, key and password, and keeps projects', async ({ page, browser }) => {
+	const { email, password } = await signupFreshUser(page)
+	const projectId = await createProject(page, 'Kept')
+	const key = await createApiKey(page)
+	const callMcp = () =>
+		page.request.post('/mcp', {
+			headers: { Authorization: `Bearer ${key}`, Accept: 'application/json, text/event-stream' },
+			data: { jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'list_projects', arguments: {} } },
+		})
+	expect((await callMcp()).status()).toBe(200)
+	await openBoard(page, projectId)
+
+	const owner = await newVisitor(browser)
+	await continueWithGoogle(owner.page, personFor(email))
+	await owner.page.waitForURL('/auth/google/connect')
+	await waitForHydration(owner.page)
+	await owner.page.getByText("I don't know the password").click()
+	await expect(owner.page.getByText(/all API keys on this account stop working/)).toBeVisible()
+	await owner.page.getByRole('button', { name: 'Remove password and connect' }).click()
+	await owner.page.waitForURL(`/tracker/${projectId}`)
+	await owner.close()
+
+	// The board left open elsewhere loses its socket and finds itself logged out
+	await page.waitForURL(/\/login/)
+	await page.goto('/tracker')
+	await expect(page).toHaveURL(/\/login\?/)
+	expect((await callMcp()).status()).toBe(401)
+	await useFreshClientIp(page)
+	await waitForHydration(page)
+	await fillAuthForm(page, email, password)
+	await page.getByRole('button', { name: 'Log In' }).click()
+	await expect(page.getByText('Invalid email or password', { exact: true })).toBeVisible()
+})
+
+test('refuses a different Google account for a connected address', async ({ page, browser }) => {
+	const person = personFor()
+	await continueWithGoogle(page, person)
+	await page.waitForURL('/tracker/new')
+	const other = await newVisitor(browser)
+	await continueWithGoogle(other.page, personFor(person.email))
+	await expect(other.page.getByText(`${person.email} is connected to a different Google account.`, { exact: true })).toBeVisible()
+	await expect(other.page).toHaveURL('/login')
+	await other.close()
+})
+
+test('cancelling goes back to login and still heads to the same place', async ({ page }) => {
+	await continueWithGoogle(page, 'cancel', '/login?redirectTo=%2Fprofile')
+	await expect(page.getByText('Google sign-in was cancelled.', { exact: true })).toBeVisible()
+	await expect(page).toHaveURL('/login?redirectTo=%2Fprofile')
+	await continueWithGoogle(page, personFor(), page.url())
+	await page.waitForURL('/profile')
+})
+
+test('an invite is accepted through Google, and another address lands on the wrong email page', async ({ page, browser }) => {
+	await signupFreshUser(page)
+	const projectId = await createProject(page, 'Team')
+	const email = generateTestEmail()
+	await page.goto(`/tracker/${projectId}/members`)
+	await waitForHydration(page)
+	await page.locator('#invite-email').fill(email)
+	await page.getByRole('button', { name: 'Invite', exact: true }).click()
+	const link = page.getByRole('textbox', { name: `Invite link for ${email}` })
+	await expect(link).toHaveValue(/\/invite\//)
+	const invite = await link.inputValue()
+
+	const stranger = await newVisitor(browser)
+	await continueWithGoogle(stranger.page, personFor(), invite)
+	await expect(stranger.page.getByRole('heading', { name: `This invite is for ${email}` })).toBeVisible()
+	await stranger.close()
+
+	const invitee = await newVisitor(browser)
+	await continueWithGoogle(invitee.page, personFor(email), invite)
+	await invitee.page.waitForURL(/\/invite\//)
+	await waitForHydration(invitee.page)
+	await invitee.page.getByRole('button', { name: 'Join Team' }).click()
+	await invitee.page.waitForURL(`/tracker/${projectId}`)
+	await invitee.close()
+})

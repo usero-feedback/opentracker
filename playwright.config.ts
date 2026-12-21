@@ -1,4 +1,5 @@
 import { defineConfig, devices } from '@playwright/test'
+import { FAKE_GOOGLE_ORIGIN, GOOGLE_ON } from './e2e/utils/fakeGoogle'
 
 // Dedicated e2e port so the suite never collides with a dev server another session is running.
 const PORT = process.env.E2E_PORT ?? '5188'
@@ -40,6 +41,7 @@ export default defineConfig({
 		? undefined
 		: {
 				command: `PORT=${PORT} npm run dev`,
+				env: GOOGLE_ON ? { VITE_FAKE_GOOGLE_ORIGIN: FAKE_GOOGLE_ORIGIN } : {},
 				url: baseURL,
 				reuseExistingServer: !process.env.CI,
 				timeout: 120000,

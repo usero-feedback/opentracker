@@ -31,6 +31,16 @@ npm run test:e2e -- tests/example.spec.ts
 npx playwright test --ui
 ```
 
+## Google sign-in
+
+`google.spec.ts` runs against a fake Google (`utils/fakeGoogle.ts`) on the port above the dev server's. A dev server that is
+already running on the e2e port is reused and won't know about it, so stop that one first. The hidden button needs a server
+without Google:
+
+```bash
+E2E_GOOGLE=off npm run test:e2e -- google-off
+```
+
 ## Project Structure
 
 ```
