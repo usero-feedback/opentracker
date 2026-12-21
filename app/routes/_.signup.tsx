@@ -1,6 +1,4 @@
 import { zodResolver } from '@hookform/resolvers/zod'
-import { Eye, EyeOff } from 'lucide-react'
-import { useState } from 'react'
 import { useForm } from 'react-hook-form'
 import {
 	Link,
@@ -17,6 +15,7 @@ import { passwordService } from '~/backend/passwordService'
 import { RHFError } from '~/components/ErrorText'
 import { GeneralErrorBoundary } from '~/components/GeneralErrorBoundary'
 import { GoogleSignInLink } from '~/components/GoogleSignInLink'
+import { PasswordInput } from '~/components/PasswordInput'
 import { StatusButton } from '~/components/StatusButton'
 import { Input } from '~/components/ui/input'
 import { useToast } from '~/hooks/use-toast'
@@ -97,7 +96,6 @@ export default function Component() {
 	const { invite, google } = useLoaderData<typeof loader>()
 	const prefillEmail = invite?.email ?? ''
 	const prefilled = prefillEmail !== ''
-	const [showPassword, setShowPassword] = useState(false)
 
 	const onSubmit = async (data: SubmitAuthRequest) => {
 		fetcher.submit(jsonToFormData(data), {
@@ -125,28 +123,14 @@ export default function Component() {
 				)}
 			</div>
 			<div className='mx-auto mt-8 min-w-full max-w-sm sm:min-w-[368px]'>
+				{google && <GoogleSignInLink />}
 				<form onSubmit={handleSubmit(onSubmit)}>
 					<div>
 						<Input {...register('email')} placeholder='Email' type='email' autoFocus={!prefilled} />
 						<RHFError errors={errors} name='email' />
 					</div>
 					<div>
-						<div className='relative'>
-							<Input
-								{...register('password')}
-								placeholder='Password'
-								type={showPassword ? 'text' : 'password'}
-								autoFocus={prefilled}
-							/>
-							<button
-								type='button'
-								onClick={() => setShowPassword(!showPassword)}
-								className='absolute right-3 top-1/2 -translate-y-1/2 p-2 text-slate-400 hover:text-slate-200'
-								aria-label={showPassword ? 'Hide password' : 'Show password'}
-							>
-								{showPassword ? <EyeOff className='h-4 w-4' /> : <Eye className='h-4 w-4' />}
-							</button>
-						</div>
+						<PasswordInput {...register('password')} placeholder='Password' autoComplete='new-password' autoFocus={prefilled} />
 						<RHFError errors={errors} name='password' />
 					</div>
 					<div className='absolute -left-[9999px]' aria-hidden='true'>
@@ -156,7 +140,6 @@ export default function Component() {
 						Create Account
 					</StatusButton>
 				</form>
-				{google && <GoogleSignInLink />}
 				<p className='mt-4 text-center text-sm'>
 					Already have an account?{' '}
 					<Link to={`${routes.login}?${searchParams.toString()}`} className='underline'>
