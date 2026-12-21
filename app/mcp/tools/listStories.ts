@@ -6,7 +6,7 @@ import { loadProjectedDates, projectedDay } from '~/utils/projected-dates.server
 import { REJECTION_PREFIX } from '~/utils/rejection'
 import { SEARCH_MAX } from '~/utils/search-query'
 import { WORK_IN_PROGRESS_STATES } from '~/utils/story-position'
-import { holds, likePatterns, searchStories } from '~/utils/story-search.server'
+import { holds, isTooMuch, likePatterns, searchStories, TOO_MUCH } from '~/utils/story-search.server'
 import { getListStories, LIST_INCLUDE, toListStories, type Comment, type Story } from '~/utils/tracker-db.server'
 import {
 	projectIdArg,
@@ -106,6 +106,7 @@ export async function storyPage(ctx: McpContext, project: StoryProject, args: St
 
 	where.state = args.state ?? { not: 'accepted' }
 	if (args.search) where.OR = textIn(args.search)
+	if (isTooMuch(where)) return { error: TOO_MUCH }
 	if (named.length > 0) where.id = { notIn: named.map(s => s.id) }
 	const offset = Math.max(0, args.offset - named.length)
 	const limit = args.limit - namedPage.length
@@ -202,7 +203,8 @@ export const listStories = defineTool({
 	description: `List stories in a project in board order, without comments: the current iteration and backlog top to bottom (work in progress first, then unstarted), then the icebox top to bottom. Filter by state, type, label name, text or owner ("me" lists your own work); accepted stories are excluded unless you ask for state "accepted" or search for one by id.
 
 query takes a whole search in Pivotal Tracker syntax, the same one the board's search box takes. Words and "quoted phrases" look in titles, descriptions and comments, and every term must match. Keywords: name: (title only), label:, epic:, state: and type: (both take a list, state:started,finished), owner:, requester: (a name, initials or email, or me), mywork:me (their unfinished stories), id:12,187000109, is:blocked, has: and no: with label, epic, owner, requester, blocker or comment. - in front excludes (-label:later), OR and parentheses combine: (label:design OR label:ux) state:unstarted. Quote values with spaces: label:"needs design". includedone:true or state:accepted includes accepted stories, which come last, newest first; otherwise acceptedNotShown counts the accepted ones that match too. label: and epic: match the start of any word in the name, unlike the label filter, which is exact. An unknown keyword is searched as plain text.
- A story imported from Pivotal Tracker has its old id as pivotalId, so an id cited in an old commit or PR finds it: pass it as search. Pages of ${LIST_STORIES_DEFAULT_LIMIT} (max ${LIST_STORIES_MAX_LIMIT}); when hasMore is true call again with offset = nextOffset. A release in the current iteration or backlog has projectedDate (YYYY-MM-DD), the last day of the iteration it lands in at the current velocity; compare it with deadline. It is null on everything else. Use get_story for one story with its comments.`,
+
+A story imported from Pivotal Tracker has its old id as pivotalId, so an id cited in an old commit or PR finds it: pass it as search. Pages of ${LIST_STORIES_DEFAULT_LIMIT} (max ${LIST_STORIES_MAX_LIMIT}); when hasMore is true call again with offset = nextOffset. A release in the current iteration or backlog has projectedDate (YYYY-MM-DD), the last day of the iteration it lands in at the current velocity; compare it with deadline. It is null on everything else. Use get_story for one story with its comments.`,
 	inputSchema: { projectId: projectIdArg, ...STORY_FILTERS, ...PAGE_ARGS },
 	readOnly: true,
 	handler: async (args, ctx) => {

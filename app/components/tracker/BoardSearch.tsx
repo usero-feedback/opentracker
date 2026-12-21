@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState, type RefObject } from 'react'
 import { useFetcher, useParams } from 'react-router'
 import { Search } from 'lucide-react'
 import type { FoundStories } from '~/routes/tracker.$projectId_.search'
-import { useKeyboardShortcut } from '~/hooks/use-keyboard-shortcut'
+import { matchesShortcut } from '~/hooks/use-keyboard-shortcut'
 import { isSearch, parseSearch, SEARCH_MAX } from '~/utils/search-query'
 import type { SearchRow } from '~/utils/story-search.server'
 import { storyStateConfig } from './constants'
@@ -64,12 +64,14 @@ export function useBoardSearch(query: string, setQuery: (query: string) => void)
 	// Anywhere on the page while results show; the box has its own
 	const escape = useRef(clear)
 	escape.current = clear
-	useKeyboardShortcut(
-		'Escape',
-		useCallback(() => {
-			if (searching) escape.current()
-		}, [searching]),
-	)
+	useEffect(() => {
+		if (!searching) return
+		const onKeyDown = (e: KeyboardEvent) => {
+			if (matchesShortcut(e, 'Escape')) escape.current()
+		}
+		window.addEventListener('keydown', onKeyDown)
+		return () => window.removeEventListener('keydown', onKeyDown)
+	}, [searching])
 	const opened = useRef<string | null>(null)
 
 	return {

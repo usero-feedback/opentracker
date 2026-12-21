@@ -249,6 +249,8 @@ describe('odd input', () => {
 		['"', []],
 		['50%', [7, 8]],
 		['50% off', [7]],
+		// % stands for one character, not any text
+		['50%case', []],
 		['snake_case', [7]],
 		['"card pay', [2, 1]],
 		// D1 refuses a LIKE pattern this long
@@ -320,6 +322,11 @@ describe('visitors to a public board', () => {
 				expect(await numbers(`mywork:${name}`, visitor), name).toEqual([])
 			}
 		}
+	})
+
+	it('are visitors after leaving the project, even to stories they still own', async () => {
+		expect(await numbers('owner:me includedone:true', users.gone)).toEqual([])
+		expect(await numbers('owner:susan includedone:true', users.gone)).toEqual([])
 	})
 
 	it('get one answer about who asked for a story, whatever the truth is', async () => {
@@ -447,6 +454,8 @@ describe('MCP and REST', () => {
 
 	it('no longer fail on a search longer than D1 takes in one pattern', async () => {
 		expect(listed(await mcp({ search: LONG_PHRASE }))).toEqual([7])
+		expect(listed(await mcp({ search: '請'.repeat(200) }))).toEqual([])
+		expect(errorOf(await runTool(listStories, { projectId, search: 'я'.repeat(200) }, agent))).toBe(TOO_MUCH)
 	})
 })
 

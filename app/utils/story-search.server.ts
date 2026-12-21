@@ -61,7 +61,7 @@ function likePieces(text: string): string[] {
 	}
 }
 
-/** Text to look for as LIKE patterns: any of the lists, all of its pieces. Exported for list_stories' own text filter. */
+/** Text to look for as LIKE patterns: any of the lists, all of its pieces. */
 export function likePatterns(text: string): string[][] {
 	// LIKE reads % as any text and has no escape here, so it stands for one character, as _ does
 	const literal = text.replaceAll('%', '_')
@@ -259,6 +259,9 @@ function sizeOf(where: unknown): number {
 	return parts.length === 0 ? 1 : parts.reduce((sum: number, part) => sum + sizeOf(part), 0)
 }
 
+/** More than D1 takes in one statement. */
+export const isTooMuch = (where: Where | Where[]): boolean => sizeOf(where) > MAX_VALUES
+
 /** Words in an OR or excluded; the rest stop at the first a story lacks. */
 function wordScans(node: SearchNode | null, alone = false): number {
 	if (node === null) return 0
@@ -294,7 +297,7 @@ export async function searchStories(
 		{ id: { notIn: lead } },
 		query.root === null ? {} : whereNode(query.root, term => whereTerm(term, names, projectId, who.access)),
 	]
-	if (sizeOf(matches) > MAX_VALUES) return { ok: false, error: TOO_MUCH }
+	if (isTooMuch(matches)) return { ok: false, error: TOO_MUCH }
 
 	// An id finds its story accepted or not; other accepted stories only when asked for
 	const includeDone = query.includeDone || state === 'accepted'

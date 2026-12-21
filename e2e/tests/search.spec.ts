@@ -88,7 +88,12 @@ test.describe('Board search', () => {
 
 		// Typing on hides the answer to what was typed before
 		await page.route(/\/search\.data\?.*q=reader/, () => {})
+		const waiting = page.waitForRequest(/\/search\.data\?.*q=reader/)
 		await box(page).fill('reader')
+		await expect(rows(page)).toHaveCount(0)
+		// Nor does it come back while the server works on the new one
+		await waiting
+		await page.waitForTimeout(300)
 		await expect(rows(page)).toHaveCount(0)
 		await box(page).fill('nothing here')
 		await expect(results(page).getByRole('status')).toHaveText('No stories match nothing here')
@@ -111,6 +116,14 @@ test.describe('Board search', () => {
 		await expect(card(page, 'Card design').getByLabel('Story title')).toBeInViewport()
 		await page.goBack()
 		await expect(rows(page)).toHaveCount(2)
+		// One step back is the board, however much was typed
+		await box(page).fill('state:unscheduled invoices')
+		await expect(rows(page)).toHaveCount(1)
+		await page.goBack()
+		await expect(page).toHaveURL(board)
+		await expect(box(page)).toHaveValue('')
+		await page.goForward()
+		await expect(rows(page)).toHaveCount(1)
 		await page.getByRole('button', { name: 'Clear' }).click()
 		await expect(page).toHaveURL(board)
 	})
