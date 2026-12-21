@@ -33,6 +33,11 @@ describe('MCP registry <-> docs drift', () => {
 		expect(docs).toContain(`v${MCP_SERVER_VERSION}`)
 	})
 
+	it('instructions and descriptions stay under the 4,096 characters Claude Code cuts at', () => {
+		expect(MCP_SERVER_INSTRUCTIONS.length).toBeLessThanOrEqual(3900)
+		for (const tool of MCP_TOOLS) expect(tool.description.length, tool.name).toBeLessThanOrEqual(3900)
+	})
+
 	it('docs and instructions contain no em dashes', () => {
 		expect(docs.includes('—')).toBe(false)
 		expect(MCP_SERVER_INSTRUCTIONS.includes('—')).toBe(false)
