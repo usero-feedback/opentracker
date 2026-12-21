@@ -30,8 +30,9 @@ A search covers the whole project and answers in board order: Current, Backlog, 
 - A search that is only an id (`187000109`, `#12`) puts the story with that number first, then any with that Pivotal id, then
   stories that mention it.
 - Anything else before a colon is text, so `sprint:4` looks for "sprint:4". So is a value a keyword doesn't have.
-- Case never matters. `50%` and `snake_case` are found as typed, unless over 200 stories or comments come close or a search has more
-  than two such words: then `%` and `_` match any one character.
+- Case never matters. `50%` and `snake_case` are found as typed. `%` and `_` match any one character instead when a search has more
+  than two such words, when over 200 stories or comments come close, or when over 20 stories have the word and over 20 more only come
+  close.
 - A search holds about 25 words (about 8 in Cyrillic or Greek, where each case is looked for), 8 of them in an `OR` or excluded. Past that it says so.
 - Someone looking at a public board without being on the project finds owners by the initials on the cards. `requester:` finds
   nothing for them, and neither does `me`.

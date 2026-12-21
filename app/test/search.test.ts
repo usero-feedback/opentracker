@@ -284,6 +284,9 @@ describe('odd input', () => {
 	it('says a search for too much is too much, however it is written', async () => {
 		const tooMuch = [
 			'a b c d e f g h i j k l m n o p q r s t u v w x y z a1 b1 c1',
+			// Too long to even check its %
+			`"${'ж'.repeat(400)}%"`,
+			`name:${'ж'.repeat(400)}%`,
 			`id:${Array.from({ length: 60 }, (_, i) => i).join(',')}`,
 			'a OR b OR c OR d OR e OR f OR g OR h OR i',
 			'-a -b -c -d -e -f -g -h -i',
@@ -581,6 +584,13 @@ describe('a project with more matching labels than one statement can name', () =
 		expect(await searchStories(prisma, id, 'sprint', who, { limit: 5 })).toMatchObject({ ok: true, total: 110 })
 		// More stories with a real _ than one statement can name
 		expect(await searchStories(prisma, id, 't_', who, { limit: 5 })).toMatchObject({ ok: true, total: 120 })
+		// A _ in a label's name is itself, however many labels have one
+		await prisma.label.updateMany({
+			where: { projectId: id, name: { in: ['other 111', 'other 112', 'other 113'] } },
+			data: { name: 'a_' },
+		})
+		await prisma.label.updateMany({ where: { projectId: id, name: 'other 114' }, data: { name: 'ab1' } })
+		expect(await searchStories(prisma, id, 'a_', who, { limit: 5 })).toMatchObject({ ok: true, total: 3 })
 		expect(await searchStories(prisma, id, 'sprint -"sprint 1"', who, { limit: 5 })).toMatchObject({ ok: true, total: 88 })
 	})
 })

@@ -40,6 +40,7 @@ const MAX_WORD_SCANS = 8
 // D1 fails a LIKE pattern over 50 bytes, and Prisma puts a % at each end
 const LIKE_BYTES = 48
 
+const WILD = /[%_]/
 // A % or _ is checked in code: for this many words, reading at most this many possible matches, naming at most this many stories
 const MAX_LITERAL_WORDS = 2
 const MAX_LITERAL_READS = 200
@@ -193,6 +194,8 @@ async function whereLiteral(prisma: PrismaClient, projectId: string, term: TextT
 	const patterns = likePatterns(term.text)
 	const anywhere = term.in === 'anywhere'
 	const take = MAX_LITERAL_READS + 1
+	// The whole search is then too much as well, and says so
+	if (isTooMuch(whereWords(term))) return null
 	const [stories, comments] = await Promise.all([
 		prisma.story.findMany({
 			where: { projectId, OR: whereWords(term).slice(0, 2) },
@@ -222,7 +225,7 @@ async function lookUpNames(prisma: PrismaClient, projectId: string, who: Searche
 	const terms = searchTerms(query.root).map(({ term }) => term)
 	const people = terms.flatMap(t => (t.kind === 'owner' || t.kind === 'requester' || t.kind === 'mywork' ? [t.value] : []))
 	const ids = idsIn(query)
-	const wild = terms.filter((t): t is TextTerm => t.kind === 'text' && /[%_]/.test(t.text)).slice(0, MAX_LITERAL_WORDS)
+	const wild = terms.filter((t): t is TextTerm => t.kind === 'text' && WILD.test(t.text)).slice(0, MAX_LITERAL_WORDS)
 	const [labels, epics, found, stories, literal] = await Promise.all([
 		terms.some(t => t.kind === 'label' || t.kind === 'epic' || (t.kind === 'text' && t.in === 'anywhere'))
 			? prisma.label.findMany({ where: { projectId }, select: { id: true, name: true } })
@@ -245,7 +248,8 @@ async function lookUpNames(prisma: PrismaClient, projectId: string, who: Searche
 function whereLabelled({ labels }: Names, text: string): Where | null {
 	const ids = labels.filter(l => contains(l.name, text)).map(l => l.id)
 	if (ids.length === 0) return null
-	if (ids.length <= MAX_LABEL_IDS) return { labels: { some: { labelId: { in: ids } } } }
+	// LIKE can't tell a % or _ from another character
+	if (ids.length <= MAX_LABEL_IDS || WILD.test(text)) return { labels: { some: { labelId: { in: ids } } } }
 	return {
 		labels: { some: { label: holds(likePatterns(text), (contains): Prisma.LabelWhereInput => ({ name: { contains } })) } },
 	}
