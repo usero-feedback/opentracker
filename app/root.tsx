@@ -54,10 +54,11 @@ export const links: LinksFunction = () => [
 // Wraps both the page and the error boundary, so error pages get the same head, CSS and scripts
 export function Layout({ children }: { children: ReactNode }) {
 	const data = useRouteLoaderData<typeof loader>('root')
+	const matches = useMatches()
 	// The home page is a static file, so the signed-in redirect has to happen in the browser.
-	const isHome = useMatches().some(match => match.id === 'routes/_._index')
+	const isHome = matches.some(match => match.id === 'routes/_._index')
 	// Nothing that reports the address of these pages runs on them
-	const isPrivate = useMatches().some(match => PRIVATE_ROUTES.includes(match.id))
+	const isPrivate = matches.some(match => PRIVATE_ROUTES.includes(match.id))
 	const frontendConfig = data?.frontendConfig
 
 	// Lets e2e tests wait for React to attach handlers instead of sleeping
