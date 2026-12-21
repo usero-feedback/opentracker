@@ -8,8 +8,12 @@ describe('GoogleAnalytics', () => {
 		'/login?redirectTo=%2Finvite%2Ftok_1',
 		'/signup?redirectTo=/invite/tok_1',
 		'/tracker/abc',
+		'/forgot-password',
+		'/reset-password',
 		'/tracker/abc/members',
-	])('is off on %s, which would give away an invite or a board name', path => expect(HIDDEN_FROM_ANALYTICS.test(path)).toBe(true))
+	])('is off on %s, which would give away an invite, a reset or a board name', path =>
+		expect(HIDDEN_FROM_ANALYTICS.test(path)).toBe(true),
+	)
 
 	it.each([
 		'/',

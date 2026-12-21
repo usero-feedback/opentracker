@@ -1,6 +1,6 @@
 // gtag is the heaviest script on the page, so it loads after the window load event and an idle moment
-/** Pages whose address holds an invite token, or whose title is a board's name */
-export const HIDDEN_FROM_ANALYTICS = /(\/|%2F)invite(\/|%2F)|^\/tracker\/(?!(new|import)\/?(\?|$))./i
+/** Pages whose address holds an invite token or that reset a password, and boards, whose title is their name */
+export const HIDDEN_FROM_ANALYTICS = /(\/|%2F)invite(\/|%2F)|^\/(forgot|reset)-password|^\/tracker\/(?!(new|import)\/?(\?|$))./i
 
 export function GoogleAnalytics({ gaId }: { gaId: string }) {
 	if (!/^G-[A-Z0-9]+$/.test(gaId)) return null
