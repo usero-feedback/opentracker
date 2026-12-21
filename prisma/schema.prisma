@@ -22,6 +22,9 @@ model User {
   googleId String? @unique
   // Raised to end every session signed in before
   sessionVersion Int @default(0)
+  // The one password reset link that works, as a hash; cleared when used and when the password or address changes
+  resetTokenHash String? @unique
+  resetExpiresAt DateTime?
 
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
@@ -48,6 +51,18 @@ model ProjectMember {
 
   @@id([projectId, userId])
   @@index([userId])
+}
+
+// Password resets asked for in the last day, for the send limits; both are keyed hashes, so no address or IP is kept
+model PasswordResetAsk {
+  id        String   @id @default(cuid())
+  emailHash String
+  ipHash    String
+  createdAt DateTime @default(now())
+
+  @@index([emailHash, createdAt])
+  @@index([ipHash, createdAt])
+  @@index([createdAt])
 }
 
 // Every invite email sent, kept when invites are revoked or replaced, so the send limits can't be reset
