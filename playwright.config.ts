@@ -1,5 +1,6 @@
 import { defineConfig, devices } from '@playwright/test'
 import { FAKE_GOOGLE_ORIGIN, GOOGLE_ON } from './e2e/utils/fakeGoogle'
+import { SERVER_LOG } from './e2e/utils/serverLog'
 
 // Dedicated e2e port so the suite never collides with a dev server another session is running.
 const PORT = process.env.E2E_PORT ?? '5188'
@@ -40,7 +41,8 @@ export default defineConfig({
 	webServer: process.env.PLAYWRIGHT_BASE_URL
 		? undefined
 		: {
-				command: `PORT=${PORT} npm run dev`,
+				// The dev server logs reset links instead of emailing them, and tests read them from there
+				command: `PORT=${PORT} npm run dev > '${SERVER_LOG}'`,
 				env: GOOGLE_ON ? { VITE_FAKE_GOOGLE_ORIGIN: FAKE_GOOGLE_ORIGIN } : {},
 				url: baseURL,
 				reuseExistingServer: !process.env.CI,
