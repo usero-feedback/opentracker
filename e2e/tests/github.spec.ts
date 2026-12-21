@@ -87,4 +87,64 @@ test.describe('GitHub commits', () => {
 		await section.getByRole('group').getByRole('button', { name: 'Turn off' }).click()
 		await expect(section.getByRole('button', { name: 'Turn on' })).toBeVisible()
 	})
+
+	test('its buttons act at once: they are no unsaved change, and leave the ones typed above alone', async ({ page }) => {
+		await signupFreshUser(page)
+		const projectId = await createProject(page, 'Acme')
+		const openSettings = async () => {
+			await page.goto(`/tracker/${projectId}/settings`)
+			await waitForHydration(page)
+		}
+		const asked: string[] = []
+		page.on('dialog', dialog => {
+			asked.push(dialog.message())
+			void dialog.accept()
+		})
+		const section = page.getByRole('region', { name: 'GitHub commits' })
+		const secret = section.getByRole('textbox', { name: 'Secret' })
+		const name = page.getByLabel('Name', { exact: true })
+		const save = page.getByRole('button', { name: 'Save changes' })
+		const press = async (button: 'New secret' | 'Turn off') => {
+			await section.getByRole('button', { name: button }).click()
+			await section.getByRole('group').getByRole('button', { name: button }).click()
+		}
+		const useAllThree = async (check: () => Promise<void>) => {
+			await section.getByRole('button', { name: 'Turn on' }).click()
+			const first = await secret.inputValue()
+			await check()
+			await press('New secret')
+			await expect(secret).not.toHaveValue(first)
+			await check()
+			await press('Turn off')
+			await expect(section.getByRole('button', { name: 'Turn on' })).toBeVisible()
+			await check()
+		}
+
+		await openSettings()
+		await useAllThree(() => expect(save).toBeDisabled())
+		await page.getByRole('link', { name: 'Acme' }).click()
+		await page.waitForURL(new RegExp(`/tracker/${projectId}$`))
+		expect(asked).toEqual([])
+
+		await openSettings()
+		await name.fill('Acme web')
+		await page.getByRole('radio', { name: '2w' }).check({ force: true })
+		const stillTyped = async () => {
+			await expect(name).toHaveValue('Acme web')
+			await expect(page.getByRole('radio', { name: '2w' })).toBeChecked()
+			await expect(save).toBeEnabled()
+		}
+		await useAllThree(stillTyped)
+		await page.context().setOffline(true)
+		await section.getByRole('button', { name: 'Turn on' }).click()
+		await expect(section.getByRole('alert')).toHaveText('Not saved. Try again.')
+		await page.context().setOffline(false)
+		await stillTyped()
+
+		await save.click()
+		await expect(page.getByText('Saved', { exact: true })).toBeVisible()
+		await openSettings()
+		await expect(name).toHaveValue('Acme web')
+		expect(asked).toEqual([])
+	})
 })

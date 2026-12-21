@@ -410,7 +410,7 @@ describe('settings', () => {
 		for (const who of ['member', 'viewer'] as const) {
 			for (const type of ['connectGitHub', 'renewGitHubSecret', 'disconnectGitHub']) {
 				const refused = await settings(type, who).catch((thrown: unknown) => thrown)
-				expect(refused instanceof Response && refused.status).toBe(404)
+				expect(refused instanceof Response && refused.status).toBe(403)
 			}
 		}
 		expect((await settingsPage()).github).not.toBeNull()
