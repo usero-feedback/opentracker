@@ -53,15 +53,34 @@ export async function createTestDb() {
 	return { prisma, db, dispose }
 }
 
-/** A Prisma client over a test D1 that keeps the statements it sends. */
-export function countingClient(db: D1): { client: PrismaClient; count: () => number; sent: () => string[]; reset: () => void } {
+/** The statement, with something else done just before it runs. */
+function runAfter<T extends object>(statement: T, before: () => Promise<void>): T {
+	return new Proxy(statement, {
+		get(obj, prop) {
+			const value: unknown = Reflect.get(obj, prop)
+			if (typeof value !== 'function') return value
+			if (prop === 'bind') return (...values: unknown[]) => runAfter(value.apply(obj, values), before)
+			return async (...args: unknown[]) => {
+				await before()
+				return value.apply(obj, args)
+			}
+		},
+	})
+}
+
+/** A Prisma client over a test D1 that keeps the statements it sends; `before` runs ahead of each. */
+export function countingClient(
+	db: D1,
+	before?: (sql: string) => Promise<void>,
+): { client: PrismaClient; count: () => number; sent: () => string[]; reset: () => void } {
 	let statements: string[] = []
 	const counted = new Proxy(db, {
 		get(obj, prop) {
 			if (prop === 'prepare') {
 				return (sql: string) => {
 					statements.push(sql)
-					return obj.prepare(sql)
+					const statement = obj.prepare(sql)
+					return before ? runAfter(statement, () => before(sql)) : statement
 				}
 			}
 			const value: unknown = Reflect.get(obj, prop)

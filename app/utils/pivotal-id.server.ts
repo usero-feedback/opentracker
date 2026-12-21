@@ -12,6 +12,9 @@ const UPDATES_AT_ONCE = 6
 // More than any real project has with one id
 const MATCHES = 20
 
+/** Not written since this time was read. A range, because times stored in another format never equal the one Prisma sends. */
+const unchangedSince = (read: Date) => ({ lt: new Date(read.getTime() + 1) })
+
 /** Gives the next batch of a project's older imported stories the Pivotal id their description names. */
 export async function fillPivotalIds(prisma: PrismaClient, projectId: string): Promise<void> {
 	const project = await prisma.project.findUnique({
@@ -32,17 +35,26 @@ export async function fillPivotalIds(prisma: PrismaClient, projectId: string): P
 	})
 	for (const group of splitEvery(named, UPDATES_AT_ONCE)) {
 		await Promise.all(
-			group.map(({ id, pivotalId, updatedAt }) =>
+			group.map(async ({ id, pivotalId, updatedAt }) => {
 				// Nobody edited the story, so its updatedAt stays
-				prisma.story.updateMany({ where: { id, pivotalId: null }, data: { pivotalId, updatedAt } }),
-			),
+				const kept = await prisma.story.updateMany({
+					where: { id, pivotalId: null, updatedAt: unchangedSince(updatedAt) },
+					data: { pivotalId, updatedAt },
+				})
+				// Edited since the read: it gets its id now and a new time, so a story that keeps changing holds nothing up
+				if (kept.count === 0) await prisma.story.updateMany({ where: { id, pivotalId: null }, data: { pivotalId } })
+			}),
 		)
 	}
+	// Only once every write above has landed: one that threw leaves the cursor, and the next load takes up what is left
 	const last = stories.at(-1)
-	await prisma.project.updateMany({
-		where: { id: projectId, pivotalIdsFrom: from },
-		data: { pivotalIdsFrom: last && stories.length === FILL_BATCH ? last.number + 1 : null, updatedAt: project.updatedAt },
+	const pivotalIdsFrom = last && stories.length === FILL_BATCH ? last.number + 1 : null
+	const moved = await prisma.project.updateMany({
+		where: { id: projectId, pivotalIdsFrom: from, updatedAt: unchangedSince(project.updatedAt) },
+		data: { pivotalIdsFrom, updatedAt: project.updatedAt },
 	})
+	if (moved.count === 0)
+		await prisma.project.updateMany({ where: { id: projectId, pivotalIdsFrom: from }, data: { pivotalIdsFrom } })
 }
 
 /** After the response. A batch that fails is tried again on a later load. */

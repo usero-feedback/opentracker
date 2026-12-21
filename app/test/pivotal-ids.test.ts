@@ -315,6 +315,82 @@ describe('stories imported before ids were kept', () => {
 		expect(await prisma.storyEvent.count({ where: { projectId } })).toBe(0)
 	})
 
+	const EDIT = new Date('2026-05-01T10:00:00.000Z')
+	const cursor = async (projectId: string) =>
+		(await prisma.project.findUniqueOrThrow({ where: { id: projectId } })).pivotalIdsFrom
+
+	/** Runs one backfill with an edit landing just before each of these writes. */
+	async function fillWhile(projectId: string, isWrite: (sql: string) => boolean, edit: () => Promise<unknown>) {
+		const { client } = countingClient(test.db, async sql => {
+			if (isWrite(sql)) await edit()
+		})
+		try {
+			await fillPivotalIds(client, projectId)
+		} finally {
+			await client.$disconnect()
+		}
+	}
+	const writes = (table: string) => (sql: string) => sql.startsWith('UPDATE') && sql.includes(`\`${table}\` SET`)
+
+	it('keep an edit made during the backfill and never get an older time, however often they change', async () => {
+		const projectId = await project(
+			[
+				{ number: 1, description: NOTE() },
+				{ number: 2, description: NOTE('187000110') },
+			],
+			{ old: true },
+		)
+		const story = await prisma.story.findFirstOrThrow({ where: { projectId, number: 1 } })
+		let edits = 0
+		await fillWhile(projectId, writes('Story'), () =>
+			prisma.story.update({ where: { id: story.id }, data: { title: `Edit ${++edits}`, updatedAt: EDIT } }),
+		)
+		expect(edits).toBeGreaterThan(1)
+		const after = await prisma.story.findUniqueOrThrow({ where: { id: story.id } })
+		expect(after).toMatchObject({ pivotalId: ID, title: `Edit ${edits}` })
+		expect(after.updatedAt.getTime()).toBeGreaterThanOrEqual(EDIT.getTime())
+		// The one nobody touched keeps its time
+		const other = await prisma.story.findFirstOrThrow({ where: { projectId, number: 2 } })
+		expect(other).toMatchObject({ pivotalId: '187000110', updatedAt: LONG_AGO })
+		expect(await cursor(projectId)).toBeNull()
+	})
+
+	it("leave the project's time alone when its settings change during the backfill", async () => {
+		const projectId = await project([{ number: 1, description: NOTE() }], { old: true })
+		await fillWhile(projectId, writes('Project'), () =>
+			prisma.project.update({ where: { id: projectId }, data: { name: 'Renamed', updatedAt: EDIT } }),
+		)
+		const after = await prisma.project.findUniqueOrThrow({ where: { id: projectId } })
+		expect(after).toMatchObject({ name: 'Renamed', pivotalIdsFrom: null })
+		expect(after.updatedAt.getTime()).toBeGreaterThanOrEqual(EDIT.getTime())
+	})
+
+	it('are taken up again by the next load when a write fails', async () => {
+		const projectId = await project(
+			[
+				{ number: 1, description: NOTE() },
+				{ number: 2, description: NOTE('187000110') },
+			],
+			{ old: true },
+		)
+		let failed = 0
+		const fail = async () => {
+			if (failed++ === 0) throw new Error('D1 is busy')
+		}
+		await expect(fillWhile(projectId, writes('Story'), fail)).rejects.toThrow()
+		expect(await cursor(projectId)).toBe(0)
+		await fillPivotalIds(prisma, projectId)
+		expect(await idsOf(projectId)).toEqual({ 1: ID, 2: '187000110' })
+		expect(await cursor(projectId)).toBeNull()
+	})
+
+	it.each(['2024-03-01T00:00:00.000Z', '2024-03-01 00:00:00'])('keep a time stored as %s', async stored => {
+		const projectId = await project([{ number: 1, description: NOTE() }], { old: true })
+		await test.db.prepare('UPDATE Story SET updatedAt = ? WHERE projectId = ?').bind(stored, projectId).run()
+		await fillPivotalIds(prisma, projectId)
+		expect(await prisma.story.findFirstOrThrow({ where: { projectId } })).toMatchObject({ pivotalId: ID, updatedAt: LONG_AGO })
+	})
+
 	it('are done in bounded batches that always move on, then never again', async () => {
 		// The first batch names no id, so only the cursor can get past it
 		const unclear = Array.from({ length: FILL_BATCH }, (_, i) => ({ number: i + 1, description: 'Like Pivotal #5' }))
