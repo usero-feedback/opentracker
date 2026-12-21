@@ -1,6 +1,7 @@
 import { createRequestHandler } from 'react-router'
 import { flushProjectChanges } from '../app/live/notify.server'
 import { handleLiveSocket, liveSocketProjectId } from '../app/live/socket.server'
+import { refuseCrossSitePost } from '../app/utils/crossSite.server'
 import { safeEnv } from '../app/utils/localEnv.server'
 import { getUser } from '../app/utils/session.server'
 import { withSignedInHint } from '../app/utils/signedInHint'
@@ -30,6 +31,8 @@ export default {
 		const context = { cloudflare: { env, ctx }, liveChanges: new Set<string>(), webhookEvents: [] }
 		const liveProjectId = liveSocketProjectId(new URL(request.url).pathname)
 		if (liveProjectId !== null) return handleLiveSocket(request, context, liveProjectId)
+		const refused = refuseCrossSitePost(request)
+		if (refused) return refused
 		try {
 			const response = await requestHandler(request, context)
 			return withSignedInHint(request, response, async () => (await getUser(request, context)) !== null)
