@@ -12,7 +12,7 @@ import { loader as pivotalLoader } from '~/routes/pivotal.$id'
 import { loader as boardLoader } from '~/routes/tracker.$projectId'
 import { loader as findLoader } from '~/routes/tracker.$projectId_.find'
 import { apiKeyStorageFields } from '~/utils/api-auth.server'
-import { FILL_BATCH, fillPivotalIds } from '~/utils/pivotal-id.server'
+import { FILL_BATCH, fillPivotalIds, findPivotalStory, storyIdsFor } from '~/utils/pivotal-id.server'
 import { importExportStories, startExportImport } from '~/utils/project-export/import.server'
 import { EXPORT_PROJECT_SELECT, projectExportPieces } from '~/utils/project-export/export.server'
 import { readProjectExport } from '~/utils/project-export/format'
@@ -161,6 +161,30 @@ describe('/pivotal/<id>', () => {
 		expect((await open(ID)).headers.get('Location')).toBe(`/tracker/${trial}?story=9`)
 		await worked(real, '2026-03-01T00:00:00Z')
 		expect((await open(ID)).headers.get('Location')).toBe(`/tracker/${real}?story=7`)
+	})
+})
+
+describe('a lookup', () => {
+	it('uses the index on the id, not a walk through every story', async () => {
+		const projectId = await project([{ number: 7, pivotalId: ID }])
+		await project([{ number: 7, pivotalId: ID }])
+		const { client, sent, reset } = countingClient(test.db)
+		try {
+			for (const look of [() => findPivotalStory(client, me.id, ID), () => storyIdsFor(client, projectId, ID)]) {
+				reset()
+				await look()
+				const byId = sent().filter(sql => /WHERE.*`pivotalId` = /s.test(sql))
+				expect(byId).toHaveLength(1)
+				const binds = Array<string>((byId[0].match(/\?/g) ?? []).length).fill('1')
+				const plan = await test.db
+					.prepare(`EXPLAIN QUERY PLAN ${byId[0]}`)
+					.bind(...binds)
+					.all()
+				expect(JSON.stringify(plan.results)).toContain('Story_projectId_pivotalId_idx (projectId=? AND pivotalId=?)')
+			}
+		} finally {
+			await client.$disconnect()
+		}
 	})
 })
 

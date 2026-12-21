@@ -53,14 +53,14 @@ export async function createTestDb() {
 	return { prisma, db, dispose }
 }
 
-/** A Prisma client over a test D1 that counts the statements it sends. */
-export function countingClient(db: D1): { client: PrismaClient; count: () => number; reset: () => void } {
-	let statements = 0
+/** A Prisma client over a test D1 that keeps the statements it sends. */
+export function countingClient(db: D1): { client: PrismaClient; count: () => number; sent: () => string[]; reset: () => void } {
+	let statements: string[] = []
 	const counted = new Proxy(db, {
 		get(obj, prop) {
 			if (prop === 'prepare') {
 				return (sql: string) => {
-					statements++
+					statements.push(sql)
 					return obj.prepare(sql)
 				}
 			}
@@ -69,5 +69,5 @@ export function countingClient(db: D1): { client: PrismaClient; count: () => num
 		},
 	})
 	const client = new PrismaClient({ adapter: new PrismaD1(counted) })
-	return { client, count: () => statements, reset: () => (statements = 0) }
+	return { client, count: () => statements.length, sent: () => statements, reset: () => (statements = []) }
 }

@@ -58,7 +58,8 @@ async function withPivotalId(prisma: PrismaClient, projectIds: readonly string[]
 	const select = { id: true, projectId: true, number: true } as const
 	const [stories, unfilled] = await Promise.all([
 		readChunks(projectIds, ids =>
-			prisma.story.findMany({ where: { projectId: { in: ids }, pivotalId }, select, take: MATCHES, orderBy: { number: 'asc' } }),
+			// Sorted below: ORDER BY number would make SQLite walk every story by number instead of using the id's index
+			prisma.story.findMany({ where: { projectId: { in: ids }, pivotalId }, select }),
 		),
 		readChunks(projectIds, ids =>
 			prisma.project.findMany({ where: { id: { in: ids }, pivotalIdsFrom: { not: null } }, select: { id: true } }),
