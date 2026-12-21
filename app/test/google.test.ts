@@ -1,5 +1,5 @@
 import type { PrismaClient } from '@prisma/client'
-import type { AppLoadContext } from 'react-router'
+import { createCookie, type AppLoadContext } from 'react-router'
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import { z } from 'zod'
 import { passwordService } from '~/backend/passwordService'
@@ -17,6 +17,7 @@ import { createApiKey } from '~/utils/api-key-create.server'
 import { jsonToFormData } from '~/utils/deserialise'
 import { googleConfig, GoogleSignInError, identityFromIdToken, type GoogleIdentity } from '~/utils/google.server'
 import { linkGoogle, matchGoogleAccount, resetAndLinkGoogle } from '~/utils/googleAccount.server'
+import { pendingCookie } from '~/utils/googleSignIn.server'
 import { ownerMembership } from '~/utils/members.server'
 import { AUTH_ATTEMPTS_PER_MINUTE } from '~/utils/rateLimit.server'
 import { createStorage, getUser, getUserSession } from '~/utils/session.server'
@@ -176,10 +177,12 @@ describe('matching an account', () => {
 		const person = newPerson()
 		const user = await prisma.user.create({ data: { googleId: person.googleId, email: person.email, password: '' } })
 		const other = { ...person, googleId: 'another' }
+		await createApiKey(prisma, user, 'agent')
 		expect(await matchGoogleAccount(prisma, other)).toEqual({ status: 'linkedElsewhere' })
 		expect(await linkGoogle(prisma, user.id, other)).toBeNull()
 		expect(await resetAndLinkGoogle(prisma, user.id, other)).toBeNull()
 		expect(await prisma.user.findUnique({ where: { id: user.id } })).toEqual(user)
+		expect(await prisma.apiKey.count({ where: { userId: user.id } })).toBe(1)
 	})
 
 	it('signs both in to one account when two callbacks race', async () => {
@@ -317,14 +320,29 @@ describe('the trip to Google', () => {
 		expect([...b.jar.keys()].filter(name => name.startsWith('__google'))).toEqual([])
 	})
 
-	it('sends the verifier that matches the challenge', async () => {
+	it('swaps the code with our secret and the verifier that matches the challenge', async () => {
 		const b = browser()
 		const sentTo = await start(b)
 		await comeBack(b, sentTo, newPerson())
 		const init = vi.mocked(fetch).mock.calls[0]?.[1]
 		const body = z.instanceof(URLSearchParams).parse(init?.body)
+		expect(Object.fromEntries(body)).toMatchObject({
+			grant_type: 'authorization_code',
+			code: 'the-code',
+			client_id: 'client-id',
+			client_secret: 'client-secret',
+			redirect_uri: `${ORIGIN}/auth/google/callback`,
+		})
 		const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(body.get('code_verifier') ?? ''))
 		expect(Buffer.from(digest).toString('base64url')).toBe(sentTo.searchParams.get('code_challenge'))
+	})
+
+	it('marks its cookies Secure outside the dev server', async () => {
+		vi.stubEnv('DEV', false)
+		const context = fresh({ ...CLIENT, ENVIRONMENT: 'prod' })
+		const response = await startLoader({ request: browser().request('/auth/google'), params: {}, context })
+		expect(response.headers.get('Set-Cookie')).toContain('; Secure')
+		expect(await pendingCookie(newPerson(), null, context)).toContain('; Secure')
 	})
 
 	it('drops a redirect target on another site', async () => {
@@ -346,7 +364,10 @@ describe('the trip to Google', () => {
 		expect(await toastOf(cancelled.b)).toBe('Google sign-in was cancelled.')
 
 		const forged = await begin()
+		const askGoogle = vi.fn()
+		vi.stubGlobal('fetch', askGoogle)
 		expect(location(await callback(forged.b, '?code=x&state=forged'))).toBe(back)
+		expect(askGoogle).not.toHaveBeenCalled()
 		expect(await toastOf(forged.b)).toBe('Google sign-in failed. Try again.')
 
 		const down = await begin()
@@ -509,9 +530,18 @@ describe('an account that already has a password', () => {
 		await start(other)
 		const swapped = browser()
 		swapped.jar.set('__google_pending', other.jar.get('__google_attempt') ?? '')
-		for (const jar of [browser(), swapped]) {
+		// The right contents, so only the signature can tell them apart
+		const signedFor = async (name: string) => {
+			const cookie = createCookie('__google_pending', { secrets: [`test-session-secret:${name}`] })
+			const jar = browser()
+			const pending = { ...newPerson(), redirectTo: '/right', expiresAt: Date.now() + 60_000 }
+			jar.take(new Headers({ 'Set-Cookie': await cookie.serialize(pending) }))
+			return jar
+		}
+		for (const jar of [browser(), swapped, await signedFor('__google_attempt')]) {
 			expect(location(asResponse(await connect(jar, { type: 'reset' })))).toBe('/login')
 		}
+		expect(location(asResponse(await connect(await signedFor('__google_pending'), { type: 'reset' })))).toBe('/right')
 		vi.spyOn(Date, 'now').mockReturnValue(Date.now() + 11 * 60 * 1000)
 		expect(location(asResponse(await connect(b, { type: 'reset' })))).toBe('/login?redirectTo=%2Ftracker%2Fabc')
 	})
@@ -554,6 +584,21 @@ describe('a Google-only account', () => {
 		})
 		await post(user, { type: 'setPassword', newPassword: PASSWORD })
 		expect(await prisma.user.findUnique({ where: { id: user.id } })).toMatchObject({ password: '', sessionVersion: 1 })
+	})
+
+	it('cannot change a profile from a session that ended while the request ran', async () => {
+		vi.spyOn(console, 'error').mockImplementation(() => {})
+		const user = await passwordUser(newPerson().email)
+		vi.spyOn(passwordService, 'verifyPassword').mockImplementationOnce(async () => {
+			await prisma.user.update({ where: { id: user.id }, data: { sessionVersion: { increment: 1 } } })
+			return true
+		})
+		const change = { type: 'updateProfile', email: `moved-${user.email}`, currentPassword: PASSWORD, newPassword: 'planted' }
+		expect(await post(user, change)).not.toBeInstanceOf(Response)
+		expect(await prisma.user.findUnique({ where: { id: user.id } })).toMatchObject({
+			email: user.email,
+			password: user.password,
+		})
 	})
 
 	it('cannot keep an API key made while the account is reset', async () => {
