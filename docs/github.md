@@ -23,6 +23,9 @@ It is Pivotal Tracker's, so old habits work.
 A story only moves forward. An accepted or delivered story stays where it is, a rejected one can be finished again, and one in the
 icebox moves when you finish or deliver it but not when you only name it. A number no story has is ignored.
 
+Old Pivotal ids work too: `[Finishes #187000109]` finishes the story imported from there. A story whose own number that is comes
+first, and when two stories carry the same Pivotal id it is the one with the lowest number here, as with `/pivotal/187000109`.
+
 Two things differ from Pivotal: only pushes to the default branch count (below), and finishing a chore finishes it instead of
 accepting it, as on this board.
 
@@ -73,7 +76,8 @@ address is made harmless first.
 
 ## On a public board
 
-Visitors see that a story was mentioned on GitHub, and nothing the commit or pull request said, who wrote it or where it is. A proof link
+Visitors see that a story was mentioned on GitHub, once however often it was, and nothing the commits or pull requests said, who
+wrote them or where they are. A proof link
 into a repository GitHub calls private is hidden from them too. Everyone on the project sees all of it.
 
 ## When something doesn't move

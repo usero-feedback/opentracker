@@ -65,7 +65,7 @@ import { createEpic, deleteEpic, listEpics, updateEpic } from '~/utils/epics.ser
 import { namesStory, parseStoryParam } from '~/utils/story-link'
 import { needsBoardLoad } from '~/utils/board-url'
 import { fillPivotalIdsLater } from '~/utils/pivotal-id.server'
-import { privateProofHider } from '~/github/repos.server'
+import { visitorView } from '~/github/visitors.server'
 import { useBoardUrl } from '~/hooks/use-board-url'
 import { useLiveBoard } from '~/hooks/use-live-board'
 import { boardCache } from '~/live/board-cache'
@@ -238,10 +238,11 @@ export const loader = async ({ params, request, context }: LoaderFunctionArgs) =
 
 		if (project.pivotalIdsFrom !== null && access !== 'public') fillPivotalIdsLater(context, projectId)
 
-		const hidePrivateProof = access === 'public' ? await privateProofHider(prisma, projectId) : null
+		const listedAndLinked = unlisted ? [...loaded, unlisted] : loaded
+		const forVisitor = access === 'public' ? await visitorView(prisma, projectId, listedAndLinked) : null
 		const shown = (stories: typeof loaded) => {
 			const visible = storiesFor(access, counted(stories))
-			return hidePrivateProof ? visible.map(hidePrivateProof) : visible
+			return forVisitor ? visible.map(forVisitor) : visible
 		}
 		return data<TrackerLoaderData>({
 			currentStories: shown(currentStories),

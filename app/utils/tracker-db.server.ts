@@ -5,6 +5,7 @@ import { Prisma, type PrismaClient } from '@prisma/client'
 import { keyDisplayName } from './agent-presence'
 import { displayName } from './board-access'
 import { githubLoginOf, githubName } from '~/github/actor'
+import { visitorComments } from '~/github/visitors.server'
 import { commentCounts } from './comment-counts.server'
 import { readChunks } from './id-chunks'
 import { iterationNumberAt } from './iterations'
@@ -490,7 +491,7 @@ export function createTrackerDb(
 			}
 
 			const comments = await prisma.comment.findMany({ where: { storyId }, ...COMMENTS_INCLUDE })
-			return comments.map(isPublic ? mapPublicComment : mapComment)
+			return isPublic ? visitorComments(comments).map(mapPublicComment) : comments.map(mapComment)
 		},
 
 		/** Newest first; empty for a story outside this project. */

@@ -134,7 +134,16 @@ const push = (...args: Parameters<typeof pushPayload>) => deliver('push', pushPa
 const pull = (...args: Parameters<typeof pullPayload>) => deliver('pull_request', pullPayload(...args))
 
 let number = 0
-const addStory = (data: { number?: number; state?: string; type?: string; points?: number; proofUrl?: string } = {}) =>
+interface StoryInput {
+	number?: number
+	state?: string
+	type?: string
+	points?: number
+	proofUrl?: string
+	pivotalId?: string
+	description?: string
+}
+const addStory = (data: StoryInput = {}) =>
 	prisma.story.create({
 		data: { projectId, number: ++number, title: 'Tax', type: 'feature', state: 'started', iteration: 1, ...data },
 	})
@@ -614,6 +623,80 @@ describe('a push', () => {
 	})
 })
 
+describe('an old Pivotal id', () => {
+	const ID = 187000109
+	const note = (id: number) => `Body\n\n---\n\n[Pivotal #${id}](https://www.pivotaltracker.com/story/show/${id}).`
+
+	it('names its story in a commit, filled in yet or not, with the same words', async () => {
+		const [filled, unfilled, linked] = [
+			await addStory({ pivotalId: String(ID) }),
+			await addStory({ description: note(ID + 1) }),
+			await addStory({ state: 'unstarted', pivotalId: String(ID + 2) }),
+		]
+		await push([`[Finishes #${ID}] Tax`, `[#${ID + 1} delivered]`, `[#${ID + 2}] More`, `[Finishes #${ID + 3}] Not imported`])
+		expect([await stateOf(filled.id), await stateOf(unfilled.id), await stateOf(linked.id)]).toEqual([
+			'finished',
+			'delivered',
+			'started',
+		])
+		expect((await commentsOf(filled.id))[0]).toContain(`\\[Finishes #${ID}\\] Tax, Ana Lopez`)
+		expect((await lastDelivery()).lastError).toBeNull()
+	})
+
+	it('names it in a pull request too, which becomes its proof', async () => {
+		const story = await addStory({ pivotalId: String(ID) })
+		await pull('opened', { title: 'Tax', body: `[Finishes #${ID}]` })
+		expect(await saved(story.id)).toMatchObject({
+			state: 'finished',
+			proofUrl: 'https://github.com/acme/web/pull/7',
+			comments: [{}],
+		})
+	})
+
+	it('does nothing in a sentence, a revert or another project', async () => {
+		const story = await addStory({ pivotalId: String(ID) })
+		await prisma.story.create({
+			data: {
+				projectId: await newProject(),
+				number: 1,
+				title: 'Theirs',
+				type: 'bug',
+				state: 'started',
+				pivotalId: String(ID + 1),
+			},
+		})
+		await push([`Fixes #${ID}`, `See #${ID} and #${ID + 1}`, `[Finishes #${ID + 1}]`])
+		expect(await saved(story.id)).toMatchObject({ state: 'started', comments: [] })
+		expect(await prisma.story.count({ where: { state: 'started', pivotalId: String(ID + 1) } })).toBe(1)
+		await push([`Revert "[Finishes #${ID}] Tax"`])
+		expect(await stateOf(story.id)).toBe('started')
+	})
+
+	it('loses to a story with that number here, and the first of two copies wins', async () => {
+		const [numbered, imported] = [await addStory({ number: ID }), await addStory({ pivotalId: String(ID) })]
+		const [first, copy] = [await addStory({ description: note(ID + 5) }), await addStory({ pivotalId: String(ID + 5) })]
+		await push([`[Finishes #${ID} #${ID + 5}]`])
+		expect([await stateOf(numbered.id), await stateOf(imported.id)]).toEqual(['finished', 'started'])
+		expect([await stateOf(first.id), await stateOf(copy.id)]).toEqual(['finished', 'started'])
+		expect(await commentsOf(copy.id)).toEqual([])
+	})
+
+	it('counts once with the story’s number here, in one commit or several', async () => {
+		const story = await addStory({ pivotalId: String(ID) })
+		await push([`[#${story.number}] First`, `[#${ID}] Second`, `[#${story.number}] [Finishes #${ID}] Third`])
+		expect(await stateOf(story.id)).toBe('finished')
+		const [comment, ...more] = await commentsOf(story.id)
+		expect(more).toEqual([])
+		expect(comment).toMatch(/^3 commits by Ana Lopez\n/)
+		expect(comment.match(/First|Second|Third/g)).toEqual(['First', 'Second', 'Third'])
+		expect(await moves(story.id)).toHaveLength(1)
+
+		const pulled = await addStory({ pivotalId: String(ID + 1) })
+		await pull('opened', { title: `[#${pulled.number}]`, body: `[Delivers #${ID + 1}]` })
+		expect(await saved(pulled.id)).toMatchObject({ state: 'delivered', comments: [{}] })
+	})
+})
+
 describe('a pull request', () => {
 	const PROOF = 'https://github.com/acme/web/pull/7'
 
@@ -780,12 +863,12 @@ describe('when things go wrong or change halfway', () => {
 
 describe('a public board’s visitors', () => {
 	/** All a visitor can load about a story, or the same as someone on the project. */
-	async function seen(storyId: string, who: Who | null) {
+	async function seen(storyId: string, who: Who | null, search = '') {
 		const headers = new Headers(who ? { Cookie: users[who].cookie } : {})
 		const params = { projectId }
 		const at = (path: string) => new Request(`http://localhost/tracker/${projectId}${path}`, { headers })
 		const [board, comments, history] = await Promise.all([
-			boardLoader({ request: at(''), params, context }),
+			boardLoader({ request: at(search), params, context }),
 			commentsLoader({ request: at(`/comments?story=${storyId}`), params, context }),
 			historyLoader({ request: at(`/history?story=${storyId}`), params, context }),
 		])
@@ -804,11 +887,8 @@ describe('a public board’s visitors', () => {
 		const visitor = await seen(story.id, null)
 		const all = JSON.stringify(visitor).toLowerCase()
 		for (const hidden of ['initech', 'secret-plans', 'ana', 'octocat', 'github.com']) expect(all).not.toContain(hidden)
-		expect(visitor.board.currentStories[0]).toMatchObject({ state: 'finished', proofUrl: null, commentCount: 2 })
-		expect(visitor.comments.map(c => [c.author, c.content])).toEqual([
-			[null, 'Mentioned on GitHub.'],
-			[null, 'Mentioned on GitHub.'],
-		])
+		expect(visitor.board.currentStories[0]).toMatchObject({ state: 'finished', proofUrl: null, commentCount: 1 })
+		expect(visitor.comments.map(c => [c.author, c.content])).toEqual([[null, 'Mentioned on GitHub.']])
 		expect(visitor.history.map(h => [h.field, h.actor, h.actorKind])).toEqual([
 			['proofUrl', 'GitHub', 'github'],
 			['state', 'GitHub', 'github'],
@@ -901,6 +981,38 @@ describe('a public board’s visitors', () => {
 			}
 		}
 	}, 60_000)
+
+	it('see one mention on GitHub however many there were, wherever the story is, while the team sees them all', async () => {
+		projectId = await newProject({ isPublic: true })
+		secret = await turnOn()
+		const say = (storyId: string, content: string) =>
+			prisma.comment.create({ data: { storyId, content, authorId: users.owner.id } })
+		const [often, never, old] = [await addStory(), await addStory(), await addStory()]
+		await say(often.id, 'Before')
+		await say(never.id, 'One')
+		await say(never.id, 'Two')
+		await push([`[#${often.number}] First`])
+		const first = await seen(often.id, null)
+		await say(often.id, 'Between')
+		await push([`[#${often.number}] Second`, `[#${old.number}] Old work`])
+		await pull('opened', { title: `[#${often.number}] Third` })
+		await push([`[#${old.number}] Older work`])
+		// Accepted long ago, so only a link to it loads it
+		const acceptedAt = new Date('2025-01-01T00:00:00Z')
+		await prisma.story.update({ where: { id: old.id }, data: { state: 'accepted', acceptedAt } })
+
+		const visitor = await seen(often.id, null, `?story=${old.number}`)
+		expect(visitor.comments.map(c => c.content)).toEqual(['Before', 'Mentioned on GitHub.', 'Between'])
+		// The first one stays the one shown, so its time says nothing about later pushes
+		expect(visitor.comments[1]).toEqual(first.comments[1])
+		const counts = (who: Awaited<ReturnType<typeof seen>>) =>
+			Object.fromEntries([...who.board.currentStories, who.board.linkedStory].map(s => [s?.number, s?.commentCount]))
+		expect(counts(visitor)).toEqual({ [often.number]: 3, [never.number]: 2, [old.number]: 1 })
+
+		const viewer = await seen(often.id, 'viewer', `?story=${old.number}`)
+		expect(viewer.comments).toHaveLength(5)
+		expect(counts(viewer)).toEqual({ [often.number]: 5, [never.number]: 2, [old.number]: 2 })
+	})
 
 	it('still see proof links into public repositories, and comments people wrote', async () => {
 		projectId = await newProject({ isPublic: true })

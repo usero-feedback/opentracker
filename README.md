@@ -73,8 +73,9 @@ project's changes to your own URL as signed JSON, see [docs/webhooks.md](docs/we
 ## Connect GitHub (optional)
 
 As in Pivotal, a commit or pull request that says `[Finishes #12]` finishes story 12, `[Delivers #12]` delivers it and `[#12]`
-links it, each with a comment and a link on the story. An owner turns it on under Settings and pastes the URL and secret into a
-GitHub webhook. The syntax, which pushes count and what visitors to a public board see are in [docs/github.md](docs/github.md).
+links it, each with a comment and a link on the story. Old Pivotal ids work there too. An owner turns it on under Settings and
+pastes the URL and secret into a GitHub webhook. The syntax, which pushes count and what visitors to a public board see are in
+[docs/github.md](docs/github.md).
 
 ## Run it locally
 
