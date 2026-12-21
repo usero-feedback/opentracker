@@ -67,6 +67,15 @@ test('signup works, and so does changing the email or password on the profile', 
 	await expect(page).toHaveURL('/tracker/new')
 })
 
+test('asking for a reset link works, and keeps the address out of the URL', async ({ page }) => {
+	await page.goto('/forgot-password?redirectTo=/profile')
+	await page.getByPlaceholder('Email').fill(generateTestEmail())
+	await submit(page, 'Email me a link')
+	await expect(page.getByRole('heading', { name: 'Check your email' })).toBeVisible()
+	await expect(page.getByText('If that address has an account')).toBeVisible()
+	await expect(page).toHaveURL('/forgot-password?redirectTo=/profile')
+})
+
 test('the reset page has no password field until React has checked the link', async ({ page }) => {
 	await page.goto('/reset-password#made-up')
 	await expect(page.getByRole('heading', { name: 'Set a new password' })).toBeVisible()

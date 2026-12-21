@@ -4,6 +4,7 @@ import { useForm } from 'react-hook-form'
 import {
 	data,
 	Link,
+	useActionData,
 	useFetcher,
 	useSearchParams,
 	type ActionFunctionArgs,
@@ -67,6 +68,8 @@ export const action = async ({ request, context }: ActionFunctionArgs) => {
 
 export default function ForgotPassword() {
 	const fetcher = useFetcher<{ asked?: boolean }>()
+	const nativeAnswer = useActionData<{ asked?: boolean }>()
+	const answer = fetcher.data ?? nativeAnswer
 	const [searchParams] = useSearchParams()
 	// The answer they went back from to fix a typo; the next one shows again
 	const [dismissed, setDismissed] = useState<unknown>()
@@ -80,12 +83,17 @@ export default function ForgotPassword() {
 	return (
 		<div className='container mx-auto flex flex-col justify-center px-4 pb-32 pt-20'>
 			<div className='mx-auto w-full max-w-sm'>
-				{fetcher.data?.asked && fetcher.data !== dismissed ? (
-					<Asked email={getValues('email')} onChange={() => setDismissed(fetcher.data)} />
+				{answer?.asked && answer !== dismissed ? (
+					<Asked email={getValues('email')} onChange={() => setDismissed(answer)} />
 				) : (
 					<>
 						<h1 className='text-center text-3xl font-semibold tracking-tight text-slate-50'>Forgot password</h1>
-						<form className='mt-8' onSubmit={handleSubmit(values => fetcher.submit(jsonToFormData(values), { method: 'post' }))}>
+						{/* The method makes it work when submitted before React has loaded */}
+						<form
+							method='post'
+							className='mt-8'
+							onSubmit={handleSubmit(values => fetcher.submit(jsonToFormData(values), { method: 'post' }))}
+						>
 							<Input {...register('email')} placeholder='Email' type='email' autoComplete='username' autoFocus />
 							<RHFError errors={errors} name='email' />
 							<StatusButton
@@ -121,8 +129,8 @@ function Asked({ email, onChange }: { email: string; onChange: () => void }) {
 				Check your email
 			</h1>
 			<p className='mt-3 text-balance text-sm leading-relaxed text-slate-300'>
-				If <span className='font-medium text-slate-50 [overflow-wrap:anywhere]'>{email}</span> has an account, a link to set a new
-				password is on its way.
+				If <span className='font-medium text-slate-50 [overflow-wrap:anywhere]'>{email || 'that address'}</span> has an account, a
+				link to set a new password is on its way.
 			</p>
 			<p className='mt-8 text-sm'>
 				Wrong address?{' '}
