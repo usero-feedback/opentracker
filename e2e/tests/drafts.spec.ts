@@ -221,6 +221,8 @@ test.describe('Typing is never lost', () => {
 		await story(page, 'Checkout').click()
 		await expect(description(page)).toHaveValue('Typed offline')
 		await expect(comment(page)).toHaveValue('Half a thought')
+		// Opening it tried once more; until the card says that failed, leaving the field sends nothing new
+		await expect(page.getByRole('status').filter({ hasText: 'Description Not saved' })).toBeVisible()
 
 		await page.unrouteAll()
 		const done = boardActionSaved(page, 'update')
