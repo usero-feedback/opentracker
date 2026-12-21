@@ -1,11 +1,16 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { useFetcher, useParams, useSubmit } from 'react-router'
 import { formDataToJson, jsonToFormData } from '~/utils/deserialise'
-import { clearDraft, isOvertaken, markSent, onReopen, readDraft, writeDraft, type Draft } from '~/utils/story-drafts'
+import { clearDraft, isMoot, isOvertaken, markSent, onReopen, readDraft, writeDraft, type Draft } from '~/utils/story-drafts'
 import { useBoardPeople } from './BoardAccess'
 import { isOpen, trackOpen, wasFocused } from './open-fields'
 import { fieldUpdate, savedValue, type EditableField } from './story-update'
 import type { Story } from './types'
+
+// By field, as a card can close and open again while its save is on the way
+const saves = new Map<string, Promise<void>>()
+// Undos a closed card left waiting for that save; the card takes its own back if it opens again first
+const undosLeft = new Map<string, Draft>()
 
 export type SaveStatus = 'idle' | 'saving' | 'saved' | 'error'
 
@@ -57,7 +62,6 @@ export function useAutosaveField(story: Story, field: EditableField): AutosaveFi
 	const [landed, setLanded] = useState<string | null>(null)
 	// `before` is the fetcher's last answer when it was sent, so only a new one counts
 	const sending = useRef<{ text: string; over: string; before: unknown } | null>(null)
-	const settled = useRef<Promise<void>>(Promise.resolve())
 	// An undo left in the field waits for the save it undoes, which could otherwise land last
 	const undoWaits = useRef(false)
 
@@ -96,7 +100,8 @@ export function useAutosaveField(story: Story, field: EditableField): AutosaveFi
 			// The edit stays in the field, so nothing typed is lost
 			setStatus('error')
 			setError(failed)
-			if (undone) commitRef.current()
+			const kept = editRef.current
+			if (undone || (kept && drafted !== null && isMoot(drafted, kept, saved))) commitRef.current()
 			return
 		}
 		const current = editRef.current
@@ -132,16 +137,18 @@ export function useAutosaveField(story: Story, field: EditableField): AutosaveFi
 			setEdit(draft)
 			return
 		}
+		undoWaits.current = false
 		setEdit(markSent(draft))
 		sending.current = { text: draft.text, over: saved, before: result }
 		setStatus('saving')
-		settled.current = submit(jsonToFormData({ type: 'update', storyId: story.id, ...update }), {
+		const save = submit(jsonToFormData({ type: 'update', storyId: story.id, ...update }), {
 			method: 'POST',
 			// Named, because a card that is leaving saves from the next page
 			action: `/tracker/${projectId}`,
 			navigate: false,
 			fetcherKey: key,
 		})
+		saves.set(key, save)
 	}
 
 	const commit = (next?: string) => {
@@ -150,7 +157,11 @@ export function useAutosaveField(story: Story, field: EditableField): AutosaveFi
 		if (text === undefined) return
 		const draft = current ? { ...current, text } : startDraft(text, shown)
 		if (drafted !== null && (draft.held || (landed === null && isOvertaken(drafted, draft, saved)))) setEdit(draft)
-		else send(draft)
+		else if (drafted !== null && landed === null && !sending.current && isMoot(drafted, draft, saved)) {
+			setEdit(null)
+			setStatus('idle')
+			setError(null)
+		} else send(draft)
 	}
 
 	const commitRef = useRef(commit)
@@ -159,24 +170,39 @@ export function useAutosaveField(story: Story, field: EditableField): AutosaveFi
 	// With the card gone, no effect sees the save land
 	const leave = () => {
 		commitRef.current()
-		if (!undoWaits.current) return
-		void settled.current.then(() => {
+		const undo = editRef.current
+		if (!undoWaits.current || !undo) return
+		undosLeft.set(key, undo)
+		void (saves.get(key) ?? Promise.resolve()).then(() => {
+			if (undosLeft.get(key) !== undo) return
+			undosLeft.delete(key)
 			sending.current = null
 			commitRef.current()
 		})
 	}
 
+	const takeBackUndo = () => {
+		const undo = undosLeft.get(key)
+		if (!undo) return
+		undosLeft.delete(key)
+		if (pending !== null) sending.current ??= { text: pending, over: saved, before: MOVED }
+		setEdit(undo)
+		commitRef.current()
+	}
+
 	// Before paint, so a reopened card never flashes the saved text first
 	useLayoutEffect(() => {
-		// A picked value is not stored, so its waiting undo goes out even when the card only moved
+		takeBackUndo()
+		// A picked value is not stored, so its waiting undo is handed on even when the card only moved
 		if (drafted === null) {
 			return () => {
 				if (undoWaits.current) leave()
 			}
 		}
 		const stored = editRef.current === null ? readDraft(story.id, drafted, userId) : null
-		// A card that only moved goes on with its edit; a reopened one asks what became of the story meanwhile
-		const next = !stored ? null : isOpen(key) ? 'resume' : onReopen(drafted, stored, saved, updatedAt)
+		// A card that only moved, or whose save is on its way, goes on with its edit; else ask what became of the story
+		const goesOn = isOpen(key) || (stored !== null && stored.text === pending)
+		const next = !stored ? null : goesOn ? 'resume' : onReopen(drafted, stored, saved, updatedAt)
 		if (next === 'clear') clearDraft(story.id, drafted, userId)
 		else if (stored) {
 			const draft = { ...stored, held: stored.held || next === 'ask' }

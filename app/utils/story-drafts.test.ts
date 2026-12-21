@@ -3,6 +3,7 @@ import {
 	afterSending,
 	clearDraft,
 	clearSavedDraft,
+	isMoot,
 	isOvertaken,
 	markSent,
 	onReopen,
@@ -39,10 +40,15 @@ describe('isOvertaken', () => {
 	it('has nothing to protect when the typing was undone', () => {
 		expect(isOvertaken('title', draft('Pay', 'Pay'), 'Pay by bank')).toBe(false)
 	})
+})
 
-	it('protects someone else’s text from an undo of a version already sent', () => {
-		expect(isOvertaken('title', draft('Pay', 'Pay', ['Pay by card']), 'Pay by card')).toBe(false)
-		expect(isOvertaken('title', draft('Pay', 'Pay', ['Pay by card']), 'Pay by bank')).toBe(true)
+describe('isMoot', () => {
+	it('is an undo of text someone else has replaced, not one that still has our own save to undo', () => {
+		const undone = draft('Pay', 'Pay', ['Pay by card'])
+		expect(isMoot('title', undone, 'Pay by bank')).toBe(true)
+		expect(isMoot('title', undone, 'Pay by card')).toBe(false)
+		expect(isMoot('title', undone, 'Pay')).toBe(false)
+		expect(isMoot('title', draft('Pay by cash', 'Pay', ['Pay by card']), 'Pay by bank')).toBe(false)
 	})
 })
 
@@ -58,6 +64,13 @@ describe('onReopen', () => {
 
 	it('clears a draft that is what is saved', () => {
 		expect(onReopen('title', draft('Mine ', 'Agreed'), 'Mine', 'tuesday')).toBe('clear')
+	})
+
+	it('clears an undo of text someone else has replaced, unless it was already asked about', () => {
+		const undone = draft('Agreed', 'Agreed', ['Mine'])
+		expect(onReopen('title', undone, 'Theirs', 'tuesday')).toBe('clear')
+		expect(onReopen('title', undone, 'Mine', 'tuesday')).toBe('ask')
+		expect(onReopen('title', { ...undone, held: true }, 'Theirs', 'tuesday')).toBe('ask')
 	})
 
 	it('resumes while nothing about the story has changed, sent or not', () => {

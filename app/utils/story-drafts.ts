@@ -44,15 +44,22 @@ export function savedVersion(field: DraftField, versions: readonly string[], sav
 	return [...versions].reverse().find(version => isVersion(field, version, saved))
 }
 
+const isUndone = (field: DraftField, draft: Draft) => trimmed(field, draft.text) === trimmed(field, draft.base)
+const isTheirs = (field: DraftField, draft: Draft, saved: string) =>
+	savedVersion(field, [draft.text, draft.base, ...draft.sent], saved) === undefined
+
 /** Someone else changed the saved text since the typing started, so saving the draft would overwrite them. */
-export function isOvertaken(field: DraftField, draft: Draft, saved: string): boolean {
-	if (draft.sent.length === 0 && trimmed(field, draft.text) === trimmed(field, draft.base)) return false
-	return savedVersion(field, [draft.text, draft.base, ...draft.sent], saved) === undefined
-}
+export const isOvertaken = (field: DraftField, draft: Draft, saved: string): boolean =>
+	!isUndone(field, draft) && isTheirs(field, draft, saved)
+
+/** An undo of text someone else has since replaced: theirs stands, and nothing typed is lost. */
+export const isMoot = (field: DraftField, draft: Draft, saved: string): boolean =>
+	isUndone(field, draft) && isTheirs(field, draft, saved)
 
 /** What to do with a draft when its story opens again. */
 export function onReopen(field: DraftField, draft: Draft, saved: string, updatedAt: string): 'clear' | 'resume' | 'ask' {
 	if (trimmed(field, draft.text) === trimmed(field, saved)) return 'clear'
+	if (!draft.held && isMoot(field, draft, saved)) return 'clear'
 	// Any change since may be our own save undone, or a save that never arrived; nothing here can tell
 	return !draft.held && draft.since === updatedAt ? 'resume' : 'ask'
 }

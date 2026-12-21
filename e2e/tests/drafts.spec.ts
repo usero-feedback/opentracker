@@ -48,8 +48,8 @@ async function typeDescription(page: Page, text: string): Promise<void> {
 	await page.keyboard.type(text)
 }
 
-// Keeps the save that sends this from reaching the server until released, even if the page has given up on it
-async function holdSave(page: Page, field: string, value: string) {
+// Keeps the save that sends this, or only its answer, from arriving until released, even if the page has given up on it
+async function holdSave(page: Page, field: string, value: string, hold: 'save' | 'answer' = 'save') {
 	const isIt = (r: Request) =>
 		r.method() === 'POST' && (new URLSearchParams(r.postData() ?? '').get('json') ?? '').includes(`"${field}":"${value}"`)
 	const gate = Promise.withResolvers<void>()
@@ -57,9 +57,10 @@ async function holdSave(page: Page, field: string, value: string) {
 	const sent = page.waitForRequest(isIt)
 	await page.route(/\/tracker\/[^/]+\.data/, async route => {
 		if (!isIt(route.request())) return route.fallback()
-		await gate.promise
+		if (hold === 'save') await gate.promise
 		const response = await route.fetch()
 		landed.resolve()
+		await gate.promise
 		await route.fulfill({ response }).catch(() => {})
 	})
 	return { sent, landed: landed.promise, release: gate.resolve }
@@ -125,6 +126,54 @@ test.describe('An edit undone while its save is on the way', () => {
 		await undone
 		await save.landed
 		expect((await saved()).points).toBe(1)
+	})
+
+	test('gives way to another value picked once the card is open again', async ({ page }) => {
+		const { projectId, saved } = await setup(page, { type: 'feature', points: 1 })
+		await openBoard(page, projectId)
+		await story(page, 'Checkout').click()
+		const points = page.getByRole('combobox', { name: 'Points' })
+		const pick = async (option: RegExp) => {
+			await points.click()
+			await page.getByRole('option', { name: option }).click()
+		}
+		const save = await holdSave(page, 'points', '2', 'answer')
+		await pick(/^2\b/)
+		await save.landed
+		await pick(/^1\b/)
+		await page.getByRole('button', { name: 'Close story' }).click()
+		await expect(points).toBeHidden()
+		await story(page, 'Checkout').click()
+		await expect.soft(points).toHaveText('1')
+		await pick(/^4\b/)
+		save.release()
+		await page.waitForTimeout(2_000)
+		expect((await saved()).points).toBe(4)
+		await expect(points).toHaveText('4')
+	})
+
+	test('gives way to the same title typed again once the card is open again', async ({ page }) => {
+		const { projectId, saved } = await setup(page)
+		await openBoard(page, projectId)
+		await story(page, 'Checkout').click()
+		const title = page.getByLabel('Story title')
+		const save = await holdSave(page, 'title', 'Checkout flow')
+		await title.fill('Checkout flow')
+		await title.blur()
+		await save.sent
+		await title.fill('Checkout')
+		await page.getByRole('button', { name: 'Close story' }).click()
+		await expect(title).toBeHidden()
+		await story(page, 'Checkout').click()
+		await expect.soft(title).toHaveValue('Checkout')
+		await title.fill('Checkout flow')
+		await title.blur()
+		const landed = boardActionSaved(page, 'update', '"title":"Checkout flow"')
+		save.release()
+		await landed
+		await page.waitForTimeout(1_000)
+		expect((await saved()).title).toBe('Checkout flow')
+		await expect(title).toHaveValue('Checkout flow')
 	})
 })
 
