@@ -21,7 +21,7 @@ and Export everything (JSON): every story with its id, comments and full history
 The format is in [docs/export-format.md](docs/export-format.md).
 
 Runs on Cloudflare Workers with a D1 database, free tier is enough. Hosted version at
-[tracker.usero.io](https://tracker.usero.io).
+[tracker.usero.io](https://tracker.usero.io). What's new is in the [changelog](https://tracker.usero.io/changelog).
 
 It also has an MCP server.
 
