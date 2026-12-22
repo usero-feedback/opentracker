@@ -20,7 +20,8 @@ export default defineConfig({
 		trace: 'on-first-retry',
 		screenshot: 'only-on-failure',
 	},
-	timeout: 30000,
+	// Longer than the longest single wait, so a slow login fails as itself
+	timeout: 60_000,
 	projects: [
 		{
 			name: 'chromium',

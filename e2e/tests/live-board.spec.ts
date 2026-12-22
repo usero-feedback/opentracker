@@ -265,10 +265,13 @@ test.describe('Live board', () => {
 		const opening = page.waitForRequest(isCommentsLoad)
 		await story(page, 'Opened card').click()
 		await opening
+		const reloading = page.waitForRequest(isBoardLoad, { timeout: 10_000 })
 		await mcp(page, key, 'create_story', { projectId, title: 'Filed while opening' })
 		await page.waitForTimeout(150)
 		held.resolve()
-		await expect(story(page, 'Filed while opening')).toBeVisible({ timeout: 2_000 })
+		// The reload must go out by itself; how fast a busy machine answers it is not what this is about
+		await reloading
+		await expect(story(page, 'Filed while opening')).toBeVisible({ timeout: 15_000 })
 		await expect(page.getByText('No comments yet')).toBeVisible()
 	})
 
