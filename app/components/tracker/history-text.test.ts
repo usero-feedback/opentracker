@@ -34,6 +34,25 @@ describe('history lines', () => {
 		expect(describeChange({ ...hidden, field: 'requester' }).text).toBe('changed the requester')
 	})
 
+	it('says which way a story moved and what it is next to, opening to show where it was', () => {
+		expect(describeChange({ field: 'position', oldValue: 'below #12 Fix login', newValue: 'up, above #5 Add tax' })).toEqual({
+			text: 'moved this up, above #5 Add tax',
+			detail: 'text',
+		})
+		// Its neighbours stayed in the project it came from
+		expect(describeChange({ field: 'position', oldValue: null, newValue: 'down' })).toEqual({
+			text: 'moved this down',
+			detail: null,
+		})
+		// An imported file can hold a value no one can read
+		expect(describeChange({ field: 'position', oldValue: null, newValue: null }).text).toBe('moved this in the list')
+	})
+
+	it('still has a line for a kind of change a newer server sends', () => {
+		const newer: Parameters<typeof describeChange>[0] = JSON.parse('{"field":"colour","oldValue":"red","newValue":"blue"}')
+		expect(describeChange(newer)).toEqual({ text: 'changed this', detail: null })
+	})
+
 	it('folds unchanged lines far from a change', () => {
 		const before = ['one', 'two', 'three', 'four', 'five', '- [ ] six'].join('\n')
 		const after = ['one', 'two', 'three', 'four', 'five', '- [x] six'].join('\n')
