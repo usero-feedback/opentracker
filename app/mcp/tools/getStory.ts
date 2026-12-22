@@ -1,7 +1,7 @@
 import { keyDisplayName } from '~/utils/agent-presence'
 import { loadProjectedDates, projectedDay } from '~/utils/projected-dates.server'
 import { eventGitHubLogin, type StoredEvent } from '~/utils/story-events.server'
-import { MOVE_FOLD_MS, moveText } from '~/utils/story-moves'
+import { forAgents, MOVE_FOLD_MS, moveText } from '~/utils/story-moves'
 import { createTrackerDb } from '~/utils/tracker-db.server'
 import { clip, projectIdArg, requireProjectAccess, serializeStory, storyIdArg, type StoryProject } from '../access'
 import { defineTool, type McpContext } from '../types'
@@ -19,7 +19,7 @@ function actorOf(event: StoredEvent) {
 
 export function serializeHistory(events: StoredEvent[]) {
 	return events.map(event => {
-		const { oldValue, newValue } = event.field === 'position' ? moveText(event, { titles: true }) : event
+		const { oldValue, newValue } = event.field === 'position' ? moveText(event, forAgents) : event
 		return {
 			at: event.createdAt.toISOString(),
 			...actorOf(event),

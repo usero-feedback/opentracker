@@ -84,7 +84,7 @@ export function describeChange(entry: Pick<HistoryEntry, 'field' | 'oldValue' | 
 			if (hidden || to === null) return { text: 'changed the requester', detail: null }
 			return { text: `changed the requester to ${displayName(to)}`, detail: null }
 		case 'position':
-			// Reads "up, above #5 Add tax"; opens to show where it stood before
+			// Reads "up, above TR-5 Add tax"; opens to show where it stood before
 			return { text: to === null ? 'moved this in the list' : `moved this ${to}`, detail: from === null ? null : 'text' }
 	}
 	entry.field satisfies never

@@ -5,7 +5,7 @@ import { keyDisplayName } from './agent-presence'
 import { seesNames, type BoardAccess, type MemberRole } from './board-access'
 import { EVENT_ROWS_PER_INSERT, REMOVAL_ROWS_PER_INSERT, splitEvery } from './pivotal-import/chunks'
 import { isStoryField, type StoryField } from './story-fields'
-import { moveText } from './story-moves'
+import { forTeam, forVisitors, moveText } from './story-moves'
 
 /** Who is making a change: a person on the board, an API key (MCP or REST), the Pivotal import, or someone on GitHub. */
 export interface Actor {
@@ -311,7 +311,7 @@ export function historyEntries(events: StoredEvent[], reader: HistoryReader, cur
 		const valuesHidden = !seesNames(reader.access) && HIDDEN_FROM_VIEWERS.has(event.field)
 		const entry = { field: event.field, oldValue: event.oldValue, newValue: event.newValue }
 		// Visitors get the number of the story it went next to, not the title it had then
-		const shown = event.field === 'position' ? moveText(event, { titles: seesNames(reader.access) }) : event
+		const shown = event.field === 'position' ? moveText(event, seesNames(reader.access) ? forTeam : forVisitors) : event
 		return [
 			{
 				id: event.id,

@@ -64,9 +64,30 @@ function LinesChange({ from, to }: { from: string | null; to: string | null }) {
 	)
 }
 
+// A narrow card would break TR-5 after its hyphen
+function WholeNumbers({ text }: { text: string }) {
+	return text.split(/(\bTR-\d+)/).map((part, i) =>
+		i % 2 === 1 ? (
+			<span key={i} className='whitespace-nowrap'>
+				{part}
+			</span>
+		) : (
+			part
+		),
+	)
+}
+
 function Detail({ kind, entry }: { kind: Exclude<ChangeDetail, null>; entry: HistoryEntry }) {
 	// The old value is the story's id in the exported project, which means nothing here
 	if (entry.field === 'imported') return <p className='text-xs leading-5 break-words text-slate-100'>{entry.newValue}</p>
+	// The line already says where it went
+	if (entry.field === 'position') {
+		return (
+			<p className='text-xs leading-5 break-words text-slate-400'>
+				Was <WholeNumbers text={entry.oldValue ?? ''} />
+			</p>
+		)
+	}
 	return kind === 'lines' ? (
 		<LinesChange from={entry.oldValue} to={entry.newValue} />
 	) : (
@@ -110,15 +131,29 @@ function HistoryRow({ entry, now }: { entry: HistoryEntry; now: Date }) {
 	const line = (
 		<>
 			<span className={cn('font-medium', entry.actorKind === 'agent' ? 'text-sky-300' : 'text-slate-100')}>{entry.actor}</span>{' '}
-			<span className='text-slate-300'>{text}</span>
-			<time
-				dateTime={entry.at}
-				title={at.toLocaleString('en-GB', { dateStyle: 'medium', timeStyle: 'short' })}
-				className='ml-1.5 whitespace-nowrap tabular-nums text-slate-500'
-				suppressHydrationWarning
-			>
-				· {startedAgo(at, now)}
-			</time>
+			<span className='text-slate-300'>
+				<WholeNumbers text={text} />
+			</span>{' '}
+			<span className='whitespace-nowrap text-slate-500'>
+				<span aria-hidden>· </span>
+				<time
+					dateTime={entry.at}
+					title={at.toLocaleString('en-GB', { dateStyle: 'medium', timeStyle: 'short' })}
+					className='tabular-nums'
+					suppressHydrationWarning
+				>
+					{startedAgo(at, now)}
+				</time>
+				{detail && (
+					<ChevronRight
+						className={cn(
+							'ml-1 inline h-3 w-3 align-[-2px] transition-transform motion-reduce:transition-none',
+							open && 'rotate-90',
+						)}
+						aria-hidden
+					/>
+				)}
+			</span>
 		</>
 	)
 	return (
@@ -133,13 +168,6 @@ function HistoryRow({ entry, now }: { entry: HistoryEntry; now: Date }) {
 						className='min-w-0 flex-1 rounded text-left text-xs leading-5 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-slate-400'
 					>
 						{line}
-						<ChevronRight
-							className={cn(
-								'ml-1 inline h-3 w-3 align-[-2px] text-slate-500 transition-transform motion-reduce:transition-none',
-								open && 'rotate-90',
-							)}
-							aria-hidden
-						/>
 					</button>
 				) : (
 					<p className='min-w-0 flex-1 text-xs leading-5'>{line}</p>

@@ -38,12 +38,30 @@ function read<T>(schema: z.ZodType<T>, stored: string | null): T | null {
 
 export const readMoveStart = (stored: string | null): MoveStart | null => read(StartSchema, stored)
 
-/** A stored move as people and agents read it: from "below #12 Fix login" to "up, above #5 Add tax". */
+type NameNeighbour = (story: NonNullable<MoveNeighbour>) => string
+
+const SHORT_TITLE = 40
+
+function shortTitle(title: string): string {
+	const letters = Array.from(title.trim())
+	if (letters.length <= SHORT_TITLE) return letters.join('')
+	// Whole words only
+	return `${letters
+		.slice(0, SHORT_TITLE)
+		.join('')
+		.replace(/\s+\S*$/, '')}…`
+}
+
+// The board writes story numbers as TR-5; MCP and REST answers have always said #5
+export const forAgents: NameNeighbour = n => `#${n.number} ${n.title}`
+export const forTeam: NameNeighbour = n => `TR-${n.number} ${shortTitle(n.title)}`
+export const forVisitors: NameNeighbour = n => `TR-${n.number}`
+
+/** A stored move in words: from "below TR-12 Fix login" to "up, above TR-5 Add tax". */
 export function moveText(
 	stored: { oldValue: string | null; newValue: string | null },
-	{ titles }: { titles: boolean },
+	name: NameNeighbour,
 ): { oldValue: string | null; newValue: string | null } {
-	const name = (n: NonNullable<MoveNeighbour>) => (titles ? `#${n.number} ${n.title}` : `#${n.number}`)
 	const above = (n: MoveNeighbour) => n && `above ${name(n)}`
 	const below = (n: MoveNeighbour) => n && `below ${name(n)}`
 	const start = readMoveStart(stored.oldValue)

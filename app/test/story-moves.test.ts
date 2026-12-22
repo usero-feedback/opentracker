@@ -127,12 +127,12 @@ describe('a move in history', () => {
 	it('is one row on the moved story: who, up or down, and next to which story', async () => {
 		const { drag, agentMove, history, lines, rows } = await board(['a'], ['b'], ['c'], ['d'])
 		await drag('d', 'a', 'bc')
-		expect(await lines('d')).toEqual(['You moved this up, above #2 b'])
-		expect(await lines('d', 'member')).toEqual(['olive moved this up, above #2 b'])
-		expect(await history('d')).toMatchObject([{ oldValue: 'below #3 c', newValue: 'up, above #2 b', revertible: false }])
+		expect(await lines('d')).toEqual(['You moved this up, above TR-2 b'])
+		expect(await lines('d', 'member')).toEqual(['olive moved this up, above TR-2 b'])
+		expect(await history('d')).toMatchObject([{ oldValue: 'below TR-3 c', newValue: 'up, above TR-2 b', revertible: false }])
 		await agentMove('a', { to: 'backlog_bottom' })
-		expect(await lines('a')).toEqual(['Claude Code moved this down, below #3 c'])
-		expect(await history('a')).toMatchObject([{ oldValue: 'above #4 d' }])
+		expect(await lines('a')).toEqual(['Claude Code moved this down, below TR-3 c'])
+		expect(await history('a')).toMatchObject([{ oldValue: 'above TR-4 d' }])
 		expect(await rows()).toHaveLength(2)
 	})
 
@@ -146,7 +146,7 @@ describe('a move in history', () => {
 		const after = await prisma.story.findMany({ where: { title: 'c' }, select: { id: true, position: true } })
 		expect(after).not.toEqual(before)
 		expect(await rows()).toHaveLength(1)
-		expect(await lines('x')).toEqual(['You moved this up, above #3 c'])
+		expect(await lines('x')).toEqual(['You moved this up, above TR-3 c'])
 	})
 
 	it('is not added to a state change that places the story, between icebox and backlog included', async () => {
@@ -163,7 +163,7 @@ describe('a move in history', () => {
 		const { drag, idOf, lines } = await board(['a'], ['b'], ['c'])
 		await drag('c', '', 'ab')
 		await prisma.story.delete({ where: { id: idOf('a') } })
-		expect(await lines('c')).toEqual(['You moved this up, above #1 a'])
+		expect(await lines('c')).toEqual(['You moved this up, above TR-1 a'])
 	})
 
 	it('cannot be reverted', async () => {
@@ -181,7 +181,7 @@ describe('a run of moves', () => {
 		await drag('e', 'abc', 'd')
 		await drag('e', 'ab', 'cd')
 		await drag('e', '', 'abcd')
-		expect(await history('e')).toMatchObject([{ oldValue: 'below #4 d', newValue: 'up, above #1 a' }])
+		expect(await history('e')).toMatchObject([{ oldValue: 'below TR-4 d', newValue: 'up, above TR-1 a' }])
 		expect(await rows()).toHaveLength(1)
 	})
 
@@ -189,7 +189,7 @@ describe('a run of moves', () => {
 		const { drag, history } = await board(['a'], ['b'], ['c'])
 		await drag('b', '', 'ac')
 		await drag('b', 'ca', '')
-		expect(await history('b')).toMatchObject([{ oldValue: 'below #1 a', newValue: 'down, below #3 c' }])
+		expect(await history('b')).toMatchObject([{ oldValue: 'below TR-1 a', newValue: 'down, below TR-3 c' }])
 	})
 
 	it('leaves nothing when it ends where it began, even if other stories moved around it', async () => {
@@ -207,9 +207,9 @@ describe('a run of moves', () => {
 		await drag('e', 'ab', 'cd', 'member')
 		await agentMove('e', { beforeStoryId: idOf('b') })
 		expect(await lines('e')).toEqual([
-			'Claude Code moved this up, above #2 b',
-			'milo moved this up, above #3 c',
-			'You moved this up, above #4 d',
+			'Claude Code moved this up, above TR-2 b',
+			'milo moved this up, above TR-3 c',
+			'You moved this up, above TR-4 d',
 		])
 		await act({ type: 'togglePriority', storyId: idOf('e') })
 		await agentMove('e', { to: 'backlog_top' })
@@ -219,7 +219,7 @@ describe('a run of moves', () => {
 		await drag('a', 'eb', 'cd')
 		await prisma.storyEvent.updateMany({ where: { storyId: idOf('a') }, data: { createdAt: old } })
 		await drag('a', 'ebc', 'd')
-		expect(await lines('a')).toEqual(['You moved this down, below #3 c', 'You moved this down, below #2 b'])
+		expect(await lines('a')).toEqual(['You moved this down, below TR-3 c', 'You moved this down, below TR-2 b'])
 		expect((await rows()).filter(e => e.storyId === idOf('a'))).toHaveLength(2)
 	})
 
@@ -227,7 +227,7 @@ describe('a run of moves', () => {
 		const { drag, agentMove, lines } = await board(['a'], ['b'], ['c'])
 		await drag('c', 'a', 'b')
 		await agentMove('c', { to: 'backlog_top' })
-		expect(await lines('c')).toEqual(['Claude Code moved this up, above #1 a', 'You moved this up, above #2 b'])
+		expect(await lines('c')).toEqual(['Claude Code moved this up, above TR-1 a', 'You moved this up, above TR-2 b'])
 	})
 
 	it('gets a row of its own when another move was folded in as it was being saved', async () => {
@@ -242,7 +242,7 @@ describe('a run of moves', () => {
 		const db = createTrackerDb(client, projectId, { actor: userActor(owner) })
 		await placeStory(client, db, projectId, idOf('d'), { placement: 'top', column: 'current' })
 		expect(raced).toBe(true)
-		expect(await lines('d')).toEqual(['You moved this up, above #1 a', 'You moved this up, above #2 b'])
+		expect(await lines('d')).toEqual(['You moved this up, above TR-1 a', 'You moved this up, above TR-2 b'])
 	})
 
 	it('keeps every move when two are saved at once', async () => {
@@ -304,7 +304,7 @@ describe('recording a move', () => {
 		}
 		const spot = { above: [idOf('b'), idOf('a')], below: [idOf('c')], at: 1.5 }
 		await placeStory(prisma, slow, projectId, idOf('x'), { placement: 'spot', from: 'current', column: 'current', ...spot })
-		expect(await history('x')).toMatchObject([{ oldValue: 'above #1 a', newValue: 'down, below #2 b' }])
+		expect(await history('x')).toMatchObject([{ oldValue: 'above TR-1 a', newValue: 'down, below TR-2 b' }])
 	})
 })
 
@@ -315,11 +315,11 @@ describe('who sees a move', () => {
 		await agentMove('c', { to: 'backlog_top' })
 		await drag('b', 'c', 'a', 'member')
 		await prisma.story.update({ where: { id: idOf('a') }, data: { title: 'Public one' } })
-		expect(await lines('c', null)).toEqual(['Agent moved this up, above #1'])
-		expect(await lines('b', null)).toEqual(['Member moved this up, above #1'])
+		expect(await lines('c', null)).toEqual(['Agent moved this up, above TR-1'])
+		expect(await lines('b', null)).toEqual(['Member moved this up, above TR-1'])
 		const seen = JSON.stringify([await history('c', null), await history('b', null)])
 		for (const hidden of ['Secret', 'Claude', 'milo', '@']) expect(seen).not.toContain(hidden)
-		expect(await lines('c')).toEqual(['Claude Code moved this up, above #1 Secret one'])
+		expect(await lines('c')).toEqual(['Claude Code moved this up, above TR-1 Secret one'])
 	})
 
 	it('leaves the titles behind when the story moves to another project', async () => {
@@ -337,7 +337,18 @@ describe('who sees a move', () => {
 		)
 	})
 
-	it('gives agents the same words in get_story, and leaves moves out of the activity feed and webhooks', async () => {
+	it('cuts a long title short on the board, and gives agents all that was kept of it', async () => {
+		const { projectId, drag, history, idOf } = await board(['a'], ['b'])
+		const title = `Work out the shipping cost again when the country changes ${'at checkout '.repeat(5)}`
+		await prisma.story.update({ where: { id: idOf('a') }, data: { title } })
+		await drag('b', '', 'a')
+		const cut = 'TR-1 Work out the shipping cost again when…'
+		expect(await history('b')).toMatchObject([{ oldValue: `below ${cut}`, newValue: `up, above ${cut}` }])
+		const story = okOf(await runTool(getStory, { projectId, storyId: idOf('b') }, agent))
+		expect(story.history).toMatchObject([{ newValue: `up, above #1 ${title.slice(0, 100)}` }])
+	})
+
+	it('gives agents the same words in get_story, with # before a number, and leaves moves out of the activity feed and webhooks', async () => {
 		const { projectId, idOf } = await board(['a'], ['b'])
 		const { client } = countingClient(test.db)
 		const queue: QueuedEvent[] = []
@@ -380,7 +391,7 @@ describe('across a deploy', () => {
 		const send = (title: string, order: number) => act({ type: 'reorder', storyId: idOf(title), order, column: 'current' })
 		await send('c', 0.5)
 		await send('a', 0.1)
-		expect(await lines('c')).toEqual(['You moved this up, above #2 b'])
+		expect(await lines('c')).toEqual(['You moved this up, above TR-2 b'])
 		expect(await lines('a')).toEqual([])
 		await send('i', 0.2)
 		expect((await rows()).map(e => e.field)).toEqual(['position', 'state'])

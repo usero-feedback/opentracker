@@ -35,8 +35,8 @@ describe('history lines', () => {
 	})
 
 	it('says which way a story moved and what it is next to, opening to show where it was', () => {
-		expect(describeChange({ field: 'position', oldValue: 'below #12 Fix login', newValue: 'up, above #5 Add tax' })).toEqual({
-			text: 'moved this up, above #5 Add tax',
+		expect(describeChange({ field: 'position', oldValue: 'below TR-12 Fix login', newValue: 'up, above TR-5 Add tax' })).toEqual({
+			text: 'moved this up, above TR-5 Add tax',
 			detail: 'text',
 		})
 		// Its neighbours stayed in the project it came from
