@@ -21,6 +21,7 @@ const story: Story = {
 	blockedReason: null,
 	startedAt: null,
 	startedBy: null,
+	startedByPerson: null,
 	proofUrl: null,
 	requestedBy: null,
 	requestedById: null,

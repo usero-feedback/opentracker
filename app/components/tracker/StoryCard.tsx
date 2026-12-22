@@ -1,7 +1,7 @@
 import { useSortable } from '@dnd-kit/sortable'
 import { CSS } from '@dnd-kit/utilities'
 import { ListChecks, MessageSquare } from 'lucide-react'
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from 'react'
 import { Link, useFetcher, useNavigate } from 'react-router'
 import { cn } from '~/lib/utils'
 import { jsonToFormData } from '~/utils/deserialise'
@@ -223,6 +223,12 @@ export function StoryCard({
 	}
 
 	const isRelease = story.type === 'release'
+	const startedById = useId()
+	const startedByAgent = story.state === 'started' && story.startedAt !== null && story.startedBy !== null
+	// A card is a button, so a screen reader reads only its name and what describes it
+	const describedBy = [startedByAgent && to === undefined && startedById, dragAttributes?.['aria-describedby']]
+		.filter(Boolean)
+		.join(' ')
 
 	return (
 		<div
@@ -242,7 +248,7 @@ export function StoryCard({
 				isDragOverlay && 'shadow-2xl ring-2 ring-blue-400',
 			)}
 			aria-roledescription={dragAttributes?.['aria-roledescription']}
-			aria-describedby={dragAttributes?.['aria-describedby']}
+			aria-describedby={describedBy || undefined}
 			aria-pressed={dragAttributes?.['aria-pressed']}
 			onClick={to === undefined ? handleCardClick : followLink}
 			onKeyDown={to === undefined ? handleKeyDown : undefined}
@@ -338,7 +344,13 @@ export function StoryCard({
 						</div>
 					)}
 					{story.state === 'started' && story.startedAt && story.startedBy && (
-						<StartedBy startedAt={story.startedAt} startedBy={story.startedBy} />
+						<StartedBy
+							id={startedById}
+							startedAt={story.startedAt}
+							agent={story.startedBy}
+							person={story.startedByPerson}
+							isOpen={isExpanded}
+						/>
 					)}
 				</div>
 

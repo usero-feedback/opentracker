@@ -12,15 +12,29 @@ export function startedByFor(access: BoardAccess, startedBy: string | null): str
 	return !seesNames(access) && startedBy !== null ? 'agent' : startedBy
 }
 
+/** The person leads and the agent follows; the agent alone without a person, and a key named like its owner is said once. */
+export function startedByNames(person: string | null | undefined, agent: string): { lead: string; agent: string | null } {
+	// undefined: this page is newer than the data it was sent
+	if (!person) return { lead: agent, agent: null }
+	return { lead: person, agent: person.toLowerCase() === agent.toLowerCase() ? null : agent }
+}
+
 /** Strips key and people names from stories for the public; owners keep only their initials. */
 export function storiesFor<
-	T extends { startedBy: string | null; requestedBy: string | null; requestedById: string | null; owners: StoryOwner[] },
+	T extends {
+		startedBy: string | null
+		startedByPerson: string | null
+		requestedBy: string | null
+		requestedById: string | null
+		owners: StoryOwner[]
+	},
 >(access: BoardAccess, stories: T[]): T[] {
 	return seesNames(access)
 		? stories
 		: stories.map(story => ({
 				...story,
 				startedBy: startedByFor(access, story.startedBy),
+				startedByPerson: null,
 				requestedBy: null,
 				requestedById: null,
 				owners: ownersFor(access, story.owners),

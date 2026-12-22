@@ -23,6 +23,7 @@ function accepted(id: string, acceptedAt: string, points: number | null): Story 
 		blockedReason: null,
 		startedAt: null,
 		startedBy: null,
+		startedByPerson: null,
 		proofUrl: null,
 		requestedBy: null,
 		requestedById: null,

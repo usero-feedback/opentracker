@@ -39,6 +39,7 @@ export function sentStory(form: NewStoryForm): Story {
 		blockedReason: null,
 		startedAt: null,
 		startedBy: null,
+		startedByPerson: null,
 		proofUrl: null,
 		requestedBy: null,
 		requestedById: null,

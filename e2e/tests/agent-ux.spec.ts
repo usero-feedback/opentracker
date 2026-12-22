@@ -96,7 +96,7 @@ test.describe('Agents on the board', () => {
 		await expect(story(page, 'Order email').getByRole('button', { name: 'Accept story' })).toBeVisible()
 	})
 
-	test('a story an agent starts through the MCP shows the key name on its card', async ({ page }) => {
+	test('a story an agent starts through the MCP shows whose agent it is on its card', async ({ page }) => {
 		await page.goto('/profile')
 		await waitForHydration(page)
 		await page.getByRole('button', { name: 'Create a key and copy the command' }).click()
@@ -118,9 +118,13 @@ test.describe('Agents on the board', () => {
 		await page.goto(`/tracker/${projectId}`)
 		await waitForHydration(page)
 		const presence = story(page, 'Apple Pay').getByTestId('started-by')
-		await expect(presence).toContainText('Claude Code')
+		await expect(presence).toContainText(/e2e-[\w-]+ · Claude Code/)
 		await expect(presence).toContainText('now')
-		await expect(presence).toHaveAttribute('aria-label', 'Started by Claude Code just now')
+		await expect(presence).toHaveAttribute('title', /^Started by e2e-[\w-]+ with Claude Code /)
+		// A screen reader hears it with the card, which is a button
+		await expect(page.getByRole('button', { name: 'Story: Apple Pay' })).toHaveAccessibleDescription(
+			/^Started by e2e-[\w-]+ with Claude Code /,
+		)
 
 		await transition(page, 'Apple Pay', 'Finish')
 		await expect(story(page, 'Apple Pay').getByTestId('started-by')).toHaveCount(0)

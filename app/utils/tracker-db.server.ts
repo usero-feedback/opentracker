@@ -130,6 +130,8 @@ export interface Story {
 	startedAt: Date | null
 	/** Display name of the API key that started it; null for a person on the board */
 	startedBy: string | null
+	/** Display name of that key's owner; null for a person's start and for the public */
+	startedByPerson: string | null
 	proofUrl: string | null
 	/** Display name of whoever filed it; null for the public or a deleted account */
 	requestedBy: string | null
@@ -167,7 +169,7 @@ export function stateChanges(
 
 // Relations and columns every story read needs for presence, proof and people
 const PRESENCE_INCLUDE = {
-	startedByKey: { select: { name: true } },
+	startedByKey: { select: { name: true, user: { select: { email: true } } } },
 	requestedBy: { select: { email: true } },
 	owners: OWNERS_INCLUDE,
 } as const
@@ -178,7 +180,7 @@ export const LIST_INCLUDE = { labels: { include: { label: true } }, ...PRESENCE_
 interface PresenceRecord {
 	startedAt: Date | null
 	proofUrl: string | null
-	startedByKey: { name: string } | null
+	startedByKey: { name: string; user: { email: string } } | null
 	requestedById: string | null
 	requestedBy: { email: string } | null
 	owners: Array<{ user: { id: string; email: string } }>
@@ -186,10 +188,11 @@ interface PresenceRecord {
 
 function presenceFields(
 	record: PresenceRecord,
-): Pick<Story, 'startedAt' | 'startedBy' | 'proofUrl' | 'requestedBy' | 'requestedById' | 'owners'> {
+): Pick<Story, 'startedAt' | 'startedBy' | 'startedByPerson' | 'proofUrl' | 'requestedBy' | 'requestedById' | 'owners'> {
 	return {
 		startedAt: record.startedAt,
 		startedBy: record.startedByKey ? keyDisplayName(record.startedByKey.name) : null,
+		startedByPerson: record.startedByKey ? displayName(record.startedByKey.user.email) : null,
 		proofUrl: record.proofUrl,
 		requestedBy: record.requestedBy ? displayName(record.requestedBy.email) : null,
 		requestedById: record.requestedBy ? record.requestedById : null,
@@ -227,7 +230,7 @@ function mapStory(record: {
 	blockedReason: string | null
 	startedAt: Date | null
 	proofUrl: string | null
-	startedByKey: { name: string } | null
+	startedByKey: { name: string; user: { email: string } } | null
 	requestedById: string | null
 	requestedBy: { email: string } | null
 	owners: PresenceRecord['owners']
@@ -285,7 +288,7 @@ interface ListRecord {
 	blockedReason: string | null
 	startedAt: Date | null
 	proofUrl: string | null
-	startedByKey: { name: string } | null
+	startedByKey: { name: string; user: { email: string } } | null
 	requestedById: string | null
 	requestedBy: { email: string } | null
 	owners: PresenceRecord['owners']

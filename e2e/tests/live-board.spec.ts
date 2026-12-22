@@ -96,7 +96,8 @@ test.describe('Live board', () => {
 		page,
 		browser,
 	}) => {
-		await signupFreshUser(page)
+		const { email } = await signupFreshUser(page)
+		const person = email.slice(0, email.indexOf('@'))
 		const projectId = await createProject(page, `Live board ${Date.now()}`)
 		await waitForHydration(page)
 		await setPublic(page)
@@ -104,6 +105,11 @@ test.describe('Live board', () => {
 
 		const other = await page.context().newPage()
 		const guest = await signedOutPage(browser)
+		const sentToGuest: Promise<string>[] = []
+		guest.page.on('response', r => {
+			if (r.url().includes('.data')) sentToGuest.push(r.text().catch(() => ''))
+		})
+		guest.page.on('websocket', ws => ws.on('framereceived', f => sentToGuest.push(Promise.resolve(String(f.payload)))))
 		try {
 			await openBoard(page, projectId)
 			await openBoard(other, projectId)
@@ -117,9 +123,18 @@ test.describe('Live board', () => {
 			for (const board of [page, other, guest.page]) {
 				await expect(story(board, 'Filed by an agent')).toBeVisible({ timeout: 5_000 })
 			}
-			// A public viewer learns an agent is on it, never the owner's key name
-			await expect(story(page, 'Filed by an agent').getByTestId('started-by')).toContainText('Claude Code')
+			// A public viewer learns an agent is on it, never whose or the key's name
+			await expect(story(page, 'Filed by an agent').getByTestId('started-by')).toContainText(`${person} · Claude Code`)
 			await expect(story(guest.page, 'Filed by an agent').getByTestId('started-by')).toContainText('agent')
+			// Nor in the live updates' data, or in a page loaded afresh
+			const fresh = await guest.page.request.get(`/tracker/${projectId}`)
+			const updates = (await Promise.all(sentToGuest)).filter(text => text.includes('Filed by an agent'))
+			expect(updates.length).toBeGreaterThan(0)
+			for (const text of [await fresh.text(), ...(await Promise.all(sentToGuest))]) {
+				expect(text).not.toContain(person)
+				// The page's own data is JSON inside a script, so its quotes are escaped
+				expect(text).not.toMatch(/"Claude Code\\?"/)
+			}
 			await expect(guest.page.getByText('Claude Code')).toHaveCount(0)
 
 			await mcp(page, key, 'update_story', { projectId, storyId, title: 'Renamed by an agent', state: 'finished' })

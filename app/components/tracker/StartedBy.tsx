@@ -1,27 +1,53 @@
-import { startedAgo, startedAgoLong } from '~/utils/agent-presence'
+import { cn } from '~/lib/utils'
+import { startedAgo, startedAgoLong, startedByNames } from '~/utils/agent-presence'
 
-// "claude-laptop · 12m" under a story an agent started; a person's start shows nothing
-export function StartedBy({ startedAt, startedBy }: { startedAt: Date; startedBy: string }) {
+interface StartedByProps {
+	/** Names the full text, for the card's aria-describedby */
+	id: string
+	startedAt: Date
+	agent: string
+	/** null for the public */
+	person: string | null
+	/** An open story has room for the whole line */
+	isOpen?: boolean
+}
+
+// "will · Claude Code · 12m" under a story an agent started; a person's start shows nothing
+export function StartedBy({ id, startedAt, agent, person, isOpen }: StartedByProps) {
 	const now = new Date()
-	const label = `Started by ${startedBy} ${startedAgoLong(startedAt, now)}`
+	const names = startedByNames(person, agent)
+	const label = `Started by ${names.agent === null ? names.lead : `${names.lead} with ${names.agent}`} ${startedAgoLong(startedAt, now)}`
 	return (
 		<div
-			className='flex items-center gap-1.5 mt-1 px-1 text-[11px] leading-4 text-sky-300'
+			// Above the card's link on My work, so the full text shows on hover
+			className='relative mt-1 px-1 text-[11px] leading-4 text-sky-300'
 			title={label}
-			aria-label={label}
 			data-testid='started-by'
-			// The relative time in title and aria-label differs between server and client render
+			// The relative time differs between server and client render
 			suppressHydrationWarning
 		>
-			<span className='relative flex h-1.5 w-1.5 shrink-0' aria-hidden='true'>
-				<span className='absolute inline-flex h-full w-full rounded-full bg-sky-400 opacity-60 motion-safe:animate-ping [animation-duration:2.4s]' />
-				<span className='relative inline-flex h-1.5 w-1.5 rounded-full bg-sky-400' />
+			<span id={id} className='sr-only' suppressHydrationWarning>
+				{label}.
 			</span>
-			<span className='truncate font-medium'>{startedBy}</span>
-			<span className='text-sky-300/50'>·</span>
-			<span className='tabular-nums shrink-0' suppressHydrationWarning>
-				{startedAgo(startedAt, now)}
-			</span>
+			<div className='flex items-start gap-1.5' aria-hidden='true'>
+				<span className='relative mt-[5px] flex h-1.5 w-1.5 shrink-0'>
+					<span className='absolute inline-flex h-full w-full rounded-full bg-sky-400 opacity-60 motion-safe:animate-ping [animation-duration:2.4s]' />
+					<span className='relative inline-flex h-1.5 w-1.5 rounded-full bg-sky-400' />
+				</span>
+				{/* One line, cut from the end so the agent goes before the person, until the card is open or has the keyboard's focus */}
+				<span
+					className={cn(
+						'min-w-0 wrap-anywhere',
+						!isOpen && 'truncate group-focus-visible:whitespace-normal group-has-[a:focus-visible]:whitespace-normal',
+					)}
+				>
+					<span className='font-medium'>{names.lead}</span>
+					{names.agent !== null && <span className='text-slate-400'> · {names.agent}</span>}
+				</span>
+				<span className='shrink-0 self-end tabular-nums text-slate-400' suppressHydrationWarning>
+					· {startedAgo(startedAt, now)}
+				</span>
+			</div>
 		</div>
 	)
 }

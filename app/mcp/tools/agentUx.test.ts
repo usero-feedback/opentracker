@@ -53,6 +53,28 @@ describe('who started a story', () => {
 		expect(new Date(String(story.startedAt)).getTime()).toBeGreaterThanOrEqual(before - 1000)
 	})
 
+	it('the board also gets the key owner, who follows a new email, a renamed key and leaving the project; a revoked key clears both', async () => {
+		const p = await project()
+		const pip = await prisma.user.create({ data: { email: 'pip@example.com', password: 'x' } })
+		await prisma.projectMember.create({ data: { projectId: p, userId: pip.id, role: 'member' } })
+		const pipsAgent = await mcpContext(prisma, pip, 'Codex')
+		const story = await create(p, 'started', pipsAgent)
+		expect(story).not.toHaveProperty('startedByPerson')
+		const names = async () => {
+			const [card] = await createTrackerDb(prisma, p).getCurrentStories()
+			return [card.startedByPerson, card.startedBy]
+		}
+		expect(await names()).toEqual(['pip', 'Codex'])
+
+		await prisma.user.update({ where: { id: pip.id }, data: { email: 'pip.smith@example.com' } })
+		await prisma.apiKey.update({ where: { id: pipsAgent.user.apiKey.id }, data: { name: 'studio mac' } })
+		await prisma.projectMember.deleteMany({ where: { projectId: p, userId: pip.id } })
+		expect(await names()).toEqual(['pip.smith', 'studio mac'])
+
+		await prisma.apiKey.delete({ where: { id: pipsAgent.user.apiKey.id } })
+		expect(await names()).toEqual([null, null])
+	})
+
 	it('shows only the part before @ for a key named like an email', async () => {
 		const p = await project()
 		expect((await create(p, 'started', emailKey)).startedBy).toBe('will')

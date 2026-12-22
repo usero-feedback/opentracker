@@ -926,6 +926,7 @@ export default function Tracker() {
 					state: newState,
 					startedAt: newState === 'started' ? new Date() : story.startedAt,
 					startedBy: newState === 'started' ? null : story.startedBy,
+					startedByPerson: newState === 'started' ? null : story.startedByPerson,
 					acceptedAt: newState === 'accepted' ? (story.acceptedAt ?? new Date()) : null,
 					// Starting a story nobody owns makes it yours, as the server will
 					owners: newState === 'started' && story.owners.length === 0 && me ? [me] : story.owners,
