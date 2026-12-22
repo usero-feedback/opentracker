@@ -423,7 +423,7 @@ describe('visitors, history and webhooks', () => {
 })
 
 describe('migration 0028', () => {
-	it('only adds, and what the version before it runs still works', async () => {
+	it('adds a table and changes nothing the version before it reads or writes', async () => {
 		const { db, dispose } = await createEmptyDb()
 		try {
 			const before = MIGRATION_FILES.filter(f => f < '0028')

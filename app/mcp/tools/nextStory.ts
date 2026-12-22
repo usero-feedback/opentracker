@@ -116,21 +116,25 @@ async function waitingStories(
 	type: WorkType | undefined,
 ): Promise<WaitingStory[]> {
 	const open = await prisma.storyBlocker.findMany({ where: openBlocker(projectId), select: { storyId: true } })
-	const stories = await readChunks([...new Set(open.map(b => b.storyId))], chunk =>
-		prisma.story.findMany({
-			// By id alone: with the project or state here too, SQLite walks the whole project instead
-			where: { id: { in: chunk }, ...takeableBy(projectId, userId) },
-			select: {
-				id: true,
-				number: true,
-				title: true,
-				state: true,
-				position: true,
-				blockedReason: true,
-				type: true,
-				projectId: true,
-			},
-		}),
+	const stories = await readChunks(
+		[...new Set(open.map(b => b.storyId))],
+		chunk =>
+			prisma.story.findMany({
+				// By id alone: with the project or state here too, SQLite walks the whole project instead
+				where: { id: { in: chunk }, ...takeableBy(projectId, userId) },
+				select: {
+					id: true,
+					number: true,
+					title: true,
+					state: true,
+					position: true,
+					blockedReason: true,
+					type: true,
+					projectId: true,
+				},
+			}),
+		// Leaves room for takeableBy's own values
+		80,
 	)
 	return stories
 		.filter(
