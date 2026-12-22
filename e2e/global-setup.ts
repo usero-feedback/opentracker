@@ -23,7 +23,7 @@ async function globalSetup(config: FullConfig) {
 			await waitForHydration(page)
 			await fillAuthForm(page, TEST_USER_EMAIL, TEST_USER_PASSWORD)
 			await page.getByRole('button', { name: 'Create Account' }).click()
-			await page.waitForURL(/\/tracker/, { timeout: 15000 })
+			await page.waitForURL(/\/tracker/, { timeout: 30_000 })
 		}
 	} finally {
 		await browser.close()

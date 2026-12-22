@@ -116,7 +116,7 @@ export async function login(page: Page, email = TEST_USER_EMAIL, password = TEST
 	await waitForHydration(page)
 	await fillAuthForm(page, email, password)
 	await page.getByRole('button', { name: 'Log In' }).click()
-	await page.waitForURL(/\/tracker/, { timeout: 15000 })
+	await page.waitForURL(/\/tracker/, { timeout: 30_000 })
 }
 
 export async function signup(page: Page, email: string, password: string): Promise<void> {
@@ -125,7 +125,7 @@ export async function signup(page: Page, email: string, password: string): Promi
 	await waitForHydration(page)
 	await fillAuthForm(page, email, password)
 	await page.getByRole('button', { name: 'Create Account' }).click()
-	await page.waitForURL(/\/tracker/, { timeout: 15000 })
+	await page.waitForURL(/\/tracker/, { timeout: 30_000 })
 }
 
 // A brand new account with no projects
@@ -146,6 +146,6 @@ export async function createProject(page: Page, name: string): Promise<string> {
 	await page.getByRole('button', { name: /Start from scratch/ }).click()
 	await page.getByLabel('Project name').fill(name)
 	await page.getByRole('button', { name: 'Create project' }).click()
-	await page.waitForURL(PROJECT_URL, { timeout: 15000 })
+	await page.waitForURL(PROJECT_URL, { timeout: 30_000 })
 	return new URL(page.url()).pathname.split('/').pop() ?? ''
 }

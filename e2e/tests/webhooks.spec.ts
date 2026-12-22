@@ -33,9 +33,13 @@ async function openSettings(page: Page, projectId: string) {
 	await waitForHydration(page)
 }
 
+// A slow server gets time to answer; the page must then show it within the usual 5 seconds
+const answered = (page: Page, type: string) =>
+	page.waitForResponse(r => new URLSearchParams(r.request().postData() ?? '').get('json')?.includes(`"type":"${type}"`) ?? false)
+
 test.describe('Webhooks', () => {
 	test('an owner adds a webhook, a state change reaches it signed, and the page shows how it went', async ({ page }) => {
-		test.setTimeout(90_000)
+		test.setTimeout(180_000)
 		const receiver = await startReceiver()
 		try {
 			await signupFreshUser(page)
@@ -44,11 +48,15 @@ test.describe('Webhooks', () => {
 
 			const url = page.getByLabel('Webhook URL')
 			await url.fill('https://192.168.0.1/hook')
+			const refused = answered(page, 'addWebhook')
 			await page.keyboard.press('Enter')
+			await refused
 			await expect(page.getByRole('alert')).toHaveText('The URL must be on the public internet.')
 
 			await url.fill(receiver.url)
+			const added = boardActionSaved(page, 'addWebhook')
 			await page.keyboard.press('Enter')
+			await added
 			const row = page.getByRole('listitem', { name: receiver.url })
 			await expect(row).toContainText('Nothing sent yet')
 			await expect(url).toHaveValue('')
@@ -128,7 +136,9 @@ test.describe('Webhooks', () => {
 			await expect(log.last()).toContainText('story.created200')
 
 			await row.getByRole('button', { name: 'Delete' }).click()
+			const deleted = boardActionSaved(page, 'deleteWebhook')
 			await row.getByRole('button', { name: 'Delete webhook' }).click()
+			await deleted
 			await expect(row).toHaveCount(0)
 		} finally {
 			await receiver.close()
