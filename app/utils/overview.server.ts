@@ -1,4 +1,6 @@
 import type { PrismaClient } from '@prisma/client'
+import { isBlocked } from './blockers'
+import { projectBlockers } from './blockers.server'
 import type { MemberRole } from './board-access'
 import { readChunks } from './id-chunks'
 import { groupStoriesIntoIterations } from './iteration-planning'
@@ -98,14 +100,14 @@ export async function projectVelocities(
 	return new Map((await recentAccepts(prisma, projects, now)).map(({ project, velocity }) => [project.id, velocity]))
 }
 
-/** The projects page's numbers, by project id, in four or five queries however many projects; the caller has checked access. */
+/** The projects page's numbers, by project id, in six or seven queries however many projects; the caller has checked access. */
 export async function projectStats(
 	prisma: PrismaClient,
 	projects: readonly StatsProject[],
 	now = new Date(),
 ): Promise<Map<string, ProjectStats>> {
 	const ids = projects.map(p => p.id)
-	const [recent, counts, open] = await Promise.all([
+	const [recent, counts, open, blockers] = await Promise.all([
 		recentAccepts(prisma, projects, now),
 		// Not a _count on the project, which counts every project's stories in the database
 		readChunks(ids, chunk =>
@@ -126,6 +128,7 @@ export async function projectStats(
 				},
 			}),
 		),
+		projectBlockers(prisma, ids),
 	])
 
 	const totals = new Map(counts.map(c => [c.projectId, c._count.id]))
@@ -145,7 +148,7 @@ export async function projectStats(
 				acceptedPoints,
 				plannedPoints: iterations[0]?.totalPoints ?? 0,
 				delivered: stories.filter(s => s.state === 'delivered').length,
-				blocked: stories.filter(s => s.blockedReason !== null).length,
+				blocked: stories.filter(s => isBlocked({ ...s, blockers: blockers.get(s.id) })).length,
 			}
 			return [project.id, stats]
 		}),

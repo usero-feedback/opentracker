@@ -6,6 +6,17 @@ import { keyDisplayName } from './agent-presence'
 import { displayName } from './board-access'
 import { githubLoginOf, githubName } from '~/github/actor'
 import { visitorComments } from '~/github/visitors.server'
+import type { StoryBlocker } from './blockers'
+import {
+	applyBlockers,
+	blockerRemoved,
+	planBlockers,
+	storiesWaitingFor,
+	storyBlockers,
+	withBlockers,
+	type BlockerPlan,
+	type BlockerRefusal,
+} from './blockers.server'
 import { commentCounts } from './comment-counts.server'
 import { readChunks } from './id-chunks'
 import { iterationNumberAt } from './iterations'
@@ -26,6 +37,7 @@ import {
 	asText,
 	fieldChanges,
 	labelChanges,
+	recordRemovals,
 	recordStoryEvents,
 	withKeyNames,
 	type Actor,
@@ -125,8 +137,10 @@ export interface Story {
 	position: number
 	deadline: string | null // ISO date string, only for release type
 	acceptedAt: Date | null
-	/** Why the story is blocked; null when it isn't */
+	/** The typed note on why it is blocked; null when there is none. isBlocked says whether anything blocks it */
 	blockedReason: string | null
+	/** The stories it waits for, accepted ones too, by number; left out when there are none */
+	blockers?: StoryBlocker[]
 	startedAt: Date | null
 	/** Display name of the API key that started it; null for a person on the board */
 	startedBy: string | null
@@ -368,10 +382,23 @@ export async function toListStories(prisma: PrismaClient, records: readonly List
 	}))
 }
 
+/** toListStories, with what each waits for. A whole board reads its project's blockers once instead. */
+export async function listStoriesWithBlockers(prisma: PrismaClient, records: readonly ListRecord[]): Promise<Story[]> {
+	const [stories, blockers] = await Promise.all([
+		toListStories(prisma, records),
+		storyBlockers(
+			prisma,
+			records.map(r => r.id),
+		),
+	])
+	return withBlockers(stories, blockers)
+}
+
 /** These stories by id, for a list; the caller has checked access to each. */
 export async function getListStories(prisma: PrismaClient, ids: readonly string[]): Promise<Map<string, Story>> {
 	const records = await readChunks(ids, chunk => prisma.story.findMany({ where: { id: { in: chunk } }, include: LIST_INCLUDE }))
-	return new Map((await toListStories(prisma, records)).map(story => [story.id, story]))
+	const stories = await listStoriesWithBlockers(prisma, records)
+	return new Map(stories.map(story => [story.id, story]))
 }
 
 // ============================================================================
@@ -464,24 +491,27 @@ export function createTrackerDb(
 
 		async getStoryById(id: string): Promise<Story | undefined> {
 			// Use findFirst with projectId in where clause to combine lookup and ownership check
-			const story = await prisma.story.findFirst({
-				where: { id, projectId },
-				include: {
-					labels: {
-						include: {
-							label: true,
+			const [story, blockers] = await Promise.all([
+				prisma.story.findFirst({
+					where: { id, projectId },
+					include: {
+						labels: {
+							include: {
+								label: true,
+							},
 						},
+						comments: COMMENTS_INCLUDE,
+						...PRESENCE_INCLUDE,
 					},
-					comments: COMMENTS_INCLUDE,
-					...PRESENCE_INCLUDE,
-				},
-			})
+				}),
+				storyBlockers(prisma, [id]),
+			])
 
 			if (!story) {
 				return undefined
 			}
 
-			return mapStory(story)
+			return withBlockers([mapStory(story)], blockers)[0]
 		},
 
 		/** The story a link names, as a list shows it. */
@@ -490,7 +520,7 @@ export function createTrackerDb(
 			if ('number' in link && link.number > 2 ** 31 - 1) return undefined
 			const where = 'number' in link ? { projectId, number: link.number } : { projectId, id: link.id }
 			const story = await prisma.story.findFirst({ where, include: LIST_INCLUDE })
-			return story ? (await toListStories(prisma, [story]))[0] : undefined
+			return story ? (await listStoriesWithBlockers(prisma, [story]))[0] : undefined
 		},
 
 		// Lightweight lookup for transition validation
@@ -530,11 +560,16 @@ export function createTrackerDb(
 		},
 
 		/** Newest first; empty for a story outside this project. */
-		async getStoryHistory(storyId: string, take: number, { moves = true }: { moves?: boolean } = {}): Promise<StoredEvent[]> {
+		async getStoryHistory(
+			storyId: string,
+			take: number,
+			{ moves = true, blockers = true }: { moves?: boolean; blockers?: boolean } = {},
+		): Promise<StoredEvent[]> {
 			const story = await prisma.story.findFirst({ where: { id: storyId, projectId }, select: { id: true } })
 			if (!story) return []
+			const left = [...(moves ? [] : ['position']), ...(blockers ? [] : ['blocker'])]
 			const events = await prisma.storyEvent.findMany({
-				where: { storyId, field: moves ? undefined : { not: 'position' } },
+				where: { storyId, field: { notIn: left } },
 				orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
 				take,
 				select: EVENT_SELECT,
@@ -764,13 +799,21 @@ export function createTrackerDb(
 
 		async deleteStory(id: string): Promise<boolean> {
 			try {
-				const story = (await storySnapshots(prisma, projectId, [id])).get(id)
+				const [snapshots, waiting] = await Promise.all([
+					storySnapshots(prisma, projectId, [id]),
+					storiesWaitingFor(prisma, projectId, id),
+				])
+				const story = snapshots.get(id)
 				// Use deleteMany with projectId in where clause to combine ownership check with delete
 				const result = await prisma.story.deleteMany({
 					where: { id, projectId },
 				})
 				if (result.count > 0) changed()
-				if (result.count > 0 && story) queueWebhook(prisma, projectId, actor, { kind: 'deleted', story })
+				if (result.count > 0 && story) {
+					queueWebhook(prisma, projectId, actor, { kind: 'deleted', story })
+					// Its blocker rows went with it
+					await recordRemovals(prisma, actor, projectId, waiting, blockerRemoved(story.number))
+				}
 				return result.count > 0
 			} catch {
 				return false
@@ -859,6 +902,34 @@ export function createTrackerDb(
 				changed()
 				await recordChanges(id, changes)
 			}
+			return true
+		},
+
+		/** Checks a change to what a story waits for, writing nothing, so a caller with more to save can stop before it does. */
+		planBlockers: (id: string, change: Parameters<typeof planBlockers>[3]) => planBlockers(prisma, projectId, id, change),
+
+		/** Saves what planBlockers allowed. */
+		async applyBlockers(id: string, plan: BlockerPlan): Promise<{ ok: true } | BlockerRefusal> {
+			const result = await applyBlockers(prisma, projectId, id, plan)
+			// Refused after writing too: a board may have loaded meanwhile
+			if (plan.add.length > 0 || plan.remove.length > 0) changed()
+			if (!result.ok) return result
+			await recordChanges(id, result.changes)
+			return { ok: true }
+		},
+
+		/** Makes a story wait for another one here, named by its id or number. */
+		async addBlocker(id: string, blocker: StoryParam): Promise<{ ok: true } | BlockerRefusal> {
+			const plan = await this.planBlockers(id, { add: blocker })
+			return plan.ok ? this.applyBlockers(id, plan) : plan
+		},
+
+		/** Stops a story waiting for another; fine when it already doesn't. False when the story isn't here. */
+		async removeBlocker(id: string, blockerId: string): Promise<boolean> {
+			const story = await this.getStoryState(id)
+			if (!story) return false
+			const blocker = (await storyBlockers(prisma, [id])).get(id)?.find(b => b.id === blockerId)
+			if (blocker) await this.applyBlockers(id, { ok: true, add: [], remove: [blocker] })
 			return true
 		},
 

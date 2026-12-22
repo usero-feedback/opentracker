@@ -305,10 +305,12 @@ const HIDDEN_FROM_VIEWERS: ReadonlySet<StoryField> = new Set([
 
 /** Display names for the reader: the team sees key names, people and every value; the public sees roles, never an email or old text. */
 export function historyEntries(events: StoredEvent[], reader: HistoryReader, current: CurrentValues): HistoryEntry[] {
-	return events.flatMap(event => {
+	return events.flatMap((event, i) => {
 		if (!isStoryField(event.field)) return []
 		const kind = actorKindOf(event, reader)
-		const valuesHidden = !seesNames(reader.access) && HIDDEN_FROM_VIEWERS.has(event.field)
+		// A blocker from before a move between projects is a number in the other one
+		const isElsewhere = event.field === 'blocker' && events.slice(0, i).some(newer => newer.field === 'project')
+		const valuesHidden = !seesNames(reader.access) && (HIDDEN_FROM_VIEWERS.has(event.field) || isElsewhere)
 		const entry = { field: event.field, oldValue: event.oldValue, newValue: event.newValue }
 		// Visitors get the number of the story it went next to, not the title it had then
 		const shown = event.field === 'position' ? moveText(event, seesNames(reader.access) ? forTeam : forVisitors) : event

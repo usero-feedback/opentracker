@@ -7,6 +7,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '~
 import { Textarea } from '~/components/ui/textarea'
 import { Input } from '~/components/ui/input'
 import { Markdown } from '~/components/ui/markdown'
+import { blockedText } from '~/utils/blockers'
 import { formDataToJson, jsonToFormData } from '~/utils/deserialise'
 import { isProofUrl } from '~/utils/proof-url'
 import { storyLink } from '~/utils/story-link'
@@ -14,7 +15,7 @@ import { parseTasks, setTaskDone } from '~/utils/tasks'
 import { storyTypeConfig, storyStateConfig } from './constants'
 import { inDialog, pickerPoints, useBoardViewer } from './BoardAccess'
 import { isEstimable } from '~/utils/project-settings'
-import { BlockedBanner, BlockedForm, confirmAcceptBlocked, useBlockedReason } from './Blocked'
+import { BlockedBanner, BlockedForm, BlockerList, confirmAcceptBlocked, useBlockedReason, useStoryBlockers } from './Blocked'
 import { CommentSection } from './CommentSection'
 import { SaveMark } from './SaveMark'
 import { StoryHistory } from './StoryHistory'
@@ -88,6 +89,7 @@ export function ExpandedStoryDetails({ story, allLabels, onClose }: ExpandedStor
 	useKeptFocus(descriptionKey, editorRef, isEditingDescription)
 	const [copied, setCopied] = useState<'id' | 'link' | null>(null)
 	const blocked = useBlockedReason(story)
+	const waiting = useStoryBlockers(story)
 	const [editingBlocked, setEditingBlocked] = useState(false)
 
 	const type = asStoryType(storyType.value)
@@ -244,6 +246,8 @@ export function ExpandedStoryDetails({ story, allLabels, onClose }: ExpandedStor
 					)
 				)}
 
+				<BlockerList blockers={waiting.open} onRemove={waiting.remove} />
+
 				{/* Metadata Table */}
 				<div className='border-b border-slate-700'>
 					<div className={rowClass}>
@@ -326,7 +330,7 @@ export function ExpandedStoryDetails({ story, allLabels, onClose }: ExpandedStor
 						<Select
 							value={shownState}
 							onValueChange={v => {
-								if (v === 'accepted' && !confirmAcceptBlocked(blocked.reason)) return
+								if (v === 'accepted' && !confirmAcceptBlocked(blockedText({ blockedReason: blocked.reason, blockers: story.blockers }))) return
 								state.commit(v)
 							}}
 						>

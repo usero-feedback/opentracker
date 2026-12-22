@@ -18,6 +18,8 @@ export const STORY_FIELDS = [
 	'imported',
 	// Its place in the list; the values are JSON, see story-moves.ts
 	'position',
+	// A story it waits for, as "TR-12"
+	'blocker',
 ] as const
 export type StoryField = (typeof STORY_FIELDS)[number]
 

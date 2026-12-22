@@ -9,6 +9,11 @@ export function parseStoryParam(value: string | null): StoryParam | null {
 	return { id: trimmed }
 }
 
+/** A story as someone types it: 12, #12 or TR-12 is its number, anything else an id. */
+export function parseStoryRef(value: string): StoryParam {
+	return parseStoryParam(value.trim().replace(/^#/, '')) ?? { id: value }
+}
+
 export const namesStory =
 	(param: StoryParam) =>
 	(story: { id: string; number: number }): boolean =>

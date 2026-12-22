@@ -1,8 +1,9 @@
 import { OctagonX } from 'lucide-react'
 import { useState } from 'react'
-import { useFetcher } from 'react-router'
+import { Link, useFetcher } from 'react-router'
 import { cn } from '~/lib/utils'
 import { BLOCKED_REASON_MAX } from '~/utils/blocked'
+import { openBlockers, storyName, type StoryBlocker } from '~/utils/blockers'
 import { formDataToJson, jsonToFormData } from '~/utils/deserialise'
 import type { Story } from './types'
 
@@ -16,7 +17,7 @@ export function useBlockedReason(story: Pick<Story, 'id' | 'blockedReason'>) {
 	return { reason, setReason }
 }
 
-/** Accepting a blocked story asks first; true means go ahead. */
+/** Accepting a blocked story asks first; takes blockedText. True means go ahead. */
 export function confirmAcceptBlocked(reason: string | null): boolean {
 	return reason === null || confirm(`This story is blocked: ${reason}\n\nAccept it anyway?`)
 }
@@ -30,6 +31,46 @@ export function BlockedMark({ reason }: { reason: string }) {
 			<OctagonX className='h-3 w-3' aria-hidden />
 			Blocked
 		</span>
+	)
+}
+
+/** Changes what a story waits for; a refusal is toasted by the board. */
+export function useStoryBlockers(story: Pick<Story, 'id' | 'blockers'>) {
+	const fetcher = useFetcher({ key: `blockers-${story.id}` })
+	const send = (change: Record<string, string>) =>
+		fetcher.submit(jsonToFormData({ storyId: story.id, ...change }), { method: 'POST' })
+	return {
+		open: openBlockers(story),
+		busy: fetcher.state !== 'idle',
+		/** An id, or a number as typed: 12, #12, TR-12 */
+		add: (blocker: string) => send({ type: 'addBlocker', blocker }),
+		remove: (blockerId: string) => send({ type: 'removeBlocker', blockerId }),
+	}
+}
+
+/** Plain until it is designed: the stories this one waits for, each with a way to stop waiting. */
+export function BlockerList({ blockers, onRemove }: { blockers: readonly StoryBlocker[]; onRemove?: (id: string) => void }) {
+	if (blockers.length === 0) return null
+	return (
+		<ul className='border-b border-slate-700 px-3 py-2 text-xs text-slate-300' aria-label='Waiting for'>
+			{blockers.map(b => (
+				<li key={b.id} className='flex items-center gap-2 py-0.5'>
+					<Link to={`?story=${b.number}`} className='min-w-0 flex-1 truncate underline underline-offset-2 hover:text-slate-100'>
+						Waiting for {storyName(b.number)} {b.title}
+					</Link>
+					{onRemove && (
+						<button
+							type='button'
+							onClick={() => onRemove(b.id)}
+							className='shrink-0 rounded px-2 py-1 text-slate-400 hover:bg-slate-700 hover:text-slate-100'
+							aria-label={`Stop waiting for ${storyName(b.number)}`}
+						>
+							Remove
+						</button>
+					)}
+				</li>
+			))}
+		</ul>
 	)
 }
 

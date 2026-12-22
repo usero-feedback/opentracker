@@ -1,5 +1,6 @@
 import type { Prisma, PrismaClient } from '@prisma/client'
 import { storedSpelling } from '~/github/comment'
+import { openBlocker } from './blockers.server'
 import { displayName, seesNames, type BoardAccess } from './board-access'
 import { readChunks } from './id-chunks'
 import { MY_WORK_STATES } from './my-work'
@@ -327,7 +328,7 @@ function whereTerm(term: SearchTerm, names: Names, projectId: string, access: Bo
 				case 'requester':
 					return seesNames(access) ? { requestedById: { not: null } } : NOTHING
 				case 'blocker':
-					return { blockedReason: { not: null } }
+					return { OR: [{ blockedReason: { not: null } }, { blockedBy: { some: openBlocker(projectId) } }] }
 				case 'comment':
 					return { comments: { some: {} } }
 			}

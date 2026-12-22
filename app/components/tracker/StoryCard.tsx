@@ -5,6 +5,7 @@ import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from
 import { Link, useFetcher, useNavigate } from 'react-router'
 import { cn } from '~/lib/utils'
 import { jsonToFormData } from '~/utils/deserialise'
+import { blockedText } from '~/utils/blockers'
 import { labelChip } from '~/utils/label-colors'
 import { taskProgress } from '~/utils/tasks'
 import { useBoardPeople, useBoardViewer } from './BoardAccess'
@@ -163,7 +164,7 @@ export function StoryCard({
 	const stateButton = getStateButton(story)
 	const tasks = countedTasks === undefined ? taskProgress(story.description) : countedTasks
 	const navigate = useNavigate()
-	const blockedReason = useBlockedReason(story).reason
+	const blocked = blockedText({ blockedReason: useBlockedReason(story).reason, blockers: story.blockers })
 
 	// Accepted stories are locked, as in Pivotal
 	const canDrag = !readOnly && draggable && story.state !== 'accepted'
@@ -310,12 +311,12 @@ export function StoryCard({
 						</div>
 					)}
 					{isRelease && <ReleaseDates projected={projectedDate} deadline={story.deadline} />}
-					{(story.labels.length > 0 || story.commentCount > 0 || tasks || blockedReason !== null) && (
+					{(story.labels.length > 0 || story.commentCount > 0 || tasks || blocked !== null) && (
 						<div className='flex flex-wrap items-center gap-1 mt-1'>
-							{blockedReason !== null && (
+							{blocked !== null && (
 								// Above the card's link, so the reason shows on hover
 								<span className='relative inline-flex'>
-									<BlockedMark reason={blockedReason} />
+									<BlockedMark reason={blocked} />
 								</span>
 							)}
 							{story.labels.map(label => (
@@ -374,7 +375,7 @@ export function StoryCard({
 							<>
 								<button
 									onClick={() => {
-										if (confirmAcceptBlocked(blockedReason)) handleStateTransition('accept')
+										if (confirmAcceptBlocked(blocked)) handleStateTransition('accept')
 									}}
 									disabled={busy}
 									className='px-3 py-1.5 text-xs font-medium rounded bg-accept hover:bg-accept-hover text-white transition-colors'

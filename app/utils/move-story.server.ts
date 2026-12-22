@@ -2,6 +2,7 @@ import type { PrismaClient } from '@prisma/client'
 import { carryPrivateRepo } from '~/github/repos.server'
 import { projectChanged } from '~/live/notify.server'
 import { queueWebhook } from '~/webhooks/queue.server'
+import { blockerRemoved, storiesWaitingFor } from './blockers.server'
 import { iterationNumberAt } from './iterations'
 import { listMembers } from './members.server'
 import { importedPivotalId } from './pivotal-id'
@@ -9,7 +10,7 @@ import { canOwnStories } from './owners'
 import { replaceOwners } from './owners.server'
 import { CALENDAR_SELECT, projectCalendar } from './project-settings'
 import { applyStoryState } from './story-state'
-import { recordStoryEvents, type Actor, type StoryChange } from './story-events.server'
+import { recordRemovals, recordStoryEvents, type Actor, type StoryChange } from './story-events.server'
 import { movePrefix, storedMove } from './story-moves'
 import { createWithRetry, reserveStoryNumber } from './story-number'
 import { createTrackerDb, type Label, type Story, type StoryState } from './tracker-db.server'
@@ -69,7 +70,7 @@ export async function moveStory(
 	// Re-placing it in the target is part of the move, not a state change of its own
 	const target = createTrackerDb(prisma, toProjectId, { actor, record: false })
 	const placement = movePlacement(story)
-	const [labelIds, project, from, presence] = await Promise.all([
+	const [labelIds, project, from, presence, waiting] = await Promise.all([
 		labelsInTarget(prisma, toProjectId, story.labels),
 		prisma.project.findUniqueOrThrow({
 			where: { id: toProjectId },
@@ -77,6 +78,7 @@ export async function moveStory(
 		}),
 		prisma.project.findUniqueOrThrow({ where: { id: fromProjectId }, select: { name: true } }),
 		prisma.story.findUniqueOrThrow({ where: { id: storyId }, select: { startedAt: true, startedByKeyId: true } }),
+		storiesWaitingFor(prisma, fromProjectId, storyId),
 	])
 	const calendar = projectCalendar(project)
 	const currentIteration = iterationNumberAt(calendar, new Date())
@@ -110,6 +112,9 @@ export async function moveStory(
 				pivotalId: story.pivotalId ?? importedPivotalId(story.description),
 				position,
 				labels: { deleteMany: {}, create: labelIds.map(id => ({ label: { connect: { id } } })) },
+				// A story only waits for others in its own project
+				blockedBy: { deleteMany: {} },
+				blocking: { deleteMany: {} },
 			},
 		})
 	})
@@ -128,7 +133,10 @@ export async function moveStory(
 	// Work in flight ends in the state it had; an unstarted story lands in the icebox
 	// The story's history moves with it
 	await prisma.storyEvent.updateMany({ where: { storyId }, data: { projectId: toProjectId } })
-	const changes: StoryChange[] = [{ field: 'project', oldValue: from.name, newValue: project.name }]
+	await recordRemovals(prisma, actor, fromProjectId, waiting, blockerRemoved(story.number))
+	// Before the move itself, as these are numbers in the old project
+	const changes: StoryChange[] = (story.blockers ?? []).map(b => blockerRemoved(b.number))
+	changes.push({ field: 'project', oldValue: from.name, newValue: project.name })
 	const finalState = placement.column === 'current' ? placement.state : fields.state
 	if (finalState !== story.state) changes.push({ field: 'state', oldValue: story.state, newValue: finalState })
 	changes.push(...ownersDropped)

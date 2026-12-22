@@ -89,8 +89,8 @@ function typedValue(field: string, value: string | null): Value {
 	return field === 'requester' ? displayName(value) : value
 }
 
-// One entry per label or owner added or removed
-const SET_FIELDS: ReadonlySet<string> = new Set(['label', 'owner'])
+// One entry per label, owner or blocker added or removed
+const SET_FIELDS: ReadonlySet<string> = new Set(['label', 'owner', 'blocker'])
 
 /** A field changed twice in one request goes from its first value to its last. */
 function mergeChanges(changes: StoryChange[]): StoryChange[] {

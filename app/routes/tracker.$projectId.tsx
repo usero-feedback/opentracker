@@ -32,6 +32,7 @@ import { Button } from '~/components/ui/button'
 import { placeAt, placeStory } from '~/utils/place-story.server'
 import { createTrackerDb, type NewStory, type TextEdits } from '~/utils/tracker-db.server'
 import { BLOCKED_REASON_MAX } from '~/utils/blocked'
+import { projectBlockers, withBlockers } from '~/utils/blockers.server'
 import { deadlineArg } from '~/utils/deadline'
 import { normaliseLabelName } from '~/utils/label-colors'
 import {
@@ -62,7 +63,7 @@ import { runBoardAction } from '~/utils/board-action'
 import { deserialise, jsonToFormData, formDataToJson } from '~/utils/deserialise'
 import { epicDescriptionArg, epicNameArg, epicRankArg } from '~/utils/epics'
 import { createEpic, deleteEpic, listEpics, updateEpic } from '~/utils/epics.server'
-import { namesStory, parseStoryParam } from '~/utils/story-link'
+import { namesStory, parseStoryParam, parseStoryRef } from '~/utils/story-link'
 import { needsBoardLoad } from '~/utils/board-url'
 import { fillPivotalIdsLater } from '~/utils/pivotal-id.server'
 import { visitorView } from '~/github/visitors.server'
@@ -201,12 +202,13 @@ export const loader = async ({ params, request, context }: LoaderFunctionArgs) =
 		const counted = <T extends { type: string; points: number | null }>(stories: T[]): T[] =>
 			stories.map(story => ({ ...story, points: countedPoints(story, project) }))
 		const openEpicId = url.searchParams.get('epic')
-		const [currentStories, iceboxStories, acceptedStories, doneStories, acceptedRows, labels, stats, members, epics, openEpic] =
+		const [currentStories, iceboxStories, acceptedStories, doneStories, blockers, acceptedRows, labels, stats, members, epics, openEpic] =
 			await Promise.all([
 				trackerDb.getCurrentStories(),
 				trackerDb.getIceboxStories(),
 				trackerDb.getDoneStories(currentIterationStart),
 				url.searchParams.get('view') === 'done' ? trackerDb.getDoneStories() : null,
+				projectBlockers(prisma, [projectId]),
 				trackerDb.getAcceptedPoints(),
 				trackerDb.getAllLabels(),
 				trackerDb.getStats(),
@@ -242,7 +244,7 @@ export const loader = async ({ params, request, context }: LoaderFunctionArgs) =
 		const listedAndLinked = unlisted ? [...loaded, unlisted] : loaded
 		const forVisitor = access === 'public' ? await visitorView(prisma, projectId, listedAndLinked) : null
 		const shown = (stories: typeof loaded) => {
-			const visible = storiesFor(access, counted(stories))
+			const visible = withBlockers(storiesFor(access, counted(stories)), blockers)
 			return forVisitor ? visible.map(forVisitor) : visible
 		}
 		return data<TrackerLoaderData>({
@@ -406,6 +408,18 @@ const ActionSchema = z.discriminatedUnion('type', [
 		storyId: z.string(),
 		// null unblocks
 		reason: z.string().trim().min(1).max(BLOCKED_REASON_MAX).nullable(),
+	}),
+	z.object({
+		// Makes the story wait for another one in this project
+		type: z.literal('addBlocker'),
+		storyId: z.string(),
+		// Its id, or its number as people write it: 12, #12 or TR-12
+		blocker: z.string().trim().min(1).max(100),
+	}),
+	z.object({
+		type: z.literal('removeBlocker'),
+		storyId: z.string(),
+		blockerId: z.string(),
 	}),
 	z.object({
 		// Sets one history change's field back to its old value, as a new change
@@ -676,6 +690,17 @@ export const action = async ({ params, request, context }: ActionFunctionArgs) =
 			case 'setBlocked': {
 				const story = await trackerDb.updateStory(actionData.storyId, { blockedReason: actionData.reason })
 				if (!story) return data({ error: 'Story not found' }, { status: 404 })
+				break
+			}
+			case 'addBlocker': {
+				const result = await trackerDb.addBlocker(actionData.storyId, parseStoryRef(actionData.blocker))
+				if (!result.ok) return data({ error: result.error }, { status: result.status })
+				break
+			}
+			case 'removeBlocker': {
+				if (!(await trackerDb.removeBlocker(actionData.storyId, actionData.blockerId))) {
+					return data({ error: 'Story not found' }, { status: 404 })
+				}
 				break
 			}
 			case 'revert': {

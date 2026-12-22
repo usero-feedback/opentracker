@@ -24,6 +24,8 @@ const Query = z.object({
 	limit: z.coerce.number().int().min(1).max(500).default(HISTORY_PAGE),
 	// A tab opened before moves were recorded doesn't ask for them, and can't show one
 	moves: z.literal('1').optional(),
+	// A tab opened before stories could wait for each other doesn't ask for these changes, and breaks on one
+	blockers: z.literal('1').optional(),
 })
 
 // One story's changes for its open card, loaded when History is expanded; the board's live reloads refresh it
@@ -42,10 +44,13 @@ export const loader = async ({ params, request, context }: LoaderFunctionArgs) =
 	if (!project || !access) throw new Response('Project not found', { status: 404 })
 
 	const db = createTrackerDb(prisma, projectId)
-	const { story: storyId, limit, moves } = query.data
+	const { story: storyId, limit, moves, blockers } = query.data
 	const [story, events, members] = await Promise.all([
 		db.getStoryById(storyId),
-		db.getStoryHistory(storyId, limit + 1, { moves: moves !== undefined }),
+		db.getStoryHistory(storyId, limit + 1, {
+			moves: moves !== undefined,
+			blockers: blockers !== undefined,
+		}),
 		prisma.projectMember.findMany({ where: { projectId }, select: { userId: true, role: true } }),
 	])
 	if (!story) throw new Response('Story not found', { status: 404 })
