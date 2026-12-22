@@ -41,14 +41,18 @@ async function saveMove(
 			select: { id: true, field: true, oldValue: true, newValue: true, actorUserId: true, actorKeyId: true, createdAt: true },
 		}),
 		prisma.story.findMany({
-			where: { projectId, id: { in: [start.above, start.below, end.above, end.below].flatMap(s => s?.id ?? []) } },
-			select: { id: true, number: true, title: true },
+			// By id alone: with the project too, D1 reads every story in it
+			where: { id: { in: [start.above, start.below, end.above, end.below].flatMap(s => s?.id ?? []) } },
+			select: { id: true, title: true, projectId: true },
 		}),
 	])
 	const neighbour = (story: Placed | undefined): MoveNeighbour => {
 		if (!story) return null
 		// Deleted or moved away since: its number still says it wasn't the end of the list
-		return neighbourOf({ number: story.number, title: titled.find(t => t.id === story.id)?.title ?? '' })
+		return neighbourOf({
+			number: story.number,
+			title: titled.find(t => t.id === story.id && t.projectId === projectId)?.title ?? '',
+		})
 	}
 	const to = { above: neighbour(end.above), below: neighbour(end.below) }
 	// None means the end of the list, so a neighbour that has left it keeps an id that matches nothing
