@@ -137,6 +137,11 @@ export default function Privacy() {
 							opentracker stores the first two. It uses the domain only to check that Google can vouch for the address.
 						</p>
 						<p>
+							I use them to sign you in and to know which account is yours. They're sent over an encrypted connection and kept in
+							a Cloudflare database, which encrypts what it stores. They stay there until your account is deleted, and you can
+							email <Email /> to ask for that.
+						</p>
+						<p>
 							opentracker never sees your Google password. It has no access to your Gmail, your Drive or anything else in your
 							Google account.
 						</p>
