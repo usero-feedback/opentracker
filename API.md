@@ -139,7 +139,9 @@ accepted or not, then stories with it in their text. The other filters still app
 			"iteration": 3,
 			"deadline": null,
 			"acceptedAt": null,
+			"blocked": true,
 			"blockedReason": null,
+			"blockedBy": [{ "id": "5a1d7c22-90be-4f0e-8d35-0c1f2b7f6a01", "number": 38, "title": "Session store", "state": "started" }],
 			"startedAt": "2026-12-18T09:12:44.120Z",
 			"startedBy": "Claude Code",
 			"requestedBy": "ana",
@@ -161,6 +163,9 @@ accepted or not, then stories with it in their text. The other filters still app
 	"nextOffset": null
 }
 ```
+
+`blockedReason` is a typed note, `blockedBy` the stories it waits for, accepted ones included. `blocked` is true while there is a
+note or a story in `blockedBy` whose `state` isn't `accepted`. `query=is:blocked` finds them.
 
 While `hasMore` is true, ask again with `offset` set to `nextOffset`.
 
@@ -234,7 +239,8 @@ curl "https://tracker.usero.io/api/projects/clxyz123abc/activity?limit=50" \
 - `actorType` is `person`, `apiKey` (by its name), `import` or `github` (whoever [pushed or merged](docs/github.md), by their
   login).
 - `field` is `created`, `title`, `description`, `type`, `points`, `priority`, `deadline`, `blockedReason`, `proofUrl`, `state`,
-  `label`, `owner`, `requester`, `project` (moved from another project) or `imported`. Values are text, cut at 500 characters.
+  `label`, `owner`, `requester`, `project` (moved from another project), `imported` or `blocker` (a story it waits for, as
+  `TR-12`). Values are text, cut at 500 characters.
 - Comments and deleted stories are not in it. A [webhook](docs/webhooks.md) sends both.
 - Moves up or down a list are not in it either; they are in each story's `history`. A move between the icebox and the backlog is a
   `state` change.

@@ -21,7 +21,7 @@ A search covers the whole project and answers in board order: Current, Backlog, 
 | `requester:sam`, `requested_by:` | Who asked for it, the same way                                                                        |
 | `mywork:`, `mywork:sam`          | What you, or they, own that is planned or under way                                                   |
 | `id:12,187000109`                | Numbers here or old Pivotal ids, accepted or not                                                      |
-| `is:blocked`                     | Blocked stories (`has:blocker` too)                                                                   |
+| `is:blocked`                     | Has a note on what blocks it, or waits for a story that isn't accepted yet (`has:blocker` too)        |
 | `has:label`, `no:label`          | With or without a `label`, `epic`, `owner`, `requester`, `blocker` or `comment`; plurals work         |
 | `label:""`                       | The same as `no:label`; also for epic, owner and requester                                            |
 | `includedone:true`               | Accepted stories too                                                                                  |

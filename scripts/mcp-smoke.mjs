@@ -98,6 +98,44 @@ check('update_story sets blockedReason', blocked.blockedReason === 'Waiting on k
 const unblocked = await call('update_story', { projectId, storyId: finished.id, blockedReason: null })
 check('blockedReason null unblocks', unblocked.blockedReason === null, unblocked)
 
+// A story waits for another until that one is accepted
+const waits = await call('create_project', { name: `smoke blockers ${Date.now()}` })
+const [gated, gate] = [
+	await call('create_story', { projectId: waits.id, title: 'Gated', state: 'unstarted' }),
+	await call('create_story', { projectId: waits.id, title: 'Gate', state: 'unstarted' }),
+]
+const waiting = await call('update_story', { projectId: waits.id, storyId: gated.id, blockedBy: [gate.id] })
+check('update_story sets blockedBy', waiting.blocked === true && waiting.blockedBy[0]?.number === gate.number, waiting)
+const loop = await call('update_story', { projectId: waits.id, storyId: gate.id, blockedBy: [gated.id] })
+check('a loop of blockers is refused', loop.error?.includes('wait for each other'), loop)
+const foreign = await call('update_story', { projectId: waits.id, storyId: gate.id, blockedBy: [finished.id] })
+check("another project's story can't block", typeof foreign.error === 'string', foreign)
+const passed = await call('next_story', { projectId: waits.id })
+check(
+	'next_story passes over a waiting story and says what it waits for',
+	passed.story?.id === gate.id && passed.skipped[0]?.id === gated.id && passed.skipped[0].waitsFor[0]?.id === gate.id,
+	passed,
+)
+const stuck = await call('next_story', { projectId: waits.id })
+check('next_story explains an empty answer', stuck.story === null && stuck.message.includes(`waits for #${gate.number}`), stuck)
+const waitPlan = await call('get_plan', { projectId: waits.id })
+check(
+	'get_plan names the open blocker',
+	waitPlan.currentIteration.stories.find(s => s.id === gated.id)?.blockedBy[0]?.number === gate.number,
+	waitPlan.currentIteration,
+)
+const isBlocked = await call('list_stories', { projectId: waits.id, query: 'is:blocked' })
+check('is:blocked finds a waiting story', isBlocked.totalCount === 1 && isBlocked.stories[0].id === gated.id, isBlocked)
+await call('update_story', { projectId: waits.id, storyId: gate.id, state: 'accepted' })
+const freed = await call('get_story', { projectId: waits.id, storyId: gated.id })
+check(
+	'accepting the blocker unblocks the story by itself',
+	freed.blocked === false && freed.blockedBy[0]?.state === 'accepted' && freed.history.some(h => h.field === 'blocker'),
+	freed,
+)
+const resumed = await call('next_story', { projectId: waits.id })
+check('next_story then hands it out', resumed.story?.id === gated.id && resumed.skipped.length === 0, resumed)
+
 await call('create_story', { projectId, title: 'Icebox tail' })
 const board = await call('list_stories', { projectId, limit: 200 })
 const firstIcebox = board.stories.findIndex(s => s.state === 'unscheduled')

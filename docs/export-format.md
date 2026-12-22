@@ -26,7 +26,7 @@ Validation lives in `app/utils/project-export/format.ts` (zod); this page and th
     {
       "id", "number", "pivotalId", "type", "title", "description", "state", "points", "priority", "iteration", "position",
       "labels": ["label name"],
-      "deadline", "blockedReason", "proofUrl", "requester", "owners": ["email"], "startedBy",
+      "deadline", "blockedReason", "blockedBy": [number], "proofUrl", "requester", "owners": ["email"], "startedBy",
       "createdAt", "updatedAt", "acceptedAt", "startedAt",
       "comments": [{ "id", "author", "githubLogin", "body", "createdAt" }],
       "history": [{ "at", "actor", "actorType", "field", "from", "to" }]
@@ -43,6 +43,8 @@ Validation lives in `app/utils/project-export/format.ts` (zod); this page and th
 - `points`: usually a value on the project's `pointScale`, or null. An estimate made before the scale changed keeps its value.
 - `labels` on a story are names from the top-level `labels` list, sorted.
 - `epics` are in priority order. `label` names the epic and is one of `labels`; every story with that label is in the epic.
+- `blockedReason` is a typed note. `blockedBy` are the numbers of the stories it waits for, accepted ones included; each blocks until its
+  `state` is accepted. A file made before this field has none.
 - `startedBy` is the API key name of the agent that started the story.
 - Stories are in number order, one per line. Comments and history are oldest first.
 
@@ -78,7 +80,9 @@ One row per change to one field. `from` and `to` are text, `null` meaning none.
   `github` (`actor` is the GitHub login that pushed or merged). A server from before `github` existed refuses a file with one.
 - `field`: created, title, description, type, points, priority, deadline, blockedReason, proofUrl, state, label (added is
   null → name, removed is name → null), owner (the same, with emails), requester (emails), project (moved between projects),
-  imported, position.
+  imported, position, blocker.
+- `blocker`: a story it waits for, by number: added is null → `TR-12`, removed is `TR-12` → null. A server from before `blocker`
+  existed refuses a file with one.
 - `position`: a move up or down its list. `from` and `to` are JSON: `{"above", "below", "at"}` for where it stood and
   `{"move", "above", "below"}` for where it went. `above` and `below` are the stories next to it then (`{"number", "title"}` or null),
   `move` is `up` or `down`, `at` its old `position`. After a move between projects only `move` is left. A server from before
@@ -94,10 +98,11 @@ One row per change to one field. `from` and `to` are text, `null` meaning none.
   only member at that point, so everyone else stays as text in the story's `imported` row, and their history keeps their name.
 - Older versions let a release have a `deadline` that is no real date, such as 2026-02-31. The import leaves out just that date,
   counts it in the result line and keeps it as text in the story's `imported` row.
+- A number in `blockedBy` that isn't in the file, or that would make stories wait for each other, is left out.
 - Agents in history and `startedBy` match your API keys by name; anyone else's keep their name in history. A name doesn't prove
   whose agent it was, so the card of a story started before the import shows the agent without a person.
 - Stories go up in chunks that fit a Worker request, like the Pivotal CSV import. If a chunk fails the half-made project is
   deleted. One story can carry up to 2,000 comments and 6,000 history rows. For a story with more, the export leaves out its
   oldest `position` rows first.
-- A file with a newer `version` than this server knows is refused. Unknown fields are ignored and the settings, `epics`, `owners`,
+- A file with a newer `version` than this server knows is refused. Unknown fields are ignored and the settings, `epics`, `owners`, `blockedBy`,
   `pivotalId` and `githubLogin` have defaults, so adding a field keeps version 1; renaming, removing or changing the meaning of one bumps it.
