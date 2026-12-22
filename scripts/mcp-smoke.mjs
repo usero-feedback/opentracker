@@ -20,6 +20,12 @@ async function call(name, args) {
 	})
 	const body = await res.json()
 	const block = body.result?.content?.[0]?.text
+	// The script makes more calls than a key may in a minute
+	const wait = body.result?.isError ? /^Rate limit: .* Retry in (\d+)s/.exec(block)?.[1] : undefined
+	if (wait !== undefined) {
+		await new Promise(resolve => setTimeout(resolve, (Number(wait) + 1) * 1000))
+		return call(name, args)
+	}
 	if (body.result?.isError) return { error: block }
 	return JSON.parse(block)
 }
@@ -106,8 +112,8 @@ const [gated, gate] = [
 ]
 const waiting = await call('update_story', { projectId: waits.id, storyId: gated.id, blockedBy: [gate.id] })
 check('update_story sets blockedBy', waiting.blocked === true && waiting.blockedBy[0]?.number === gate.number, waiting)
-const loop = await call('update_story', { projectId: waits.id, storyId: gate.id, blockedBy: [gated.id] })
-check('a loop of blockers is refused', loop.error?.includes('wait for each other'), loop)
+const ring = await call('update_story', { projectId: waits.id, storyId: gate.id, blockedBy: [gated.id] })
+check('a loop of blockers is refused', ring.error?.includes('wait for each other'), ring)
 const foreign = await call('update_story', { projectId: waits.id, storyId: gate.id, blockedBy: [finished.id] })
 check("another project's story can't block", typeof foreign.error === 'string', foreign)
 const passed = await call('next_story', { projectId: waits.id })
