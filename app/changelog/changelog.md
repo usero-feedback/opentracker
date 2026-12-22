@@ -9,6 +9,7 @@ Shipped something people will notice? Add a line under today's date, newest date
 
 ## 2026-12-23
 
+- Block a story with another story, or with a note. When the other story is accepted, yours unblocks by itself.
 - Small grey text, labels and buttons are easier to read. A label in any colour, even black or navy, now shows up on its card.
 
 ## 2026-12-22
@@ -27,7 +28,6 @@ Shipped something people will notice? Add a line under today's date, newest date
 - Coding agents can read the plan: what lands in which iteration, and which releases are running late. They can also reorder the
   backlog and set a release's deadline.
 - When an agent is working on a story, its card says whose agent it is. The public still only sees "agent".
-- Block a story with another story, or with a note. When the other story is accepted, yours unblocks by itself.
 - Move stories with the keyboard. Space picks one up, the arrows move it, Space drops it.
 - A story you drag lands next to the ones you saw, even if an agent is moving stories there at the same time.
 - Move a story twice in a row and it goes straight to where you put it. The second move used to wait for the first to save.

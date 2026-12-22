@@ -88,8 +88,8 @@ for until they are accepted, and the agent leaves its notes with `add_comment`. 
 teammate owns and those waiting for another story, started for it so two agents never take the same one), does the work, marks it
 `finished` and calls `next_story` again; `my_work` lists its own work across every project. Delivered, accepted and rejected are
 the review steps a human usually takes on the board; a reject can carry a one-line reason, saved as a comment. Every change to a
-story is kept in its history, which `get_story` returns and the open story shows, with a revert on each one but moves up or down
-the list. Details, transport and the env var config in [docs/mcp.md](docs/mcp.md).
+story is kept in its history, which `get_story` returns and the open story shows, with a revert on changes to its fields, state
+and labels. Details, transport and the env var config in [docs/mcp.md](docs/mcp.md).
 
 A REST API reads projects, stories and activity and creates stories, with the same keys: see [API.md](API.md). Webhooks send a
 project's changes to your own URL as signed JSON, see [docs/webhooks.md](docs/webhooks.md).
