@@ -7,6 +7,7 @@ import { getPlan } from '~/mcp/tools/getPlan'
 import { getStory } from '~/mcp/tools/getStory'
 import { listStories } from '~/mcp/tools/listStories'
 import { moveStory } from '~/mcp/tools/moveStory'
+import { reorderStory } from '~/mcp/tools/reorderStory'
 import { claimStory, nextStory, pickNext } from '~/mcp/tools/nextStory'
 import { updateStory } from '~/mcp/tools/updateStory'
 import type { McpContext } from '~/mcp/types'
@@ -113,9 +114,12 @@ async function act(body: Record<string, unknown>) {
 	const result = await action({ request, params: { projectId }, context })
 	return { status: result.init?.status ?? 200, error: 'error' in result.data ? result.data.error : null }
 }
-async function history(id: string, { as = cookie, asks = true }: { as?: string | null; asks?: boolean } = {}) {
+async function history(
+	id: string,
+	{ as = cookie, asks = true, moves = false }: { as?: string | null; asks?: boolean; moves?: boolean } = {},
+) {
 	const headers = new Headers(as ? { Cookie: as } : {})
-	const url = `http://localhost/tracker/${projectId}/history?story=${id}${asks ? '&blockers=1' : ''}`
+	const url = `http://localhost/tracker/${projectId}/history?story=${id}${asks ? '&blockers=1' : ''}${moves ? '&moves=1' : ''}`
 	return (await historyLoader({ request: new Request(url, { headers }), params: { projectId }, context })).data.entries
 }
 
@@ -419,6 +423,51 @@ describe('visitors, history and webhooks', () => {
 				],
 			},
 		])
+	})
+})
+
+describe('next to moves in history and whose agent is on a story', () => {
+	it('leaves out either kind of change a tab does not ask for, and a run of moves hides no blocker from an agent', async () => {
+		const ids = [await add(1), await add(2), await add(3)]
+		const [a, b] = ids
+		await setBlockedBy(a, [b])
+		okOf(await runTool(reorderStory, { projectId, storyId: a, to: 'backlog_bottom' }, me))
+		const fields = async (asks: boolean, moves: boolean) => (await history(a, { asks, moves })).map(h => h.field)
+		expect(await fields(true, true)).toEqual(['position', 'blocker'])
+		expect(await fields(true, false)).toEqual(['blocker'])
+		expect(await fields(false, true)).toEqual(['position'])
+		expect(await fields(false, false)).toEqual([])
+		await prisma.storyEvent.createMany({
+			data: Array.from({ length: 30 }, () => ({ storyId: a, projectId, actorLabel: 'x', field: 'position', newValue: '{}' })),
+		})
+		const { history: seen } = z
+			.object({ history: z.array(z.object({ field: z.string() })) })
+			.parse(okOf(await runTool(getStory, { projectId, storyId: a }, me)))
+		expect(seen.map(h => h.field)).toEqual([...Array.from({ length: 5 }, () => 'position'), 'blocker'])
+	})
+
+	it('a move to another project takes the links off and leaves the old neighbours behind', async () => {
+		const target = await newProject(true)
+		const [a, b] = [await add(1), await add(2)]
+		await setBlockedBy(a, [b])
+		okOf(await runTool(reorderStory, { projectId, storyId: a, to: 'backlog_bottom' }, me))
+		okOf(await runTool(moveStory, { projectId, storyId: a, toProjectId: target }, me))
+		const rows = await prisma.storyEvent.findMany({ where: { storyId: a, field: 'position' } })
+		expect(rows).toMatchObject([{ oldValue: null, newValue: '{"move":"down","above":null,"below":null}' }])
+		expect(await prisma.storyBlocker.count({ where: { storyId: a } })).toBe(0)
+		projectId = target
+		const seen = await history(a, { as: null, moves: true })
+		expect(JSON.stringify(seen)).not.toMatch(/TR-2|Story 2/)
+	})
+
+	it('names the person behind the agent to the team and never to a visitor, on a story that waits', async () => {
+		const [a, b] = [await add(1), await add(2)]
+		await setBlockedBy(a, [b])
+		await runTool(updateStory, { projectId, storyId: a, state: 'started' }, me)
+		expect((await board())(a)).toMatchObject({ startedByPerson: 'me', blockers: [{ id: b }] })
+		const seen = (await board(null))(a)
+		expect(seen).toMatchObject({ startedBy: 'agent', startedByPerson: null, blockers: [{ id: b }] })
+		expect(JSON.stringify(seen)).not.toContain('me@example')
 	})
 })
 
