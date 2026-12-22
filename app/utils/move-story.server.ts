@@ -10,6 +10,7 @@ import { replaceOwners } from './owners.server'
 import { CALENDAR_SELECT, projectCalendar } from './project-settings'
 import { applyStoryState } from './story-state'
 import { recordStoryEvents, type Actor, type StoryChange } from './story-events.server'
+import { movePrefix, storedMove } from './story-moves'
 import { createWithRetry, reserveStoryNumber } from './story-number'
 import { createTrackerDb, type Label, type Story, type StoryState } from './tracker-db.server'
 
@@ -127,6 +128,13 @@ export async function moveStory(
 	// Work in flight ends in the state it had; an unstarted story lands in the icebox
 	// The story's history moves with it
 	await prisma.storyEvent.updateMany({ where: { storyId }, data: { projectId: toProjectId } })
+	// The stories it was moved next to stay behind, and their titles with them
+	for (const move of ['up', 'down'] as const) {
+		await prisma.storyEvent.updateMany({
+			where: { storyId, field: 'position', newValue: { startsWith: movePrefix(move) } },
+			data: { oldValue: null, newValue: storedMove({ move, above: null, below: null }) },
+		})
+	}
 	const changes: StoryChange[] = [{ field: 'project', oldValue: from.name, newValue: project.name }]
 	const finalState = placement.column === 'current' ? placement.state : fields.state
 	if (finalState !== story.state) changes.push({ field: 'state', oldValue: story.state, newValue: finalState })

@@ -161,7 +161,7 @@ export function StoryHistory({ storyId }: { storyId: string }) {
 	const [open, setOpen] = useState(false)
 	const [limit, setLimit] = useState(PAGE)
 	const fetcher = useFetcher<HistoryAnswer>({ key: `history-${storyId}` })
-	const url = `/tracker/${projectId}/history?story=${encodeURIComponent(storyId)}&limit=${limit}`
+	const url = `/tracker/${projectId}/history?story=${encodeURIComponent(storyId)}&limit=${limit}&moves=1`
 	// Loads once per open or page; after that the router reloads it with the board
 	const load = useRef(fetcher.load)
 	load.current = fetcher.load

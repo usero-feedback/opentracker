@@ -1,7 +1,9 @@
 import type { PrismaClient } from '@prisma/client'
+import type { StoryMove } from './record-move.server'
 import {
 	columnOfState,
 	compareCurrentOrder,
+	comparePosition,
 	dropNeighbours,
 	dropSlot,
 	endPosition,
@@ -15,7 +17,7 @@ import {
 } from './story-position'
 import type { createTrackerDb, StoryState } from './tracker-db.server'
 
-type TrackerDb = Pick<ReturnType<typeof createTrackerDb>, 'getStoryState' | 'reorderStory' | 'makeRoomBetween'>
+type TrackerDb = Pick<ReturnType<typeof createTrackerDb>, 'getStoryState' | 'reorderStory' | 'makeRoomBetween' | 'recordMove'>
 
 /** Next to another story, in whichever list that one is in, at one end of a list, or where the board's own drop saw it go. */
 export type StoryPlace =
@@ -61,13 +63,32 @@ function spotBetween(above: OpenStory | undefined, below: OpenStory | undefined,
 	return below ? below.position - 2 * spread : endPosition(column) + spread
 }
 
-/** Drops a story where a drag on the board would put it, from the positions as they are now. */
+/** Drops a story where a drag on the board would put it, from the positions as they are now, and records who moved it. */
 export async function placeStory(
 	prisma: PrismaClient,
 	db: TrackerDb,
 	projectId: string,
 	id: string,
 	place: StoryPlace,
+): Promise<PlacedStory> {
+	const saved: SavedMove = { move: null }
+	const placed = await findPlace(prisma, db, projectId, id, place, saved)
+	if (saved.move) await db.recordMove(saved.move)
+	return placed
+}
+
+/** What a placement saved within one list; null when it saved nothing or changed the story's state, which has its own row. */
+interface SavedMove {
+	move: StoryMove | null
+}
+
+async function findPlace(
+	prisma: PrismaClient,
+	db: TrackerDb,
+	projectId: string,
+	id: string,
+	place: StoryPlace,
+	saved: SavedMove,
 ): Promise<PlacedStory> {
 	const notOpen = async (storyId: string): Promise<PlacedStory> => {
 		const found = await db.getStoryState(storyId)
@@ -116,16 +137,26 @@ export async function placeStory(
 				const reason = moved.status === 404 ? 'missing' : moved.status === 400 ? 'accepted' : 'busy'
 				return { ok: false, reason, error: moved.error }
 			}
+			if (own !== -1 && columnOfState(moved.from) === column) {
+				saved.move ??= {
+					storyId: id,
+					start: { above: peers[own - 1], below: peers[own + 1], at: story.position },
+					others,
+					slot: own,
+				}
+			}
 		}
+		// Saved again when the others shifted meanwhile: it still started where the first save found it
+		if (saved.move) saved.move = { ...saved.move, others, slot: below ? others.indexOf(below) : others.length }
 
 		const after = (await openStories(prisma, projectId)).filter(s => columnOf(s) === column)
 		const now = after.findIndex(s => s.id === id)
 		if (place.placement === 'spot') {
-			const saved = after[now]
+			const landed = after[now]
 			// The others were shifted as this was saved, so look for the spot again; if this one was moved, that stands.
 			// Not compared exactly, as D1 rounds the last digits
-			const isWhereSaved = saved !== undefined && Math.abs(saved.position - position) < MIN_GAP
-			if (isWhereSaved && !fitsDrop(groupIn(after, saved, column).peers, id, place)) continue
+			const isWhereSaved = landed !== undefined && Math.abs(landed.position - position) < MIN_GAP
+			if (isWhereSaved && !fitsDrop(groupIn(after, landed, column).peers, id, place)) continue
 			return { ok: true, above: after[now - 1]?.id ?? null, below: after[now + 1]?.id ?? null, exact: true }
 		}
 		const [up, down] = now === -1 ? [undefined, undefined] : [after[now - 1], after[now + 1]]
@@ -138,4 +169,31 @@ export async function placeStory(
 		return { ok: true, above: up?.id ?? null, below: down?.id ?? null, exact: now !== -1 && exact }
 	}
 	return { ok: false, reason: 'busy', error: 'Others kept moving stories at the same time. Try again.' }
+}
+
+/** A drop from a tab opened before drops said what stood around them: the position it worked out, saved as it is. */
+export async function placeAt(
+	prisma: PrismaClient,
+	db: TrackerDb,
+	projectId: string,
+	id: string,
+	position: number,
+	column: BoardColumn,
+): Promise<Awaited<ReturnType<TrackerDb['reorderStory']>>> {
+	const open = await openStories(prisma, projectId)
+	const moved = await db.reorderStory(id, position, column)
+	const story = open.find(s => s.id === id)
+	if ('error' in moved || !story || columnOf(story) !== column || columnOfState(moved.from) !== column) return moved
+	const { peers } = groupIn(open, story, column)
+	const own = peers.indexOf(story)
+	const others = peers.filter(s => s !== story)
+	const slot = others.filter(s => comparePosition(s, { ...story, position }) < 0).length
+	if (slot === own) return moved
+	await db.recordMove({
+		storyId: id,
+		start: { above: peers[own - 1], below: peers[own + 1], at: story.position },
+		others,
+		slot,
+	})
+	return moved
 }

@@ -164,12 +164,27 @@ export function dropSlot(peers: ReadonlyArray<{ id: string; position: number }>,
 	const own = peers.findIndex(s => s.id === id)
 	// Nothing it saw is left in this group, so there is no spot to go to
 	if (own !== -1 && !others.some(s => spot.above.includes(s.id) || spot.below.includes(s.id))) return null
+	const slot = spotSlot(others, spot)
+	return slot === own ? null : slot
+}
+
+/** The spot's index among `others` as they stand now. */
+function spotSlot(others: ReadonlyArray<{ id: string; position: number }>, spot: DropSpot): number {
 	const slots = fittingSlots(others, spot)
 	const byPosition = others.filter(s => s.position < spot.at).length
 	const nearest = slots.reduce((a, b) => (Math.abs(b - byPosition) < Math.abs(a - byPosition) ? b : a))
 	// Dropped at either end, it goes very first or last, whatever joined since
-	const slot = spot.above.length === 0 ? slots[0] : spot.below.length === 0 ? slots[slots.length - 1] : nearest
-	return slot === own ? null : slot
+	return spot.above.length === 0 ? slots[0] : spot.below.length === 0 ? slots[slots.length - 1] : nearest
+}
+
+/** Which way a story now at index `slot` among `others` has gone since it stood at `start`; null when it is back there. */
+export function moveDirection(
+	others: ReadonlyArray<{ id: string; position: number }>,
+	slot: number,
+	start: DropSpot,
+): 'up' | 'down' | null {
+	const from = spotSlot(others, start)
+	return slot === from ? null : slot < from ? 'up' : 'down'
 }
 
 /** Whether a story just dropped is somewhere that fits, though others have been shifted since. */

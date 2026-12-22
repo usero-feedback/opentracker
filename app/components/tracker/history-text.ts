@@ -83,5 +83,11 @@ export function describeChange(entry: Pick<HistoryEntry, 'field' | 'oldValue' | 
 		case 'requester':
 			if (hidden || to === null) return { text: 'changed the requester', detail: null }
 			return { text: `changed the requester to ${displayName(to)}`, detail: null }
+		case 'position':
+			// Reads "up, above #5 Add tax"; opens to show where it stood before
+			return { text: to === null ? 'moved this in the list' : `moved this ${to}`, detail: from === null ? null : 'text' }
 	}
+	entry.field satisfies never
+	// A server newer than this tab can send a kind of change it doesn't know
+	return { text: 'changed this', detail: null }
 }

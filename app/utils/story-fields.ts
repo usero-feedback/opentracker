@@ -16,6 +16,8 @@ export const STORY_FIELDS = [
 	'owner',
 	'requester',
 	'imported',
+	// Its place in the list; the values are JSON, see story-moves.ts
+	'position',
 ] as const
 export type StoryField = (typeof STORY_FIELDS)[number]
 

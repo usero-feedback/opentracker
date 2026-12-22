@@ -98,6 +98,7 @@ export async function revertStoryEvent(db: TrackerDb, eventId: string): Promise<
 		case 'created':
 		case 'project':
 		case 'imported':
+		case 'position':
 			return { error: 'Cannot revert this change', status: 400 }
 	}
 	await db.updateStory(story.id, edits)

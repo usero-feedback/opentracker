@@ -32,6 +32,7 @@ import {
 	type StoredEvent,
 	type StoryChange,
 } from './story-events.server'
+import { recordMove, type StoryMove } from './record-move.server'
 import { savedVersion } from './story-drafts'
 import type { StoryParam } from './story-link'
 import { keepTheirTicks, parseTasks, setTaskDone } from './tasks'
@@ -495,11 +496,11 @@ export function createTrackerDb(
 		},
 
 		/** Newest first; empty for a story outside this project. */
-		async getStoryHistory(storyId: string, take: number): Promise<StoredEvent[]> {
+		async getStoryHistory(storyId: string, take: number, { moves = true }: { moves?: boolean } = {}): Promise<StoredEvent[]> {
 			const story = await prisma.story.findFirst({ where: { id: storyId, projectId }, select: { id: true } })
 			if (!story) return []
 			const events = await prisma.storyEvent.findMany({
-				where: { storyId },
+				where: { storyId, field: moves ? undefined : { not: 'position' } },
 				orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
 				take,
 				select: EVENT_SELECT,
@@ -507,10 +508,10 @@ export function createTrackerDb(
 			return withKeyNames(prisma, events)
 		},
 
-		/** Every story's changes, newest first, from just after `before` on. */
+		/** Every story's changes but moves within a list, newest first, from just after `before` on. */
 		async getActivity(take: number, before?: { at: Date; id: string }) {
 			// The story's project too: an edit racing a move can be recorded under the old one
-			const where: Prisma.StoryEventWhereInput = { projectId, story: { projectId } }
+			const where: Prisma.StoryEventWhereInput = { projectId, story: { projectId }, field: { not: 'position' } }
 			if (before) {
 				where.createdAt = { lte: before.at }
 				where.OR = [{ createdAt: { lt: before.at } }, { id: { lt: before.id } }]
@@ -889,7 +890,7 @@ export function createTrackerDb(
 			id: string,
 			position: number,
 			column: 'current' | 'icebox',
-		): Promise<{ ok: true } | { error: string; status: number }> {
+		): Promise<{ ok: true; from: StoryState } | { error: string; status: number }> {
 			for (let attempt = 0; attempt < 3; attempt++) {
 				const story = await this.getStoryState(id)
 				if (!story) return { error: 'Story not found', status: 404 }
@@ -904,10 +905,13 @@ export function createTrackerDb(
 					fields.state = story.state === 'unscheduled' ? 'unstarted' : story.state
 				}
 				// Started or accepted since the read: look again rather than put it back
-				if (await this.updateStoryFields(id, fields, story.state)) return { ok: true }
+				if (await this.updateStoryFields(id, fields, story.state)) return { ok: true, from: story.state }
 			}
 			return { error: 'Someone else is changing this story. Try again.', status: 409 }
 		},
+
+		/** A move within its list; one that changed the state is in history as that. */
+		recordMove: (move: StoryMove) => (record ? recordMove(prisma, actor, projectId, move) : Promise.resolve()),
 
 		/** Room for a story between two neighbours with none, moving only the crowded ones; `peers` is their list from `below` on, in order. */
 		async makeRoomBetween(

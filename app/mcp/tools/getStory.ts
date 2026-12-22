@@ -1,6 +1,7 @@
 import { keyDisplayName } from '~/utils/agent-presence'
 import { loadProjectedDates, projectedDay } from '~/utils/projected-dates.server'
 import { eventGitHubLogin, type StoredEvent } from '~/utils/story-events.server'
+import { MOVE_FOLD_MS, moveText } from '~/utils/story-moves'
 import { createTrackerDb } from '~/utils/tracker-db.server'
 import { clip, projectIdArg, requireProjectAccess, serializeStory, storyIdArg, type StoryProject } from '../access'
 import { defineTool, type McpContext } from '../types'
@@ -17,13 +18,16 @@ function actorOf(event: StoredEvent) {
 }
 
 export function serializeHistory(events: StoredEvent[]) {
-	return events.map(event => ({
-		at: event.createdAt.toISOString(),
-		...actorOf(event),
-		field: event.field,
-		oldValue: clip(event.oldValue, HISTORY_VALUE_MAX),
-		newValue: clip(event.newValue, HISTORY_VALUE_MAX),
-	}))
+	return events.map(event => {
+		const { oldValue, newValue } = event.field === 'position' ? moveText(event, { titles: true }) : event
+		return {
+			at: event.createdAt.toISOString(),
+			...actorOf(event),
+			field: event.field,
+			oldValue: clip(oldValue, HISTORY_VALUE_MAX),
+			newValue: clip(newValue, HISTORY_VALUE_MAX),
+		}
+	})
 }
 
 /** One story with its comments and newest history, for get_story and the REST API; the caller has checked access. */
@@ -41,7 +45,7 @@ export async function fullStory(ctx: McpContext, project: StoryProject, storyId:
 
 export const getStory = defineTool({
 	name: 'get_story',
-	description: `One story in full: fields (pivotalId is its old Pivotal Tracker id, or null), label names, every comment oldest first, and history: the newest ${HISTORY_LIMIT} changes, newest first, each with at, actor (API key name, person, GitHub login, or "import"), actorType (apiKey, person, github or import), field (created, title, description, type, points, priority, deadline, blockedReason, proofUrl, state, label, project, owner, requester, imported) and oldValue/newValue as text (null for none; a label or owner change has the name or email on one side; long values are cut at ${HISTORY_VALUE_MAX} characters). A rejected story carries rejectionReason, the newest "Rejected: " comment without the prefix (null when the reviewer gave none). A release in the current iteration or backlog has projectedDate, as in list_stories.`,
+	description: `One story in full: fields (pivotalId is its old Pivotal Tracker id, or null), label names, every comment oldest first, and history: the newest ${HISTORY_LIMIT} changes, newest first, each with at, actor (API key name, person, GitHub login, or "import"), actorType (apiKey, person, github or import), field (created, title, description, type, points, priority, deadline, blockedReason, proofUrl, state, label, project, owner, requester, imported, position) and oldValue/newValue as text (null for none; a label or owner change has the name or email on one side; a position change says where the story stood, "below #12 Fix login", and where it went in the same list, "up, above #5 Add tax", and one actor's moves within ${MOVE_FOLD_MS / 60_000} minutes are one change; long values are cut at ${HISTORY_VALUE_MAX} characters). A rejected story carries rejectionReason, the newest "Rejected: " comment without the prefix (null when the reviewer gave none). A release in the current iteration or backlog has projectedDate, as in list_stories.`,
 	inputSchema: { projectId: projectIdArg, storyId: storyIdArg },
 	readOnly: true,
 	handler: async (args, ctx) => {

@@ -29,7 +29,7 @@ import {
 import { Menu, Search } from 'lucide-react'
 import { z } from 'zod'
 import { Button } from '~/components/ui/button'
-import { placeStory } from '~/utils/place-story.server'
+import { placeAt, placeStory } from '~/utils/place-story.server'
 import { createTrackerDb, type NewStory, type TextEdits } from '~/utils/tracker-db.server'
 import { BLOCKED_REASON_MAX } from '~/utils/blocked'
 import { deadlineArg } from '~/utils/deadline'
@@ -648,7 +648,7 @@ export const action = async ({ params, request, context }: ActionFunctionArgs) =
 					})
 					if (!placed.ok) return data({ error: dropRefusal(placed.reason, column) }, { status: 409 })
 				} else if (order !== undefined) {
-					const result = await trackerDb.reorderStory(storyId, order, column)
+					const result = await placeAt(prisma, trackerDb, projectId, storyId, order, column)
 					if ('error' in result) return data({ error: result.error }, { status: result.status })
 				} else return data({ error: 'Invalid action data' }, { status: 400 })
 				break
