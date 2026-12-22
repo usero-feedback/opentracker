@@ -377,34 +377,92 @@ test.describe('Board logic', () => {
 		await expectColumn(page, 'icebox-column', ['A', 'B', 'C'])
 	})
 
-	test('a new story picked up as its save lands on a slow computer stays on the board and in hand', async ({
-		page,
-		browserName,
-	}) => {
-		test.skip(browserName !== 'chromium', 'only Chromium can slow the processor down')
-		test.setTimeout(90_000)
-		const cdp = await page.context().newCDPSession(page)
-		await cdp.send('Emulation.setCPUThrottlingRate', { rate: 4 })
-		await column(page, 'icebox-column').evaluate(el => {
-			const left: string[] = []
-			Object.assign(window, { left })
-			const shown = () => [...el.querySelectorAll('[aria-label^="Story: "]')].map(card => card.getAttribute('aria-label') ?? '')
-			let before = shown()
-			new MutationObserver(() => {
-				const now = shown()
-				left.push(...before.filter(card => !now.includes(card)))
-				before = now
-			}).observe(el, { childList: true, subtree: true })
+	test.describe('on a slow computer', () => {
+		test.skip(({ browserName }) => browserName !== 'chromium', 'only Chromium can slow the processor down')
+		test.beforeEach(async ({ page }) => {
+			test.setTimeout(120_000)
+			const cdp = await page.context().newCDPSession(page)
+			await cdp.send('Emulation.setCPUThrottlingRate', { rate: 4 })
+			// Every card that leaves the page, even for a moment
+			await page.evaluate(() => {
+				const left: string[] = []
+				Object.assign(window, { left })
+				const shown = () =>
+					[...document.querySelectorAll('[data-column] [aria-label^="Story: "]')].map(
+						card => card.getAttribute('aria-label') ?? '',
+					)
+				let before = shown()
+				new MutationObserver(() => {
+					const now = shown()
+					left.push(...before.filter(card => !now.includes(card)))
+					before = now
+				}).observe(document.body, { childList: true, subtree: true })
+			})
 		})
-		for (const title of ['A', 'B', 'C', 'D']) {
-			await addStory(page, title)
-			await pickUp(page, title)
-			await page.waitForTimeout(500)
-			await expect(said(page)).toHaveText(`Picked up ${title}.`)
-			await page.keyboard.press('Escape')
-			await expect(said(page)).toHaveText(`Moving ${title} was cancelled.`)
-		}
-		expect(await page.evaluate(() => ('left' in window ? window.left : null))).toEqual([])
+		const cardsThatLeft = (page: Page) => page.evaluate(() => ('left' in window ? window.left : null))
+
+		test('a new story picked up as its save lands stays on the board and in hand', async ({ page }) => {
+			for (const title of ['A', 'B', 'C', 'D']) {
+				await addStory(page, title)
+				await pickUp(page, title)
+				await page.waitForTimeout(500)
+				await expect(said(page)).toHaveText(`Picked up ${title}.`)
+				await page.keyboard.press('Escape')
+				await expect(said(page)).toHaveText(`Moving ${title} was cancelled.`)
+			}
+			expect(await cardsThatLeft(page)).toEqual([])
+		})
+
+		test('new stories added in a row, moved or deleted straight away do as told, and one that fails to save goes', async ({
+			page,
+		}) => {
+			const row = page.getByRole('textbox', { name: 'Add a story to the Icebox' })
+			const isCreate = (r: Request) => r.method() === 'POST' && (r.postData() ?? '').includes('create')
+			const add = async (title: string) => {
+				await row.fill(title)
+				await row.press('Enter')
+			}
+			const answered = async (title: string) => {
+				const answer = page.waitForResponse(r => isCreate(r.request()))
+				await add(title)
+				await answer
+			}
+			for (const title of ['A', 'B', 'C']) await add(title)
+			await expect(story(page, 'C').getByRole('button', { name: 'Plan story' })).toBeEnabled()
+			await expectColumn(page, 'icebox-column', ['A', 'B', 'C'])
+			expect(await cardsThatLeft(page)).toEqual([])
+
+			// Before the board has reloaded with it
+			await answered('Moved')
+			await pickUp(page, 'Moved')
+			await page.keyboard.press('ArrowLeft')
+			const moved = saved(page, 'reorder')
+			await page.keyboard.press('Space')
+			await moved
+			await expectColumn(page, 'current-column', ['Moved'])
+			expect(await cardsThatLeft(page)).toEqual([])
+
+			// It opens as soon as it has its number
+			await add('Deleted')
+			await expect(story(page, 'Deleted').getByRole('button', { name: 'Plan story' })).toBeEnabled()
+			await story(page, 'Deleted').click()
+			page.once('dialog', dialog => dialog.accept())
+			const deleted = saved(page, 'delete')
+			await story(page, 'Deleted').getByRole('button', { name: 'Delete story' }).click()
+			await deleted
+			await expect(story(page, 'Deleted')).toHaveCount(0)
+			await page.waitForTimeout(1000)
+			expect(await cardsThatLeft(page)).toEqual(['Story: Deleted'])
+
+			await page.route(/\/tracker\/[^/]+\.data/, route => (isCreate(route.request()) ? route.abort() : route.fallback()))
+			await add('Failed')
+			await expect(row).toHaveValue('Failed')
+			await expect(story(page, 'Failed')).toHaveCount(0)
+
+			await reload(page)
+			await expectColumn(page, 'current-column', ['Moved'])
+			await expectColumn(page, 'icebox-column', ['A', 'B', 'C'])
+		})
 	})
 
 	test('a move is announced where it really lands, and says so when it is refused', async ({ page }) => {

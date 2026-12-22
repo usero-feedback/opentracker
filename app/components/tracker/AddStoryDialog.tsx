@@ -1,5 +1,5 @@
 import { useState, useEffect } from 'react'
-import { useFetcher } from 'react-router'
+import { useSubmit } from 'react-router'
 import { Calendar } from 'lucide-react'
 import { Button } from '~/components/ui/button'
 import { Input } from '~/components/ui/input'
@@ -10,6 +10,7 @@ import { Label } from '~/components/ui/label'
 import { jsonToFormData } from '~/utils/deserialise'
 import { isEstimable } from '~/utils/project-settings'
 import { useBoardViewer } from './BoardAccess'
+import { createFetcherKey, type NewStoryForm } from './new-story'
 import type { StoryType } from './types'
 
 export type AddStoryDestination = 'current' | 'icebox'
@@ -19,7 +20,8 @@ interface AddStoryDialogProps {
 	/** Typed in the column's add row before opening the full form */
 	initialTitle?: string
 	onClose: () => void
-	onAdded?: (destination: AddStoryDestination, storyId: string) => void
+	/** `saved` settles once the board has reloaded with the story, or the save failed */
+	onAdded: (destination: AddStoryDestination, story: NewStoryForm, saved: Promise<void>) => void
 	onCloseAutoFocus?: (event: Event) => void
 }
 
@@ -32,7 +34,7 @@ export function AddStoryDialog({ destination, initialTitle = '', onClose, onAdde
 	const onOpenChange = (next: boolean) => {
 		if (!next) onClose()
 	}
-	const fetcher = useFetcher()
+	const submit = useSubmit()
 	const [title, setTitle] = useState('')
 	const [description, setDescription] = useState('')
 	const [storyType, setStoryType] = useState<StoryType>('feature')
@@ -53,27 +55,23 @@ export function AddStoryDialog({ destination, initialTitle = '', onClose, onAdde
 
 	const handleSubmit = (e: React.FormEvent) => {
 		e.preventDefault()
-		const id = crypto.randomUUID() // Generate client-side ID
-		fetcher.submit(
-			jsonToFormData({
-				type: 'create',
-				id,
-				title,
-				description,
-				storyType,
-				points: isEstimable(storyType, { estimateBugsAndChores }) ? points : 'unestimated',
-				deadline: storyType === 'release' ? deadline : '',
-				// Any non-null id means Current; the server picks the iteration and makes it unstarted
-				iterationId: target === 'current' ? 'current' : 'null',
-			}),
-			{ method: 'POST' },
-		)
+		const story: NewStoryForm = {
+			type: 'create',
+			id: crypto.randomUUID(),
+			title,
+			description,
+			storyType,
+			points: isEstimable(storyType, { estimateBugsAndChores }) ? points : 'unestimated',
+			deadline: storyType === 'release' ? deadline : '',
+			iterationId: target === 'current' ? 'current' : 'null',
+		}
+		const saved = submit(jsonToFormData(story), { method: 'POST', navigate: false, fetcherKey: createFetcherKey(story.id) })
 		setTitle('')
 		setDescription('')
 		setStoryType('feature')
 		setPoints('unestimated')
 		setDeadline('')
-		onAdded?.(target, id)
+		onAdded(target, story, saved)
 		onClose()
 	}
 

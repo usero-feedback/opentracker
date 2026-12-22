@@ -1,4 +1,4 @@
-import { startTransition, useDeferredValue, useState, useEffect, useLayoutEffect, useRef, useMemo, useCallback } from 'react'
+import { startTransition, useState, useEffect, useLayoutEffect, useRef, useMemo, useCallback } from 'react'
 import { flushSync } from 'react-dom'
 import type {
 	ActionFunctionArgs,
@@ -73,6 +73,7 @@ import { projectChanged, revokeViewersLater } from '~/live/notify.server'
 import { proofUrlArg } from '~/utils/proof-url'
 import { REJECTION_REASON_MAX, rejectionComment } from '~/utils/rejection'
 import { parsePoints } from '~/components/tracker/story-update'
+import { sentStory, type NewStoryForm } from '~/components/tracker/new-story'
 import {
 	StoryCard,
 	Sidebar,
@@ -726,57 +727,6 @@ export const action = async ({ params, request, context }: ActionFunctionArgs) =
 	}
 }
 
-// One array, so an idle board isn't drawn a second time
-const NO_STORIES: Story[] = []
-
-function usePendingCreates() {
-	const fetchers = useFetchers()
-	return fetchers
-		.filter(f => {
-			// Only include if actively submitting (not idle)
-			if (f.state === 'idle') return false
-			if (!f.formData) return false
-			try {
-				const data = formDataToJson(f.formData)
-				return data.type === 'create'
-			} catch {
-				return false
-			}
-		})
-		.map(f => {
-			const data = formDataToJson(f.formData!)
-			const toCurrent = typeof data.iterationId === 'string' && data.iterationId !== 'null'
-			const storyType = data.storyType as 'feature' | 'bug' | 'chore' | 'release'
-			return {
-				id: data.id as string,
-				number: 0, // Placeholder for optimistic UI - server will assign real number
-				pivotalId: null,
-				title: data.title as string,
-				description: (data.description as string) || '',
-				type: storyType,
-				points: parsePoints(data.points),
-				iteration: null, // Server assigns the current iteration
-				state: toCurrent ? ('unstarted' as const) : ('unscheduled' as const),
-				labels: [],
-				comments: [],
-				commentCount: 0,
-				priority: false,
-				position: 999, // Will be at end
-				deadline: storyType === 'release' && data.deadline ? (data.deadline as string) : null,
-				acceptedAt: null,
-				blockedReason: null,
-				startedAt: null,
-				startedBy: null,
-				proofUrl: null,
-				requestedBy: null,
-				requestedById: null,
-				owners: [],
-				createdAt: new Date(),
-				updatedAt: new Date(),
-			} as Story
-		})
-}
-
 function usePendingDeletes() {
 	const fetchers = useFetchers()
 	return fetchers
@@ -892,9 +842,8 @@ export default function Tracker() {
 	// Moves shown before the board has them, kept until it does
 	const [pendingReordersMap, setPendingReordersMap] = useState<Map<string, PendingReorder>>(new Map())
 
-	const pendingCreates = usePendingCreates()
-	// A finished save leaves the router's list before its reloaded board is drawn, so the story would blink out between
-	const landingCreates = useDeferredValue(pendingCreates.length > 0 ? pendingCreates : NO_STORIES)
+	// Not read from the router's fetchers: a finished save leaves those before its reloaded board is drawn
+	const [sentStories, setSentStories] = useState<Story[]>([])
 	const pendingDeletes = usePendingDeletes()
 	const pendingTransitions = usePendingTransitions()
 
@@ -954,8 +903,8 @@ export default function Tracker() {
 
 	// Map-based optimistic merge
 	const { optimisticCurrentStories, optimisticIceboxStories, optimisticAcceptedStories } = useMemo(() => {
-		// Include doneStories so accepted stories can be shown via the toggle
-		const allStories = [...landingCreates, ...currentStories, ...iceboxStories, ...doneStories, ...pendingCreates]
+		// The server's copy of a new story replaces the one sent. Include doneStories so accepted stories can be shown via the toggle
+		const allStories = [...sentStories, ...currentStories, ...iceboxStories, ...doneStories]
 		const byId = new Map(allStories.map(s => [s.id, s]))
 
 		// Remove pending deletes
@@ -1000,8 +949,7 @@ export default function Tracker() {
 		currentStories,
 		iceboxStories,
 		doneStories,
-		pendingCreates,
-		landingCreates,
+		sentStories,
 		pendingReorders,
 		pendingDeletes,
 		pendingTransitions,
@@ -1451,7 +1399,13 @@ export default function Tracker() {
 		})
 	}
 
-	const handleAdded = (column: AddStoryDestination, storyId: string) => {
+	const handleAdded = (column: AddStoryDestination, form: NewStoryForm, saved: Promise<void>) => {
+		const storyId = form.id
+		setSentStories(prev => [...prev, sentStory(form)])
+		void saved.finally(() => {
+			// In a transition, as the router's own updates are, so it never goes before the board that has the story is drawn
+			startTransition(() => setSentStories(prev => prev.filter(s => s.id !== storyId)))
+		})
 		// Search results would hide the new story
 		search.clear()
 		setAddedIds(prev => new Set(prev).add(storyId))
@@ -2020,9 +1974,9 @@ export default function Tracker() {
 								initialTitle={addStoryTo?.title}
 								onClose={() => setAddStoryTo(null)}
 								onCloseAutoFocus={focusBehindDialog}
-								onAdded={(column, storyId) => {
+								onAdded={(column, story, saved) => {
 									addStoryTo?.clear?.()
-									handleAdded(column, storyId)
+									handleAdded(column, story, saved)
 								}}
 							/>
 						)}

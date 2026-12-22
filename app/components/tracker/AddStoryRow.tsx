@@ -3,11 +3,13 @@ import { useCallback, useEffect, useState } from 'react'
 import { useFetcher, useSubmit } from 'react-router'
 import { jsonToFormData } from '~/utils/deserialise'
 import type { AddStoryDestination } from './AddStoryDialog'
+import { createFetcherKey, type NewStoryForm } from './new-story'
 
 interface AddStoryRowProps {
 	column: AddStoryDestination
 	autoFocus?: boolean
-	onAdded: (column: AddStoryDestination, storyId: string) => void
+	/** `saved` settles once the board has reloaded with the story, or the save failed */
+	onAdded: (column: AddStoryDestination, story: NewStoryForm, saved: Promise<void>) => void
 	/** Opens the full form with what is typed so far; `clear` empties the row once that form adds the story */
 	onDetails: (column: AddStoryDestination, title: string, clear: () => void) => void
 }
@@ -16,8 +18,6 @@ interface SentStory {
 	id: string
 	title: string
 }
-
-const createFetcherKey = (storyId: string) => `create-${storyId}`
 
 // Renders nothing; a mounted useFetcher is what keeps a create's answer once it is done
 function SentStoryResult({ story, onDone }: { story: SentStory; onDone: (story: SentStory, failed: boolean) => void }) {
@@ -50,22 +50,18 @@ export function AddStoryRow({ column, autoFocus, onAdded, onDetails }: AddStoryR
 		e.preventDefault()
 		const trimmed = title.trim()
 		if (!trimmed) return
-		const id = crypto.randomUUID()
-		// A fetcher per story, so adding several quickly never aborts one
-		void submit(
-			jsonToFormData({
-				type: 'create',
-				id,
-				title: trimmed,
-				storyType: 'feature',
-				points: 'unestimated',
-				iterationId: column === 'current' ? 'current' : 'null',
-			}),
-			{ method: 'POST', navigate: false, fetcherKey: createFetcherKey(id) },
-		)
-		setSent(prev => [...prev, { id, title: trimmed }])
+		const story: NewStoryForm = {
+			type: 'create',
+			id: crypto.randomUUID(),
+			title: trimmed,
+			storyType: 'feature',
+			points: 'unestimated',
+			iterationId: column === 'current' ? 'current' : 'null',
+		}
+		const saved = submit(jsonToFormData(story), { method: 'POST', navigate: false, fetcherKey: createFetcherKey(story.id) })
+		setSent(prev => [...prev, { id: story.id, title: trimmed }])
 		setTitle('')
-		onAdded(column, id)
+		onAdded(column, story, saved)
 	}
 
 	return (
