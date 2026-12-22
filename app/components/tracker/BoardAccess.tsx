@@ -1,6 +1,7 @@
-import { createContext, useContext } from 'react'
+import { createContext, useContext, type ReactNode } from 'react'
 import type { BoardPerson, StoryOwner } from '~/utils/owners'
 import { POINT_SCALES } from '~/utils/project-settings'
+import type { Story } from './types'
 
 export interface BoardViewer {
 	readOnly: boolean
@@ -37,6 +38,36 @@ export const BoardPeopleProvider = BoardPeopleContext.Provider
 
 export function useBoardPeople(): BoardPeople {
 	return useContext(BoardPeopleContext)
+}
+
+export interface BoardStories {
+	/** Everything not accepted, in board order */
+	open: readonly Story[]
+	/** Shows a story where it lives on the board; null away from one */
+	openStory: ((story: { number: number; state: string }) => void) | null
+}
+
+const BoardStoriesContext = createContext<BoardStories>({ open: [], openStory: null })
+
+/** The people and stories a card's pickers choose from. */
+export function BoardDataProvider({
+	people,
+	stories,
+	children,
+}: {
+	people: BoardPeople
+	stories: BoardStories
+	children: ReactNode
+}) {
+	return (
+		<BoardPeopleProvider value={people}>
+			<BoardStoriesContext.Provider value={stories}>{children}</BoardStoriesContext.Provider>
+		</BoardPeopleProvider>
+	)
+}
+
+export function useBoardStories(): BoardStories {
+	return useContext(BoardStoriesContext)
 }
 
 /** Esc inside a dialog closes the dialog, not the story open behind it. */

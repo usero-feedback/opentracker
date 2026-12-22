@@ -10,7 +10,7 @@ import { storyLink } from '~/utils/story-link'
 import { storyStateConfig, storyTypeConfig } from './constants'
 import { inDialog, useBoardPeople } from './BoardAccess'
 import { Monogram } from './OwnerStack'
-import { BlockedBanner, BlockerList } from './Blocked'
+import { BlockedPanel } from './Blocked'
 import { CommentSection } from './CommentSection'
 import { EpicMark } from './EpicMark'
 import { PivotalId } from './PivotalId'
@@ -67,8 +67,7 @@ export function ReadOnlyStoryDetails({ story, onClose }: { story: Story; onClose
 				</button>
 			</div>
 
-			{story.blockedReason !== null && <BlockedBanner reason={story.blockedReason} />}
-			<BlockerList blockers={openBlockers(story)} />
+			<BlockedPanel note={story.blockedReason} blockers={openBlockers(story)} />
 
 			<dl className='border-b border-slate-700'>
 				<div className='flex items-center px-3 py-2 border-b border-slate-700'>

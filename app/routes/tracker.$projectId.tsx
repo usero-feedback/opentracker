@@ -86,7 +86,7 @@ import {
 	MobileDrawer,
 	VelocityView,
 	BoardViewerProvider,
-	BoardPeopleProvider,
+	BoardDataProvider,
 	MyWorkView,
 	EpicsView,
 	ShareDialog,
@@ -202,21 +202,32 @@ export const loader = async ({ params, request, context }: LoaderFunctionArgs) =
 		const counted = <T extends { type: string; points: number | null }>(stories: T[]): T[] =>
 			stories.map(story => ({ ...story, points: countedPoints(story, project) }))
 		const openEpicId = url.searchParams.get('epic')
-		const [currentStories, iceboxStories, acceptedStories, doneStories, blockers, acceptedRows, labels, stats, members, epics, openEpic] =
-			await Promise.all([
-				trackerDb.getCurrentStories(),
-				trackerDb.getIceboxStories(),
-				trackerDb.getDoneStories(currentIterationStart),
-				url.searchParams.get('view') === 'done' ? trackerDb.getDoneStories() : null,
-				projectBlockers(prisma, [projectId]),
-				trackerDb.getAcceptedPoints(),
-				trackerDb.getAllLabels(),
-				trackerDb.getStats(),
-				// The pickers' list: only people who can change owners get it
-				canEdit(access) ? listMembers(prisma, projectId) : [],
-				listEpics(prisma, projectId, project),
-				openEpicId === null ? null : prisma.epic.findFirst({ where: { id: openEpicId, projectId }, select: { labelId: true } }),
-			])
+		const [
+			currentStories,
+			iceboxStories,
+			acceptedStories,
+			doneStories,
+			blockers,
+			acceptedRows,
+			labels,
+			stats,
+			members,
+			epics,
+			openEpic,
+		] = await Promise.all([
+			trackerDb.getCurrentStories(),
+			trackerDb.getIceboxStories(),
+			trackerDb.getDoneStories(currentIterationStart),
+			url.searchParams.get('view') === 'done' ? trackerDb.getDoneStories() : null,
+			projectBlockers(prisma, [projectId]),
+			trackerDb.getAcceptedPoints(),
+			trackerDb.getAllLabels(),
+			trackerDb.getStats(),
+			// The pickers' list: only people who can change owners get it
+			canEdit(access) ? listMembers(prisma, projectId) : [],
+			listEpics(prisma, projectId, project),
+			openEpicId === null ? null : prisma.epic.findFirst({ where: { id: openEpicId, projectId }, select: { labelId: true } }),
+		])
 		const epicAccepted = openEpic ? await trackerDb.getAcceptedWithLabel(openEpic.labelId) : []
 
 		const loaded = [...currentStories, ...iceboxStories, ...(doneStories ?? acceptedStories), ...epicAccepted]
@@ -1173,7 +1184,9 @@ export default function Tracker() {
 	}
 
 	// A link scrolls to its story at once; My work opens a story where it lives on the board, its iteration unfolded
-	const [scrollToStory, setScrollToStory] = useState(linkedNumber === null ? null : { number: linkedNumber, smooth: false })
+	const [scrollToStory, setScrollToStory] = useState<{ number: number; smooth: boolean; focus?: boolean } | null>(
+		linkedNumber === null ? null : { number: linkedNumber, smooth: false },
+	)
 	const openOnBoard = (storyNumber: number | null) => {
 		if (storyNumber === null) return
 		const iteration = iterations.find(it => it.stories.some(s => s.number === storyNumber))
@@ -1187,11 +1200,26 @@ export default function Tracker() {
 		setScrollToStory({ number: story.number, smooth: false })
 		boardUrl.openStory(story.number, 'done')
 	}
+	// From a link inside an open story, which goes away with the focus
+	const openLinked = (story: { number: number; state: string }) => {
+		openFound(story)
+		setScrollToStory({ number: story.number, smooth: story.state !== 'accepted', focus: true })
+	}
+	const latestOpenLinked = useRef(openLinked)
+	latestOpenLinked.current = openLinked
+	const boardStories = useMemo(
+		() => ({
+			open: [...optimisticCurrentStories, ...optimisticIceboxStories],
+			openStory: (story: { number: number; state: string }) => latestOpenLinked.current(story),
+		}),
+		[optimisticCurrentStories, optimisticIceboxStories],
+	)
 	useEffect(() => {
 		if (scrollToStory === null || scrollToStory.number !== expandedStoryNumber) return
 		const card = document.querySelector(`[data-story-number="${scrollToStory.number}"]`)
 		if (!card) return
 		const still = !scrollToStory.smooth || window.matchMedia('(prefers-reduced-motion: reduce)').matches
+		if (scrollToStory.focus) card.querySelector<HTMLElement>('[data-card]')?.focus({ preventScroll: true })
 		requestAnimationFrame(() => card.scrollIntoView({ behavior: still ? 'auto' : 'smooth', block: 'start' }))
 		// The rest of Done lands above it, so scroll again once that has loaded
 		if (activeView !== 'done' || allDoneStories !== null) setScrollToStory(null)
@@ -1569,7 +1597,7 @@ export default function Tracker() {
 
 	return (
 		<BoardViewerProvider value={viewer}>
-			<BoardPeopleProvider value={boardPeople}>
+			<BoardDataProvider people={boardPeople} stories={boardStories}>
 				<DndContext
 					id='tracker-dnd'
 					sensors={readOnly ? noSensors : sensors}
@@ -2035,7 +2063,7 @@ export default function Tracker() {
 						<ShareDialog open={showShareDialog} onOpenChange={setShowShareDialog} isPublic={project.isPublic} url={project.url} />
 					)}
 				</DndContext>
-			</BoardPeopleProvider>
+			</BoardDataProvider>
 		</BoardViewerProvider>
 	)
 }

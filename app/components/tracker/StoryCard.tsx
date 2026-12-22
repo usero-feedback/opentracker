@@ -5,12 +5,12 @@ import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from
 import { Link, useFetcher, useNavigate } from 'react-router'
 import { cn } from '~/lib/utils'
 import { jsonToFormData } from '~/utils/deserialise'
-import { blockedText } from '~/utils/blockers'
+import { blockedBy, blockedText } from '~/utils/blockers'
 import { labelChip } from '~/utils/label-colors'
 import { taskProgress } from '~/utils/tasks'
 import { useBoardPeople, useBoardViewer } from './BoardAccess'
 import { OwnerStack, useShownOwners } from './OwnerStack'
-import { BlockedMark, confirmAcceptBlocked, useBlockedReason } from './Blocked'
+import { BlockedMark, confirmAcceptBlocked, useBlocked } from './Blocked'
 import { EpicMark } from './EpicMark'
 import { getStateButton, storyStateConfig, storyTypeConfig } from './constants'
 import { EstimateButtons, needsEstimate } from './EstimateButtons'
@@ -164,7 +164,8 @@ export function StoryCard({
 	const stateButton = getStateButton(story)
 	const tasks = countedTasks === undefined ? taskProgress(story.description) : countedTasks
 	const navigate = useNavigate()
-	const blocked = blockedText({ blockedReason: useBlockedReason(story).reason, blockers: story.blockers })
+	const blocking = useBlocked(story)
+	const blocked = blockedText(blocking)
 
 	// Accepted stories are locked, as in Pivotal
 	const canDrag = !readOnly && draggable && story.state !== 'accepted'
@@ -229,9 +230,14 @@ export function StoryCard({
 
 	const isRelease = story.type === 'release'
 	const startedById = useId()
+	const blockedId = useId()
 	const startedByAgent = story.state === 'started' && story.startedAt !== null && story.startedBy !== null
 	// A card is a button, so a screen reader reads only its name and what describes it
-	const describedBy = [startedByAgent && to === undefined && startedById, dragAttributes?.['aria-describedby']]
+	const describedBy = [
+		blocked !== null && to === undefined && blockedId,
+		startedByAgent && to === undefined && startedById,
+		dragAttributes?.['aria-describedby'],
+	]
 		.filter(Boolean)
 		.join(' ')
 
@@ -314,10 +320,7 @@ export function StoryCard({
 					{(story.labels.length > 0 || story.commentCount > 0 || tasks || blocked !== null) && (
 						<div className='flex flex-wrap items-center gap-1 mt-1'>
 							{blocked !== null && (
-								// Above the card's link, so the reason shows on hover
-								<span className='relative inline-flex'>
-									<BlockedMark reason={blocked} />
-								</span>
+								<BlockedMark id={blockedId} text={blocked} by={blockedBy(blocking).join(', ')} isOpen={isExpanded} />
 							)}
 							{story.labels.map(label => (
 								<span
@@ -375,7 +378,7 @@ export function StoryCard({
 							<>
 								<button
 									onClick={() => {
-										if (confirmAcceptBlocked(blocked)) handleStateTransition('accept')
+										if (confirmAcceptBlocked(blocking)) handleStateTransition('accept')
 									}}
 									disabled={busy}
 									className='px-3 py-1.5 text-xs font-medium rounded bg-accept hover:bg-accept-hover text-white transition-colors'
@@ -457,7 +460,7 @@ export function StoryCard({
 					{readOnly ? (
 						<ReadOnlyStoryDetails story={story} onClose={() => onExpand?.(null)} />
 					) : (
-						<ExpandedStoryDetails story={story} allLabels={allLabels ?? []} onClose={() => onExpand?.(null)} />
+						<ExpandedStoryDetails story={story} blocked={blocking} allLabels={allLabels ?? []} onClose={() => onExpand?.(null)} />
 					)}
 				</div>
 			)}

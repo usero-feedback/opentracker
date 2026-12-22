@@ -55,9 +55,9 @@ test.describe('Tasks, blockers, CSV export and shortcuts', () => {
 		// Block with a reason, then unblock
 		card = await open(page, title)
 		await card.getByRole('button', { name: 'Mark blocked' }).click()
-		await card.getByLabel('Blocked reason').fill('Waiting on bank keys')
+		await card.getByRole('combobox', { name: 'Blocked by' }).fill('Waiting on bank keys')
 		const blocked = posted(page, 'setBlocked')
-		await card.getByLabel('Blocked reason').press('Enter')
+		await card.getByRole('combobox', { name: 'Blocked by' }).press('Enter')
 		await blocked
 		await expect(card.getByRole('button', { name: 'Waiting on bank keys' })).toBeVisible()
 		await page.keyboard.press('Escape')
@@ -67,7 +67,7 @@ test.describe('Tasks, blockers, CSV export and shortcuts', () => {
 
 		card = await open(page, title)
 		const unblocked = posted(page, 'setBlocked')
-		await card.getByRole('button', { name: 'Unblock' }).click()
+		await card.getByRole('button', { name: 'Remove note' }).click()
 		await unblocked
 		await expect(card.getByRole('button', { name: 'Mark blocked' })).toBeVisible()
 		await page.keyboard.press('Escape')

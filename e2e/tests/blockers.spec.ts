@@ -32,18 +32,18 @@ test.describe('Stories that wait for other stories', () => {
 
 			await mcp(page, key, 'update_story', { projectId, storyId: ship.id, blockedBy: [sign.id] })
 			for (const board of [page, guest]) {
-				await expect(story(board, 'Ship it').getByTitle(`Waiting for TR-${sign.number}`)).toHaveText('Blocked', {
+				await expect(story(board, 'Ship it').getByTitle(`Blocked by TR-${sign.number} Sign the contract`)).toHaveText('Blocked', {
 					timeout: 10_000,
 				})
 				await expect(story(board, 'Sign the contract').getByText('Blocked', { exact: true })).toHaveCount(0)
 			}
 			await story(guest, 'Ship it').getByText('Ship it', { exact: true }).click()
-			await expect(guest.getByRole('link', { name: `Waiting for TR-${sign.number} Sign the contract` })).toBeVisible()
-			await expect(guest.getByRole('button', { name: /Stop waiting/ })).toHaveCount(0)
+			await expect(guest.getByRole('link', { name: `TR-${sign.number} Sign the contract` })).toBeVisible()
+			await expect(guest.getByRole('button', { name: /blocker/ })).toHaveCount(0)
 
 			await mcp(page, key, 'update_story', { projectId, storyId: sign.id, state: 'accepted' })
 			for (const board of [page, guest]) {
-				await expect(board.getByText(`Waiting for TR-${sign.number}`)).toHaveCount(0, { timeout: 10_000 })
+				await expect(board.getByRole('group', { name: 'Blocked by' })).toHaveCount(0, { timeout: 10_000 })
 				await expect(board.getByText('Blocked', { exact: true })).toHaveCount(0, { timeout: 10_000 })
 			}
 		} finally {
@@ -69,7 +69,7 @@ test.describe('Stories that wait for other stories', () => {
 		})
 		const accept = story(page, 'First').getByRole('button', { name: 'Accept story' })
 		await accept.click()
-		await expect.poll(() => asked).toEqual([`This story is blocked: Waiting for TR-${gate.number}\n\nAccept it anyway?`])
+		await expect.poll(() => asked).toEqual([`This story is blocked by TR-${gate.number} Gate\n\nAccept it anyway?`])
 		await expect(accept).toBeVisible()
 		answer = true
 		const accepted = boardActionSaved(page, 'transition')
@@ -80,12 +80,131 @@ test.describe('Stories that wait for other stories', () => {
 		const card = story(page, 'Second')
 		await card.getByText('Second', { exact: true }).click()
 		const removed = boardActionSaved(page, 'removeBlocker')
-		await card.getByRole('button', { name: `Stop waiting for TR-${gate.number}` }).click()
+		await card.getByRole('button', { name: `Remove blocker TR-${gate.number}` }).click()
 		await removed
 		await page.keyboard.press('Escape')
 		await expect(card.getByText('Blocked', { exact: true })).toHaveCount(0)
 		await card.getByRole('button', { name: 'Accept story' }).click()
 		await expect(card).toHaveCount(0)
 		expect(asked).toHaveLength(2)
+	})
+
+	test('one picker takes a story by title or number, or a note, all from the keyboard', async ({ page }) => {
+		test.setTimeout(60_000)
+		await signupFreshUser(page)
+		const projectId = await createProject(page, `Picking ${Date.now()}`)
+		const key = await createApiKey(page)
+		const add = async (title: string, state: string) =>
+			Saved.parse(await mcp(page, key, 'create_story', { projectId, title, state }))
+		const launch = await add('Launch', 'started')
+		const contract = await add('Sign the contract', 'started')
+		const posters = await add('Print posters', 'unscheduled')
+		const party = await add('Party', 'unstarted')
+		await mcp(page, key, 'update_story', { projectId, storyId: party.id, blockedBy: [launch.id] })
+		await openBoard(page, projectId, `?story=${launch.number}`)
+		const card = story(page, 'Launch')
+		const picker = card.getByRole('combobox', { name: 'Blocked by' })
+		const options = card.getByRole('listbox', { name: 'Blocked by' }).getByRole('option')
+		const addBlocker = card.getByRole('button', { name: 'Add blocker' })
+
+		// Esc leaves nothing behind and gives the focus back
+		await card.getByRole('button', { name: 'Mark blocked' }).press('Enter')
+		await expect(picker).toBeFocused()
+		await page.keyboard.press('Escape')
+		await expect(picker).toHaveCount(0)
+		await expect(card.getByRole('button', { name: 'Mark blocked' })).toBeFocused()
+
+		// By part of its title
+		await page.keyboard.press('Enter')
+		await picker.fill('contract')
+		await expect(options).toHaveText([`TR-${contract.number}Sign the contractStarted`, 'Add note contract'])
+		let saved = boardActionSaved(page, 'addBlocker')
+		await page.keyboard.press('Enter')
+		await expect(addBlocker).toBeFocused()
+		await saved
+
+		// By its number
+		await page.keyboard.press('Enter')
+		await picker.fill(`#${posters.number}`)
+		saved = boardActionSaved(page, 'addBlocker')
+		await page.keyboard.press('Enter')
+		await saved
+
+		// One that waits for this story can't be picked
+		await page.keyboard.press('Enter')
+		await picker.fill('party')
+		await expect(options.first()).toHaveAttribute('aria-disabled', 'true')
+		await expect(options.first()).toContainText('Waits for this')
+		await page.keyboard.press('Enter')
+		await expect(picker).toBeVisible()
+
+		// A note, and the note changed
+		await picker.fill('Keys from the bank')
+		saved = boardActionSaved(page, 'setBlocked')
+		await page.keyboard.press('Enter')
+		await saved
+		await card.getByRole('button', { name: 'Keys from the bank' }).press('Enter')
+		await expect(picker).toHaveValue('Keys from the bank')
+		await picker.fill('Print')
+		await expect(options.first()).toHaveText('Change note to Print')
+		saved = boardActionSaved(page, 'setBlocked')
+		await page.keyboard.press('Enter')
+		await saved
+
+		const by = card.getByRole('group', { name: 'Blocked by' })
+		await expect(by.getByRole('listitem')).toHaveText([
+			'Print',
+			`TR-${contract.number} Sign the contractStarted`,
+			`TR-${posters.number} Print postersIcebox`,
+		])
+
+		// Removing moves the focus along, and ends on the button that starts again
+		await by.getByRole('button', { name: 'Remove note' }).press('Enter')
+		await expect(by.getByRole('button', { name: `Remove blocker TR-${contract.number}` })).toBeFocused()
+		await page.keyboard.press('Enter')
+		await expect(by.getByRole('button', { name: `Remove blocker TR-${posters.number}` })).toBeFocused()
+		await page.keyboard.press('Enter')
+		await expect(card.getByRole('button', { name: 'Mark blocked' })).toBeFocused()
+		await page.keyboard.press('Escape')
+		await expect(card).toBeFocused()
+		await expect(card.getByText('Blocked', { exact: true })).toHaveCount(0)
+	})
+
+	test('an open story says when its last blocker is accepted, and each side links to the other', async ({ page }) => {
+		test.setTimeout(60_000)
+		await signupFreshUser(page)
+		const projectId = await createProject(page, `Both ways ${Date.now()}`)
+		const key = await createApiKey(page)
+		const add = async (title: string, state: string) =>
+			Saved.parse(await mcp(page, key, 'create_story', { projectId, title, state }))
+		const [ship, sign] = [await add('Ship it', 'started'), await add('Sign the contract', 'unscheduled')]
+		await mcp(page, key, 'update_story', { projectId, storyId: ship.id, blockedBy: [sign.id] })
+		await openBoard(page, projectId)
+
+		// The mark spells it out for the keyboard
+		const card = story(page, 'Ship it')
+		await expect(card).toHaveAccessibleDescription(new RegExp(`^Blocked by TR-${sign.number} Sign the contract\\.`))
+		const spelled = card.getByText(`TR-${sign.number} Sign the contract`, { exact: true })
+		await expect(spelled).toBeHidden()
+		await page.keyboard.press('Tab')
+		await card.focus()
+		await expect(spelled).toBeVisible()
+
+		await page.keyboard.press('Enter')
+		await card.getByRole('link', { name: `TR-${sign.number} Sign the contract` }).press('Enter')
+		const other = story(page, 'Sign the contract')
+		await expect(page).toHaveURL(new RegExp(`story=${sign.number}$`))
+		await expect(other).toBeFocused()
+		await other
+			.getByRole('list', { name: 'Blocks' })
+			.getByRole('link', { name: `TR-${ship.number} Ship it` })
+			.click()
+		const by = card.getByRole('group', { name: 'Blocked by' })
+		await expect(by.getByRole('status')).toHaveText('Blocked by')
+
+		await mcp(page, key, 'update_story', { projectId, storyId: sign.id, state: 'accepted' })
+		await expect(by.getByRole('status')).toHaveText('Unblocked', { timeout: 10_000 })
+		await expect(by.getByRole('listitem')).toHaveText(`TR-${sign.number} Sign the contractAccepted`)
+		await expect(card.getByText('Blocked', { exact: true })).toHaveCount(0)
 	})
 })

@@ -87,10 +87,8 @@ export function describeChange(entry: Pick<HistoryEntry, 'field' | 'oldValue' | 
 			// Reads "up, above TR-5 Add tax"; opens to show where it stood before
 			return { text: to === null ? 'moved this in the list' : `moved this ${to}`, detail: from === null ? null : 'text' }
 		case 'blocker':
-			if (hidden) return { text: 'changed what this waits for', detail: null }
-			return to !== null
-				? { text: `made this wait for ${to}`, detail: null }
-				: { text: `stopped this waiting for ${from ?? 'another story'}`, detail: null }
+			if (hidden) return { text: 'changed the blockers', detail: null }
+			return to !== null ? { text: `added blocker ${to}`, detail: null } : { text: `removed blocker ${from ?? ''}`, detail: null }
 	}
 	entry.field satisfies never
 	// A server newer than this tab can send a kind of change it doesn't know

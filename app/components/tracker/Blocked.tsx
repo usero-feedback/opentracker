@@ -1,165 +1,323 @@
-import { OctagonX } from 'lucide-react'
-import { useState } from 'react'
-import { Link, useFetcher } from 'react-router'
+import { Check, OctagonX, Plus, X } from 'lucide-react'
+import { startTransition, useRef, useState, type ReactNode } from 'react'
+import { Link, useFetcher, useFetchers, useSubmit } from 'react-router'
 import { cn } from '~/lib/utils'
-import { BLOCKED_REASON_MAX } from '~/utils/blocked'
-import { openBlockers, storyName, type StoryBlocker } from '~/utils/blockers'
+import { acceptQuestion, isBlocked, storyName, type Blockable, type StoryBlocker } from '~/utils/blockers'
 import { formDataToJson, jsonToFormData } from '~/utils/deserialise'
+import { applyBlockerOps, blockerIdOf, blockerOpKey, isBlockerOpKey, parseBlockerOp, type BlockerOp } from './blocker-ops'
+import { BlockerPicker } from './BlockerPicker'
+import { useBoardStories } from './BoardAccess'
+import { storyStateConfig } from './constants'
 import type { Story } from './types'
 
-/** The saved reason, or the one being saved, so the card and the open story agree while it is in flight. */
-export function useBlockedReason(story: Pick<Story, 'id' | 'blockedReason'>) {
-	const fetcher = useFetcher({ key: `blocked-${story.id}` })
-	const pending = fetcher.formData ? formDataToJson(fetcher.formData).reason : undefined
-	const reason = typeof pending === 'string' || pending === null ? pending : story.blockedReason
-	const setReason = (next: string | null) =>
-		fetcher.submit(jsonToFormData({ type: 'setBlocked', storyId: story.id, reason: next }), { method: 'POST' })
-	return { reason, setReason }
+type Change = BlockerOp | { type: 'setBlocked'; storyId: string; reason: string | null }
+
+/** What blocks a story, with changes still being saved. One per card, which hands it to the open story. */
+export function useBlocked(story: Pick<Story, 'id' | 'blockedReason' | 'blockers'>) {
+	const { open } = useBoardStories()
+	const submit = useSubmit()
+	const noteKey = `blocked-${story.id}`
+	const noteFetcher = useFetcher({ key: noteKey })
+	const inFlight = useFetchers().flatMap(f => {
+		if (!f.formData || !isBlockerOpKey(f.key, story.id)) return []
+		return parseBlockerOp(formDataToJson(f.formData)) ?? []
+	})
+	// A finished save leaves the fetchers before its reloaded board is drawn, which would blink the change away
+	const [sent, setSent] = useState<Change[]>([])
+	const sentOps = sent.filter(change => change.type !== 'setBlocked')
+	const pending = [...inFlight.filter(op => !sentOps.some(s => blockerOpKey(s) === blockerOpKey(op))), ...sentOps]
+	const isSaving = (id: string) => pending.some(op => blockerIdOf(op) === id)
+	const save = (change: Change) => {
+		setSent(prev => [...prev, change])
+		void submit(jsonToFormData(change), {
+			method: 'POST',
+			navigate: false,
+			fetcherKey: change.type === 'setBlocked' ? noteKey : blockerOpKey(change),
+		}).finally(() => {
+			// In a transition, as the router's own updates are, so it goes together with the board that has the change
+			startTransition(() => setSent(prev => prev.filter(c => c !== change)))
+		})
+	}
+	const saveOp = (op: BlockerOp) => {
+		// A second click on the same story waits, or the server could run the two out of order
+		if (!isSaving(blockerIdOf(op))) save(op)
+	}
+	const sentNote = sent.filter(change => change.type === 'setBlocked').at(-1)?.reason
+	const note = sentNote === undefined && noteFetcher.formData ? formDataToJson(noteFetcher.formData).reason : sentNote
+	return {
+		blockedReason: typeof note === 'string' || note === null ? note : story.blockedReason,
+		blockers: applyBlockerOps(story.blockers ?? [], open, pending),
+		isSaving,
+		setNote: (reason: string | null) => save({ type: 'setBlocked', storyId: story.id, reason }),
+		/** A refusal is toasted by the board */
+		add: (id: string) => saveOp({ type: 'addBlocker', storyId: story.id, blocker: id }),
+		remove: (id: string) => saveOp({ type: 'removeBlocker', storyId: story.id, blockerId: id }),
+	}
 }
 
-/** Accepting a blocked story asks first; takes blockedText. True means go ahead. */
-export function confirmAcceptBlocked(reason: string | null): boolean {
-	return reason === null || confirm(`This story is blocked: ${reason}\n\nAccept it anyway?`)
+/** Accepting a blocked story asks first. True means go ahead. */
+export function confirmAcceptBlocked(story: Blockable): boolean {
+	const question = acceptQuestion(story)
+	return question === null || confirm(question)
 }
 
-export function BlockedMark({ reason }: { reason: string }) {
+/** The red mark on a card. What blocks it shows on hover, and beside the mark while the card has the keyboard's focus. */
+export function BlockedMark({ id, text, by, isOpen }: { id: string; text: string; by: string; isOpen?: boolean }) {
 	return (
-		<span
-			className='inline-flex items-center gap-1 rounded-sm bg-red-600 px-1.5 py-0.5 text-[10px] font-semibold text-white'
-			title={reason}
-		>
-			<OctagonX className='h-3 w-3' aria-hidden />
-			Blocked
+		// Above the card's link, so the text shows on hover
+		<span className='relative inline-flex max-w-full items-start gap-1.5'>
+			<span id={id} className='sr-only'>
+				{text}.
+			</span>
+			<span
+				className='inline-flex shrink-0 items-center gap-1 rounded-sm bg-red-600 px-1.5 py-0.5 text-[10px] font-semibold text-white'
+				title={text}
+				aria-hidden
+			>
+				<OctagonX className='h-3 w-3' />
+				Blocked
+			</span>
+			{!isOpen && (
+				<span
+					className='hidden min-w-0 text-[11px] leading-[19px] text-red-200 wrap-anywhere group-focus-visible:line-clamp-2 group-has-[a:focus-visible]:line-clamp-2'
+					aria-hidden
+				>
+					{by}
+				</span>
+			)}
 		</span>
 	)
 }
 
-/** Changes what a story waits for; a refusal is toasted by the board. */
-export function useStoryBlockers(story: Pick<Story, 'id' | 'blockers'>) {
-	const fetcher = useFetcher({ key: `blockers-${story.id}` })
-	const send = (change: Record<string, string>) =>
-		fetcher.submit(jsonToFormData({ storyId: story.id, ...change }), { method: 'POST' })
-	return {
-		open: openBlockers(story),
-		busy: fetcher.state !== 'idle',
-		/** An id, or a number as typed: 12, #12, TR-12 */
-		add: (blocker: string) => send({ type: 'addBlocker', blocker }),
-		remove: (blockerId: string) => send({ type: 'removeBlocker', blockerId }),
-	}
-}
+const iconButton =
+	'inline-flex h-7 w-7 shrink-0 items-center justify-center rounded text-slate-300 transition-colors hover:bg-slate-600/60 hover:text-white focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-slate-300 disabled:opacity-50'
 
-/** Plain until it is designed: the stories this one waits for, each with a way to stop waiting. */
-export function BlockerList({ blockers, onRemove }: { blockers: readonly StoryBlocker[]; onRemove?: (id: string) => void }) {
-	if (blockers.length === 0) return null
+function RemoveButton({ label, onClick, disabled }: { label: string; onClick: () => void; disabled?: boolean }) {
 	return (
-		<ul className='border-b border-slate-700 px-3 py-2 text-xs text-slate-300' aria-label='Waiting for'>
-			{blockers.map(b => (
-				<li key={b.id} className='flex items-center gap-2 py-0.5'>
-					<Link to={`?story=${b.number}`} className='min-w-0 flex-1 truncate underline underline-offset-2 hover:text-slate-100'>
-						Waiting for {storyName(b.number)} {b.title}
-					</Link>
-					{onRemove && (
-						<button
-							type='button'
-							onClick={() => onRemove(b.id)}
-							className='shrink-0 rounded px-2 py-1 text-slate-400 hover:bg-slate-700 hover:text-slate-100'
-							aria-label={`Stop waiting for ${storyName(b.number)}`}
-						>
-							Remove
-						</button>
-					)}
-				</li>
-			))}
-		</ul>
+		<button type='button' data-remove onClick={onClick} disabled={disabled} className={iconButton} aria-label={label}>
+			<X className='h-3.5 w-3.5' aria-hidden />
+		</button>
 	)
 }
 
-const bannerClass = 'flex items-center gap-2 px-3 py-2 border-b border-red-900/60 bg-red-950/40 border-l-2 border-l-red-500'
-
-/** Read-only for viewers; the owner gets Unblock, and the reason opens the editor. */
-export function BlockedBanner({ reason, onEdit, onUnblock }: { reason: string; onEdit?: () => void; onUnblock?: () => void }) {
+function StoryRow({ story, isSaving, onRemove }: { story: StoryBlocker; isSaving?: boolean; onRemove?: () => void }) {
+	const { openStory } = useBoardStories()
+	const { label, textClass } = storyStateConfig[story.state]
+	const isDone = story.state === 'accepted'
 	return (
-		<div className={bannerClass}>
-			<OctagonX className='h-4 w-4 shrink-0 text-red-400' aria-hidden />
-			<span className='shrink-0 text-xs font-semibold text-red-300'>Blocked</span>
-			{onEdit ? (
-				<button
-					type='button'
-					onClick={onEdit}
-					className='min-w-0 flex-1 break-words text-left text-xs text-red-100/90 hover:text-red-50 focus-visible:outline-none focus-visible:underline'
-					title='Edit reason'
-				>
-					{reason}
-				</button>
-			) : (
-				<span className='min-w-0 flex-1 text-xs text-red-100/90 break-words'>{reason}</span>
+		<li className='flex items-start gap-2 text-xs leading-5'>
+			<Link
+				to={`?story=${story.number}`}
+				onClick={e => {
+					if (!openStory || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return
+					e.preventDefault()
+					openStory(story)
+				}}
+				title={story.title}
+				className={cn(
+					'group/link my-1 line-clamp-2 min-w-0 flex-1 rounded wrap-anywhere focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-slate-300',
+					isDone ? 'text-slate-400' : 'text-slate-100',
+				)}
+			>
+				<span className={cn('whitespace-nowrap', !isDone && 'text-slate-300')}>{storyName(story.number)}</span>{' '}
+				<span className='underline-offset-2 group-hover/link:underline'>{story.title}</span>
+			</Link>
+			<span className={cn('my-1 inline-flex shrink-0 items-center gap-1', textClass)}>
+				{isDone && <Check className='h-3 w-3' aria-hidden />}
+				{label}
+			</span>
+			{onRemove && <RemoveButton label={`Remove blocker ${storyName(story.number)}`} onClick={onRemove} disabled={isSaving} />}
+		</li>
+	)
+}
+
+const FOLDED = 5
+
+/** A long list folds to its first few, the ones still open before the accepted. */
+function StoryRows({ stories, row }: { stories: readonly StoryBlocker[]; row: (story: StoryBlocker) => ReactNode }) {
+	const [showAll, setShowAll] = useState(false)
+	const folds = stories.length > FOLDED + 1
+	const first = [...stories].sort((a, b) => Number(a.state === 'accepted') - Number(b.state === 'accepted')).slice(0, FOLDED)
+	const shown = folds && !showAll ? stories.filter(s => first.includes(s)) : stories
+	return (
+		<>
+			{shown.map(row)}
+			{folds && (
+				<li>
+					<button
+						type='button'
+						onClick={() => setShowAll(!showAll)}
+						aria-expanded={showAll}
+						className='my-1 rounded text-xs leading-5 text-slate-300 underline-offset-2 hover:text-white hover:underline focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-slate-300'
+					>
+						{showAll ? 'Show fewer' : `${stories.length - FOLDED} more`}
+					</button>
+				</li>
 			)}
-			{onUnblock && (
-				<button
-					type='button'
-					onClick={onUnblock}
-					className='shrink-0 rounded px-2 py-1 text-xs font-medium text-red-200 hover:bg-red-900/60 hover:text-white transition-colors'
-				>
-					Unblock
-				</button>
+		</>
+	)
+}
+
+/** Red while something blocks the story; once every blocker is accepted it stays where it was, and says so. */
+function Panel({
+	blocked,
+	isDone,
+	action,
+	children,
+	picker,
+}: {
+	blocked: boolean
+	isDone: boolean
+	action?: ReactNode
+	children: ReactNode
+	picker?: ReactNode
+}) {
+	return (
+		<div
+			role='group'
+			aria-label='Blocked by'
+			// relative: the picker hangs off the row
+			className={cn(
+				'relative border-b border-l-2 py-1.5 pl-2.5 pr-3 transition-colors duration-300 motion-reduce:transition-none @md:flex @md:items-start @md:gap-2',
+				blocked ? 'border-b-red-900/60 border-l-red-500 bg-red-950/40' : 'border-b-slate-700 border-l-transparent',
 			)}
+		>
+			<div className='flex h-7 shrink-0 items-center gap-1.5 @md:w-32'>
+				{isDone ? (
+					<Check className='h-4 w-4 shrink-0 text-emerald-300' aria-hidden />
+				) : (
+					<OctagonX className='h-4 w-4 shrink-0 text-red-400' aria-hidden />
+				)}
+				<span role='status' className={cn('text-xs font-semibold', isDone ? 'text-emerald-300' : 'text-red-300')}>
+					{isDone ? 'Unblocked' : 'Blocked by'}
+				</span>
+				{action}
+			</div>
+			{children}
+			{picker}
 		</div>
 	)
 }
 
-export function BlockedForm({
-	initial,
-	onSave,
-	onCancel,
-}: {
-	initial: string
-	onSave: (reason: string) => void
-	onCancel: () => void
-}) {
-	const [value, setValue] = useState(initial)
-	const trimmed = value.trim()
+/** For viewers and the public: what blocks it now, and nothing to press but the links. */
+export function BlockedPanel({ note, blockers }: { note: string | null; blockers: readonly StoryBlocker[] }) {
+	if (note === null && blockers.length === 0) return null
 	return (
-		<form
-			className={bannerClass}
-			onSubmit={e => {
-				e.preventDefault()
-				if (trimmed) onSave(trimmed)
-			}}
+		<Panel blocked isDone={false}>
+			<ul className='min-w-0 flex-1'>
+				{note !== null && <li className='py-1 text-xs leading-5 text-slate-100 wrap-anywhere'>{note}</li>}
+				<StoryRows stories={blockers} row={b => <StoryRow key={b.id} story={b} />} />
+			</ul>
+		</Panel>
+	)
+}
+
+/** What the picker is open for; null when it is closed. */
+export type BlockedPicking = 'add' | 'note' | null
+
+export function BlockedField({
+	story,
+	blocked,
+	picking,
+	onPicking,
+}: {
+	story: Story
+	blocked: ReturnType<typeof useBlocked>
+	picking: BlockedPicking
+	onPicking: (picking: BlockedPicking) => void
+}) {
+	const { blockedReason: note, blockers } = blocked
+	const addRef = useRef<HTMLButtonElement>(null)
+	const listRef = useRef<HTMLUListElement>(null)
+	const isNow = isBlocked(blocked)
+
+	const close = () => {
+		addRef.current?.focus({ preventScroll: true })
+		onPicking(null)
+	}
+	// The row goes with its button, so the focus moves to the next one first
+	const removing = (remove: () => void) => () => {
+		const buttons = [...(listRef.current?.querySelectorAll<HTMLElement>('[data-remove]:not(:disabled)') ?? [])]
+		const at = buttons.findIndex(b => b === document.activeElement)
+		const next = at < 0 ? undefined : (buttons[at + 1] ?? buttons[at - 1])
+		;(next ?? addRef.current)?.focus({ preventScroll: true })
+		remove()
+	}
+
+	return (
+		<Panel
+			blocked={isNow}
+			isDone={!isNow && blockers.length > 0}
+			action={
+				<button
+					ref={addRef}
+					type='button'
+					onClick={() => onPicking('add')}
+					className='inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-full border border-dashed border-slate-500 text-slate-300 transition-colors hover:border-slate-300 hover:text-white focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-slate-300'
+					aria-label='Add blocker'
+					aria-expanded={picking !== null}
+				>
+					<Plus className='h-3.5 w-3.5' aria-hidden />
+				</button>
+			}
+			picker={
+				picking !== null && (
+					<BlockerPicker
+						key={picking}
+						storyId={story.id}
+						blockers={blockers}
+						note={note}
+						editingNote={picking === 'note'}
+						onToggle={({ id }, isPicked) => {
+							if (isPicked) blocked.remove(id)
+							else blocked.add(id)
+							close()
+						}}
+						onNote={text => {
+							if (text !== note) blocked.setNote(text)
+							close()
+						}}
+						onClose={byKey => (byKey ? close() : onPicking(null))}
+					/>
+				)
+			}
 		>
-			<OctagonX className='h-4 w-4 shrink-0 text-red-400' aria-hidden />
-			<input
-				autoFocus
-				value={value}
-				onChange={e => setValue(e.target.value)}
-				onKeyDown={e => {
-					if (e.key !== 'Escape') return
-					// Close the editor, not the whole story
-					e.preventDefault()
-					e.stopPropagation()
-					onCancel()
-				}}
-				maxLength={BLOCKED_REASON_MAX}
-				placeholder='What is blocking it?'
-				aria-label='Blocked reason'
-				className='min-w-0 flex-1 rounded border border-red-400/70 bg-slate-900/70 px-2 py-1 text-xs text-slate-100 placeholder:text-slate-500 focus:border-red-500 focus:outline-none'
-			/>
-			<button
-				type='submit'
-				disabled={!trimmed}
-				className={cn(
-					'shrink-0 rounded px-2.5 py-1 text-xs font-medium transition-colors',
-					trimmed ? 'bg-red-600 text-white hover:bg-red-500' : 'bg-slate-700 text-slate-500 cursor-not-allowed',
+			<ul ref={listRef} className='min-w-0 flex-1'>
+				{note !== null && (
+					<li className='flex items-start gap-2 text-xs leading-5'>
+						<button
+							type='button'
+							onClick={() => onPicking('note')}
+							className='my-1 min-w-0 flex-1 rounded text-left text-slate-100 wrap-anywhere hover:text-white focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-slate-300'
+							title='Edit note'
+						>
+							{note}
+						</button>
+						<RemoveButton label='Remove note' onClick={removing(() => blocked.setNote(null))} />
+					</li>
 				)}
-			>
-				{initial ? 'Save' : 'Block'}
-			</button>
-			<button
-				type='button'
-				onClick={onCancel}
-				className='shrink-0 rounded px-2 py-1 text-xs text-slate-300 hover:bg-slate-700 transition-colors'
-			>
-				Cancel
-			</button>
-		</form>
+				<StoryRows
+					stories={blockers}
+					row={b => (
+						<StoryRow key={b.id} story={b} isSaving={blocked.isSaving(b.id)} onRemove={removing(() => blocked.remove(b.id))} />
+					)}
+				/>
+			</ul>
+		</Panel>
+	)
+}
+
+/** The other direction: the open stories waiting for this one. */
+export function BlocksField({ storyId }: { storyId: string }) {
+	const { open } = useBoardStories()
+	const waiting = open.filter(s => s.blockers?.some(b => b.id === storyId))
+	if (waiting.length === 0) return null
+	return (
+		<div className='border-t border-slate-700 px-3 py-1.5 @md:flex @md:items-start @md:gap-2'>
+			<span className='block w-32 shrink-0 py-1.5 text-xs uppercase tracking-wide text-slate-400'>Blocks</span>
+			<ul className='min-w-0 flex-1' aria-label='Blocks'>
+				<StoryRows stories={waiting} row={s => <StoryRow key={s.id} story={s} />} />
+			</ul>
+		</div>
 	)
 }

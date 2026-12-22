@@ -29,12 +29,29 @@ export function isBlocked(story: Blockable): boolean {
 /** How people read a story's number, in history and in text. */
 export const storyName = (number: number) => `TR-${number}`
 
-/** Why it is blocked, in one line: the note, then the stories it waits for; null when it isn't. */
+const MAX_NAMED = 5
+
+/** What blocks it, one entry each: the note, then the stories still open; a long list ends in "15 more". */
+export function blockedBy(story: Blockable): string[] {
+	const open = openBlockers(story).map(b => `${storyName(b.number)} ${b.title}`)
+	const named = open.length > MAX_NAMED + 1 ? [...open.slice(0, MAX_NAMED), `${open.length - MAX_NAMED} more`] : open
+	return story.blockedReason === null ? named : [story.blockedReason, ...named]
+}
+
+/** Why it is blocked, in one line; null when it isn't. */
 export function blockedText(story: Blockable): string | null {
-	const open = openBlockers(story).map(b => storyName(b.number))
-	const waiting = open.length === 0 ? [] : [`Waiting for ${open.join(', ')}`]
-	const parts = [...(story.blockedReason === null ? [] : [story.blockedReason]), ...waiting]
-	return parts.length === 0 ? null : parts.join(' · ')
+	const by = blockedBy(story)
+	return by.length === 0 ? null : `Blocked${story.blockedReason === null ? ' by' : ':'} ${by.join(', ')}`
+}
+
+/** What accepting it asks first; null when nothing blocks it. */
+export function acceptQuestion(story: Blockable): string | null {
+	const by = blockedBy(story)
+	if (by.length === 0) return null
+	const lead = `This story is blocked${story.blockedReason === null ? ' by' : ''}`
+	const what =
+		by.length > 1 ? `${lead}:\n${by.join('\n')}` : story.blockedReason === null ? `${lead} ${by[0]}` : `${lead}: ${by[0]}`
+	return `${what}\n\nAccept it anyway?`
 }
 
 /** Who waits for whom, by id or number. */
@@ -57,7 +74,8 @@ export function waitChain<K>(waits: Waits<K>, from: K, to: K): K[] | null {
 	for (const at of queue) {
 		if (at === to) {
 			const chain: K[] = []
-			for (let step: K | null | undefined = at; step !== null && step !== undefined; step = cameFrom.get(step)) chain.unshift(step)
+			for (let step: K | null | undefined = at; step !== null && step !== undefined; step = cameFrom.get(step))
+				chain.unshift(step)
 			return chain
 		}
 		for (const next of waits.get(at) ?? []) {

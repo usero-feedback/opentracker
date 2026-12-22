@@ -7,7 +7,6 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '~
 import { Textarea } from '~/components/ui/textarea'
 import { Input } from '~/components/ui/input'
 import { Markdown } from '~/components/ui/markdown'
-import { blockedText } from '~/utils/blockers'
 import { formDataToJson, jsonToFormData } from '~/utils/deserialise'
 import { isProofUrl } from '~/utils/proof-url'
 import { storyLink } from '~/utils/story-link'
@@ -15,7 +14,7 @@ import { parseTasks, setTaskDone } from '~/utils/tasks'
 import { storyTypeConfig, storyStateConfig } from './constants'
 import { inDialog, pickerPoints, useBoardViewer } from './BoardAccess'
 import { isEstimable } from '~/utils/project-settings'
-import { BlockedBanner, BlockedForm, BlockerList, confirmAcceptBlocked, useBlockedReason, useStoryBlockers } from './Blocked'
+import { BlockedField, BlocksField, confirmAcceptBlocked, type BlockedPicking, type useBlocked } from './Blocked'
 import { CommentSection } from './CommentSection'
 import { SaveMark } from './SaveMark'
 import { StoryHistory } from './StoryHistory'
@@ -62,11 +61,12 @@ function escapeReverts(e: React.KeyboardEvent<HTMLElement>, revert: () => void) 
 
 interface ExpandedStoryDetailsProps {
 	story: Story
+	blocked: ReturnType<typeof useBlocked>
 	allLabels: Label[]
 	onClose: () => void
 }
 
-export function ExpandedStoryDetails({ story, allLabels, onClose }: ExpandedStoryDetailsProps) {
+export function ExpandedStoryDetails({ story, blocked, allLabels, onClose }: ExpandedStoryDetailsProps) {
 	const deleteFetcher = useFetcher()
 	const submit = useSubmit()
 	const pendingTicks = useTaskTicks(story.id)
@@ -88,9 +88,17 @@ export function ExpandedStoryDetails({ story, allLabels, onClose }: ExpandedStor
 	}, [description.editing, descriptionKey])
 	useKeptFocus(descriptionKey, editorRef, isEditingDescription)
 	const [copied, setCopied] = useState<'id' | 'link' | null>(null)
-	const blocked = useBlockedReason(story)
-	const waiting = useStoryBlockers(story)
-	const [editingBlocked, setEditingBlocked] = useState(false)
+	const [picking, setPicking] = useState<BlockedPicking>(null)
+	const blockedShown = blocked.blockedReason !== null || blocked.blockers.length > 0 || picking !== null
+	const markBlockedRef = useRef<HTMLButtonElement>(null)
+	const wasBlockedShown = useRef(blockedShown)
+	// The last blocker, or a picker closed with nothing picked, takes the focus with it
+	useEffect(() => {
+		if (wasBlockedShown.current && !blockedShown && document.activeElement === document.body) {
+			markBlockedRef.current?.focus({ preventScroll: true })
+		}
+		wasBlockedShown.current = blockedShown
+	}, [blockedShown])
 
 	const type = asStoryType(storyType.value)
 	const shownState = asStoryState(state.value)
@@ -204,10 +212,11 @@ export function ExpandedStoryDetails({ story, allLabels, onClose }: ExpandedStor
 						<Trash2 className='h-3.5 w-3.5 text-slate-500 hover:text-red-400' />
 					</button>
 					{/* Last in the row, so nothing slides under the pointer when it hides */}
-					{blocked.reason === null && !editingBlocked && (
+					{!blockedShown && (
 						<button
+							ref={markBlockedRef}
 							type='button'
-							onClick={() => setEditingBlocked(true)}
+							onClick={() => setPicking('add')}
 							className='p-2 hover:bg-slate-700 rounded transition-colors group/block'
 							title='Mark blocked'
 							aria-label='Mark blocked'
@@ -227,26 +236,7 @@ export function ExpandedStoryDetails({ story, allLabels, onClose }: ExpandedStor
 					</button>
 				</div>
 
-				{editingBlocked ? (
-					<BlockedForm
-						initial={blocked.reason ?? ''}
-						onSave={reason => {
-							blocked.setReason(reason)
-							setEditingBlocked(false)
-						}}
-						onCancel={() => setEditingBlocked(false)}
-					/>
-				) : (
-					blocked.reason !== null && (
-						<BlockedBanner
-							reason={blocked.reason}
-							onEdit={() => setEditingBlocked(true)}
-							onUnblock={() => blocked.setReason(null)}
-						/>
-					)
-				)}
-
-				<BlockerList blockers={waiting.open} onRemove={waiting.remove} />
+				{blockedShown && <BlockedField story={story} blocked={blocked} picking={picking} onPicking={setPicking} />}
 
 				{/* Metadata Table */}
 				<div className='border-b border-slate-700'>
@@ -330,7 +320,7 @@ export function ExpandedStoryDetails({ story, allLabels, onClose }: ExpandedStor
 						<Select
 							value={shownState}
 							onValueChange={v => {
-								if (v === 'accepted' && !confirmAcceptBlocked(blockedText({ blockedReason: blocked.reason, blockers: story.blockers }))) return
+								if (v === 'accepted' && !confirmAcceptBlocked(blocked)) return
 								state.commit(v)
 							}}
 						>
@@ -422,6 +412,7 @@ export function ExpandedStoryDetails({ story, allLabels, onClose }: ExpandedStor
 
 					<RequesterField story={story} />
 					<OwnersField story={story} />
+					{shownState !== 'accepted' && <BlocksField storyId={story.id} />}
 					{story.pivotalId !== null && (
 						<div className='flex items-center gap-2 border-t border-slate-700 px-3 py-2'>
 							<span className={rowLabel}>Pivotal id</span>
