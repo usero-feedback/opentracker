@@ -59,8 +59,8 @@ curl -X GET https://tracker.usero.io/api/projects \
 
 ### GET /api/projects/:projectId
 
-One project, with the key user's `role` and its story counts per state. `velocity` is the points per iteration its board plans with
-now; `initialVelocity` is what it started with, used until accepted stories give an average.
+One project, with the key user's `role` and its story counts per state. `velocity` is the points per iteration its board plans
+with now; `initialVelocity` is what it started with, used until accepted stories give an average.
 
 ```bash
 curl https://tracker.usero.io/api/projects/clxyz123abc \
@@ -94,23 +94,24 @@ curl "https://tracker.usero.io/api/projects/clxyz123abc/stories?state=started&la
   -H "Authorization: Bearer YOUR_API_KEY"
 ```
 
-| Parameter | Default | Description                                                                              |
-| --------- | ------- | ---------------------------------------------------------------------------------------- |
+| Parameter | Default | Description                                                                                       |
+| --------- | ------- | ------------------------------------------------------------------------------------------------- |
 | `query`   | -       | A whole search, as on the board: `label:billing state:started` ([docs/search.md](docs/search.md)) |
-| `state`   | -       | `unscheduled`, `unstarted`, `started`, `finished`, `delivered`, `accepted` or `rejected` |
-| `type`    | -       | `feature`, `bug`, `chore` or `release`                                                   |
-| `label`   | -       | Exact label name                                                                         |
-| `search`  | -       | Text in the title or description, any case, or an id (below); `query` looks in comments too |
-| `owner`   | -       | Email of someone on the project, or `me` for the key's user                              |
-| `limit`   | `50`    | 1 to 200                                                                                 |
-| `offset`  | `0`     | Stories to skip                                                                          |
+| `state`   | -       | `unscheduled`, `unstarted`, `started`, `finished`, `delivered`, `accepted` or `rejected`          |
+| `type`    | -       | `feature`, `bug`, `chore` or `release`                                                            |
+| `label`   | -       | Exact label name                                                                                  |
+| `search`  | -       | Text in the title or description, any case, or an id (below); `query` looks in comments too       |
+| `owner`   | -       | Email of someone on the project, or `me` for the key's user                                       |
+| `limit`   | `50`    | 1 to 200                                                                                          |
+| `offset`  | `0`     | Stories to skip                                                                                   |
 
 Accepted stories are left out unless you ask for `state=accepted`.
 
-`query` takes the board's search syntax, up to 500 characters, and the other parameters narrow it further. Accepted stories it asks
-for (`includedone:true`, `state:accepted` or an id) come last, newest first; otherwise the answer has `acceptedNotShown`, how many
-more match. A query for too much at once is a 400. Its words are looked for in comments too, with what GitHub commits and pull
-requests said, so `query=round_tax` finds the stories whose commits name it. In `query` and `search`, `%` and `_` are themselves.
+`query` takes the board's search syntax, up to 500 characters, and the other parameters narrow it further. Accepted stories it
+asks for (`includedone:true`, `state:accepted` or an id) come last, newest first; otherwise the answer has `acceptedNotShown`, how
+many more match. A query for too much at once is a 400. Its words are looked for in comments too, with what GitHub commits and
+pull requests said, so `query=round_tax` finds the stories whose commits name it. In `query` and `search`, `%` and `_` are
+themselves.
 
 ```bash
 curl -G https://tracker.usero.io/api/projects/clxyz123abc/stories \
@@ -169,6 +170,9 @@ the current velocity.
 ### GET /api/projects/:projectId/stories/:storyId
 
 One story by its `id` (not its number): every field above, its comments oldest first, and `history`, its newest 20 changes.
+`history` has the fields that [activity](#get-apiprojectsprojectidactivity) has, and `position` for a move up or down its list:
+`oldValue` is where it stood, such as `below #12 Fix login`, and `newValue` where it went, such as `up, above #5 Add tax`. Moves
+by the same person or key within 10 minutes, with nothing else changed between them, are one entry.
 
 ```bash
 curl https://tracker.usero.io/api/projects/clxyz123abc/stories/0b6f3c1e-7d0a-4c55-9b39-2f6f0f4f9a11 \
@@ -226,10 +230,13 @@ curl "https://tracker.usero.io/api/projects/clxyz123abc/activity?limit=50" \
 ```
 
 - For the next page, pass `nextCursor` as `cursor`. It is null on the last page.
-- `actorType` is `person`, `apiKey` (by its name), `import` or `github` (whoever [pushed or merged](docs/github.md), by their login).
+- `actorType` is `person`, `apiKey` (by its name), `import` or `github` (whoever [pushed or merged](docs/github.md), by their
+  login).
 - `field` is `created`, `title`, `description`, `type`, `points`, `priority`, `deadline`, `blockedReason`, `proofUrl`, `state`,
   `label`, `owner`, `requester`, `project` (moved from another project) or `imported`. Values are text, cut at 500 characters.
 - Comments and deleted stories are not in it. A [webhook](docs/webhooks.md) sends both.
+- Moves up or down a list are not in it either; they are in each story's `history`. A move between the icebox and the backlog is a
+  `state` change.
 
 ### POST /api/projects/:projectId/stories
 

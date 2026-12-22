@@ -247,6 +247,19 @@ check(
 	reordered.above?.id === later.id && reordered.below?.title === 'No points yet' && reordered.note === null,
 	reordered,
 )
+const moveHistory = async storyId => {
+	const { history } = await call('get_story', { projectId: plan.id, storyId })
+	return history?.filter(e => e.field === 'position')
+}
+const [pushedBack, ...olderMoves] = (await moveHistory(nextWeek?.id)) ?? []
+check(
+	'get_story says who moved it, which way and next to what',
+	pushedBack?.newValue === `down, below #${later.number} ${later.title}` &&
+		pushedBack.oldValue !== null &&
+		pushedBack.actorType === 'apiKey' &&
+		olderMoves.length === 0,
+	pushedBack,
+)
 const pulledIn = await call('get_plan', { projectId: plan.id })
 check(
 	'get_plan then has the release on time',
@@ -261,6 +274,7 @@ check(
 	plannedAgain.story?.state === 'unstarted' && plannedAgain.below?.title === 'This week',
 	plannedAgain,
 )
+check('moves through the icebox stay state changes', (await moveHistory(nextWeek?.id))?.length === 1)
 const twoPlaces = await call('reorder_story', { projectId: plan.id, storyId: later.id, beforeStoryId: soon.id, to: 'icebox_top' })
 check('two places at once is a readable error', twoPlaces.error?.includes('exactly one'), twoPlaces)
 const newDeadline = await call('update_story', { projectId: plan.id, storyId: later.id, deadline: laterDate })

@@ -19,7 +19,7 @@ add the URL. The URL must be `https` and on the public internet; a local dev ser
 | `import`              | Stories are imported. `import.stories` is how many; a large import sends a few of these |
 | `batch` | One request made more than 50 events. The first 50 are sent, then this one for the rest |
 
-One request sends at most one event per story, plus one per comment. Dragging a story within its column sends nothing.
+One request sends at most one event per story, plus one per comment. Moving a story within its column sends nothing; the story's history keeps it.
 Someone leaving, being removed or becoming a viewer sends a `story.updated` for each unaccepted story they come off.
 
 ## Payload

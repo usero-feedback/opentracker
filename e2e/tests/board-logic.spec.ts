@@ -626,6 +626,44 @@ test.describe('Board logic', () => {
 		await expect(dates).toBeVisible()
 	})
 
+	test('history says who moved a story and next to which, to visitors by number only', async ({ page, browser }) => {
+		await signupFreshUser(page)
+		const projectId = await createProject(page, 'Move history')
+		for (const title of ['First', 'Second', 'Third']) await addStory(page, title)
+		await drag(page, story(page, 'Third'), story(page, 'Second'), 'top')
+		await expectColumn(page, 'icebox-column', ['First', 'Third', 'Second'])
+		await drag(page, story(page, 'Third'), story(page, 'First'), 'top')
+		await expectColumn(page, 'icebox-column', ['Third', 'First', 'Second'])
+
+		const historyOf = async (on: Page) => {
+			const card = story(on, 'Third')
+			await card.getByText('Third', { exact: true }).click()
+			await card.getByRole('button', { name: 'History' }).click()
+			return card.getByRole('region', { name: 'History' })
+		}
+		const history = await historyOf(page)
+		const line = history.getByRole('listitem').filter({ hasText: 'moved this' })
+		await expect(line).toHaveCount(1)
+		await expect(line).toContainText('You moved this up, above #1 First')
+		await expect(line.getByRole('button', { name: /^Revert/ })).toHaveCount(0)
+		await line.getByRole('button').click()
+		await expect(line.getByText('below #2 Second')).toBeVisible()
+		await page.screenshot({ path: test.info().outputPath('history.png') })
+
+		await mcp(page, await createApiKey(page), 'update_project', { projectId, isPublic: true })
+		const guest = await browser.newContext()
+		try {
+			const visitor = await guest.newPage()
+			await visitor.goto(`/tracker/${projectId}`)
+			await waitForHydration(visitor)
+			const seen = (await historyOf(visitor)).getByRole('listitem').filter({ hasText: 'moved this' })
+			await expect(seen).toContainText('Owner moved this up, above #1')
+			await expect(seen).not.toContainText('First')
+		} finally {
+			await guest.close()
+		}
+	})
+
 	test('two quick drags both persist', async ({ page }) => {
 		for (const title of ['A', 'B', 'C']) await addStory(page, title)
 		let reorders = 0

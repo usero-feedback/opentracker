@@ -78,7 +78,11 @@ One row per change to one field. `from` and `to` are text, `null` meaning none.
   `github` (`actor` is the GitHub login that pushed or merged). A server from before `github` existed refuses a file with one.
 - `field`: created, title, description, type, points, priority, deadline, blockedReason, proofUrl, state, label (added is
   null → name, removed is name → null), owner (the same, with emails), requester (emails), project (moved between projects),
-  imported.
+  imported, position.
+- `position`: a move up or down its list. `from` and `to` are JSON: `{"above", "below", "at"}` for where it stood and
+  `{"move", "above", "below"}` for where it went. `above` and `below` are the stories next to it then (`{"number", "title"}` or null),
+  `move` is `up` or `down`, `at` its old `position`. After a move between projects only `move` is left. A server from before
+  `position` existed refuses a file with one.
 - `imported`: the story came from a JSON import. `from` is its id in the exported project. `to` names the people the import
   couldn't match, such as `Not on this project: requester sam@example.com; comments 4, 6 by sam@example.com`, and a
   deadline it left out, such as `Deadline left out, not a real date: 2026-02-31`, or is null. Comments are numbered oldest first.

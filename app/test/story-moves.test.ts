@@ -223,6 +223,28 @@ describe('a run of moves', () => {
 		expect((await rows()).filter(e => e.storyId === idOf('a'))).toHaveLength(2)
 	})
 
+	it('is not shared by a person and their own agent', async () => {
+		const { drag, agentMove, lines } = await board(['a'], ['b'], ['c'])
+		await drag('c', 'a', 'b')
+		await agentMove('c', { to: 'backlog_top' })
+		expect(await lines('c')).toEqual(['Claude Code moved this up, above #1 a', 'You moved this up, above #2 b'])
+	})
+
+	it('gets a row of its own when another move was folded in as it was being saved', async () => {
+		const { projectId, idOf, drag, lines } = await board(['a'], ['b'], ['c'], ['d'])
+		await drag('d', 'ab', 'c')
+		let raced = false
+		const { client } = countingClient(test.db, async sql => {
+			if (raced || !/^UPDATE .*StoryEvent/.test(sql)) return
+			raced = true
+			await drag('d', 'a', 'bc')
+		})
+		const db = createTrackerDb(client, projectId, { actor: userActor(owner) })
+		await placeStory(client, db, projectId, idOf('d'), { placement: 'top', column: 'current' })
+		expect(raced).toBe(true)
+		expect(await lines('d')).toEqual(['You moved this up, above #1 a', 'You moved this up, above #2 b'])
+	})
+
 	it('keeps every move when two are saved at once', async () => {
 		const { idOf, agentMove, rows } = await board(['a'], ['b'], ['c'], ['d'], ['e'])
 		await agentMove('e', { beforeStoryId: idOf('d') })
@@ -266,7 +288,7 @@ describe('recording a move', () => {
 	})
 
 	it('starts where the first save found the story when the others shift while it is saved', async () => {
-		const { projectId, idOf, history } = await board(['a'], ['b'], ['c'], ['x', 'unstarted', 0.5])
+		const { projectId, idOf, history } = await board(['a'], ['b'], ['c'], ['x', 'unstarted', -1])
 		const db = createTrackerDb(prisma, projectId, { actor: userActor(owner) })
 		let shifted = false
 		const slow = {
@@ -282,7 +304,7 @@ describe('recording a move', () => {
 		}
 		const spot = { above: [idOf('b'), idOf('a')], below: [idOf('c')], at: 1.5 }
 		await placeStory(prisma, slow, projectId, idOf('x'), { placement: 'spot', from: 'current', column: 'current', ...spot })
-		expect(await history('x')).toMatchObject([{ oldValue: 'below #1 a', newValue: 'down, below #2 b' }])
+		expect(await history('x')).toMatchObject([{ oldValue: 'above #1 a', newValue: 'down, below #2 b' }])
 	})
 })
 
