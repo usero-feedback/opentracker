@@ -68,7 +68,10 @@ export default function Changelog() {
 						))}
 					</div>
 					<p className='border-t border-slate-800 pt-8 text-sm text-slate-400'>
-						<a href='/changelog/rss.xml' className='underline decoration-slate-600 underline-offset-4 hover:text-slate-200'>
+						<a
+							href='/changelog/rss.xml'
+							className='rounded underline decoration-slate-600 underline-offset-4 hover:text-slate-200 focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-blue-400'
+						>
 							RSS feed
 						</a>
 					</p>
