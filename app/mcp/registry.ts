@@ -23,7 +23,7 @@ import type { McpContext, McpToolDefinition, McpToolResult } from './types'
 
 export const MCP_SERVER_NAME = 'tracker'
 /** Bump on every tool change and add a changelog row to docs/mcp.md. */
-export const MCP_SERVER_VERSION = '1.18.0'
+export const MCP_SERVER_VERSION = '1.19.0'
 
 /** Sent in the initialize result; Claude Code shows the model only tool names until it loads one, so this routes the workflow. */
 export const MCP_SERVER_INSTRUCTIONS = `Tracker is a lightweight story board (icebox, backlog, current iteration, done). Auth is an API key from https://tracker.usero.io/profile sent as "Authorization: Bearer lt_...". If a call returns 401, ask the user for a key; there is no signup flow here.
@@ -32,7 +32,7 @@ Rules: story ids are the "id" field, not the number. Never invent counts or stat
 
 Read: list_projects gives the projectId and your role (owner, member or viewer; a viewer can read but every write is refused). list_stories reads the board in board order (current iteration, backlog, then icebox) with filters, and query takes a whole search in Pivotal Tracker syntax (label:billing state:started "exact phrase"): an id cited in an old commit or PR, its number here or its old Pivotal Tracker id (pivotalId), goes in search and finds the story, accepted or not. get_story gives one story with its comments and history. my_work lists your unfinished stories across every project.
 
-Work: when you begin a story call update_story with state "started" (its card shows your API key's name, and a story with no owners becomes yours); when it is done, state "finished" with proofUrl set to the PR or preview URL. A rejected story carries rejectionReason, the reviewer's note on what to change. create_story files a new story into the icebox, or into the current iteration when you pass state; add_comment leaves progress notes. list_labels gives the exact label names to use and create_label adds a missing one. To work the board in a loop, call next_story (it picks and starts the next story, never the same one for two agents), do the work, finish it with proofUrl, and repeat until it returns story: null.
+Work: when you begin a story call update_story with state "started" (its card shows your API key's name, and a story with no owners becomes yours); when it is done, state "finished" with proofUrl set to the PR or preview URL. A rejected story carries rejectionReason, the reviewer's note on what to change. create_story files a new story into the icebox, or into the current iteration when you pass state; add_comment leaves progress notes. A story with blocked true is not ready: blockedReason is a note someone must clear, blockedBy the stories it waits for, which unblock it by being accepted. When work can't start before another story is accepted, set that story's id in blockedBy with update_story. list_labels gives the exact label names to use and create_label adds a missing one. To work the board in a loop, call next_story (it picks and starts the next story, never the same one for two agents), do the work, finish it with proofUrl, and repeat until it returns story: null.
 
 Plan: for "when will it ship", "will it make the deadline" and "what should move" call get_plan: the coming iterations, and every open release against its deadline. A release waits for every story above it, so to bring in a late one move what it doesn't need below it with reorder_story, then call get_plan again and report the new dates. move_story is not for this: it sends a story to another project.
 

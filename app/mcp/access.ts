@@ -1,4 +1,5 @@
 import { z } from 'zod'
+import { isBlocked } from '~/utils/blockers'
 import { canEdit, canManage, isMemberRole, type MemberRole } from '~/utils/board-access'
 import { MAX_OWNERS } from '~/utils/owners'
 import { STATS_PROJECT_SELECT, type StatsProject } from '~/utils/overview.server'
@@ -175,7 +176,9 @@ export function serializeStory(ctx: McpContext, project: StoryProject, story: St
 		iteration: story.iteration,
 		deadline: story.deadline,
 		acceptedAt: story.acceptedAt?.toISOString() ?? null,
+		blocked: isBlocked(story),
 		blockedReason: story.blockedReason,
+		blockedBy: (story.blockers ?? []).map(({ id, number, title, state }) => ({ id, number, title, state })),
 		startedAt: story.startedAt?.toISOString() ?? null,
 		startedBy: story.startedBy,
 		requestedBy: story.requestedBy,

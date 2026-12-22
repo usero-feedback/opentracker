@@ -1,4 +1,6 @@
 import { z } from 'zod'
+import { openBlockers } from '~/utils/blockers'
+import { storyBlockers } from '~/utils/blockers.server'
 import { deadlineArg } from '~/utils/deadline'
 import { readChunks } from '~/utils/id-chunks'
 import { daysLate, planIterations, projectedDates, type IterationGroup } from '~/utils/iteration-planning'
@@ -25,18 +27,27 @@ type Iteration = IterationGroup<PlanStory>
 
 /** What the plan shows of a story but doesn't need to compute, for the few it lists. */
 async function storyDetails(ctx: McpContext, ids: string[]) {
-	const rows = await readChunks([...new Set(ids)], chunk =>
-		ctx.prisma.story.findMany({
-			where: { id: { in: chunk } },
-			select: { id: true, title: true, blockedReason: true, deadline: true, owners: OWNERS_INCLUDE },
+	const unique = [...new Set(ids)]
+	const [rows, blockers] = await Promise.all([
+		readChunks(unique, chunk =>
+			ctx.prisma.story.findMany({
+				where: { id: { in: chunk } },
+				select: { id: true, title: true, blockedReason: true, deadline: true, owners: OWNERS_INCLUDE },
+			}),
+		),
+		storyBlockers(ctx.prisma, unique),
+	])
+	return new Map(
+		rows.map(row => {
+			const open = openBlockers({ blockers: blockers.get(row.id) })
+			return [row.id, { ...row, title: clip(row.title, TEXT_MAX), blockedBy: open.map(({ id, number }) => ({ id, number })) }]
 		}),
 	)
-	return new Map(rows.map(row => [row.id, { ...row, title: clip(row.title, TEXT_MAX) }]))
 }
 
 export const getPlan = defineTool({
 	name: 'get_plan',
-	description: `The plan the board shows: the current iteration and the ones after it, filled from the backlog in board order at the current velocity, with every open release against its deadline. Use it for "will this release make its deadline, and what should move?". velocity is the one the board plans with (set by hand, or the average of recent iterations). Each iteration has startDate and endDate (YYYY-MM-DD, both included), capacity (the velocity), points planned, storyCount and its stories in board order; points include acceptedPoints, already accepted in the current iteration, whose stories are not listed. points can pass capacity: work in progress always stays in the current iteration, and a story bigger than the velocity gets an iteration of its own. Blocked stories are planned like any other; blockedReason says why. releases are in board order, however far out: projectedDate is the same as in list_stories, late and daysLate compare it with deadline and are null when either is missing or the deadline is not a real date (such as 2026-02-31); a release in the icebox (state unscheduled) has no projectedDate until it is scheduled, and accepted ones are left out. unestimated counts the stories in the plan that still need points; the plan gives them no room, so dates after them are optimistic. A release waits for every story above it: to bring a late one in, reorder_story moves the stories it doesn't need below it (afterStoryId = the release's id) or into the icebox, and update_story gives points or changes the release's deadline; then call get_plan again for the new dates. move_story is not for this: it sends a story to another project. To save room the answer lists at most ${DEFAULT_MAX_STORIES} stories (${MAX_STORIES} when you pass futureIterations), ${MAX_RELEASES} releases and ${MAX_UNESTIMATED} unestimated stories; notShown says which of those were left out and how to read them, and is empty when none were. A title or blockedReason over ${TEXT_MAX} characters is cut and ends in "…"; get_story has it whole.`,
+	description: `The plan the board shows: the current iteration and the ones after it, filled from the backlog in board order at the current velocity, with every open release against its deadline. Use it for "will this release make its deadline, and what should move?". velocity is the one the board plans with (set by hand, or the average of recent iterations). Each iteration has startDate and endDate (YYYY-MM-DD, both included), capacity (the velocity), points planned, storyCount and its stories in board order; points include acceptedPoints, already accepted in the current iteration, whose stories are not listed. points can pass capacity: work in progress always stays in the current iteration, and a story bigger than the velocity gets an iteration of its own. Blocked stories are planned like any other; blockedReason is a typed note, and blockedBy the stories (id and number) it waits for that are not accepted yet, which may stand below it in the plan. releases are in board order, however far out: projectedDate is the same as in list_stories, late and daysLate compare it with deadline and are null when either is missing or the deadline is not a real date (such as 2026-02-31); a release in the icebox (state unscheduled) has no projectedDate until it is scheduled, and accepted ones are left out. unestimated counts the stories in the plan that still need points; the plan gives them no room, so dates after them are optimistic. A release waits for every story above it: to bring a late one in, reorder_story moves the stories it doesn't need below it (afterStoryId = the release's id) or into the icebox, and update_story gives points or changes the release's deadline; then call get_plan again for the new dates. move_story is not for this: it sends a story to another project. To save room the answer lists at most ${DEFAULT_MAX_STORIES} stories (${MAX_STORIES} when you pass futureIterations), ${MAX_RELEASES} releases and ${MAX_UNESTIMATED} unestimated stories; notShown says which of those were left out and how to read them, and is empty when none were. A title or blockedReason over ${TEXT_MAX} characters is cut and ends in "…"; get_story has it whole.`,
 	inputSchema: {
 		projectId: projectIdArg,
 		futureIterations: z
@@ -105,7 +116,8 @@ export const getPlan = defineTool({
 				const story = listedIds.has(id) ? details.get(id) : undefined
 				if (!story) return []
 				const owners = story.owners.map(o => o.user.email)
-				return [{ id, number, title: story.title, type, state, points, owners, blockedReason: clip(story.blockedReason, TEXT_MAX) }]
+				const blockedReason = clip(story.blockedReason, TEXT_MAX)
+				return [{ id, number, title: story.title, type, state, points, owners, blockedReason, blockedBy: story.blockedBy }]
 			}),
 		})
 

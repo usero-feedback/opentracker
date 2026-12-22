@@ -17,6 +17,7 @@ import {
 	storyTypeArg,
 } from '../access'
 import { BLOCKED_REASON_MAX } from '~/utils/blocked'
+import { MAX_BLOCKERS } from '~/utils/blockers'
 import { deadlineArg } from '~/utils/deadline'
 import { isEstimable, pointsRefusal } from '~/utils/project-settings'
 import { loadEstimateRules } from '~/utils/project-settings.server'
@@ -28,7 +29,7 @@ import { defineTool } from '../types'
 export const updateStory = defineTool({
 	name: 'update_story',
 	description:
-		'Edit a story: any subset of title, description, type, points, labels (replaces the full set), blockedReason, deadline (releases only), proofUrl, owners (replaces the full set), requester and state. To change where a story stands in the backlog or icebox use reorder_story. A state change uses the same transition the board buttons use, so the story moves to the same column position the UI would give it: out of the icebox into the current iteration, started, finished, delivered and rejected to the top of their group, accepted to Done, unscheduled back to the icebox. Intermediate states are not required (unstarted to finished is fine). Starting a story shows this API key\'s name on its card, and when the story has no owners its owner becomes this key\'s user; pass owners in the same call to start it for someone else. Owners and requester are emails or "me"; the story returns owners as emails. When you finish or deliver, pass proofUrl with the PR or preview URL so the reviewer can open it from the card. Rejecting takes an optional reason, saved as a "Rejected: " comment and returned as rejectionReason. Tasks are markdown checkbox lines in the description ("- [ ] todo", "- [x] done"); the board shows them as a checklist, so tick one by rewriting its line. Returns the updated story.',
+		'Edit a story: any subset of title, description, type, points, labels (replaces the full set), blockedReason, blockedBy (replaces the full set), deadline (releases only), proofUrl, owners (replaces the full set), requester and state. To change where a story stands in the backlog or icebox use reorder_story. A state change uses the same transition the board buttons use, so the story moves to the same column position the UI would give it: out of the icebox into the current iteration, started, finished, delivered and rejected to the top of their group, accepted to Done, unscheduled back to the icebox. Intermediate states are not required (unstarted to finished is fine). Starting a story shows this API key\'s name on its card, and when the story has no owners its owner becomes this key\'s user; pass owners in the same call to start it for someone else. Owners and requester are emails or "me"; the story returns owners as emails. When you finish or deliver, pass proofUrl with the PR or preview URL so the reviewer can open it from the card. Rejecting takes an optional reason, saved as a "Rejected: " comment and returned as rejectionReason. A story waiting for other stories in the project gets their ids in blockedBy: it unblocks by itself when they are accepted, so use blockedReason only for what no story covers. A story cannot wait for itself, nor for one that already waits for it. Tasks are markdown checkbox lines in the description ("- [ ] todo", "- [x] done"); the board shows them as a checklist, so tick one by rewriting its line. Returns the updated story.',
 	inputSchema: {
 		projectId: projectIdArg,
 		storyId: storyIdArg,
@@ -44,7 +45,14 @@ export const updateStory = defineTool({
 			.max(BLOCKED_REASON_MAX)
 			.nullable()
 			.optional()
-			.describe('Why the story is blocked, shown as a red mark on the board; next_story skips it. null unblocks.'),
+			.describe('Why the story is blocked, shown as a red mark on the board; next_story skips it. null clears the note.'),
+		blockedBy: z
+			.array(storyIdArg)
+			.max(MAX_BLOCKERS)
+			.optional()
+			.describe(
+				'Ids of the stories in this project it waits for: the complete new set; [] clears it. Each blocks until it is accepted.',
+			),
 		deadline: deadlineArg.nullable().optional().describe('YYYY-MM-DD, releases only. null clears it.'),
 		state: storyStateArg
 			.optional()
@@ -69,11 +77,21 @@ export const updateStory = defineTool({
 	handler: async (args, ctx) => {
 		const access = await requireProjectAccess(ctx, args.projectId, 'write')
 		if (!access.ok) return { error: access.error }
-		const { projectId, storyId, state, labels: labelNames, reason, owners: ownerRefs, requester: requesterRef, ...fields } = args
-		if (Object.values({ state, labelNames, reason, ownerRefs, requesterRef, ...fields }).every(v => v === undefined)) {
+		const {
+			projectId,
+			storyId,
+			state,
+			labels: labelNames,
+			reason,
+			owners: ownerRefs,
+			requester: requesterRef,
+			blockedBy,
+			...fields
+		} = args
+		if (Object.values({ state, labelNames, reason, ownerRefs, requesterRef, blockedBy, ...fields }).every(v => v === undefined)) {
 			return {
 				error:
-					'Nothing to update: pass at least one of title, description, type, points, labels, blockedReason, deadline, proofUrl, owners, requester or state.',
+					'Nothing to update: pass at least one of title, description, type, points, labels, blockedReason, blockedBy, deadline, proofUrl, owners, requester or state.',
 			}
 		}
 		if (reason !== undefined && state !== 'rejected') return { error: 'reason only goes with state "rejected".' }
@@ -106,13 +124,21 @@ export const updateStory = defineTool({
 			if (!resolved.ok) return { error: resolved.error }
 			updates.labels = resolved.labels
 		}
-		// Resolve people before writing anything, so a bad email changes nothing
-		const [owners, requester] = await Promise.all([
+		// Resolve people and blockers before writing anything, so a bad email or id changes nothing
+		const [owners, requester, blockers] = await Promise.all([
 			ownerRefs === undefined ? null : resolveOwnerArgs(ctx, projectId, storyId, ownerRefs),
 			requesterRef === undefined ? null : resolveMemberArg(ctx, projectId, requesterRef),
+			blockedBy === undefined ? null : db.planBlockers(storyId, { set: blockedBy }),
 		])
 		if (owners && !owners.ok) return { error: owners.error }
 		if (requester && !requester.ok) return { error: requester.error }
+		if (blockers && !blockers.ok) return { error: blockers.error }
+
+		// First, since it can still be refused when someone else closed a loop meanwhile
+		if (blockers) {
+			const saved = await db.applyBlockers(storyId, blockers)
+			if (!saved.ok) return { error: saved.error }
+		}
 
 		if (Object.keys(updates).length > 0) await db.updateStory(storyId, updates)
 		if (owners) await db.setOwners(storyId, owners.owners)
