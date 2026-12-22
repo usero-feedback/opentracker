@@ -169,7 +169,7 @@ model Story {
   position       Float        @default(0)
   deadline       String?
   acceptedAt     DateTime?
-  blockedReason  String? // null = not blocked
+  blockedReason  String? // A typed note; null = none. The stories it waits for are in blockedBy
   labels         StoryLabel[]
   // Set on entering started, cleared back in the backlog or icebox; the key is the agent that started it
   startedAt      DateTime?
@@ -184,6 +184,8 @@ model Story {
   comments       Comment[]
   events         StoryEvent[]
   githubRefs     StoryGitHubRef[]
+  blockedBy      StoryBlocker[] @relation("waiting")
+  blocking       StoryBlocker[] @relation("blocking")
   createdAt      DateTime     @default(now())
   updatedAt      DateTime     @updatedAt
 
@@ -196,6 +198,21 @@ model Story {
   @@index([projectId, state, acceptedAt])
   @@index([projectId, iteration])
   @@index([startedByKeyId])
+}
+
+// A story that waits for another in its project. Never marked resolved: it blocks until that one is accepted, worked out on read
+model StoryBlocker {
+  storyId   String
+  story     Story    @relation("waiting", fields: [storyId], references: [id], onDelete: Cascade)
+  blockerId String
+  blocker   Story    @relation("blocking", fields: [blockerId], references: [id], onDelete: Cascade)
+  // Both stories' project, so a board reads its own rows only
+  projectId String
+  createdAt DateTime @default(now())
+
+  @@id([storyId, blockerId])
+  @@index([projectId, storyId, blockerId])
+  @@index([blockerId])
 }
 
 // Who is doing a story: zero or more of the project's owners and members, often a pair
