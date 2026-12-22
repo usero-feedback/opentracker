@@ -648,7 +648,6 @@ test.describe('Board logic', () => {
 		await expect(line.getByRole('button', { name: /^Revert/ })).toHaveCount(0)
 		await line.getByRole('button').click()
 		await expect(line.getByText('below #2 Second')).toBeVisible()
-		await page.screenshot({ path: test.info().outputPath('history.png') })
 
 		await mcp(page, await createApiKey(page), 'update_project', { projectId, isPublic: true })
 		const guest = await browser.newContext()
