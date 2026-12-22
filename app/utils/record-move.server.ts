@@ -41,16 +41,18 @@ async function saveMove(
 			select: { id: true, field: true, oldValue: true, newValue: true, actorUserId: true, actorKeyId: true, createdAt: true },
 		}),
 		prisma.story.findMany({
-			where: { id: { in: [start.above, start.below, end.above, end.below].flatMap(s => s?.id ?? []) } },
+			where: { projectId, id: { in: [start.above, start.below, end.above, end.below].flatMap(s => s?.id ?? []) } },
 			select: { id: true, number: true, title: true },
 		}),
 	])
 	const neighbour = (story: Placed | undefined): MoveNeighbour => {
-		const found = titled.find(t => t.id === story?.id)
-		return found ? neighbourOf(found) : null
+		if (!story) return null
+		// Deleted or moved away since: its number still says it wasn't the end of the list
+		return neighbourOf({ number: story.number, title: titled.find(t => t.id === story.id)?.title ?? '' })
 	}
 	const to = { above: neighbour(end.above), below: neighbour(end.below) }
-	const idsOf = (n: MoveNeighbour) => others.flatMap(s => (s.number === n?.number ? [s.id] : []))
+	// None means the end of the list, so a neighbour that has left it keeps an id that matches nothing
+	const idsOf = (n: MoveNeighbour) => (n ? [others.find(s => s.number === n.number)?.id ?? 'left the list'] : [])
 
 	const sameRun =
 		latest?.field === 'position' &&
@@ -72,7 +74,7 @@ async function saveMove(
 	const ids = (story: Placed | undefined) => (story ? [story.id] : [])
 	const direction = moveDirection(others, slot, { above: ids(start.above), below: ids(start.below), at: start.at })
 	if (direction === null) return
-	await prisma.storyEvent.create({
+	const { id } = await prisma.storyEvent.create({
 		data: {
 			storyId,
 			projectId,
@@ -85,4 +87,6 @@ async function saveMove(
 		},
 		select: { id: true },
 	})
+	// Moved to another project meanwhile, maybe past its cleanup of these titles
+	await prisma.storyEvent.deleteMany({ where: { id, story: { projectId: { not: projectId } } } })
 }

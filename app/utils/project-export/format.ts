@@ -13,6 +13,8 @@ import { STORY_FIELDS } from '../story-fields'
 // The full project export, documented in docs/export-format.md; bump the version on any breaking change
 export const EXPORT_FORMAT = 'opentracker-export'
 export const EXPORT_VERSION = 1
+/** Lets the busiest single story still import in one Worker request; an export leaves out a story's oldest moves to stay under it. */
+export const HISTORY_MAX = 6000
 
 const DAY_MS = 24 * 60 * 60 * 1000
 
@@ -73,7 +75,7 @@ export const ExportStorySchema = z.object({
 	startedAt: iso.nullable(),
 	// Caps that let the busiest single story still import in one Worker request
 	comments: z.array(ExportCommentSchema).max(2000),
-	history: z.array(ExportHistorySchema).max(6000),
+	history: z.array(ExportHistorySchema).max(HISTORY_MAX),
 })
 
 export const ExportLabelSchema = z.object({

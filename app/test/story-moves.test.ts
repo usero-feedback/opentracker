@@ -11,7 +11,8 @@ import type { McpContext } from '~/mcp/types'
 import { action } from '~/routes/tracker.$projectId'
 import { loader as historyLoader } from '~/routes/tracker.$projectId_.history'
 import { jsonToFormData } from '~/utils/deserialise'
-import { placeStory } from '~/utils/place-story.server'
+import { placeAt, placeStory } from '~/utils/place-story.server'
+import { EVENT_ROWS_PER_INSERT, splitEvery } from '~/utils/pivotal-import/chunks'
 import { EXPORT_PROJECT_SELECT, projectExportPieces } from '~/utils/project-export/export.server'
 import { readProjectExport } from '~/utils/project-export/format'
 import { userActor } from '~/utils/story-events.server'
@@ -201,6 +202,17 @@ describe('a run of moves', () => {
 		expect((await rows()).filter(e => e.storyId === idOf('b'))).toEqual([])
 	})
 
+	it('keeps the way it went when a story it started next to has left the list', async () => {
+		const { act, drag, lines, idOf } = await board(['a'], ['b'], ['x'], ['c'])
+		await drag('x', 'cba', '')
+		await act({ type: 'transition', storyId: idOf('b'), action: 'start' })
+		await drag('x', '', 'ac')
+		expect(await lines('x')).toEqual(['You moved this up, above TR-1 a'])
+		// Back between where b was and c is where it began
+		await drag('x', 'a', 'c')
+		expect(await lines('x')).toEqual([])
+	})
+
 	it('ends when someone else moves it, when anything else changes, or when it began too long ago', async () => {
 		const { act, drag, agentMove, idOf, lines, history, rows } = await board(['a'], ['b'], ['c'], ['d'], ['e'])
 		await drag('e', 'abc', 'd')
@@ -245,13 +257,13 @@ describe('a run of moves', () => {
 		expect(await lines('d')).toEqual(['You moved this up, above TR-1 a', 'You moved this up, above TR-2 b'])
 	})
 
-	it('keeps every move when two are saved at once', async () => {
+	it('puts both through when two are saved at once, in one row or two, and leaves the rest of the list alone', async () => {
 		const { idOf, agentMove, rows } = await board(['a'], ['b'], ['c'], ['d'], ['e'])
 		await agentMove('e', { beforeStoryId: idOf('d') })
 		await Promise.all([agentMove('e', { beforeStoryId: idOf('b') }), agentMove('e', { beforeStoryId: idOf('c') })])
 		const moves = await rows()
 		expect(moves.length).toBeGreaterThan(0)
-		expect(moves.length).toBeLessThanOrEqual(3)
+		expect(moves.length).toBeLessThanOrEqual(2)
 		const order = await prisma.story.findMany({ where: { id: { startsWith: idOf('') } }, orderBy: { position: 'asc' } })
 		expect(order.map(s => s.title).filter(t => t !== 'e')).toEqual(['a', 'b', 'c', 'd'])
 	})
@@ -271,20 +283,38 @@ describe('recording a move', () => {
 		expect(logged).toHaveBeenCalled()
 	})
 
-	it('comes after the move is saved, and costs three small queries, whatever the size of the board', async () => {
-		const { projectId, idOf } = await board(['a'], ['b'], ['c'])
+	it.each([3, 300])('comes after the move is saved: four more queries for a row, three to fold, among %i stories', async size => {
+		const titles = Array.from({ length: size }, (_, i): Seed => [`s${i}`])
+		const { projectId, idOf } = await board(...titles)
 		const { client, sent, reset } = countingClient(test.db)
-		const place = async (record: boolean, before: string) => {
+		const place = async (record: boolean, before: number) => {
 			reset()
 			const db = createTrackerDb(client, projectId, { actor: userActor(owner), record })
-			await placeStory(client, db, projectId, idOf('c'), { placement: 'before', storyId: idOf(before) })
+			await placeStory(client, db, projectId, idOf('s2'), { placement: 'before', storyId: idOf(`s${before}`) })
 			return sent()
 		}
-		const bare = await place(false, 'b')
-		await place(false, 'a')
-		const recorded = await place(true, 'b').then(() => place(true, 'a'))
-		expect(recorded.length - bare.length).toBe(3)
-		expect(recorded.slice(0, bare.length)).toEqual(bare)
+		const bare = await place(false, 1)
+		await place(false, 0)
+		await prisma.story.update({ where: { id: idOf('s2') }, data: { position: 2 } })
+		const added = await place(true, 1)
+		const folded = await place(true, 0)
+		expect(added.slice(0, bare.length)).toEqual(bare)
+		expect(folded.slice(0, bare.length)).toEqual(bare)
+		expect([added.length - bare.length, folded.length - bare.length]).toEqual([4, 3])
+	})
+
+	it('never makes a move from an older tab fail either, when the board cannot be read first', async () => {
+		const { projectId, idOf, rows } = await board(['a'], ['b'])
+		const logged = vi.spyOn(console, 'error').mockImplementation(() => {})
+		let reads = 0
+		const { client } = countingClient(test.db, async () => {
+			if (reads++ === 0) throw new Error('D1 is overloaded')
+		})
+		const db = createTrackerDb(client, projectId, { actor: userActor(owner) })
+		expect(await placeAt(client, db, projectId, idOf('b'), -1, 'current')).toMatchObject({ ok: true })
+		expect((await prisma.story.findUniqueOrThrow({ where: { id: idOf('b') } })).position).toBe(-1)
+		expect(await rows()).toEqual([])
+		expect(logged).toHaveBeenCalled()
 	})
 
 	it('starts where the first save found the story when the others shift while it is saved', async () => {
@@ -337,6 +367,72 @@ describe('who sees a move', () => {
 		)
 	})
 
+	const elsewhere = () =>
+		prisma.project.create({
+			data: { name: 'Elsewhere', userId: owner.id, members: { create: { userId: owner.id, role: 'owner' } } },
+		})
+
+	it('leaves the titles behind also when the row is saved just after the story has gone', async () => {
+		const { projectId, idOf } = await board(['Secret'], ['b'])
+		const { id: toProjectId } = await elsewhere()
+		let raced = false
+		const { client } = countingClient(test.db, async sql => {
+			if (raced || !/^INSERT .*StoryEvent/.test(sql)) return
+			raced = true
+			okOf(await runTool(moveStory, { projectId, storyId: idOf('b'), toProjectId }, agent))
+		})
+		const db = createTrackerDb(client, projectId, { actor: userActor(owner) })
+		await placeStory(client, db, projectId, idOf('b'), { placement: 'top', column: 'current' })
+		expect(raced).toBe(true)
+		const stored = await prisma.storyEvent.findMany({ where: { storyId: idOf('b') } })
+		expect(stored.map(e => e.field)).toContain('project')
+		expect(JSON.stringify(stored)).not.toContain('Secret')
+	})
+
+	it('has the moved story complete before its titles are cleaned up, in case that fails', async () => {
+		const { projectId, idOf } = await board(['a'], ['w', 'started'])
+		const { id: toProjectId } = await elsewhere()
+		const { client } = countingClient(test.db, async sql => {
+			if (/^UPDATE .*StoryEvent.*LIKE/.test(sql)) throw new Error('D1 is overloaded')
+		})
+		const failing = runTool(moveStory, { projectId, storyId: idOf('w'), toProjectId }, { ...agent, prisma: client })
+		await expect(failing).rejects.toThrow('overloaded')
+		expect(await prisma.story.findUniqueOrThrow({ where: { id: idOf('w') } })).toMatchObject({
+			projectId: toProjectId,
+			state: 'started',
+		})
+		const stored = await prisma.storyEvent.findMany({ where: { storyId: idOf('w') } })
+		expect(stored).toMatchObject([{ field: 'project', projectId: toProjectId }])
+	})
+
+	it('never pushes other changes out of get_story: the newest 20 of those, and 5 moves among them in time order', async () => {
+		const { projectId, idOf } = await board(['a'])
+		const at = (minute: number) => new Date(Date.UTC(2026, 11, 1, 0, minute))
+		await prisma.storyEvent.createMany({
+			data: Array.from({ length: 60 }, (_, i) => ({
+				storyId: idOf('a'),
+				projectId,
+				actorLabel: 'x',
+				field: i % 2 === 1 || i >= 50 ? 'position' : 'title',
+				newValue: String(i),
+				createdAt: at(i),
+			})),
+		})
+		await prisma.storyEvent.updateMany({ where: { storyId: idOf('a'), newValue: '48' }, data: { createdAt: at(57) } })
+		const story = okOf(await runTool(getStory, { projectId, storyId: idOf('a') }, agent))
+		const history = z.array(z.object({ field: z.string(), at: z.string() })).parse(story.history)
+		expect(history.filter(e => e.field === 'title')).toHaveLength(20)
+		expect(history.filter(e => e.field === 'position')).toHaveLength(5)
+		expect(history.map(e => e.at)).toEqual(
+			history
+				.map(e => e.at)
+				.sort()
+				.reverse(),
+		)
+		expect(history.findIndex(e => e.field === 'title')).toBeGreaterThan(0)
+		expect(history.findIndex(e => e.field === 'title')).toBeLessThan(4)
+	})
+
 	it('cuts a long title short on the board, and gives agents all that was kept of it', async () => {
 		const { projectId, drag, history, idOf } = await board(['a'], ['b'])
 		const title = `Work out the shipping cost again when the country changes ${'at checkout '.repeat(5)}`
@@ -375,6 +471,31 @@ describe('who sees a move', () => {
 		const file = readProjectExport(JSON.parse(text))
 		expect(file.stories[1].history).toMatchObject([{ field: 'position', actor: 'olive@example.com' }])
 	})
+})
+
+describe('a very long run of moves', () => {
+	it('exports to a file that imports, without its oldest moves but with every other change', async () => {
+		const { projectId, idOf } = await board(['a'])
+		const value = (i: number) => (i % 100 === 0 ? 'title' : 'position')
+		const rows = Array.from({ length: 6200 }, (_, i) => ({
+			id: `${projectId}-e${String(i).padStart(4, '0')}`,
+			storyId: idOf('a'),
+			projectId,
+			actorLabel: 'x',
+			field: value(i),
+			newValue: String(i),
+			createdAt: new Date(Date.UTC(2026, 11, 1) + i),
+		}))
+		for (const some of splitEvery(rows, EVENT_ROWS_PER_INSERT)) await prisma.storyEvent.createMany({ data: some })
+		const project = await prisma.project.findUniqueOrThrow({ where: { id: projectId }, select: EXPORT_PROJECT_SELECT })
+		let text = ''
+		for await (const piece of projectExportPieces(prisma, project)) text += piece
+		const [story] = readProjectExport(JSON.parse(text)).stories
+		expect(story.history).toHaveLength(6000)
+		expect(story.history.filter(h => h.field === 'title')).toHaveLength(62)
+		expect(story.history.find(h => h.field === 'position')?.to).toBe('203')
+		expect(story.history.at(-1)?.to).toBe('6199')
+	}, 60_000)
 })
 
 describe('across a deploy', () => {

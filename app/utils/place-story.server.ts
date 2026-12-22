@@ -180,7 +180,11 @@ export async function placeAt(
 	position: number,
 	column: BoardColumn,
 ): Promise<Awaited<ReturnType<TrackerDb['reorderStory']>>> {
-	const open = await openStories(prisma, projectId)
+	// Only history needs the board as it was, so the move is saved without it
+	const open = await openStories(prisma, projectId).catch((error: unknown): OpenStory[] => {
+		console.error(`placeAt could not read the board (storyId=${id}):`, error)
+		return []
+	})
 	const moved = await db.reorderStory(id, position, column)
 	const story = open.find(s => s.id === id)
 	if ('error' in moved || !story || columnOf(story) !== column || columnOfState(moved.from) !== column) return moved

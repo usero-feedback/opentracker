@@ -169,10 +169,11 @@ the current velocity.
 
 ### GET /api/projects/:projectId/stories/:storyId
 
-One story by its `id` (not its number): every field above, its comments oldest first, and `history`, its newest 20 changes.
-`history` has the fields that [activity](#get-apiprojectsprojectidactivity) has, and `position` for a move up or down its list:
-`oldValue` is where it stood, such as `below #12 Fix login`, and `newValue` where it went, such as `up, above #5 Add tax`. Moves
-by the same person or key within 10 minutes, with nothing else changed between them, are one entry.
+One story by its `id` (not its number): every field above, its comments oldest first, and `history`, its newest 20 changes plus
+its newest 5 moves up or down the list, together newest first. `history` has the fields that
+[activity](#get-apiprojectsprojectidactivity) has, and `position` for a move up or down its list: `oldValue` is where it stood,
+such as `below #12 Fix login`, and `newValue` where it went, such as `up, above #5 Add tax`. Moves by the same person or key
+within 10 minutes, with nothing else changed between them, are one entry.
 
 ```bash
 curl https://tracker.usero.io/api/projects/clxyz123abc/stories/0b6f3c1e-7d0a-4c55-9b39-2f6f0f4f9a11 \

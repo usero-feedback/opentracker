@@ -7,9 +7,11 @@ import { exportFileName } from '../pivotal-import/export.server'
 import { CALENDAR_SELECT, pointScaleOf, projectCalendar } from '../project-settings'
 import { eventGitHubLogin } from '../story-events.server'
 import { isStoryField } from '../story-fields'
+import { withoutOldMoves } from '../story-moves'
 import {
 	EXPORT_FORMAT,
 	EXPORT_VERSION,
+	HISTORY_MAX,
 	type ExportEpic,
 	type ExportHistory,
 	type ExportLabel,
@@ -210,7 +212,7 @@ async function loadPage(
 			body: c.content,
 			createdAt: c.createdAt.toISOString(),
 		})),
-		history: (eventsByStory.get(story.id) ?? []).flatMap((e): ExportHistory[] =>
+		history: withoutOldMoves(eventsByStory.get(story.id) ?? [], HISTORY_MAX).flatMap((e): ExportHistory[] =>
 			isStoryField(e.field)
 				? [
 						{

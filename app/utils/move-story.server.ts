@@ -128,13 +128,6 @@ export async function moveStory(
 	// Work in flight ends in the state it had; an unstarted story lands in the icebox
 	// The story's history moves with it
 	await prisma.storyEvent.updateMany({ where: { storyId }, data: { projectId: toProjectId } })
-	// The stories it was moved next to stay behind, and their titles with them
-	for (const move of ['up', 'down'] as const) {
-		await prisma.storyEvent.updateMany({
-			where: { storyId, field: 'position', newValue: { startsWith: movePrefix(move) } },
-			data: { oldValue: null, newValue: storedMove({ move, above: null, below: null }) },
-		})
-	}
 	const changes: StoryChange[] = [{ field: 'project', oldValue: from.name, newValue: project.name }]
 	const finalState = placement.column === 'current' ? placement.state : fields.state
 	if (finalState !== story.state) changes.push({ field: 'state', oldValue: story.state, newValue: finalState })
@@ -150,5 +143,17 @@ export async function moveStory(
 			data: { startedAt: presence.startedAt, startedByKeyId: presence.startedByKeyId },
 		})
 	}
+	// Last, so a failure here leaves the story itself complete
+	await leaveNeighboursBehind(prisma, storyId)
 	return target.getStoryById(storyId)
+}
+
+/** The stories it was moved next to stay in the old project, and their titles with them. */
+async function leaveNeighboursBehind(prisma: PrismaClient, storyId: string): Promise<void> {
+	for (const move of ['up', 'down'] as const) {
+		await prisma.storyEvent.updateMany({
+			where: { storyId, field: 'position', newValue: { startsWith: movePrefix(move) } },
+			data: { oldValue: null, newValue: storedMove({ move, above: null, below: null }) },
+		})
+	}
 }

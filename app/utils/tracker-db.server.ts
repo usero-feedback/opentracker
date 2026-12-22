@@ -508,6 +508,24 @@ export function createTrackerDb(
 			return withKeyNames(prisma, events)
 		},
 
+		/** The newest changes and, counted apart so a run of reordering hides none of them, the newest moves; newest first. */
+		async getNewestHistory(storyId: string, take: { changes: number; moves: number }): Promise<StoredEvent[]> {
+			const story = await prisma.story.findFirst({ where: { id: storyId, projectId }, select: { id: true } })
+			if (!story) return []
+			const newest = (field: Prisma.StringFilter | string, count: number) =>
+				prisma.storyEvent.findMany({
+					where: { storyId, field },
+					orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
+					take: count,
+					select: EVENT_SELECT,
+				})
+			const [changes, moves] = await Promise.all([newest({ not: 'position' }, take.changes), newest('position', take.moves)])
+			const events = [...changes, ...moves].sort(
+				(a, b) => b.createdAt.getTime() - a.createdAt.getTime() || (a.id < b.id ? 1 : -1),
+			)
+			return withKeyNames(prisma, events)
+		},
+
 		/** Every story's changes but moves within a list, newest first, from just after `before` on. */
 		async getActivity(take: number, before?: { at: Date; id: string }) {
 			// The story's project too: an edit racing a move can be recorded under the old one

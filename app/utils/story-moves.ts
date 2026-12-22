@@ -5,6 +5,12 @@ export const MOVE_FOLD_MS = 10 * 60 * 1000
 
 const TITLE_MAX = 100
 
+/** The newest `max` of a story's changes that keep every change but moves for as long as there are moves to leave out; oldest first. */
+export function withoutOldMoves<T extends { field: string }>(events: readonly T[], max: number): T[] {
+	let extra = events.length - max
+	return events.filter(e => extra <= 0 || e.field !== 'position' || extra-- <= 0)
+}
+
 // The title as it was, since the story next to it may be renamed, moved or deleted later
 const NeighbourSchema = z.object({ number: z.number().int(), title: z.string() }).nullable()
 const StartSchema = z.object({ above: NeighbourSchema, below: NeighbourSchema, at: z.number() })
@@ -53,8 +59,8 @@ function shortTitle(title: string): string {
 }
 
 // The board writes story numbers as TR-5; MCP and REST answers have always said #5
-export const forAgents: NameNeighbour = n => `#${n.number} ${n.title}`
-export const forTeam: NameNeighbour = n => `TR-${n.number} ${shortTitle(n.title)}`
+export const forAgents: NameNeighbour = n => `#${n.number} ${n.title}`.trimEnd()
+export const forTeam: NameNeighbour = n => `TR-${n.number} ${shortTitle(n.title)}`.trimEnd()
 export const forVisitors: NameNeighbour = n => `TR-${n.number}`
 
 /** A stored move in words: from "below TR-12 Fix login" to "up, above TR-5 Add tax". */

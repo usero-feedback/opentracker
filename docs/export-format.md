@@ -96,6 +96,7 @@ One row per change to one field. `from` and `to` are text, `null` meaning none.
   counts it in the result line and keeps it as text in the story's `imported` row.
 - Agents in history and `startedBy` match your API keys by name; anyone else's keep their name in history.
 - Stories go up in chunks that fit a Worker request, like the Pivotal CSV import. If a chunk fails the half-made project is
-  deleted. One story can carry up to 2,000 comments and 6,000 history rows.
+  deleted. One story can carry up to 2,000 comments and 6,000 history rows. For a story with more, the export leaves out its
+  oldest `position` rows first.
 - A file with a newer `version` than this server knows is refused. Unknown fields are ignored and the settings, `epics`, `owners`,
   `pivotalId` and `githubLogin` have defaults, so adding a field keeps version 1; renaming, removing or changing the meaning of one bumps it.
