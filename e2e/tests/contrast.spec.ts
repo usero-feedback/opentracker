@@ -93,6 +93,16 @@ for (const { name: size, ...viewport } of SIZES) {
 			await page.getByRole('button', { name: 'Add label', exact: true }).click()
 			await page.getByRole('combobox', { name: 'Add label' }).waitFor()
 			await check(page, `${size} label picker`, faint)
+			await open(page, `${board}?story=1`)
+			await page.getByRole('button', { name: 'Add owner' }).click()
+			await page.getByRole('listbox').waitFor()
+			await check(page, `${size} people picker`, faint)
+			await open(page, `${board}?story=5`)
+			await page.getByRole('button', { name: 'Mark blocked' }).click()
+			await page.getByRole('textbox', { name: 'Blocked reason' }).fill('Typed, so its button is on')
+			await check(page, `${size} blocked form`, faint)
+			await open(page, `${board}?story=11`)
+			await check(page, `${size} open accepted story`, faint)
 			await open(page, `${board}?story=8`)
 			await check(page, `${size} open release`, faint)
 
@@ -106,6 +116,13 @@ for (const { name: size, ...viewport } of SIZES) {
 				['icebox', 'Icebox'],
 			]) {
 				await open(page, `${board}?view=${view}`)
+				if (view === 'epics') {
+					await page
+						.getByRole('button', { name: /^Open label/ })
+						.first()
+						.click()
+					await page.getByText('What this epic is for').waitFor()
+				}
 				await check(page, `${size} ${what}`, faint)
 			}
 
@@ -119,6 +136,11 @@ for (const { name: size, ...viewport } of SIZES) {
 				await open(page, path)
 				await check(page, `${size} ${what}`, faint)
 			}
+			await open(page, '/tracker/new')
+			await page.getByRole('button', { name: /Start from scratch/ }).click()
+			await page.getByRole('button', { name: 'Advanced settings' }).click()
+			await page.getByLabel(/^Iteration length/).waitFor()
+			await check(page, `${size} new project form`, faint)
 
 			await test.step('forms, dialogs and messages', async () => {
 				await open(page, board)

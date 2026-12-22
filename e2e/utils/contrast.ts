@@ -1,7 +1,7 @@
 import type { Page } from '@playwright/test'
 
 /** What a colour is for: text needs 4.5:1 (3:1 when large), the rest 3:1. */
-export type ContrastKind = 'text' | 'placeholder' | 'icon' | 'field' | 'focus'
+export type ContrastKind = 'text' | 'placeholder' | 'icon' | 'field' | 'chart' | 'focus'
 export type ContrastState = 'rest' | 'hover' | 'focus' | 'disabled'
 
 export interface ContrastItem {
@@ -27,7 +27,7 @@ export function describeFaint(items: ContrastItem[]): string[] {
 }
 
 /**
- * Measures every visible text, placeholder, icon, field border and focus mark on the page, at rest and with each control
+ * Measures every visible text, placeholder, icon, field border, chart line and focus mark on the page, at rest and with each control
  * hovered or focused. It rewrites the page's CSS to force those states, so load the page again before using it for anything else.
  */
 export async function measureContrast(page: Page): Promise<ContrastItem[]> {
@@ -58,7 +58,9 @@ function measureInPage(): ContrastItem[] {
 		}
 		const forced = document.createElement('style')
 		forced.id = 'contrast-states'
+		// The browser's own ring, in the weakest layer so that any rule of ours can still take it away
 		forced.textContent =
+			`@layer browser { :where(.${FOCUS}) { outline: auto 1px } }\n` +
 			rules
 				.join('\n')
 				.replace(/(?<!\\):hover(?![\w-])/g, `.${HOVER}`)
@@ -213,9 +215,31 @@ function measureInPage(): ContrastItem[] {
 
 	measure(document.body, 'rest')
 
+	// A chart's lines and bars; a 1px line is its grid, and a faint fill only shades an area
+	for (const shape of document.querySelectorAll('svg :is(path, line, rect, circle)')) {
+		const svg = shape.closest('svg')
+		if (!svg || svg.getBoundingClientRect().width <= 40 || !seen(svg)) continue
+		const style = getComputedStyle(shape)
+		const isLine = style.stroke !== 'none'
+		if (isLine ? parseFloat(style.strokeWidth) <= 1 : style.fill === 'none' || Number(style.fillOpacity) < 0.5) continue
+		// A dot is outlined in the colour behind it
+		add(
+			shape,
+			'chart',
+			'rest',
+			isLine && !(shape instanceof SVGCircleElement) ? style.stroke : style.fill,
+			shape.getBoundingClientRect(),
+			3,
+		)
+	}
+
 	for (const field of document.querySelectorAll('input, textarea, select, [role=combobox]')) {
-		if (field instanceof HTMLInputElement && ['checkbox', 'radio', 'hidden', 'file', 'range'].includes(field.type)) continue
 		const style = getComputedStyle(field)
+		if (field instanceof HTMLInputElement) {
+			if (['radio', 'hidden', 'file', 'range'].includes(field.type)) continue
+			// The browser draws the others itself
+			if (field.type === 'checkbox' && style.appearance !== 'none') continue
+		}
 		if (!seen(field) || parseFloat(style.borderTopWidth) === 0 || parse(style.borderTopColor)[3] === 0 || !field.parentElement)
 			continue
 		add(field.parentElement, 'field', 'rest', style.borderTopColor, field.getBoundingClientRect(), 3)
@@ -243,37 +267,44 @@ function measureInPage(): ContrastItem[] {
 
 	for (const el of document.querySelectorAll('a[href], button, input, textarea, select, summary, [tabindex="0"]')) {
 		if (!seen(el) || isDisabled(el) || !el.parentElement || (el instanceof HTMLInputElement && el.type === 'hidden')) continue
-		const rest = getComputedStyle(el)
-		const before = { border: rest.borderTopColor, bg: rest.backgroundColor }
 		// A field's ring can sit on a box around it
 		const boxes = ancestors(el).slice(1, 4)
-		const boxShadows = boxes.map(b => getComputedStyle(b).boxShadow)
+		// Every mark it could have, by where it is, so that only what focus changes counts
+		const look = () => {
+			const marks = new Map<string, string>()
+			const style = getComputedStyle(el)
+			if (style.outlineStyle !== 'none' && parseFloat(style.outlineWidth) > 0) {
+				marks.set(`outline ${style.outlineStyle} ${style.outlineWidth} ${style.outlineColor}`, style.outlineColor)
+			}
+			const styles = [
+				style,
+				getComputedStyle(el, '::after'),
+				getComputedStyle(el, '::before'),
+				...boxes.map(b => getComputedStyle(b)),
+			]
+			for (const [i, { boxShadow }] of styles.entries()) {
+				for (const shadow of boxShadow.split(/,(?![^(]*\))/)) {
+					const color = /^\s*((?:rgb|rgba|oklch|oklab|color|lab)\([^)]*\))/.exec(shadow)?.[1]
+					const spread = Number(/([\d.]+)px(?:\s+inset)?\s*$/.exec(shadow)?.[1] ?? 0)
+					if (color && spread > 0) marks.set(`ring ${i} ${shadow.trim()}`, color)
+				}
+			}
+			marks.set(`border ${style.borderTopColor}`, style.borderTopColor)
+			marks.set(`background ${style.backgroundColor}`, style.backgroundColor)
+			if (style.textDecorationLine === 'underline') marks.set('underline', style.color)
+			return marks
+		}
+		const atRestLook = look()
 		const marked = ancestors(el)
 		for (const m of marked) m.classList.add(FOCUS)
-		const style = getComputedStyle(el)
-		const marks: string[] = []
-		if (style.outlineStyle !== 'none' && parseFloat(style.outlineWidth) > 0) marks.push(style.outlineColor)
-		// With no style of its own the browser draws its ring in the outline colour
-		else if (style.outlineStyle === 'none' && !/outline-(none|hidden)/.test(el.className.toString()))
-			marks.push(style.outlineColor)
-		const rings = [style, ...['::after', '::before'].map(p => getComputedStyle(el, p))].map(s => s.boxShadow)
-		rings.push(...boxes.map(b => getComputedStyle(b).boxShadow).filter((shadow, i) => shadow !== boxShadows[i]))
-		for (const ring of rings) {
-			for (const shadow of ring.split(/,(?![^(]*\))/)) {
-				const color = /^\s*((?:rgb|rgba|oklch|oklab|color|lab)\([^)]*\))/.exec(shadow)?.[1]
-				const spread = Number(/([\d.]+)px(?:\s+inset)?\s*$/.exec(shadow)?.[1] ?? 0)
-				if (color && spread > 0) marks.push(color)
-			}
-		}
-		if (style.borderTopColor !== before.border) marks.push(style.borderTopColor)
-		if (style.backgroundColor !== before.bg) marks.push(style.backgroundColor)
-		if (style.textDecorationLine === 'underline') marks.push(style.color)
+		const marks = [...look()].filter(([where]) => !atRestLook.has(where)).map(([, color]) => color)
 		const box = el.getBoundingClientRect()
 		const from = items.length
 		for (const mark of marks) add(el.parentElement, 'focus', 'focus', mark, box, 3)
 		for (const m of marked) m.classList.remove(FOCUS)
 		// Already focused, so nothing changed: its border is the mark
-		if (marks.length === 0 && el === document.activeElement) add(el.parentElement, 'focus', 'focus', style.borderTopColor, box, 3)
+		if (marks.length === 0 && el === document.activeElement)
+			add(el.parentElement, 'focus', 'focus', getComputedStyle(el).borderTopColor, box, 3)
 		const best = items.splice(from).sort((a, b) => b.ratio - a.ratio)[0]
 		if (best) items.push({ ...best, what: name(el) })
 		else items.push({ kind: 'focus', state: 'focus', ratio: 1, need: 3, what: `no focus mark: ${name(el)}`, fg: '', bg: '' })
