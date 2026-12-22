@@ -212,7 +212,8 @@ export async function importExportStories(
 			position: story.position,
 			deadline: release && impossibleDeadline(story) === null ? story.deadline : null,
 			acceptedAt: story.acceptedAt === null ? null : new Date(story.acceptedAt),
-			startedAt: story.startedAt === null ? null : new Date(story.startedAt),
+			// Never after the import: a later start is one made here, and its card names the key's owner
+			startedAt: story.startedAt === null ? null : new Date(Math.min(Date.parse(story.startedAt), now.getTime())),
 			startedByKeyId: story.startedBy === null ? null : (keyIds.get(story.startedBy) ?? null),
 			blockedReason: story.blockedReason,
 			proofUrl: story.proofUrl,

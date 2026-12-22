@@ -94,7 +94,8 @@ One row per change to one field. `from` and `to` are text, `null` meaning none.
   only member at that point, so everyone else stays as text in the story's `imported` row, and their history keeps their name.
 - Older versions let a release have a `deadline` that is no real date, such as 2026-02-31. The import leaves out just that date,
   counts it in the result line and keeps it as text in the story's `imported` row.
-- Agents in history and `startedBy` match your API keys by name; anyone else's keep their name in history.
+- Agents in history and `startedBy` match your API keys by name; anyone else's keep their name in history. A name doesn't prove
+  whose agent it was, so the card of a story started before the import shows the agent without a person.
 - Stories go up in chunks that fit a Worker request, like the Pivotal CSV import. If a chunk fails the half-made project is
   deleted. One story can carry up to 2,000 comments and 6,000 history rows. For a story with more, the export leaves out its
   oldest `position` rows first.

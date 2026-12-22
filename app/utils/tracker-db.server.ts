@@ -130,7 +130,7 @@ export interface Story {
 	startedAt: Date | null
 	/** Display name of the API key that started it; null for a person on the board */
 	startedBy: string | null
-	/** Display name of that key's owner; null for a person's start and for the public */
+	/** Display name of that key's owner, in lists only; null for a person's start, for the public and when an import can't tell */
 	startedByPerson: string | null
 	proofUrl: string | null
 	/** Display name of whoever filed it; null for the public or a deleted account */
@@ -192,7 +192,7 @@ function presenceFields(
 	return {
 		startedAt: record.startedAt,
 		startedBy: record.startedByKey ? keyDisplayName(record.startedByKey.name) : null,
-		startedByPerson: record.startedByKey ? displayName(record.startedByKey.user.email) : null,
+		startedByPerson: null,
 		proofUrl: record.proofUrl,
 		requestedBy: record.requestedBy ? displayName(record.requestedBy.email) : null,
 		requestedById: record.requestedBy ? record.requestedById : null,
@@ -328,13 +328,44 @@ function mapStoryWithoutComments(record: ListRecord, commentCount: number): Stor
 	}
 }
 
+/** Whose agent is on each started story. A JSON import matches keys by name alone, so a start from before one names nobody. */
+async function starterNames(prisma: PrismaClient, records: readonly ListRecord[]): Promise<Map<string, string>> {
+	const started = records.flatMap(r =>
+		r.state === 'started' && r.startedAt && r.startedByKey
+			? [{ id: r.id, at: r.startedAt, name: displayName(r.startedByKey.user.email) }]
+			: [],
+	)
+	const imports = await readChunks(
+		started.map(s => s.id),
+		chunk =>
+			prisma.storyEvent.groupBy({
+				by: ['storyId'],
+				where: { storyId: { in: chunk }, field: 'imported' },
+				_max: { createdAt: true },
+			}),
+	)
+	const importedAt = new Map(imports.map(i => [i.storyId, i._max.createdAt]))
+	return new Map(
+		started.flatMap(s => {
+			const at = importedAt.get(s.id)
+			return at && at >= s.at ? [] : [[s.id, s.name]]
+		}),
+	)
+}
+
 /** Stories for a list, in the order given, each with how many comments it has but not the comments. */
 export async function toListStories(prisma: PrismaClient, records: readonly ListRecord[]): Promise<Story[]> {
-	const counts = await commentCounts(
-		prisma,
-		records.map(r => r.id),
-	)
-	return records.map(record => mapStoryWithoutComments(record, counts.get(record.id) ?? 0))
+	const [counts, people] = await Promise.all([
+		commentCounts(
+			prisma,
+			records.map(r => r.id),
+		),
+		starterNames(prisma, records),
+	])
+	return records.map(record => ({
+		...mapStoryWithoutComments(record, counts.get(record.id) ?? 0),
+		startedByPerson: people.get(record.id) ?? null,
+	}))
 }
 
 /** These stories by id, for a list; the caller has checked access to each. */

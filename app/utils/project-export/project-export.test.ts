@@ -7,8 +7,10 @@ import { sessionCookie, testContext } from '~/test/context'
 import { countingClient, createTestDb } from '~/test/d1'
 import { chunkExportStories, exportInsertCount, MAX_INSERTS_PER_REQUEST } from '../pivotal-import/chunks'
 import { fixedCalendar, replanCalendar } from '../iterations'
+import { displayName } from '../board-access'
 import { ownerMembership } from '../members.server'
 import { serializeSchedule } from '../project-settings'
+import { createTrackerDb } from '../tracker-db.server'
 import { ImportNotFoundError } from '../pivotal-import/import.server'
 import { EXPORT_PAGE, EXPORT_PROJECT_SELECT, projectExportPieces } from './export.server'
 import { ExportFileError, type ExportStory, nextNumberAfter, type ProjectExport, readProjectExport } from './format'
@@ -332,6 +334,37 @@ describe('full project export', () => {
 			field: 'imported',
 			to: `Not on this project: requester ${owner.email}; owner ${owner.email}; comment 1 by ${owner.email}`,
 		})
+	}, 30_000)
+
+	it("never says a teammate's agent is the importer's: a card started before the import shows the agent alone", async () => {
+		const pip = await prisma.user.create({ data: { email: 'pip.import@example.com', password: 'x' } })
+		const pipsKey = await prisma.apiKey.create({
+			data: { userId: pip.id, name: 'claude-laptop', keyHash: 'h-pip-import', prefix: 'lt_' },
+		})
+		const sourceId = await seedProject(owner.id)
+		await prisma.projectMember.create({ data: { projectId: sourceId, userId: pip.id, role: 'member' } })
+		// The importer owns the story, but Pip's agent, whose key has the same name, started it
+		await prisma.story.updateMany({ where: { projectId: sourceId, number: 3 }, data: { startedByKeyId: pipsKey.id } })
+		const onCard = async (projectId: string) => {
+			const card = (await createTrackerDb(prisma, projectId).getCurrentStories()).find(s => s.number === 3)
+			return [card?.startedByPerson, card?.startedBy]
+		}
+		expect(await onCard(sourceId)).toEqual(['pip.import', 'claude-laptop'])
+
+		const { file } = await exportProject(sourceId)
+		const copyId = await importFile(file, owner)
+		expect(await onCard(copyId)).toEqual([null, 'claude-laptop'])
+		// Nor when the file claims a start still to come
+		const later = file.stories.map(s => (s.number === 3 ? { ...s, startedAt: '2030-01-01T00:00:00.000Z' } : s))
+		expect(await onCard(await importFile({ ...file, stories: later }, owner))).toEqual([null, 'claude-laptop'])
+
+		// Started again here, the key is certain
+		const ownKey = await prisma.apiKey.findFirstOrThrow({ where: { userId: owner.id, name: 'claude-laptop' } })
+		await prisma.story.updateMany({
+			where: { projectId: copyId, number: 3 },
+			data: { startedAt: new Date(NOW.getTime() + 1000), startedByKeyId: ownKey.id },
+		})
+		expect(await onCard(copyId)).toEqual([displayName(owner.email), 'claude-laptop'])
 	}, 30_000)
 
 	it('names only people on the project, and an import keeps the ones it can match', async () => {
