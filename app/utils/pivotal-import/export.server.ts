@@ -1,4 +1,6 @@
 import type { PrismaClient } from '@prisma/client'
+import type { StoryBlocker } from '../blockers'
+import { projectBlockers, withBlockers } from '../blockers.server'
 import { iterationEndDate, iterationStartDate, type IterationCalendar } from '../iterations'
 import { listMembers } from '../members.server'
 import { OWNERS_INCLUDE } from '../owners.server'
@@ -19,6 +21,7 @@ export interface ExportStory {
 	deadline: string | null
 	acceptedAt: Date | null
 	blockedReason: string | null
+	blockers?: StoryBlocker[]
 	proofUrl: string | null
 	createdAt: Date
 	labels: string[]
@@ -58,11 +61,22 @@ function boardOrder(stories: ExportStory[]): ExportStory[] {
 	)
 }
 
+/** The note, then each story it waits for by its Id in this file, each with its status. */
+function blockersOf(story: ExportStory): Array<[blocker: string, status: string]> {
+	const note: Array<[string, string]> = story.blockedReason === null ? [] : [[story.blockedReason, 'unresolved']]
+	const waiting = (story.blockers ?? []).map(
+		(b): [string, string] => [`#${b.number}`, b.state === 'accepted' ? 'resolved' : 'unresolved'],
+	)
+	return [...note, ...waiting]
+}
+
 /** Pivotal Tracker's CSV columns, so the file opens anywhere a Pivotal export does and imports back here unchanged. */
 export function exportPivotalCsv(project: ExportProject, stories: ExportStory[]): string {
 	const commentColumns = Math.max(0, ...stories.map(s => s.comments.length))
 	// Pivotal always had at least one Owned By column
 	const ownerColumns = Math.max(1, ...stories.map(s => s.owners.length))
+	// Pivotal's columns come once per blocker, and once when there are none
+	const blockerColumns = Math.max(1, ...stories.map(s => blockersOf(s).length))
 	// Id is the number here, so a story from Pivotal carries its old id in a column of ours
 	const hasPivotalIds = stories.some(s => s.pivotalId !== null)
 	const header = [
@@ -83,8 +97,7 @@ export function exportPivotalCsv(project: ExportProject, stories: ExportStory[])
 		'Description',
 		'URL',
 		...Array.from({ length: ownerColumns }, () => 'Owned By'),
-		'Blocker',
-		'Blocker Status',
+		...Array.from({ length: blockerColumns }, () => ['Blocker', 'Blocker Status']).flat(),
 		'Pull Request',
 		...(hasPivotalIds ? ['Pivotal Id'] : []),
 		...Array.from({ length: commentColumns }, () => 'Comment'),
@@ -92,6 +105,7 @@ export function exportPivotalCsv(project: ExportProject, stories: ExportStory[])
 	const rows = boardOrder(stories).map(story => {
 		// Only accepted stories carry an iteration; open work sits in today's iteration wherever it lands
 		const iteration = story.state === 'accepted' ? story.iteration : null
+		const blockers = blockersOf(story)
 		const comments = story.comments.map(c => `${c.content} (${c.createdAt.toISOString()})`)
 		return [
 			String(story.number),
@@ -112,8 +126,8 @@ export function exportPivotalCsv(project: ExportProject, stories: ExportStory[])
 			storyLink(project.url, story.number),
 			...story.owners,
 			...Array.from({ length: ownerColumns - story.owners.length }, () => ''),
-			story.blockedReason ?? '',
-			story.blockedReason === null ? '' : 'unresolved',
+			...blockers.flat(),
+			...Array.from({ length: 2 * (blockerColumns - blockers.length) }, () => ''),
 			story.proofUrl ?? '',
 			...(hasPivotalIds ? [story.pivotalId ?? ''] : []),
 			...comments,
@@ -131,7 +145,7 @@ export function exportFileName(projectName: string, now: Date): string {
 }
 
 export async function loadExportStories(prisma: PrismaClient, projectId: string): Promise<ExportStory[]> {
-	const [stories, members] = await Promise.all([
+	const [stories, members, blockers] = await Promise.all([
 		prisma.story.findMany({
 			where: { projectId },
 			include: {
@@ -141,10 +155,11 @@ export async function loadExportStories(prisma: PrismaClient, projectId: string)
 			},
 		}),
 		listMembers(prisma, projectId),
+		projectBlockers(prisma, [projectId]),
 	])
 	// Like the JSON export, only people on the project now are named
 	const emails = new Map(members.map(m => [m.userId, m.email]))
-	return stories.map(s => ({
+	return withBlockers(stories, blockers).map(s => ({
 		...s,
 		labels: s.labels.map(l => l.label.name),
 		requestedBy: s.requestedById === null ? null : (emails.get(s.requestedById) ?? null),

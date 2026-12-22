@@ -105,6 +105,7 @@ describe('runExportImport', () => {
 				labels: ['ux'],
 				deadline: null,
 				blockedReason: null,
+				blockedBy: [],
 				proofUrl: null,
 				requester: null,
 				owners: [],

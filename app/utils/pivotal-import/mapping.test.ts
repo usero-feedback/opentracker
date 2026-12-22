@@ -499,6 +499,7 @@ describe('chunkStories', () => {
 		createdAt: null,
 		acceptedAt: null,
 		blockedReason: null,
+		blockedBy: [],
 		proofUrl: null,
 		labels: Array.from({ length: labels }, (_, i) => `l${i}`),
 		comments: Array.from({ length: comments }, () => ({ content: 'c', createdAt: null })),

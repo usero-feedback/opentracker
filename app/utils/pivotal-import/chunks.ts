@@ -12,6 +12,7 @@ export const EVENT_ROWS_PER_INSERT = Math.floor(BIND_LIMIT / 10)
 // One removal on many stories leaves newValue out
 export const REMOVAL_ROWS_PER_INSERT = Math.floor(BIND_LIMIT / 9)
 export const OWNER_ROWS_PER_INSERT = Math.floor(BIND_LIMIT / 3)
+export const BLOCKER_ROWS_PER_INSERT = Math.floor(BIND_LIMIT / 4)
 export const DELIVERY_ROWS_PER_INSERT = Math.floor(BIND_LIMIT / 6)
 export const REPO_ROWS_PER_INSERT = Math.floor(BIND_LIMIT / 3)
 // A full export's story rows also carry startedAt and startedByKeyId, its comments their id, author and GitHub login
@@ -22,6 +23,8 @@ export const EXPORT_COMMENT_ROWS_PER_INSERT = Math.floor(BIND_LIMIT / 7)
 export const MAX_INSERTS_PER_REQUEST = 300
 // A story whose history alone is over budget goes in a request of its own, still under the cap
 export const MAX_INSERTS_ONE_STORY = 900
+// Links between imported stories, sent once all of them are in
+export const MAX_BLOCKERS_PER_REQUEST = 1000
 const MAX_REQUEST_BYTES = 1_500_000
 
 /** Rows one chunk writes to each table. */

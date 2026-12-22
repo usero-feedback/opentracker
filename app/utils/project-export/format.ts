@@ -65,6 +65,8 @@ export const ExportStorySchema = z.object({
 		.regex(/^\d{4}-\d{2}-\d{2}$/, 'Use a YYYY-MM-DD date.')
 		.nullable(),
 	blockedReason: z.string().max(BLOCKED_REASON_MAX).nullable(),
+	// Numbers of the stories it waits for; missing from a file made before that existed
+	blockedBy: z.array(z.number().int().min(1).max(10_000_000)).max(100).default([]),
 	proofUrl: proofUrlArg.nullable(),
 	requester: person.nullable(),
 	owners: z.array(person).max(MAX_OWNERS).default([]),

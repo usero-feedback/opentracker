@@ -3,12 +3,15 @@ import { z } from 'zod'
 import { projectChanged } from '~/live/notify.server'
 import { queueWebhook } from '~/webhooks/queue.server'
 import { BLOCKED_REASON_MAX } from '../blocked'
+import { waitChain, waitsOf } from '../blockers'
+import { projectWaits } from '../blockers.server'
 import { deadlineArg } from '../deadline'
 import { EPIC_DESCRIPTION_MAX } from '../epics'
 import { defaultLabelColor } from '../label-colors'
 import { boardAccess, canEdit, membershipOf } from '../board-access'
 import { listMembers, ownerMembership } from '../members.server'
 import { canOwnStories, matchesMember, MAX_OWNERS } from '../owners'
+import { readChunks } from '../id-chunks'
 import { fixedCalendar, iterationNumberAt, iterationStartDate, type IterationCalendar } from '../iterations'
 import {
 	ANY_SCALE_POINTS,
@@ -26,10 +29,12 @@ import { pivotalIdArg } from '../pivotal-id'
 import { createImportToken, isValidImportToken } from './import-token'
 import { IMPORT_TEXT_MAX } from './mapping'
 import {
+	BLOCKER_ROWS_PER_INSERT,
 	COMMENT_ROWS_PER_INSERT,
 	EPIC_ROWS_PER_INSERT,
 	insertCount,
 	LABEL_ROWS_PER_INSERT,
+	MAX_BLOCKERS_PER_REQUEST,
 	MAX_INSERTS_PER_REQUEST,
 	NEW_LABEL_ROWS_PER_INSERT,
 	OWNER_ROWS_PER_INSERT,
@@ -98,6 +103,16 @@ export const ImportRequestSchema = z.discriminatedUnion('type', [
 			.array(ImportStorySchema)
 			.min(1)
 			.refine(stories => insertCount(stories) <= MAX_INSERTS_PER_REQUEST, 'Too many stories in one request'),
+	}),
+	// After every story, since one can wait for a story in a later chunk; by number, for either kind of import
+	z.object({
+		type: z.literal('blockers'),
+		projectId: z.string().min(1),
+		importToken: z.string().min(1),
+		blockers: z
+			.array(z.object({ story: z.number().int().min(1).max(10_000_000), blockedBy: z.number().int().min(1).max(10_000_000) }))
+			.min(1)
+			.max(MAX_BLOCKERS_PER_REQUEST),
 	}),
 	z.object({ type: z.literal('abort'), projectId: z.string().min(1), importToken: z.string().min(1) }),
 ])
@@ -288,6 +303,39 @@ export async function importEpics(
 	await requireImportProject(prisma, userId, projectId, auth, now)
 	await createImportedEpics(prisma, projectId, epics, now)
 	return { imported: epics.length }
+}
+
+/** Links imported stories to the ones they wait for. One that isn't here, or would close a loop, is left out. */
+export async function importBlockers(
+	prisma: PrismaClient,
+	userId: string,
+	projectId: string,
+	blockers: ReadonlyArray<{ story: number; blockedBy: number }>,
+	auth: ImportAuth,
+	now = new Date(),
+): Promise<{ imported: number }> {
+	await requireImportProject(prisma, userId, projectId, auth, now)
+	const [stories, saved] = await Promise.all([
+		readChunks([...new Set(blockers.flatMap(b => [b.story, b.blockedBy]))], chunk =>
+			prisma.story.findMany({ where: { projectId, number: { in: chunk } }, select: { id: true, number: true } }),
+		),
+		projectWaits(prisma, projectId),
+	])
+	const ids = new Map(stories.map(s => [s.number, s.id]))
+	const waits = waitsOf([...saved].flatMap(([storyId, own]) => own.map(id => [storyId, id] as const)))
+	const rows: Prisma.StoryBlockerCreateManyInput[] = []
+	for (const { story, blockedBy } of blockers) {
+		const storyId = ids.get(story)
+		const blockerId = ids.get(blockedBy)
+		if (storyId === undefined || blockerId === undefined) continue
+		const own = waits.get(storyId) ?? []
+		if (own.includes(blockerId) || waitChain(waits, blockerId, storyId)) continue
+		waits.set(storyId, [...own, blockerId])
+		rows.push({ storyId, blockerId, projectId, createdAt: now })
+	}
+	for (const chunk of splitEvery(rows, BLOCKER_ROWS_PER_INSERT)) await prisma.storyBlocker.createMany({ data: chunk })
+	projectChanged(prisma, projectId)
+	return { imported: rows.length }
 }
 
 export async function requireImportProject(prisma: PrismaClient, userId: string, projectId: string, auth: ImportAuth, now: Date) {

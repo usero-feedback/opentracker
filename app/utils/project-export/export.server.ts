@@ -24,7 +24,7 @@ import {
 const StoryType = z.enum(STORY_TYPES)
 const StoryState = z.enum(STORY_STATES)
 
-// Stories per page; each page is five or six single-table reads, so 20,000 stories stay near 200 queries
+// Stories per page; each page is six or seven single-table reads, so 20,000 stories stay near 200 queries
 export const EXPORT_PAGE = 500
 
 export const EXPORT_PROJECT_SELECT = {
@@ -138,12 +138,17 @@ async function loadPage(
 	// Children by a range on the (projectId, number) index: one query each, however many stories the page holds
 	const inPage = { story: { projectId, number: { gt: after, lte: last.number } } }
 	const keyIds = [...new Set(stories.flatMap(s => (s.startedByKeyId === null ? [] : [s.startedByKeyId])))]
-	const [storyLabels, owners, comments, events, keys] = await Promise.all([
+	const [storyLabels, owners, blockers, comments, events, keys] = await Promise.all([
 		prisma.storyLabel.findMany({ where: inPage, select: { storyId: true, labelId: true } }),
 		prisma.storyOwner.findMany({
 			where: inPage,
 			orderBy: [{ createdAt: 'asc' }, { userId: 'asc' }],
 			select: { storyId: true, userId: true },
+		}),
+		prisma.storyBlocker.findMany({
+			// As on the board, only a story still in this project counts
+			where: { ...inPage, projectId, blocker: { projectId } },
+			select: { storyId: true, blocker: { select: { number: true } } },
 		}),
 		prisma.comment.findMany({
 			where: inPage,
@@ -171,6 +176,7 @@ async function loadPage(
 	const keyNames = new Map(keys.map(k => [k.id, k.name]))
 	const labelsByStory = groupBy(storyLabels, l => l.storyId)
 	const ownersByStory = groupBy(owners, o => o.storyId)
+	const blockersByStory = groupBy(blockers, b => b.storyId)
 	const commentsByStory = groupBy(comments, c => c.storyId)
 	const eventsByStory = groupBy(events, e => e.storyId)
 
@@ -194,6 +200,7 @@ async function loadPage(
 			.sort(),
 		deadline: story.deadline,
 		blockedReason: story.blockedReason,
+		blockedBy: (blockersByStory.get(story.id) ?? []).map(b => b.blocker.number).sort((a, b) => a - b),
 		proofUrl: story.proofUrl,
 		requester: emailOf(story.requestedById),
 		owners: (ownersByStory.get(story.id) ?? []).flatMap(o => {

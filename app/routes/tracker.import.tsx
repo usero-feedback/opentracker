@@ -5,6 +5,7 @@ import { getPrisma } from '~/utils/db.server'
 import { deserialise } from '~/utils/deserialise'
 import {
 	abortImport,
+	importBlockers,
 	ImportNotFoundError,
 	ImportRejectedError,
 	importEpics,
@@ -52,6 +53,10 @@ export const action = async ({ request, context }: ActionFunctionArgs) => {
 			case 'epics':
 				return Response.json(
 					await importEpics(prisma, user.id, input.projectId, input.epics, { secret, token: input.importToken }),
+				)
+			case 'blockers':
+				return Response.json(
+					await importBlockers(prisma, user.id, input.projectId, input.blockers, { secret, token: input.importToken }),
 				)
 			case 'startExport':
 				return Response.json(await startExportImport(prisma, user.id, input, secret))

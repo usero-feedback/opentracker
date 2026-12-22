@@ -506,6 +506,7 @@ const story: ExportStory = {
 	labels: [],
 	deadline: null,
 	blockedReason: null,
+	blockedBy: [],
 	proofUrl: null,
 	requester: null,
 	owners: [],

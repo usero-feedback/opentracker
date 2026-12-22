@@ -4,7 +4,7 @@ import { z } from 'zod'
 import { importResultKey } from '~/components/ImportResultBanner'
 import { cn } from '~/lib/utils'
 import { jsonToFormData } from '~/utils/deserialise'
-import { chunkExportStories, chunkStories } from '~/utils/pivotal-import/chunks'
+import { chunkExportStories, chunkStories, MAX_BLOCKERS_PER_REQUEST, splitEvery } from '~/utils/pivotal-import/chunks'
 import { scaleValues, type PointScale } from '~/utils/project-settings'
 import {
 	buildImportPlan,
@@ -125,6 +125,15 @@ export function runImport(
 		: runExportImport(name, source.data, onProgress)
 }
 
+/** The links between stories, once every story is in. */
+async function sendBlockers(
+	target: { projectId: string; importToken: string },
+	stories: ReadonlyArray<{ number: number; blockedBy: readonly number[] }>,
+): Promise<void> {
+	const blockers = stories.flatMap(s => s.blockedBy.map(blockedBy => ({ story: s.number, blockedBy })))
+	for (const chunk of splitEvery(blockers, MAX_BLOCKERS_PER_REQUEST)) await post({ type: 'blockers', ...target, blockers: chunk })
+}
+
 export async function runExportImport(name: string, data: ProjectExport, onProgress: (done: number) => void): Promise<string> {
 	const { project } = data
 	const { projectId, importToken } = StartResponse.parse(
@@ -154,6 +163,7 @@ export async function runExportImport(name: string, data: ProjectExport, onProgr
 			done += stories.length
 			onProgress(done)
 		}
+		await sendBlockers({ projectId, importToken }, data.stories)
 	} catch (error) {
 		await post({ type: 'abort', projectId, importToken }).catch(() => undefined)
 		throw error
@@ -191,6 +201,7 @@ export async function runPivotalImport(
 			done += stories.length
 			onProgress(done)
 		}
+		await sendBlockers({ projectId, importToken }, linked)
 	} catch (error) {
 		await post({ type: 'abort', projectId, importToken }).catch(() => undefined)
 		throw error

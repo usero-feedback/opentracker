@@ -1,4 +1,5 @@
 import { BLOCKED_REASON_MAX } from '../blocked'
+import { MAX_BLOCKERS, waitChain } from '../blockers'
 import { normaliseLabelName } from '../label-colors'
 import { importedPivotalId, pivotalIdArg } from '../pivotal-id'
 import { matchesMember, MAX_OWNERS } from '../owners'
@@ -30,6 +31,8 @@ export interface ImportStory {
 	createdAt: string | null
 	acceptedAt: string | null
 	blockedReason: string | null
+	/** Numbers of the stories in the file it waits for */
+	blockedBy: number[]
 	/** Pivotal's Pull Request column */
 	proofUrl: string | null
 	labels: string[]
@@ -142,6 +145,34 @@ export function storyRefs(numberByPivotalId: ReadonlyMap<string, number>): Story
 }
 
 const keepRefs: StoryRefs = text => text
+
+// A blocker that is a story and nothing else; more words may name something the story doesn't cover, so those stay a note
+const STORY_BLOCKER = /^(?:#|https?:\/\/(?:www\.)?pivotaltracker\.com\/(?:story\/show|n\/projects\/\d+\/stories)\/)(\d+)\/?$/i
+
+type PivotalBlocker = PivotalStory['blockers'][number]
+
+/** Splits a story's blockers into the stories in the file it waits for and the rest, which stay text. Adds the first to `waits`. */
+function splitBlockers(
+	number: number,
+	blockers: readonly PivotalBlocker[],
+	storyOf: (fileId: string) => { number: number; isAccepted: boolean } | undefined,
+	waits: Map<number, number[]>,
+): { blockedBy: number[]; rest: PivotalBlocker[] } {
+	const blockedBy: number[] = []
+	const rest: PivotalBlocker[] = []
+	waits.set(number, blockedBy)
+	for (const blocker of blockers) {
+		const id = STORY_BLOCKER.exec(blocker.text.trim())?.[1]
+		const story = id === undefined ? undefined : storyOf(id)
+		// Marked resolved by hand before that story was accepted: here it would block again
+		if (!story || (blocker.resolved && !story.isAccepted)) rest.push(blocker)
+		else if (blockedBy.includes(story.number)) continue
+		// Also when it is the story itself
+		else if (blockedBy.length >= MAX_BLOCKERS || waitChain(waits, story.number, number)) rest.push(blocker)
+		else blockedBy.push(story.number)
+	}
+	return { blockedBy, rest }
+}
 
 /** A file opentracker exported links back to itself, so its ids are story numbers there, not Pivotal's. */
 const isFromPivotal = (story: Pick<PivotalStory, 'url'>) => !story.url || /pivotaltracker\.com/i.test(story.url)
@@ -269,6 +300,14 @@ export function buildImportPlan(pivotal: PivotalStory[], now = new Date(), membe
 		if (!numberByFileId.has(story.id)) numberByFileId.set(story.id, i + 1)
 	})
 	const refs = storyRefs(numberByFileId)
+	const acceptedNumbers = new Set(
+		storyRows.flatMap(({ story, fileIndex }) => (story.state === 'accepted' ? (numberByRow.get(fileIndex) ?? []) : [])),
+	)
+	const storyOf = (fileId: string) => {
+		const number = numberByFileId.get(fileId)
+		return number === undefined ? undefined : { number, isAccepted: acceptedNumbers.has(number) }
+	}
+	const waits = new Map<number, number[]>()
 
 	const epics = importEpics(pivotal)
 	for (const { story } of rows) for (const label of story.labels) labels.add(label)
@@ -295,13 +334,16 @@ export function buildImportPlan(pivotal: PivotalStory[], now = new Date(), membe
 		const requestedBy = story.requestedBy && isMember(story.requestedBy) ? story.requestedBy : null
 		const ownedBy = story.ownedBy.filter(isMember).slice(0, MAX_OWNERS)
 		// Only the people who aren't on the project stay as a note
+		const number = numberByRow.get(fileIndex) ?? 0
+		const { blockedBy, rest } = splitBlockers(number, story.blockers, storyOf, waits)
 		const unmatched = {
 			...story,
+			blockers: rest,
 			requestedBy: requestedBy ? '' : story.requestedBy,
 			ownedBy: story.ownedBy.filter(n => !isMember(n)),
 		}
 		const importStory: ImportStory = {
-			number: numberByRow.get(fileIndex) ?? 0,
+			number,
 			title: story.title,
 			pivotalId: pivotalIdOf(story),
 			description: buildDescription(unmatched, change === 'none' ? null : story.estimate, refs),
@@ -315,7 +357,8 @@ export function buildImportPlan(pivotal: PivotalStory[], now = new Date(), membe
 			deadline: type === 'release' && story.deadline ? story.deadline.toISOString().slice(0, 10) : null,
 			createdAt: story.createdAt?.toISOString() ?? null,
 			acceptedAt: acceptedAt?.toISOString() ?? null,
-			blockedReason: blockedReason(story, refs),
+			blockedReason: blockedReason({ blockers: rest }, refs),
+			blockedBy,
 			proofUrl: importProofUrl(story),
 			labels: story.labels,
 			comments,
