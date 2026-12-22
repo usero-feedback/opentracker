@@ -25,6 +25,7 @@ Shipped something people will notice? Add a line under today's date, newest date
 - Move stories with the keyboard. Space picks one up, the arrows move it, Space drops it.
 - A story you drag lands next to the ones you saw, even if an agent is moving stories there at the same time.
 - Move a story twice in a row and it goes straight to where you put it. The second move used to wait for the first to save.
+- A story's history says who moved it up or down the list, you or an agent, and which story it went next to.
 - On a slow computer, a new story no longer blinks out while it's saving.
 - If your connection drops as you save, what you typed is still there. You could get an error page instead.
 - Settings keeps what you typed, and asks before you leave with unsaved changes.
