@@ -7,6 +7,34 @@ Shipped something people will notice? Add a line under today's date, newest date
 - What they can do now, or what stopped going wrong. One line, no code words, only once it's live.
 -->
 
+## 2026-12-22
+
+- Sign up and log in with Google. If you already have an account, you connect the two once.
+- Forgot your password? Get an email with a link to set a new one. Your API keys stop working when you do, so your agents need new
+  ones.
+- A new password logs out your other browsers.
+- Changing your email no longer means setting a new password as well.
+- Commits and pull requests on GitHub can move stories. Write [Finishes #12] in one and story 12 is finished, with a comment
+  linking to it. Turn it on in Settings.
+- The search box covers the whole project and takes Pivotal's syntax: label:billing, owner:sam, "exact phrase", -word, OR.
+- On projects you're in, search also finds words from a pull request's title or the first line of a commit.
+- Search for an old Pivotal story number and the imported story comes up, accepted ones too. The old numbers also work in commits.
+- When you import from Pivotal, links between your stories open them here instead of on Pivotal.
+- Coding agents can read the plan: what lands in which iteration, and which releases are running late. They can also reorder the
+  backlog and set a release's deadline.
+- Move stories with the keyboard. Space picks one up, the arrows move it, Space drops it.
+- A story you drag lands next to the ones you saw, even if an agent is moving stories there at the same time.
+- Move a story to another column and then move it again straight away, and it stays put. It could jump back.
+- Dropping a story on a board with thousands of them no longer hangs for a second.
+- A new story no longer blinks out while it's saving.
+- If your connection drops as you save, what you typed is still there. You could get an error page instead.
+- Settings keeps what you typed, and asks before you leave with unsaved changes.
+- An epic's bar only fills with accepted work. What's in progress is a faint tint.
+- Opening Done no longer pushes your planned dates back.
+- Long words, labels and emails wrap instead of running off the screen.
+- tracker.usero.io has a privacy page: what's stored about you, who else gets it and how to get it deleted.
+- If you host your own copy, it no longer comes with our analytics and feedback widget. Add your own if you want them.
+
 ## 2026-12-21
 
 - When two people save the same title at the same moment, one is kept and the other person is told, with theirs saved as a draft.
