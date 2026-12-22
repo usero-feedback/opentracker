@@ -120,7 +120,7 @@ describe('next_story', () => {
 		const p = await project('Claim')
 		const id = await story(p, 'Contested', 'unstarted', 0)
 		const candidate = await pickNext(prisma, p, me.user.id, undefined, [])
-		expect(candidate).toEqual({ id, state: 'unstarted', iteration: 1 })
+		expect(candidate).toMatchObject({ id, state: 'unstarted', iteration: 1 })
 		if (!candidate) return
 		// Another agent starts it between the pick and the claim
 		await runTool(updateStory, { projectId: p, storyId: id, state: 'started' }, me)

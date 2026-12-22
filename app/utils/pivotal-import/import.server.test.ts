@@ -1,11 +1,12 @@
 import { describe, expect, it } from 'vitest'
 import fixture from '../../../e2e/fixtures/acme_web_20250320_0915.csv?raw'
-import { chunkStories, MAX_INSERTS_PER_REQUEST } from './chunks'
+import { chunkStories, MAX_BLOCKERS_PER_REQUEST, MAX_INSERTS_PER_REQUEST, splitEvery } from './chunks'
 import { computeVelocity, fixedCalendar } from '../iterations'
 import { countingClient, createTestDb } from '~/test/d1'
 import { listEpics } from '../epics.server'
 import { createTrackerDb } from '../tracker-db.server'
 import {
+	importBlockers,
 	importedProjectFields,
 	importEpics,
 	ImportRejectedError,
@@ -18,6 +19,9 @@ import { buildImportPlan, linkToImported } from './mapping'
 import { parsePivotalCsv } from './pivotal'
 
 const NOW = new Date('2026-12-17T12:00:00Z')
+
+const blockerLinks = (stories: ReadonlyArray<{ number: number; blockedBy: number[] }>) =>
+	stories.flatMap(s => s.blockedBy.map(blockedBy => ({ story: s.number, blockedBy })))
 
 describe('placement', () => {
 	const calendar = fixedCalendar(new Date('2024-01-01T00:00:00Z'), 7)
@@ -226,12 +230,28 @@ describe('importStories numbers', () => {
 				labels: [],
 			})
 			await importStories(prisma, user.id, projectId, plan.stories.slice(5), auth, NOW)
+			await importBlockers(prisma, user.id, projectId, blockerLinks(plan.stories), auth, NOW)
 
 			expect(filed.number).toBe(nextStoryNumber)
 			const blocker = await prisma.story.findFirstOrThrow({ where: { projectId, title: 'CSV export of invoices' } })
 			expect(blocker.pivotalId).toBe('187000109')
 			const invoice = await prisma.story.findFirstOrThrow({ where: { projectId, title: 'Invoice PDF export' } })
-			expect(invoice.blockedReason).toBe(`TR-${blocker.number}`)
+			expect(invoice.blockedReason).toBeNull()
+			const linked = await prisma.storyBlocker.findMany({ where: { projectId }, select: { storyId: true, blockerId: true } })
+			expect(linked).toEqual([{ storyId: invoice.id, blockerId: blocker.id }])
+
+			// Sent twice, naming a story that isn't there, or closing a loop: left out, and the rest still goes in
+			const odd = [
+				{ story: invoice.number, blockedBy: blocker.number },
+				{ story: invoice.number, blockedBy: 9999 },
+				{ story: blocker.number, blockedBy: invoice.number },
+				{ story: invoice.number, blockedBy: invoice.number },
+				{ story: filed.number, blockedBy: invoice.number },
+			]
+			expect(await importBlockers(prisma, user.id, projectId, odd, auth, NOW)).toEqual({ imported: 1 })
+			await expect(importBlockers(prisma, user.id, projectId, odd, { secret, token: 'made up' }, NOW)).rejects.toThrow(
+				'not found',
+			)
 			expect(await prisma.storyEvent.count({ where: { projectId, field: 'created', actorLabel: 'import' } })).toBe(
 				plan.stories.length,
 			)
@@ -271,10 +291,20 @@ describe('importStories numbers', () => {
 				// Its access, label and member reads come on top of the inserts
 				expect(counter.count()).toBeLessThanOrEqual(MAX_INSERTS_PER_REQUEST + 10)
 			}
+			// Each waits for the next; the last would close the ring, so that one stays text
+			for (const chunk of splitEvery(blockerLinks(stories), MAX_BLOCKERS_PER_REQUEST)) {
+				counter.reset()
+				await importBlockers(counter.client, user.id, projectId, chunk, { secret, token: importToken }, NOW)
+				expect(counter.count()).toBeLessThan(80)
+			}
+			expect(await prisma.storyBlocker.count({ where: { projectId } })).toBe(count - 1)
+			expect(await prisma.story.findFirstOrThrow({ where: { projectId, number: count } })).toMatchObject({
+				blockedReason: 'TR-1',
+			})
 			expect(await prisma.story.count({ where: { projectId, pivotalId: { not: null } } })).toBe(count)
 			expect(await prisma.story.findFirstOrThrow({ where: { projectId, pivotalId: '187000000' } })).toMatchObject({
 				number: 1,
-				blockedReason: 'TR-2',
+				blockedReason: null,
 				description: expect.stringMatching(/^After https:\/\/t\.example\/tracker\/p1\?story=2\n/),
 			})
 		} finally {

@@ -1,5 +1,7 @@
 import type { PrismaClient } from '@prisma/client'
 import { z } from 'zod'
+import type { StoryBlocker } from '../blockers'
+import { projectBlockers } from '../blockers.server'
 import { EPIC_ORDER } from '../epics.server'
 import { startWeekday } from '../iterations'
 import { listMembers } from '../members.server'
@@ -24,7 +26,7 @@ import {
 const StoryType = z.enum(STORY_TYPES)
 const StoryState = z.enum(STORY_STATES)
 
-// Stories per page; each page is six or seven single-table reads, so 20,000 stories stay near 200 queries
+// Stories per page; each page is five or six single-table reads, so 20,000 stories stay near 200 queries
 export const EXPORT_PAGE = 500
 
 export const EXPORT_PROJECT_SELECT = {
@@ -102,6 +104,7 @@ async function loadPage(
 	after: number,
 	labelNames: Map<string, string>,
 	memberEmails: Map<string, string>,
+	blockers: ReadonlyMap<string, StoryBlocker[]>,
 ): Promise<ExportStory[]> {
 	// Only people on the project now are named
 	const emailOf = (userId: string | null) => (userId === null ? null : (memberEmails.get(userId) ?? null))
@@ -138,17 +141,12 @@ async function loadPage(
 	// Children by a range on the (projectId, number) index: one query each, however many stories the page holds
 	const inPage = { story: { projectId, number: { gt: after, lte: last.number } } }
 	const keyIds = [...new Set(stories.flatMap(s => (s.startedByKeyId === null ? [] : [s.startedByKeyId])))]
-	const [storyLabels, owners, blockers, comments, events, keys] = await Promise.all([
+	const [storyLabels, owners, comments, events, keys] = await Promise.all([
 		prisma.storyLabel.findMany({ where: inPage, select: { storyId: true, labelId: true } }),
 		prisma.storyOwner.findMany({
 			where: inPage,
 			orderBy: [{ createdAt: 'asc' }, { userId: 'asc' }],
 			select: { storyId: true, userId: true },
-		}),
-		prisma.storyBlocker.findMany({
-			// As on the board, only a story still in this project counts
-			where: { ...inPage, projectId, blocker: { projectId } },
-			select: { storyId: true, blocker: { select: { number: true } } },
 		}),
 		prisma.comment.findMany({
 			where: inPage,
@@ -176,7 +174,6 @@ async function loadPage(
 	const keyNames = new Map(keys.map(k => [k.id, k.name]))
 	const labelsByStory = groupBy(storyLabels, l => l.storyId)
 	const ownersByStory = groupBy(owners, o => o.storyId)
-	const blockersByStory = groupBy(blockers, b => b.storyId)
 	const commentsByStory = groupBy(comments, c => c.storyId)
 	const eventsByStory = groupBy(events, e => e.storyId)
 
@@ -200,7 +197,7 @@ async function loadPage(
 			.sort(),
 		deadline: story.deadline,
 		blockedReason: story.blockedReason,
-		blockedBy: (blockersByStory.get(story.id) ?? []).map(b => b.blocker.number).sort((a, b) => a - b),
+		blockedBy: (blockers.get(story.id) ?? []).map(b => b.number),
 		proofUrl: story.proofUrl,
 		requester: emailOf(story.requestedById),
 		owners: (ownersByStory.get(story.id) ?? []).flatMap(o => {
@@ -241,13 +238,14 @@ export async function* projectExportPieces(
 	project: ExportProjectRow,
 	now = new Date(),
 ): AsyncGenerator<string> {
-	const [labelRows, members, epicRows] = await Promise.all([
+	const [labelRows, members, blockers, epicRows] = await Promise.all([
 		prisma.label.findMany({
 			where: { projectId: project.id },
 			orderBy: [{ name: 'asc' }, { id: 'asc' }],
 			select: { id: true, name: true, color: true },
 		}),
 		listMembers(prisma, project.id),
+		projectBlockers(prisma, [project.id]),
 		prisma.epic.findMany({
 			where: { projectId: project.id },
 			orderBy: [...EPIC_ORDER],
@@ -277,7 +275,7 @@ export async function* projectExportPieces(
 	let after = 0
 	let first = true
 	for (;;) {
-		const page = await loadPage(prisma, project.id, after, labelNames, memberEmails)
+		const page = await loadPage(prisma, project.id, after, labelNames, memberEmails, blockers)
 		const last = page.at(-1)
 		if (!last) break
 		yield page.map((story, i) => `${first && i === 0 ? '' : ','}\n${JSON.stringify(story)}`).join('')

@@ -37,10 +37,13 @@ describe('runPivotalImport', () => {
 
 	const options = { rewriteLinks: true }
 
-	it('reserves the numbers its stories carry, then sends epics and stories', async () => {
+	it('reserves the numbers its stories carry, then sends epics, stories and what waits for what', async () => {
 		const { sent, bodies, stored } = stubImportServer([])
 		expect(await runPivotalImport('Acme', plan, options, () => undefined)).toBe('p1')
-		expect(sent).toEqual(['start', 'epics', 'stories'])
+		expect(sent).toEqual(['start', 'epics', 'stories', 'blockers'])
+		const blockers = plan.stories.flatMap(s => s.blockedBy.map(blockedBy => ({ story: s.number, blockedBy })))
+		expect(blockers).toHaveLength(1)
+		expect(bodies[3]).toMatchObject({ projectId: 'p1', importToken: 't', blockers })
 		expect(bodies[0]).toMatchObject({ nextStoryNumber: 17 })
 		expect(bodies[1]).toMatchObject({ epics: [{ label: 'billing v2' }] })
 		expect(stored.get(importResultKey('p1'))).toMatch(/^Imported 16 stories/)
@@ -59,7 +62,7 @@ describe('runPivotalImport', () => {
 		expect(await sentWith(false)).toContain(`See ${link}`)
 	})
 
-	it.each(['epics', 'stories'])('deletes the half-made project when sending %s fails', async type => {
+	it.each(['epics', 'stories', 'blockers'])('deletes the half-made project when sending %s fails', async type => {
 		const { sent } = stubImportServer([type])
 		await expect(runPivotalImport('Acme', plan, options, () => undefined)).rejects.toThrow('Nope')
 		expect(sent.slice(-2)).toEqual([type, 'abort'])

@@ -11,7 +11,7 @@ import { displayName } from '../board-access'
 import { ownerMembership } from '../members.server'
 import { serializeSchedule } from '../project-settings'
 import { createTrackerDb } from '../tracker-db.server'
-import { ImportNotFoundError } from '../pivotal-import/import.server'
+import { importBlockers, ImportNotFoundError } from '../pivotal-import/import.server'
 import { EXPORT_PAGE, EXPORT_PROJECT_SELECT, projectExportPieces } from './export.server'
 import { ExportFileError, type ExportStory, nextNumberAfter, type ProjectExport, readProjectExport } from './format'
 import { ExportImportRequestSchema, importExportStories, startExportImport, UNMATCHED_ACTOR_ID } from './import.server'
@@ -77,6 +77,8 @@ async function importFile(
 		await importExportStories(client, user, projectId, chunk.stories, { secret: SECRET, token: importToken }, NOW)
 		options.afterChunk?.()
 	}
+	const blockers = file.stories.flatMap(s => s.blockedBy.map(blockedBy => ({ story: s.number, blockedBy })))
+	if (blockers.length > 0) await importBlockers(client, user.id, projectId, blockers, { secret: SECRET, token: importToken }, NOW)
 	return projectId
 }
 
@@ -172,6 +174,14 @@ async function seedProject(userId: string): Promise<string> {
 		}),
 	])
 	const [, started] = stories
+	// The first waits for a story further down the file, the second for one that no longer blocks
+	await prisma.storyBlocker.createMany({
+		data: [
+			{ storyId: stories[0].id, blockerId: stories[3].id, projectId: project.id },
+			{ storyId: started.id, blockerId: stories[2].id, projectId: project.id },
+			{ storyId: started.id, blockerId: stories[0].id, projectId: project.id },
+		],
+	})
 	const same = new Date('2025-02-03T00:00:00.000Z')
 	await prisma.comment.createMany({
 		data: [
@@ -245,6 +255,7 @@ describe('full project export', () => {
 		const first = await exportProject(sourceId)
 		expect(first.file).toMatchObject({ format: 'opentracker-export', version: 1, exportedAt: NOW.toISOString() })
 		expect(first.file.stories.map(s => s.number)).toEqual([1, 3, 7, 12])
+		expect(first.file.stories.map(s => s.blockedBy)).toEqual([[12], [1, 7], [], []])
 		const started = first.file.stories[1]
 		expect(started).toMatchObject({
 			startedBy: 'claude-laptop',
@@ -462,10 +473,10 @@ describe('full project export', () => {
 			const exportQueries = counter.count()
 			expect(file.stories).toHaveLength(count)
 			expect(file.stories.every(s => s.comments.length === 1 && s.history.length === 3 && s.labels[0] === 'bulk')).toBe(true)
-			// The project, its private repositories, labels and members once, stories, story labels, owners, comments and history per page, then one empty page
+			// The project, its private repositories, labels, members and blockers once, stories, story labels, owners, comments and history per page, then one empty page
 			const pages = Math.ceil(count / EXPORT_PAGE)
 			expect(exportQueries).toBeGreaterThan(pages * 5)
-			expect(exportQueries).toBeLessThanOrEqual(6 + pages * 5)
+			expect(exportQueries).toBeLessThanOrEqual(7 + pages * 5)
 
 			const chunks = chunkExportStories(file.stories)
 			for (const chunk of chunks) expect(exportInsertCount(chunk)).toBeLessThanOrEqual(MAX_INSERTS_PER_REQUEST)

@@ -1,0 +1,443 @@
+import type { PrismaClient } from '@prisma/client'
+import type { AppLoadContext } from 'react-router'
+import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest'
+import { z } from 'zod'
+import { agentActor } from '~/mcp/access'
+import { getPlan } from '~/mcp/tools/getPlan'
+import { getStory } from '~/mcp/tools/getStory'
+import { listStories } from '~/mcp/tools/listStories'
+import { moveStory } from '~/mcp/tools/moveStory'
+import { claimStory, nextStory, pickNext } from '~/mcp/tools/nextStory'
+import { updateStory } from '~/mcp/tools/updateStory'
+import type { McpContext } from '~/mcp/types'
+import { action, loader } from '~/routes/tracker.$projectId'
+import { loader as historyLoader } from '~/routes/tracker.$projectId_.history'
+import { openBlockers } from '~/utils/blockers'
+import { applyBlockers, planBlockers } from '~/utils/blockers.server'
+import { jsonToFormData } from '~/utils/deserialise'
+import { projectStats, STATS_PROJECT_SELECT } from '~/utils/overview.server'
+import { searchStories } from '~/utils/story-search.server'
+import type { StoryState } from '~/utils/tracker-db.server'
+import { buildPayloads, storySnapshots } from '~/webhooks/payload.server'
+import { queueWebhooksThrough, type QueuedEvent } from '~/webhooks/queue.server'
+import { notifyWritesThrough } from '~/live/notify.server'
+import { sessionCookie, testContext } from './context'
+import { applyMigrations, countingClient, createEmptyDb, createTestDb, MIGRATION_FILES } from './d1'
+import { errorOf, mcpContext, okOf, runTool } from './mcp'
+
+let test: Awaited<ReturnType<typeof createTestDb>>
+let prisma: PrismaClient
+let context: AppLoadContext
+let user: { id: string; email: string }
+let cookie: string
+let me: McpContext
+let projectId: string
+const events: QueuedEvent[] = []
+const changed = new Set<string>()
+
+beforeAll(async () => {
+	test = await createTestDb()
+	prisma = test.prisma
+	context = testContext(test.db)
+	user = await prisma.user.create({ data: { email: 'me@example.com', password: 'x' } })
+	cookie = await sessionCookie(context, user)
+	me = await mcpContext(prisma, user)
+	queueWebhooksThrough(prisma, events)
+	notifyWritesThrough(prisma, changed)
+})
+afterAll(async () => {
+	await prisma.$disconnect()
+	await test.dispose()
+})
+
+const newProject = async (isPublic = false) =>
+	(
+		await prisma.project.create({
+			data: { name: 'Blockers', userId: user.id, isPublic, members: { create: [{ userId: user.id, role: 'owner' }] } },
+		})
+	).id
+beforeEach(async () => {
+	projectId = await newProject(true)
+	events.length = 0
+	changed.clear()
+})
+
+/** Story ids are `<project>-<number>`, in board order by number. */
+async function add(number: number, state: StoryState = 'unstarted', project = projectId): Promise<string> {
+	const id = `${project}-${number}`
+	const acceptedAt = state === 'accepted' ? new Date() : null
+	await prisma.story.create({
+		data: {
+			id,
+			projectId: project,
+			number,
+			title: `Story ${number}`,
+			type: 'feature',
+			state,
+			iteration: 1,
+			position: number,
+			acceptedAt,
+		},
+	})
+	await prisma.project.update({ where: { id: project }, data: { nextStoryNumber: number + 1 } })
+	return id
+}
+const link = (storyId: string, blockerId: string, project = projectId) =>
+	prisma.storyBlocker.create({ data: { storyId, blockerId, projectId: project } })
+const setState = (id: string, state: StoryState) => prisma.story.update({ where: { id }, data: { state } })
+
+async function board(as: string | null = cookie, project = projectId) {
+	const headers = new Headers(as ? { Cookie: as } : {})
+	const result = await loader({
+		request: new Request(`http://localhost/tracker/${project}`, { headers }),
+		params: { projectId: project },
+		context,
+	})
+	if (result instanceof Response) throw new Error('no board')
+	const { currentStories, iceboxStories, acceptedStories } = result.data
+	const stories = [...currentStories, ...iceboxStories, ...acceptedStories]
+	return (id: string) => {
+		const story = stories.find(s => s.id === id)
+		if (!story) throw new Error(`no ${id} on the board`)
+		return story
+	}
+}
+const waitsFor = (story: { blockers?: Parameters<typeof openBlockers>[0]['blockers'] }) => openBlockers(story).map(b => b.number)
+
+async function act(body: Record<string, unknown>) {
+	const request = new Request(`http://localhost/tracker/${projectId}`, {
+		method: 'POST',
+		headers: { Cookie: cookie },
+		body: jsonToFormData(body),
+	})
+	const result = await action({ request, params: { projectId }, context })
+	return { status: result.init?.status ?? 200, error: 'error' in result.data ? result.data.error : null }
+}
+async function history(id: string, { as = cookie, asks = true }: { as?: string | null; asks?: boolean } = {}) {
+	const headers = new Headers(as ? { Cookie: as } : {})
+	const url = `http://localhost/tracker/${projectId}/history?story=${id}${asks ? '&blockers=1' : ''}`
+	return (await historyLoader({ request: new Request(url, { headers }), params: { projectId }, context })).data.entries
+}
+
+const BlockedBy = z.array(z.object({ id: z.string(), number: z.number(), title: z.string(), state: z.string() }))
+const Json = z.object({ blocked: z.boolean(), blockedReason: z.string().nullable(), blockedBy: BlockedBy })
+const read = async (storyId: string) => Json.parse(okOf(await runTool(getStory, { projectId, storyId }, me)))
+const setBlockedBy = (storyId: string, blockedBy: string[]) => runTool(updateStory, { projectId, storyId, blockedBy }, me)
+
+describe('what blocks a story', () => {
+	it('is every story it waits for until that one is accepted, and again when it leaves accepted, with nothing written to the story', async () => {
+		const [a, b, c] = [await add(1), await add(2, 'started'), await add(3, 'delivered')]
+		expect(await act({ type: 'addBlocker', storyId: a, blocker: '#2' })).toMatchObject({ status: 200 })
+		expect(await act({ type: 'addBlocker', storyId: a, blocker: 'TR-3' })).toMatchObject({ status: 200 })
+		const before = await prisma.story.findUniqueOrThrow({ where: { id: a } })
+		expect(waitsFor((await board())(a))).toEqual([2, 3])
+
+		await act({ type: 'transition', storyId: c, action: 'accept' })
+		expect(waitsFor((await board())(a))).toEqual([2])
+		await runTool(updateStory, { projectId, storyId: b, state: 'accepted' }, me)
+		expect(waitsFor((await board())(a))).toEqual([])
+		expect((await read(a)).blocked).toBe(false)
+		// Still listed, as done
+		expect((await read(a)).blockedBy.map(x => x.state)).toEqual(['accepted', 'accepted'])
+
+		await runTool(updateStory, { projectId, storyId: b, state: 'rejected' }, me)
+		expect(waitsFor((await board())(a))).toEqual([2])
+		expect((await read(a)).blocked).toBe(true)
+		expect(await prisma.story.findUniqueOrThrow({ where: { id: a } })).toEqual(before)
+	})
+
+	it('leaves the typed note alone, and either one blocks', async () => {
+		const [a, b] = [await add(1), await add(2)]
+		await act({ type: 'setBlocked', storyId: a, reason: 'Bank keys' })
+		await act({ type: 'addBlocker', storyId: a, blocker: b })
+		expect(await read(a)).toMatchObject({ blocked: true, blockedReason: 'Bank keys', blockedBy: [{ id: b }] })
+		await setState(b, 'accepted')
+		expect((await read(a)).blocked).toBe(true)
+		await setState(b, 'started')
+		await act({ type: 'setBlocked', storyId: a, reason: null })
+		expect(await read(a)).toMatchObject({ blocked: true, blockedReason: null, blockedBy: [{ id: b }] })
+		await act({ type: 'removeBlocker', storyId: a, blockerId: b })
+		expect(await read(a)).toMatchObject({ blocked: false, blockedBy: [] })
+	})
+
+	it('sends no list for a story that waits for nothing, so a big board stays small', async () => {
+		const a = await add(1)
+		expect((await board())(a)).not.toHaveProperty('blockers')
+	})
+
+	it('tells open boards about the change', async () => {
+		const [a, b] = [await add(1), await add(2)]
+		await setBlockedBy(a, [b])
+		expect([...changed]).toEqual([projectId])
+		changed.clear()
+		await runTool(updateStory, { projectId, storyId: b, state: 'accepted' }, me)
+		expect([...changed]).toEqual([projectId])
+	})
+})
+
+describe('refusals', () => {
+	it('refuses itself, a loop however long, and a loop through an accepted story', async () => {
+		const [a, b, c] = [await add(1), await add(2), await add(3)]
+		expect(await act({ type: 'addBlocker', storyId: a, blocker: '1' })).toEqual({
+			status: 400,
+			error: "TR-1 can't wait for itself.",
+		})
+		expect(errorOf(await setBlockedBy(a, [a]))).toBe("TR-1 can't wait for itself.")
+		await act({ type: 'addBlocker', storyId: a, blocker: b })
+		expect(await act({ type: 'addBlocker', storyId: b, blocker: a })).toEqual({
+			status: 409,
+			error: "TR-2 can't wait for TR-1: TR-1 already waits for TR-2, so they would wait for each other.",
+		})
+		await act({ type: 'addBlocker', storyId: b, blocker: c })
+		expect(errorOf(await setBlockedBy(c, [a]))).toBe(
+			"TR-3 can't wait for TR-1: TR-1 already waits for TR-2, which waits for TR-3, so they would wait for each other.",
+		)
+		// It would come back the moment TR-2 is reopened
+		await setState(b, 'accepted')
+		expect(errorOf(await setBlockedBy(c, [a]))).toContain('would wait for each other')
+		expect(await prisma.storyBlocker.count({ where: { projectId } })).toBe(2)
+	})
+
+	it('keeps neither of two adds that close a loop from both sides at once', async () => {
+		const [a, b] = [await add(1), await add(2)]
+		const plans = await Promise.all([
+			planBlockers(prisma, projectId, a, { set: [b] }),
+			planBlockers(prisma, projectId, b, { set: [a] }),
+		])
+		const [first, second] = plans
+		if (!first.ok || !second.ok) throw new Error('both looked fine')
+		expect((await applyBlockers(prisma, projectId, a, first)).ok).toBe(true)
+		expect(await applyBlockers(prisma, projectId, b, second)).toMatchObject({ ok: false, status: 409 })
+		expect(await prisma.storyBlocker.findMany({ where: { projectId }, select: { storyId: true } })).toEqual([{ storyId: a }])
+	})
+
+	it("refuses another project's story by id or number, writing nothing else in the call either", async () => {
+		const other = await newProject()
+		const [a, theirs] = [await add(1), await add(77, 'unstarted', other)]
+		expect(await act({ type: 'addBlocker', storyId: a, blocker: theirs })).toEqual({
+			status: 404,
+			error: "That story isn't in this project.",
+		})
+		expect(await act({ type: 'addBlocker', storyId: a, blocker: '77' })).toEqual({
+			status: 404,
+			error: "TR-77 isn't in this project.",
+		})
+		expect(await act({ type: 'addBlocker', storyId: a, blocker: '99999999999' })).toMatchObject({ status: 404 })
+		expect(await act({ type: 'addBlocker', storyId: theirs, blocker: a })).toMatchObject({ status: 404 })
+		expect(await act({ type: 'removeBlocker', storyId: theirs, blockerId: a })).toMatchObject({ status: 404 })
+		const refused = await runTool(updateStory, { projectId, storyId: a, title: 'Changed', blockedBy: [theirs] }, me)
+		expect(errorOf(refused)).toContain(theirs)
+		expect(await prisma.story.findUniqueOrThrow({ where: { id: a } })).toMatchObject({ title: 'Story 1' })
+		expect(await prisma.storyBlocker.count({ where: { storyId: { in: [a, theirs] } } })).toBe(0)
+	})
+
+	it('takes the same add twice as one, and at most 20', async () => {
+		const a = await add(1)
+		const others = await Promise.all(Array.from({ length: 21 }, (_, i) => add(i + 2)))
+		await Promise.all([setBlockedBy(a, [others[0]]), setBlockedBy(a, [others[0]])])
+		expect(await prisma.storyEvent.count({ where: { storyId: a, field: 'blocker' } })).toBe(1)
+		okOf(await setBlockedBy(a, others.slice(0, 20)))
+		expect(await act({ type: 'addBlocker', storyId: a, blocker: others[20] })).toEqual({
+			status: 400,
+			error: 'A story can wait for at most 20 others.',
+		})
+	})
+})
+
+describe('a blocker that goes', () => {
+	it('stops blocking when it is deleted, and the history says so', async () => {
+		const [a, b] = [await add(1), await add(2)]
+		await setBlockedBy(a, [b])
+		events.length = 0
+		await act({ type: 'delete', storyId: b })
+		expect(await read(a)).toMatchObject({ blocked: false, blockedBy: [] })
+		expect((await history(a)).map(h => [h.oldValue, h.newValue])).toEqual([
+			['TR-2', null],
+			[null, 'TR-2'],
+		])
+	})
+
+	it('stops blocking when it moves to another project, both ways round, and takes no names along', async () => {
+		const target = await newProject(true)
+		const [a, b, c] = [await add(1), await add(2), await add(3)]
+		await setBlockedBy(a, [b])
+		await setBlockedBy(b, [c])
+		events.length = 0
+		okOf(await runTool(moveStory, { projectId, storyId: b, toProjectId: target }, me))
+		expect(await prisma.storyBlocker.count({ where: { OR: [{ storyId: b }, { blockerId: b }] } })).toBe(0)
+		expect(await read(a)).toMatchObject({ blocked: false, blockedBy: [] })
+		expect(events.filter(e => e.projectId === projectId && e.kind === 'story')).toMatchObject([
+			{ storyId: a, changes: [{ field: 'blocker', oldValue: 'TR-2', newValue: null }] },
+		])
+
+		// TR-3 is another story there, so its visitors don't get the number; the team does
+		projectId = target
+		const seen = async (as: string | null) =>
+			(await history(b, { as })).filter(h => h.field === 'blocker').map(h => h.oldValue ?? h.newValue)
+		expect(await seen(null)).toEqual([null, null])
+		expect(await seen(cookie)).toEqual(['TR-3', 'TR-3'])
+	})
+
+	it('is ignored when an older version moved a story and left the rows, and the pair can be set again', async () => {
+		const secret = await newProject()
+		const [a, b] = [await add(1), await add(2)]
+		await link(a, b)
+		await prisma.story.update({ where: { id: b }, data: { projectId: secret } })
+		for (const as of [cookie, null]) expect((await board(as))(a)).not.toHaveProperty('blockers')
+		expect(await read(a)).toMatchObject({ blocked: false, blockedBy: [] })
+		expect(okOf(await runTool(nextStory, { projectId, start: false }, me)).story).toMatchObject({ id: a })
+		const found = await searchStories(prisma, projectId, 'is:blocked', { access: 'owner', userId: user.id }, { limit: 10 })
+		expect(found).toMatchObject({ total: 0 })
+
+		// The waiting story follows: the row still says the first project
+		await prisma.story.update({ where: { id: a }, data: { projectId: secret } })
+		projectId = secret
+		expect((await read(a)).blockedBy).toEqual([])
+		okOf(await setBlockedBy(a, [b]))
+		expect(await read(a)).toMatchObject({ blocked: true, blockedBy: [{ id: b }] })
+	})
+})
+
+describe('MCP and search', () => {
+	it('update_story replaces the set, and list_stories, get_plan and is:blocked agree', async () => {
+		const [a, b, c, d] = [await add(1), await add(2), await add(3, 'accepted'), await add(4, 'unscheduled')]
+		const set = okOf(await setBlockedBy(a, [b, c]))
+		expect(set).toMatchObject({
+			blocked: true,
+			blockedBy: [{ id: b, number: 2, title: 'Story 2', state: 'unstarted' }, { id: c }],
+		})
+		expect(okOf(await setBlockedBy(a, [c, d]))).toMatchObject({ blocked: true, blockedBy: [{ id: c }, { id: d }] })
+		await runTool(updateStory, { projectId, storyId: b, blockedReason: 'Keys' }, me)
+
+		const list = async (raw: Record<string, unknown>) =>
+			z
+				.object({ stories: z.array(Json.extend({ number: z.number() })) })
+				.parse(okOf(await runTool(listStories, { projectId, ...raw }, me))).stories
+		expect((await list({})).map(s => [s.number, s.blocked])).toEqual([
+			[1, true],
+			[2, true],
+			[4, false],
+		])
+		for (const query of ['is:blocked', 'has:blocker']) expect((await list({ query })).map(s => s.number)).toEqual([1, 2])
+		expect((await list({ query: 'no:blockers' })).map(s => s.number)).toEqual([4])
+		const { currentIteration } = z
+			.object({
+				currentIteration: z.object({ stories: z.array(z.object({ number: z.number(), blockedBy: z.array(z.unknown()) })) }),
+			})
+			.parse(okOf(await runTool(getPlan, { projectId }, me)))
+		// Only what is still in the way
+		expect(currentIteration.stories.map(s => s.blockedBy)).toEqual([[{ id: d, number: 4 }], []])
+
+		await setState(d, 'accepted')
+		expect((await list({ query: 'is:blocked' })).map(s => s.number)).toEqual([2])
+		const project = await prisma.project.findUniqueOrThrow({ where: { id: projectId }, select: STATS_PROJECT_SELECT })
+		expect((await projectStats(prisma, [project])).get(projectId)?.blocked).toBe(1)
+		await setState(d, 'started')
+		expect((await projectStats(prisma, [project])).get(projectId)?.blocked).toBe(2)
+	})
+
+	const next = async (raw: Record<string, unknown> = {}) => okOf(await runTool(nextStory, { projectId, ...raw }, me))
+
+	it('next_story passes over a waiting story, says what it waits for, and hands it out once that is accepted', async () => {
+		const [a, b, c] = [await add(1), await add(2), await add(3)]
+		await setBlockedBy(a, [b])
+		await setBlockedBy(c, [b])
+		expect(await next()).toMatchObject({
+			story: { id: b },
+			// Only what stood above the pick
+			skipped: [{ id: a, number: 1, title: 'Story 1', waitsFor: [{ id: b, number: 2, title: 'Story 2', state: 'started' }] }],
+		})
+		const empty = await next()
+		expect(empty).toMatchObject({ story: null, counts: { blocked: 2 }, skipped: [{ number: 1 }, { number: 3 }] })
+		expect(empty.message).toBe(
+			'Nothing to pick up: every rejected or unstarted story is blocked (2). #1 waits for #2 (started). #3 waits for #2 (started).',
+		)
+		await runTool(updateStory, { projectId, storyId: b, state: 'accepted' }, me)
+		expect(await next()).toMatchObject({ story: { id: a }, skipped: [] })
+	})
+
+	it('names a rejected story that waits before an unstarted pick, and keeps to the type asked for', async () => {
+		const [a, , c] = [await add(1, 'started'), await add(2), await add(9, 'rejected')]
+		await setBlockedBy(c, [a])
+		expect(await next({ start: false })).toMatchObject({ story: { number: 2 }, skipped: [{ number: 9 }] })
+		expect(await next({ start: false, type: 'bug' })).toMatchObject({ story: null, counts: { blocked: 0 }, skipped: [] })
+	})
+
+	it('a claim fails when the story began waiting after it was picked', async () => {
+		const [a, b] = [await add(1), await add(2)]
+		const candidate = await pickNext(prisma, projectId, user.id, undefined, [])
+		if (candidate?.id !== a) throw new Error('expected the first story')
+		await link(a, b)
+		expect(await claimStory(prisma, projectId, candidate, agentActor(me))).toBe(false)
+	})
+
+	it('reads no story more on a board where nothing waits', async () => {
+		await Promise.all(Array.from({ length: 5 }, (_, i) => add(i + 1)))
+		const counter = countingClient(test.db)
+		const ctx = { ...me, prisma: counter.client }
+		await runTool(nextStory, { projectId, start: false }, ctx)
+		expect(
+			counter.sent().filter(sql => /FROM `main`\.`StoryBlocker`/.test(sql) && !/`Story`/.test(sql)).length,
+		).toBeLessThanOrEqual(2)
+		await counter.client.$disconnect()
+	})
+})
+
+describe('visitors, history and webhooks', () => {
+	it('shows a visitor of a public board the number of the story in the way', async () => {
+		const [a, b] = [await add(1), await add(2)]
+		await setBlockedBy(a, [b])
+		expect((await board(null))(a).blockers).toEqual([{ id: b, number: 2, title: 'Story 2', state: 'unstarted' }])
+		expect(await history(a, { as: null })).toMatchObject([
+			{ field: 'blocker', newValue: 'TR-2', actor: 'Agent', revertible: false },
+		])
+	})
+
+	it('leaves the change out for a tab from before it existed', async () => {
+		const [a, b] = [await add(1), await add(2)]
+		await setBlockedBy(a, [b])
+		await runTool(updateStory, { projectId, storyId: a, title: 'New' }, me)
+		expect((await history(a, { asks: false })).map(h => h.field)).toEqual(['title'])
+		expect((await history(a)).map(h => h.field)).toEqual(['title', 'blocker'])
+	})
+
+	it('sends one webhook entry per blocker added or removed', async () => {
+		const [a, b, c, d] = [await add(1), await add(2), await add(3), await add(4)]
+		await setBlockedBy(a, [b])
+		events.length = 0
+		await setBlockedBy(a, [c, d])
+		const project = { id: projectId, name: 'Blockers', estimateBugsAndChores: false }
+		const payloads = buildPayloads(events, project, await storySnapshots(prisma, projectId, [a]), 'https://t.example')
+		expect(payloads).toMatchObject([
+			{
+				event: 'story.updated',
+				story: { number: 1 },
+				changes: [
+					{ field: 'blocker', from: null, to: 'TR-3' },
+					{ field: 'blocker', from: null, to: 'TR-4' },
+					{ field: 'blocker', from: 'TR-2', to: null },
+				],
+			},
+		])
+	})
+})
+
+describe('migration 0028', () => {
+	it('only adds, and what the version before it runs still works', async () => {
+		const { db, dispose } = await createEmptyDb()
+		try {
+			const before = MIGRATION_FILES.filter(f => f < '0028')
+			await applyMigrations(db, before)
+			const schema = async () =>
+				(await db.prepare("SELECT name, sql FROM sqlite_master WHERE tbl_name != 'StoryBlocker' ORDER BY name").all()).results
+			const old = await schema()
+			await applyMigrations(
+				db,
+				MIGRATION_FILES.filter(f => f.startsWith('0028')),
+			)
+			expect(await schema()).toEqual(old)
+		} finally {
+			await dispose()
+		}
+	})
+})

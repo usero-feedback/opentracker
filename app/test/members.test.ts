@@ -203,6 +203,10 @@ describe('board action by role', () => {
 				description: '- [ ] Ship it',
 			},
 		})
+		const { id: otherId } = await prisma.story.create({
+			data: { projectId, number: number + 100_000, title: 'Other', type: 'feature' },
+			select: { id: true },
+		})
 		const label = await prisma.label.create({ data: { projectId, name: `l${number}` } })
 		const storyId = story.id
 		// A recorded change to revert
@@ -228,6 +232,8 @@ describe('board action by role', () => {
 			addComment: { type: 'addComment', storyId, content: 'Hello' },
 			setPublic: { type: 'setPublic', isPublic: false },
 			setBlocked: { type: 'setBlocked', storyId, reason: 'Waiting' },
+			addBlocker: { type: 'addBlocker', storyId, blocker: otherId },
+			removeBlocker: { type: 'removeBlocker', storyId, blockerId: otherId },
 			addOwner: { type: 'addOwner', storyId, userId: users.member.id },
 			removeOwner: { type: 'removeOwner', storyId, userId: users.member.id },
 			setRequester: { type: 'setRequester', storyId, userId: users.viewer.id },

@@ -64,9 +64,10 @@ function boardOrder(stories: ExportStory[]): ExportStory[] {
 /** The note, then each story it waits for by its Id in this file, each with its status. */
 function blockersOf(story: ExportStory): Array<[blocker: string, status: string]> {
 	const note: Array<[string, string]> = story.blockedReason === null ? [] : [[story.blockedReason, 'unresolved']]
-	const waiting = (story.blockers ?? []).map(
-		(b): [string, string] => [`#${b.number}`, b.state === 'accepted' ? 'resolved' : 'unresolved'],
-	)
+	const waiting = (story.blockers ?? []).map((b): [string, string] => [
+		`#${b.number}`,
+		b.state === 'accepted' ? 'resolved' : 'unresolved',
+	])
 	return [...note, ...waiting]
 }
 

@@ -350,6 +350,39 @@ describe('buildImportPlan on a full export', () => {
 		expect(idOf({ id: '12', url, description: 'Body\n\n---\n\nPivotal #187000109.' })).toBe('187000109')
 	})
 
+	it('makes a blocker that is only a story in the file a real one, and keeps every other as text', () => {
+		const open = (text: string) => ({ text, resolved: false })
+		const url = 'https://www.pivotaltracker.com/story/show/187000003'
+		const { stories } = buildImportPlan(
+			[
+				pivotal({
+					id: '187000001',
+					blockers: [
+						open('#187000002'),
+						open(' #187000002 '),
+						open(url),
+						open('#187000001'),
+						open('#187000099'),
+						open('#187000002 and the bank'),
+						// Cleared by hand in Pivotal while that story was still open
+						{ text: '#187000004', resolved: true },
+						{ text: '#187000005', resolved: true },
+					],
+				}),
+				// Closes a loop, so it stays a note
+				pivotal({ id: '187000002', blockers: [open('#187000003')] }),
+				pivotal({ id: '187000003', blockers: [open('#187000001')] }),
+				pivotal({ id: '187000004' }),
+				pivotal({ id: '187000005', state: 'accepted' }),
+			],
+			NOW,
+		)
+		expect(stories.map(s => s.blockedBy)).toEqual([[2, 3, 5], [3], [], [], []])
+		expect(stories.map(s => s.blockedReason)).toEqual(['TR-1; #187000099; TR-2 and the bank', null, 'TR-1', null, null])
+		expect(stories[0].description).toContain('**Blockers**\n- TR-4 (resolved)')
+		expect(stories[0].description).not.toContain('TR-5')
+	})
+
 	it('keeps the text of a blocker naming a story outside the file', () => {
 		const refs = storyRefs(new Map([['187000109', 13]]))
 		expect(refs('#187000109 and #999 first')).toBe('TR-13 and #999 first')
@@ -362,8 +395,11 @@ describe('buildImportPlan on a full export', () => {
 	})
 
 	it('marks stories with an open blocker as blocked', () => {
-		expect(byTitle('Invoice PDF export').blockedReason).toBe(`TR-${byTitle('CSV export of invoices').number}`)
-		expect(byTitle('Sign up with Google').blockedReason).toBeNull()
+		expect(byTitle('Invoice PDF export')).toMatchObject({
+			blockedReason: null,
+			blockedBy: [byTitle('CSV export of invoices').number],
+		})
+		expect(byTitle('Sign up with Google')).toMatchObject({ blockedReason: null, blockedBy: [] })
 	})
 
 	it('maps fields', () => {

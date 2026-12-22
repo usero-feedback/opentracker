@@ -53,6 +53,14 @@ describe('history lines', () => {
 		expect(describeChange(newer)).toEqual({ text: 'changed this', detail: null })
 	})
 
+	it('says which story it began or stopped waiting for, without the number for a visitor when it is from another project', () => {
+		expect(describeChange({ field: 'blocker', oldValue: null, newValue: 'TR-12' }).text).toBe('made this wait for TR-12')
+		expect(describeChange({ field: 'blocker', oldValue: 'TR-12', newValue: null }).text).toBe('stopped this waiting for TR-12')
+		expect(describeChange({ field: 'blocker', oldValue: null, newValue: null, valuesHidden: true }).text).toBe(
+			'changed what this waits for',
+		)
+	})
+
 	it('folds unchanged lines far from a change', () => {
 		const before = ['one', 'two', 'three', 'four', 'five', '- [ ] six'].join('\n')
 		const after = ['one', 'two', 'three', 'four', 'five', '- [x] six'].join('\n')

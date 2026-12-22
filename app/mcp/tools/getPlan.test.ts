@@ -339,7 +339,7 @@ describe('get_plan on a big project', () => {
 		const size = (value: unknown) => JSON.stringify(value, null, 2).length
 		expect(size(result)).toBeLessThan(30_000)
 		expect(size(most)).toBeLessThan(70_000)
-		expect(reads).toBeLessThanOrEqual(20)
+		expect(reads).toBeLessThanOrEqual(21)
 		expect(JSON.stringify(most)).not.toContain('Not for the plan')
 
 		const { currentIteration, futureIterations, releases, unestimated, notShown } = Plan.parse(most)

@@ -6,7 +6,7 @@ import { createTrackerDb, type Story } from '../tracker-db.server'
 import { chunkStories } from './chunks'
 import { parseCsv, unescapeFormula } from './csv'
 import { exportFileName, exportPivotalCsv, loadExportStories, toCsv } from './export.server'
-import { importStories, startImport } from './import.server'
+import { importBlockers, importStories, startImport } from './import.server'
 import { buildImportPlan, projectNameFromFileName } from './mapping'
 import { parsePivotalCsv } from './pivotal'
 
@@ -95,6 +95,11 @@ async function board(projectId: string) {
 		priority: s.priority,
 		deadline: s.deadline,
 		blockedReason: s.blockedReason,
+		blockedBy: await prisma.storyBlocker.findMany({
+			where: { storyId: s.id },
+			orderBy: { blocker: { number: 'asc' } },
+			select: { blocker: { select: { title: true } } },
+		}),
 		proofUrl: s.proofUrl,
 		createdAt: s.createdAt.toISOString(),
 		acceptedAt: s.acceptedAt?.toISOString() ?? null,
@@ -153,6 +158,19 @@ describe('CSV export', () => {
 			{ title: 'Log in', state: 'accepted', position: 9, points: 1, acceptedAt: daysAgo(3) },
 		])
 
+		// Payouts waits for a story below it and one already accepted, next to its note; Dark mode for one and has no note
+		const ids = new Map((await prisma.story.findMany({ where: { projectId: original } })).map(s => [s.title, s.id]))
+		await prisma.storyBlocker.createMany({
+			data: [
+				['Payouts', 'Dark mode'],
+				['Payouts', 'Sign up'],
+				['Dark mode', 'Crash on save'],
+			].map(([waiting, blocker]) => ({
+				storyId: ids.get(waiting) ?? '',
+				blockerId: ids.get(blocker) ?? '',
+				projectId: original,
+			})),
+		})
 		const csv = exportPivotalCsv(
 			{ name, url: `http://localhost/tracker/${original}`, calendar: fixedCalendar(daysAgo(60), 7) },
 			await loadExportStories(prisma, original),
@@ -162,6 +180,10 @@ describe('CSV export', () => {
 		expect(plan.summary).toMatchObject({ stories: 9, estimatesAdjusted: 0 })
 		expect(plan.pointScale).toBe('powers')
 		expect(csv).toContain(`"'=HYPERLINK(""http://evil.example"")"`)
+		expect(csv.split('\r\n')[0]).toContain(
+			'Owned By,Blocker,Blocker Status,Blocker,Blocker Status,Blocker,Blocker Status,Pull Request',
+		)
+		expect(csv).toContain('"Waiting on ""bank"", keys",unresolved,#5,unresolved,#8,resolved,')
 		expect(csv).toContain(`"'- [ ] First task\n- [x] Second task"`)
 
 		const secret = 'export-test-secret'
@@ -184,6 +206,8 @@ describe('CSV export', () => {
 		)
 		for (const chunk of chunkStories(plan.stories))
 			await importStories(prisma, userId, copy, chunk, { secret, token: importToken }, now)
+		const blockers = plan.stories.flatMap(s => s.blockedBy.map(blockedBy => ({ story: s.number, blockedBy })))
+		await importBlockers(prisma, userId, copy, blockers, { secret, token: importToken }, now)
 
 		const [before, after, imported] = await Promise.all([
 			board(original),

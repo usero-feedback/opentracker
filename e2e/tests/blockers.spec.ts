@@ -1,0 +1,91 @@
+import { test, expect, type Locator, type Page } from '@playwright/test'
+import { z } from 'zod'
+import {
+	boardActionSaved,
+	createApiKey,
+	createProject,
+	mcp,
+	openBoard,
+	signupFreshUser,
+	waitForHydration,
+} from '../utils/fixtures'
+
+const story = (page: Page, title: string): Locator => page.getByRole('button', { name: `Story: ${title}` })
+const Saved = z.object({ id: z.string(), number: z.number() })
+
+test.describe('Stories that wait for other stories', () => {
+	test('an open board, a visitor included, unblocks the story when the other one is accepted', async ({ page, browser }) => {
+		await signupFreshUser(page)
+		const projectId = await createProject(page, `Waiting ${Date.now()}`)
+		const key = await createApiKey(page)
+		await mcp(page, key, 'update_project', { projectId, isPublic: true })
+		const add = async (title: string) => Saved.parse(await mcp(page, key, 'create_story', { projectId, title, state: 'started' }))
+		const [ship, sign] = [await add('Ship it'), await add('Sign the contract')]
+
+		const guestContext = await browser.newContext({ baseURL: test.info().project.use.baseURL })
+		const guest = await guestContext.newPage()
+		try {
+			await openBoard(page, projectId)
+			await openBoard(guest, projectId)
+			await expect(story(page, 'Ship it')).toBeVisible()
+			await expect(page.getByText('Blocked', { exact: true })).toHaveCount(0)
+
+			await mcp(page, key, 'update_story', { projectId, storyId: ship.id, blockedBy: [sign.id] })
+			for (const board of [page, guest]) {
+				await expect(story(board, 'Ship it').getByTitle(`Waiting for TR-${sign.number}`)).toHaveText('Blocked', {
+					timeout: 10_000,
+				})
+				await expect(story(board, 'Sign the contract').getByText('Blocked', { exact: true })).toHaveCount(0)
+			}
+			await story(guest, 'Ship it').getByText('Ship it', { exact: true }).click()
+			await expect(guest.getByRole('link', { name: `Waiting for TR-${sign.number} Sign the contract` })).toBeVisible()
+			await expect(guest.getByRole('button', { name: /Stop waiting/ })).toHaveCount(0)
+
+			await mcp(page, key, 'update_story', { projectId, storyId: sign.id, state: 'accepted' })
+			for (const board of [page, guest]) {
+				await expect(board.getByText(`Waiting for TR-${sign.number}`)).toHaveCount(0, { timeout: 10_000 })
+				await expect(board.getByText('Blocked', { exact: true })).toHaveCount(0, { timeout: 10_000 })
+			}
+		} finally {
+			await guestContext.close()
+		}
+	})
+
+	test('accepting a story that still waits asks first, and it can stop waiting', async ({ page }) => {
+		await signupFreshUser(page)
+		const projectId = await createProject(page, `Accept waiting ${Date.now()}`)
+		const key = await createApiKey(page)
+		const add = async (title: string) =>
+			Saved.parse(await mcp(page, key, 'create_story', { projectId, title, state: 'delivered' }))
+		const [first, second, gate] = [await add('First'), await add('Second'), await add('Gate')]
+		for (const { id } of [first, second]) await mcp(page, key, 'update_story', { projectId, storyId: id, blockedBy: [gate.id] })
+		await openBoard(page, projectId)
+
+		const asked: string[] = []
+		let answer = false
+		page.on('dialog', dialog => {
+			asked.push(dialog.message())
+			void (answer ? dialog.accept() : dialog.dismiss())
+		})
+		const accept = story(page, 'First').getByRole('button', { name: 'Accept story' })
+		await accept.click()
+		await expect.poll(() => asked).toEqual([`This story is blocked: Waiting for TR-${gate.number}\n\nAccept it anyway?`])
+		await expect(accept).toBeVisible()
+		answer = true
+		const accepted = boardActionSaved(page, 'transition')
+		await accept.click()
+		await accepted
+		await expect(story(page, 'First')).toHaveCount(0)
+
+		const card = story(page, 'Second')
+		await card.getByText('Second', { exact: true }).click()
+		const removed = boardActionSaved(page, 'removeBlocker')
+		await card.getByRole('button', { name: `Stop waiting for TR-${gate.number}` }).click()
+		await removed
+		await page.keyboard.press('Escape')
+		await expect(card.getByText('Blocked', { exact: true })).toHaveCount(0)
+		await card.getByRole('button', { name: 'Accept story' }).click()
+		await expect(card).toHaveCount(0)
+		expect(asked).toHaveLength(2)
+	})
+})

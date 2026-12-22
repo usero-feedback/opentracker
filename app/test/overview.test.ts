@@ -212,7 +212,7 @@ describe('project stats', () => {
 		}
 		const [few, many] = [await count(2), await count(20)]
 		expect(many.length).toBe(few.length)
-		expect(many.length).toBeLessThanOrEqual(15)
+		expect(many.length).toBeLessThanOrEqual(16)
 	}, 60_000)
 })
 
