@@ -3,6 +3,7 @@ import { useFetchers, useSubmit } from 'react-router'
 import { Plus, X } from 'lucide-react'
 import { cn } from '~/lib/utils'
 import { formDataToJson, jsonToFormData } from '~/utils/deserialise'
+import { labelChip, labelText } from '~/utils/label-colors'
 import { EpicMark } from './EpicMark'
 import { applyLabelOps, labelOptions, parseLabelOp, type LabelOp, type LabelOption } from './label-ops'
 import type { Label } from './types'
@@ -85,7 +86,7 @@ export function StoryLabels({ storyId, labels, allLabels }: StoryLabelsProps) {
 							'inline-flex items-center gap-1 text-xs px-2 py-1 rounded font-medium wrap-anywhere transition-opacity',
 							isPending && 'opacity-60',
 						)}
-						style={{ backgroundColor: label.color + '22', color: label.color }}
+						style={labelChip(label.color)}
 					>
 						<EpicMark labelId={label.id} className='mr-0' />
 						{label.name}
@@ -129,7 +130,7 @@ export function StoryLabels({ storyId, labels, allLabels }: StoryLabelsProps) {
 						aria-controls={listId}
 						aria-activedescendant={options.length > 0 ? `${listId}-${active}` : undefined}
 						autoComplete='off'
-						className='h-8 w-44 px-2 text-xs rounded bg-slate-700 border border-blue-400 text-slate-200 placeholder-slate-500 focus:outline-none'
+						className='h-8 w-44 px-2 text-xs rounded bg-slate-700 border border-blue-400 text-slate-200 placeholder:text-slate-500 focus:outline-none'
 					/>
 					{options.length > 0 && (
 						<ul
@@ -156,14 +157,17 @@ export function StoryLabels({ storyId, labels, allLabels }: StoryLabelsProps) {
 								>
 									{option.kind === 'existing' ? (
 										<>
-											<span className='w-2 h-2 rounded-full shrink-0' style={{ backgroundColor: option.label.color }} />
+											<span
+												className='w-2 h-2 rounded-full shrink-0'
+												style={{ backgroundColor: labelText(option.label.color) }}
+											/>
 											<span className='truncate'>{option.label.name}</span>
 										</>
 									) : (
 										<>
 											<Plus className='h-3 w-3 shrink-0 text-slate-400' />
 											<span className='truncate'>
-												Create <span style={{ color: option.color }}>{option.name}</span>
+												Create <span style={{ color: labelText(option.color) }}>{option.name}</span>
 											</span>
 										</>
 									)}

@@ -18,6 +18,7 @@ import { useFetcher } from 'react-router'
 import { Markdown } from '~/components/ui/markdown'
 import { Textarea } from '~/components/ui/textarea'
 import { cn } from '~/lib/utils'
+import { labelText } from '~/utils/label-colors'
 import { formDataToJson, jsonToFormData } from '~/utils/deserialise'
 import {
 	EPIC_DESCRIPTION_MAX,
@@ -310,7 +311,7 @@ function EpicRow({ epic, projection, isOpen, onOpen, groups, renderStory }: Epic
 				)}
 				<div className='grid min-w-0 flex-1 grid-cols-[minmax(0,1fr)_auto] items-center gap-x-3 gap-y-1.5 lg:grid-cols-[minmax(0,1fr)_minmax(8rem,18rem)_10rem] lg:gap-x-5 lg:gap-y-0.5'>
 					<div className='flex min-w-0 items-center gap-2'>
-						<EpicIcon aria-hidden className='h-4 w-4 shrink-0' style={{ color: epic.color }} />
+						<EpicIcon aria-hidden className='h-4 w-4 shrink-0' style={{ color: labelText(epic.color) }} />
 						<div className='min-w-0 flex-1'>
 							{isOpen && !readOnly ? (
 								<NameField epic={epic} />
@@ -360,11 +361,14 @@ function EpicRow({ epic, projection, isOpen, onOpen, groups, renderStory }: Epic
 			</div>
 
 			{isOpen && (
-				<div className='border-l-2 border-t border-t-slate-700/60 bg-slate-900/60' style={{ borderLeftColor: epic.color }}>
+				<div
+					className='border-l-2 border-t border-t-slate-700/60 bg-slate-900/60'
+					style={{ borderLeftColor: labelText(epic.color) }}
+				>
 					<Description epic={epic} onDelete={handleDelete} />
 					{!readOnly && totalOf(progress.stories) === 0 && groups.every(g => g.count === 0) && (
 						<p className='break-words px-3 pb-4 pt-1 text-xs text-slate-400'>
-							Add the label <span style={{ color: epic.color }}>{epic.name}</span> to a story to put it here.
+							Add the label <span style={{ color: labelText(epic.color) }}>{epic.name}</span> to a story to put it here.
 						</p>
 					)}
 					{groups.map(group => (
@@ -400,7 +404,7 @@ function NewEpic({ autoFocus }: { autoFocus: boolean }) {
 				aria-label='New epic'
 				autoFocus={autoFocus}
 				maxLength={EPIC_NAME_MAX}
-				className='h-10 min-w-0 flex-1 rounded-md border border-slate-700 bg-slate-900 px-3 text-base text-slate-100 placeholder-slate-400 transition-colors focus:border-slate-400 focus:outline-none md:text-sm'
+				className='h-10 min-w-0 flex-1 rounded-md border border-field bg-slate-900 px-3 text-base text-slate-100 placeholder:text-slate-400 transition-colors focus:border-slate-400 focus:outline-none md:text-sm'
 			/>
 			<button
 				type='submit'

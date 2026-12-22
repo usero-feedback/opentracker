@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
 import { Check, Link2, X } from 'lucide-react'
 import { cn } from '~/lib/utils'
+import { labelChip } from '~/utils/label-colors'
 import { Markdown } from '~/components/ui/markdown'
 import { isRealDate } from '~/utils/deadline'
 import { proofUrlLabel } from '~/utils/proof-url'
@@ -165,11 +166,7 @@ export function ReadOnlyStoryDetails({ story, onClose }: { story: Story; onClose
 					<span className='block mb-2 text-xs text-slate-400 uppercase tracking-wide'>Labels</span>
 					<div className='flex flex-wrap gap-2'>
 						{story.labels.map(label => (
-							<span
-								key={label.id}
-								className='text-xs px-2 py-1 rounded font-medium wrap-anywhere'
-								style={{ backgroundColor: label.color + '22', color: label.color }}
-							>
+							<span key={label.id} className='text-xs px-2 py-1 rounded font-medium wrap-anywhere' style={labelChip(label.color)}>
 								<EpicMark labelId={label.id} />
 								{label.name}
 							</span>
