@@ -139,15 +139,20 @@ export function dropSpot<T extends Ordered & { state: StoryState }>(...drop: Par
 }
 
 // The slots among `others` that keep the most of what the drop saw on its right side
-function fittingSlots(others: ReadonlyArray<{ id: string }>, { above, below }: DropSpot): number[] {
-	const isAbove = others.map(s => above.includes(s.id))
-	const isBelow = others.map(s => below.includes(s.id))
-	const wrong = Array.from(
-		{ length: others.length + 1 },
-		(_, slot) => isAbove.slice(slot).filter(Boolean).length + isBelow.slice(0, slot).filter(Boolean).length,
-	)
-	const fewest = Math.min(...wrong)
-	return wrong.flatMap((count, slot) => (count === fewest ? [slot] : []))
+export function fittingSlots(others: ReadonlyArray<{ id: string }>, { above, below }: DropSpot): number[] {
+	// At the very top every story from above is on the wrong side; each story passed on the way down changes that by one
+	let wrong = others.filter(s => above.includes(s.id)).length
+	let fewest = wrong
+	let slots = [0]
+	others.forEach(({ id }, i) => {
+		wrong += Number(below.includes(id)) - Number(above.includes(id))
+		if (wrong < fewest) {
+			fewest = wrong
+			slots = []
+		}
+		if (wrong === fewest) slots.push(i + 1)
+	})
+	return slots
 }
 
 /**

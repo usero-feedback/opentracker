@@ -8,6 +8,7 @@ import {
 	dropSlot,
 	dropSpot,
 	endPosition,
+	fittingSlots,
 	MIN_GAP,
 	sameColumnPlacement,
 	spreadBelow,
@@ -92,6 +93,30 @@ describe('a drop on a list that has changed since', () => {
 		expect(applyDrop(col(['a', 0, 'unscheduled'], ['x', 1, 'accepted']), 'x', within)).toEqual([])
 		const across = { ...spot, from: 'icebox', column: 'current' } as const
 		expect(applyDrop(col(['a', 0], ['x', 1, 'unscheduled']), 'x', across)).toMatchObject([{ state: 'unstarted', position: -1 }])
+	})
+})
+
+describe('fittingSlots', () => {
+	it('gives the same slots as counting every one from scratch, on many small lists', () => {
+		let seed = 7
+		const random = (below: number) => (seed = (seed * 48271) % 2147483647) % below
+		const pick = (from: string[]) => from.filter(() => random(3) === 0)
+		for (let run = 0; run < 5000; run++) {
+			const ids = Array.from({ length: random(9) }, (_, i) => `s${i}`).sort(() => random(3) - 1)
+			// Some the drop saw have left the list since, and nothing keeps one off both sides
+			const spot = { above: pick([...ids, 'gone']), below: pick([...ids, 'left']), at: 0 }
+			const wrongAt = (slot: number) =>
+				ids.filter((id, i) => i >= slot && spot.above.includes(id)).length +
+				ids.filter((id, i) => i < slot && spot.below.includes(id)).length
+			const counts = [...ids.keys(), ids.length].map(wrongAt)
+			const expected = counts.flatMap((count, slot) => (count === Math.min(...counts) ? [slot] : []))
+			expect(
+				fittingSlots(
+					ids.map(id => ({ id })),
+					spot,
+				),
+			).toEqual(expected)
+		}
 	})
 })
 
