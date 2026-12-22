@@ -24,13 +24,11 @@ Shipped something people will notice? Add a line under today's date, newest date
   backlog and set a release's deadline.
 - Move stories with the keyboard. Space picks one up, the arrows move it, Space drops it.
 - A story you drag lands next to the ones you saw, even if an agent is moving stories there at the same time.
-- Move a story to another column and then move it again straight away, and it stays put. It could jump back.
-- Dropping a story on a board with thousands of them no longer hangs for a second.
-- A new story no longer blinks out while it's saving.
+- Move a story twice in a row and it goes straight to where you put it. The second move used to wait for the first to save.
+- On a slow computer, a new story no longer blinks out while it's saving.
 - If your connection drops as you save, what you typed is still there. You could get an error page instead.
 - Settings keeps what you typed, and asks before you leave with unsaved changes.
 - An epic's bar only fills with accepted work. What's in progress is a faint tint.
-- Opening Done no longer pushes your planned dates back.
 - Long words, labels and emails wrap instead of running off the screen.
 - tracker.usero.io has a privacy page: what's stored about you, who else gets it and how to get it deleted.
 - If you host your own copy, it no longer comes with our analytics and feedback widget. Add your own if you want them.
