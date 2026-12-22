@@ -1,0 +1,142 @@
+import { appendFileSync } from 'node:fs'
+import { expect, test, type Page } from '@playwright/test'
+import { describeFaint, measureContrast, tooFaint } from '../utils/contrast'
+import { contrastBoard } from '../utils/contrastBoard'
+import { PROJECT_URL, signupFreshUser, waitForHydration } from '../utils/fixtures'
+
+const SIZES = [
+	{ name: 'desktop', width: 1280, height: 800 },
+	{ name: 'phone', width: 390, height: 844 },
+]
+
+// CONTRAST_REPORT=<file> also writes what was measured on each page there, one JSON line per page
+const REPORT = process.env.CONTRAST_REPORT
+
+async function check(page: Page, name: string, faint: string[]) {
+	const items = await measureContrast(page)
+	if (REPORT) appendFileSync(REPORT, `${JSON.stringify({ name, items })}\n`)
+	expect(items.length, `${name} has something to measure`).toBeGreaterThan(5)
+	faint.push(...describeFaint(tooFaint(items)).map(line => `${name}: ${line}`))
+}
+
+async function open(page: Page, path: string) {
+	await page.goto(path)
+	await waitForHydration(page)
+}
+
+async function importBoard(page: Page): Promise<string> {
+	const { email } = await signupFreshUser(page)
+	await waitForHydration(page)
+	await page.getByLabel('Start from a Pivotal Tracker export').setInputFiles({
+		name: 'readable.json',
+		mimeType: 'application/json',
+		buffer: Buffer.from(JSON.stringify(contrastBoard(email))),
+	})
+	await page.getByRole('button', { name: /^Import \d+ stories/ }).click()
+	await page.waitForURL(PROJECT_URL, { timeout: 30_000 })
+	return new URL(page.url()).pathname
+}
+
+for (const { name: size, ...viewport } of SIZES) {
+	test.describe(`Text is easy to read, ${size}`, () => {
+		test.use({ viewport, actionTimeout: 15_000 })
+		test.setTimeout(240_000)
+
+		test('pages anyone can open', async ({ page }) => {
+			const faint: string[] = []
+			for (const path of [
+				'/',
+				'/login',
+				'/signup',
+				'/forgot-password',
+				'/blog',
+				'/blog/pivotal-tracker-alternatives',
+				'/changelog',
+				'/privacy',
+			]) {
+				await open(page, path)
+				await check(page, `${size} ${path}`, faint)
+			}
+			expect(faint, faint.join('\n')).toEqual([])
+		})
+
+		test('the board and everything on it', async ({ page, browser }) => {
+			const faint: string[] = []
+			const board = await importBoard(page)
+
+			await open(page, board)
+			await page.getByRole('button', { name: /^Show \d+ accepted/ }).click()
+			await check(page, `${size} board`, faint)
+			await open(page, board)
+			await page.getByRole('checkbox', { name: 'Select story' }).first().check()
+			await page.getByRole('checkbox', { name: 'Select story' }).nth(1).check()
+			await check(page, `${size} board, stories selected`, faint)
+
+			await open(page, `${board}?story=1`)
+			await page.getByText('Another', { exact: true }).waitFor()
+			await page.getByRole('textbox', { name: 'New comment' }).fill('Typed, so its button is on')
+			await check(page, `${size} open story`, faint)
+			await open(page, `${board}?story=1`)
+			await page.getByRole('button', { name: /^History/ }).click()
+			await page.getByText('imported', { exact: false }).last().waitFor()
+			await check(page, `${size} history`, faint)
+			await open(page, `${board}?story=1`)
+			await page.getByRole('button', { name: 'Add label', exact: true }).click()
+			await page.getByRole('combobox', { name: 'Add label' }).waitFor()
+			await check(page, `${size} label picker`, faint)
+			await open(page, `${board}?story=8`)
+			await check(page, `${size} open release`, faint)
+
+			await open(page, `${board}?q=story`)
+			await page.getByText('A delivered story').filter({ visible: true }).first().waitFor()
+			await check(page, `${size} search results`, faint)
+			for (const [view, what] of [
+				['done', 'Done'],
+				['epics', 'Epics'],
+				['mine', 'My work'],
+				['icebox', 'Icebox'],
+			]) {
+				await open(page, `${board}?view=${view}`)
+				await check(page, `${size} ${what}`, faint)
+			}
+
+			for (const [path, what] of [
+				['/tracker', 'projects'],
+				['/tracker/new', 'new project'],
+				[`${board}/settings`, 'Settings'],
+				[`${board}/members`, 'Members'],
+				['/profile', 'Profile'],
+			]) {
+				await open(page, path)
+				await check(page, `${size} ${what}`, faint)
+			}
+
+			await test.step('as a visitor', async () => {
+				await open(page, board)
+				await page
+					.getByRole('button', { name: 'Open navigation menu' })
+					.or(page.getByRole('button', { name: /^Share/ }))
+					.filter({ visible: true })
+					.first()
+					.click()
+				if (size === 'phone')
+					await page
+						.getByRole('button', { name: /^Share/ })
+						.filter({ visible: true })
+						.click()
+				await page.getByRole('switch').click()
+				await expect(page.getByRole('switch')).toHaveAttribute('aria-checked', 'true')
+				await check(page, `${size} share dialog`, faint)
+				const context = await browser.newContext({ viewport })
+				const visitor = await context.newPage()
+				await open(visitor, new URL(board, page.url()).href)
+				await check(visitor, `${size} public board`, faint)
+				await open(visitor, new URL(`${board}?story=1`, page.url()).href)
+				await visitor.getByText('Another', { exact: true }).waitFor()
+				await check(visitor, `${size} public story`, faint)
+				await context.close()
+			})
+			expect(faint, faint.join('\n')).toEqual([])
+		})
+	})
+}
