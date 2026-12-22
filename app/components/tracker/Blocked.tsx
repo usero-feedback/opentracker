@@ -100,7 +100,7 @@ export function BlockedForm({
 				maxLength={BLOCKED_REASON_MAX}
 				placeholder='What is blocking it?'
 				aria-label='Blocked reason'
-				className='min-w-0 flex-1 rounded border border-red-900/70 bg-slate-900/70 px-2 py-1 text-xs text-slate-100 placeholder-slate-500 focus:border-red-500 focus:outline-none'
+				className='min-w-0 flex-1 rounded border border-red-400/60 bg-slate-900/70 px-2 py-1 text-xs text-slate-100 placeholder:text-slate-500 focus:border-red-500 focus:outline-none'
 			/>
 			<button
 				type='submit'

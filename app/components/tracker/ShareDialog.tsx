@@ -62,7 +62,7 @@ export function ShareDialog({ open, onOpenChange, isPublic: saved, url }: ShareD
 						className={cn(
 							'relative mt-0.5 h-6 w-11 shrink-0 rounded-full border transition-colors duration-200',
 							'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-400/60 focus-visible:ring-offset-2 focus-visible:ring-offset-slate-900',
-							isPublic ? 'bg-emerald-500 border-emerald-400' : 'bg-slate-700 border-slate-600',
+							isPublic ? 'bg-emerald-500 border-emerald-400' : 'bg-slate-700 border-field',
 						)}
 					>
 						<span
@@ -81,7 +81,7 @@ export function ShareDialog({ open, onOpenChange, isPublic: saved, url }: ShareD
 							value={url}
 							aria-label='Public link'
 							onFocus={e => e.currentTarget.select()}
-							className='flex-1 min-w-0 h-9 px-2.5 text-xs rounded-md bg-slate-800 border border-slate-700 text-slate-300 focus:outline-none focus:border-slate-500'
+							className='flex-1 min-w-0 h-9 px-2.5 text-xs rounded-md bg-slate-800 border border-field text-slate-300 focus:outline-none focus:border-slate-300'
 						/>
 						<button
 							type='button'

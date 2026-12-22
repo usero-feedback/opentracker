@@ -91,7 +91,7 @@ export function AddStoryDialog({ destination, initialTitle = '', onClose, onAdde
 							value={title}
 							onChange={e => setTitle(e.target.value)}
 							placeholder='As a user, I want to...'
-							className='bg-slate-800 border-slate-700 text-slate-200'
+							className='bg-slate-800 border-field text-slate-200'
 							required
 						/>
 					</div>
@@ -111,7 +111,7 @@ export function AddStoryDialog({ destination, initialTitle = '', onClose, onAdde
 								}
 							}}
 							placeholder='Additional details...'
-							className='bg-slate-800 border-slate-700 text-slate-200'
+							className='bg-slate-800 border-field text-slate-200'
 							rows={3}
 						/>
 					</div>
@@ -120,7 +120,7 @@ export function AddStoryDialog({ destination, initialTitle = '', onClose, onAdde
 						<div className='space-y-2'>
 							<Label className='text-slate-300'>Type</Label>
 							<Select value={storyType} onValueChange={v => setStoryType(v as StoryType)}>
-								<SelectTrigger className='bg-slate-800 border-slate-700 text-slate-200'>
+								<SelectTrigger className='bg-slate-800 border-field text-slate-200'>
 									<SelectValue />
 								</SelectTrigger>
 								<SelectContent className='bg-slate-800 border-slate-700'>
@@ -136,7 +136,7 @@ export function AddStoryDialog({ destination, initialTitle = '', onClose, onAdde
 							<div className='space-y-2'>
 								<Label className='text-slate-300'>Points</Label>
 								<Select value={points} onValueChange={setPoints}>
-									<SelectTrigger className='bg-slate-800 border-slate-700 text-slate-200'>
+									<SelectTrigger className='bg-slate-800 border-field text-slate-200'>
 										<SelectValue placeholder='Unestimated' />
 									</SelectTrigger>
 									<SelectContent className='bg-slate-800 border-slate-700'>
@@ -164,7 +164,7 @@ export function AddStoryDialog({ destination, initialTitle = '', onClose, onAdde
 								type='date'
 								value={deadline}
 								onChange={e => setDeadline(e.target.value)}
-								className='bg-slate-800 border-slate-700 text-slate-200'
+								className='bg-slate-800 border-field text-slate-200'
 							/>
 						</div>
 					)}
@@ -173,7 +173,7 @@ export function AddStoryDialog({ destination, initialTitle = '', onClose, onAdde
 						<Button type='button' variant='ghost' onClick={onClose} className='text-slate-400 hover:text-slate-200'>
 							Cancel
 						</Button>
-						<Button type='submit' className='bg-blue-600 hover:bg-blue-500'>
+						<Button type='submit' className='bg-blue-600 text-white hover:bg-blue-500'>
 							{target === 'current' ? 'Add to Current' : 'Add to Icebox'}
 						</Button>
 					</div>

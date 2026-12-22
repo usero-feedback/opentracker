@@ -86,7 +86,7 @@ export function AddStoryRow({ column, autoFocus, onAdded, onDetails }: AddStoryR
 					maxLength={500}
 					autoComplete='off'
 					enterKeyHint='done'
-					className='h-full min-w-0 flex-1 bg-transparent text-base text-slate-100 placeholder-slate-400 focus:outline-none md:text-sm'
+					className='h-full min-w-0 flex-1 bg-transparent text-base text-slate-100 placeholder:text-slate-400 focus:outline-none md:text-sm'
 				/>
 			</label>
 			{title.trim() && (

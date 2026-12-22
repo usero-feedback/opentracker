@@ -36,7 +36,7 @@ function LinesChange({ from, to }: { from: string | null; to: string | null }) {
 		<div className='overflow-x-auto rounded border border-slate-700/80 bg-slate-900/60 py-1 font-mono text-[11px] leading-[18px]'>
 			{lines.map((line, i) =>
 				line.kind === 'gap' ? (
-					<div key={i} className='px-2 text-slate-600 select-none'>
+					<div key={i} className='px-2 text-slate-500 select-none'>
 						{line.count === 1 ? '1 unchanged line' : `${line.count} unchanged lines`}
 					</div>
 				) : (

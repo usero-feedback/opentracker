@@ -1756,7 +1756,8 @@ export default function Tracker() {
 															key={story.id}
 															ref={getStoryRef(story.id)}
 															data-story-number={story.number}
-															className='opacity-75'
+															// Quieter than the work still open: the title in the colour of second-line text
+															className='[--color-slate-200:var(--text-color-slate-400)]'
 														>
 															<StoryCard
 																story={story}

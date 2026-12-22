@@ -5,6 +5,7 @@ import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from
 import { Link, useFetcher, useNavigate } from 'react-router'
 import { cn } from '~/lib/utils'
 import { jsonToFormData } from '~/utils/deserialise'
+import { labelChip } from '~/utils/label-colors'
 import { taskProgress } from '~/utils/tasks'
 import { useBoardPeople, useBoardViewer } from './BoardAccess'
 import { OwnerStack, useShownOwners } from './OwnerStack'
@@ -317,7 +318,7 @@ export function StoryCard({
 								<span
 									key={label.id}
 									className={cn('text-xs px-1.5 py-0.5 rounded wrap-anywhere', isRelease ? 'bg-white/20' : '')}
-									style={isRelease ? { color: 'inherit' } : { backgroundColor: label.color + '33', color: label.color }}
+									style={isRelease ? { color: 'inherit' } : labelChip(label.color, 0.2)}
 								>
 									<EpicMark labelId={label.id} />
 									{label.name}
@@ -372,7 +373,7 @@ export function StoryCard({
 										if (confirmAcceptBlocked(blockedReason)) handleStateTransition('accept')
 									}}
 									disabled={busy}
-									className='px-3 py-1.5 text-xs font-medium rounded bg-emerald-600 hover:bg-emerald-500 text-white transition-colors'
+									className='px-3 py-1.5 text-xs font-medium rounded bg-accept hover:bg-accept-hover text-white transition-colors'
 									aria-label='Accept story'
 								>
 									Accept
@@ -396,7 +397,7 @@ export function StoryCard({
 									'px-3 py-1.5 text-xs font-medium rounded transition-colors',
 									stateButton.variant === 'start' && 'bg-slate-600 hover:bg-slate-500 text-white',
 									stateButton.variant === 'finish' && 'bg-blue-600 hover:bg-blue-500 text-white',
-									stateButton.variant === 'deliver' && 'bg-amber-600 hover:bg-amber-500 text-white',
+									stateButton.variant === 'deliver' && 'bg-deliver hover:bg-deliver-hover text-white',
 									stateButton.variant === 'restart' && 'bg-red-600 hover:bg-red-500 text-white',
 								)}
 								aria-label={`${stateButton.label} story`}

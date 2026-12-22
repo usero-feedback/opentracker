@@ -83,7 +83,7 @@ export function PeoplePicker({ people, selected, onPick, onClose, label, max, me
 					}
 				}}
 				placeholder='Type a name'
-				className='w-full border-b border-slate-700 bg-slate-800 px-3 py-2 text-base text-slate-100 placeholder-slate-500 focus:outline-none md:text-xs'
+				className='w-full border-b border-slate-700 bg-slate-800 px-3 py-2 text-base text-slate-100 placeholder:text-slate-500 focus:outline-none md:text-xs'
 			/>
 			<ul
 				id={listId}

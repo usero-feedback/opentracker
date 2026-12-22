@@ -189,7 +189,7 @@ export function SearchBox({
 						if (search.text === '') e.currentTarget.blur()
 						else search.clear()
 					}}
-					className='w-full rounded border border-slate-700 bg-slate-800 py-1 pl-7 pr-2 text-base text-slate-200 placeholder-slate-500 focus:border-slate-500 focus:outline-none md:text-xs'
+					className='w-full rounded border border-field bg-slate-800 py-1 pl-7 pr-2 text-base text-slate-200 placeholder:text-slate-500 focus:border-slate-300 focus:outline-none md:text-xs'
 				/>
 			</div>
 			{(search.text !== '' || open) && (

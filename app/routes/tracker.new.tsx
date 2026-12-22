@@ -201,7 +201,7 @@ export default function NewProject() {
 								{...register('name')}
 								type='text'
 								autoFocus={!pivotalFile}
-								className='bg-slate-800 border-slate-700 text-slate-200'
+								className='bg-slate-800 border-field text-slate-200'
 							/>
 							<RHFError errors={errors} name='name' />
 						</div>
@@ -243,7 +243,7 @@ export default function NewProject() {
 										type='number'
 										min='1'
 										max='100'
-										className='bg-slate-800 border-slate-700 text-slate-200'
+										className='bg-slate-800 border-field text-slate-200'
 									/>
 									<RHFError errors={errors} name='velocity' />
 								</div>
@@ -256,7 +256,7 @@ export default function NewProject() {
 										type='number'
 										min='1'
 										max='30'
-										className='bg-slate-800 border-slate-700 text-slate-200'
+										className='bg-slate-800 border-field text-slate-200'
 									/>
 									<RHFError errors={errors} name='iterationLength' />
 								</div>

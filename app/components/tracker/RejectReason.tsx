@@ -29,7 +29,7 @@ export function RejectReason({ onReject, onCancel }: { onReject: (reason: string
 				placeholder='Reason (optional)'
 				aria-label='Reason for rejecting'
 				enterKeyHint='send'
-				className='flex-1 min-w-0 h-8 px-2 text-base sm:text-xs rounded bg-slate-900/70 border border-slate-600 text-slate-100 placeholder:text-slate-500 focus:outline-none focus:border-slate-400'
+				className='flex-1 min-w-0 h-8 px-2 text-base sm:text-xs rounded bg-slate-900/70 border border-field text-slate-100 placeholder:text-slate-500 focus:outline-none focus:border-slate-400'
 			/>
 			<button
 				type='submit'

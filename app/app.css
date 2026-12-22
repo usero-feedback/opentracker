@@ -30,6 +30,39 @@
 		'Inter', ui-sans-serif, system-ui, sans-serif, 'Apple Color Emoji', 'Segoe UI Emoji', 'Segoe UI Symbol', 'Noto Color Emoji';
 }
 
+/*
+ * Tailwind's shades moved just far enough to read: 4.5:1 for text, 3:1 for field borders and focus rings.
+ * They apply to text or fills alone, so slate surfaces and lines keep their colour. e2e/tests/contrast.spec.ts measures them.
+ */
+@theme {
+	--text-color-slate-400: oklch(0.755 0.036 256.788);
+	--text-color-slate-500: oklch(0.665 0.043 257.417);
+	--text-color-blue-400: oklch(0.735 0.15 254.624);
+	--fill-slate-400: var(--text-color-slate-400);
+	--fill-slate-500: var(--text-color-slate-500);
+	/* Under white text */
+	--background-color-blue-500: oklch(0.575 0.233 261.4);
+	--background-color-red-500: oklch(0.59 0.243 26.9);
+	--background-color-rose-500: oklch(0.59 0.235 17);
+	--background-color-destructive: oklch(0.56 0.225 27);
+	--color-accept: oklch(0.525 0.127 164.5);
+	--color-accept-hover: oklch(0.545 0.131 164.4);
+	--color-deliver: oklch(0.56 0.158 51);
+	--color-deliver-hover: oklch(0.58 0.155 54);
+	--color-field: oklch(0.515 0.046 257.417);
+}
+
+/* The faintest text rises with the surface it's on */
+[class^='bg-slate-700'],
+[class*=' bg-slate-700'],
+[class*='hover:bg-slate-700']:hover {
+	--text-color-slate-500: var(--text-color-slate-400);
+}
+.bg-slate-800,
+.bg-slate-700 {
+	--color-field: oklch(0.56 0.046 257.417);
+}
+
 /* Open story fields: "Saving" only shows on a slow save; "Saved" holds, then fades */
 @keyframes save-mark-in {
 	from {
@@ -83,13 +116,14 @@ body {
 	--secondary: oklch(0.279 0.041 260.031);
 	--secondary-foreground: oklch(0.984 0.003 247.858);
 	--muted: oklch(0.279 0.041 260.031);
-	--muted-foreground: oklch(0.704 0.04 256.788);
+	--muted-foreground: oklch(0.755 0.036 256.788);
 	--accent: oklch(0.279 0.041 260.031);
 	--accent-foreground: oklch(0.984 0.003 247.858);
 	--destructive: oklch(0.704 0.191 22.216);
+	--destructive-foreground: oklch(0.984 0.003 247.858);
 	--border: oklch(1 0 0 / 10%);
 	--input: oklch(1 0 0 / 15%);
-	--ring: oklch(0.551 0.027 264.364);
+	--ring: oklch(0.704 0.04 256.788);
 	--chart-1: oklch(0.65 0.25 264.376); /* brighter blue */
 	--chart-2: oklch(0.75 0.2 162.48); /* brighter green */
 	--chart-3: oklch(0.8 0.22 70.08); /* brighter yellow */
@@ -147,7 +181,7 @@ body {
 
 @layer base {
 	* {
-		@apply border-border outline-ring/50;
+		@apply border-border outline-ring;
 	}
 	body {
 		@apply bg-background text-foreground;

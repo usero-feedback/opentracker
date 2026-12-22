@@ -210,7 +210,7 @@ export default function TrackerIndex() {
 						<h1 className='text-3xl font-bold mb-2'>Your Projects</h1>
 						<p className='text-slate-400'>Select a project to work on</p>
 					</div>
-					<Button variant='default' size='lg' asChild className='bg-blue-600 hover:bg-blue-700'>
+					<Button variant='default' size='lg' asChild className='bg-blue-600 text-white hover:bg-blue-700'>
 						<Link to='/tracker/new'>
 							<Plus className='mr-2 h-4 w-4' />
 							New Project
@@ -226,7 +226,7 @@ export default function TrackerIndex() {
 							placeholder='Search projects...'
 							value={searchTerm}
 							onChange={e => setSearchTerm(e.target.value)}
-							className='pl-10 bg-slate-900 border-slate-700 text-slate-200 placeholder:text-slate-500'
+							className='pl-10 bg-slate-900 border-field text-slate-200 placeholder:text-slate-500'
 						/>
 					</div>
 				</div>

@@ -252,7 +252,7 @@ export function ExpandedStoryDetails({ story, allLabels, onClose }: ExpandedStor
 							<Icon className='h-4 w-4' />
 						</div>
 						<Select value={type} onValueChange={v => storyType.commit(v)}>
-							<SelectTrigger className='h-9 w-28 text-xs bg-slate-700 border-slate-700' aria-label='Story type'>
+							<SelectTrigger className='h-9 w-28 text-xs bg-slate-700 border-field' aria-label='Story type'>
 								<SelectValue />
 							</SelectTrigger>
 							<SelectContent>
@@ -270,7 +270,7 @@ export function ExpandedStoryDetails({ story, allLabels, onClose }: ExpandedStor
 						<div className={rowClass}>
 							<span className={rowLabel}>Points</span>
 							<Select value={points.value} onValueChange={v => points.commit(v)}>
-								<SelectTrigger className='h-9 w-28 text-xs bg-slate-700 border-slate-700' aria-label='Points'>
+								<SelectTrigger className='h-9 w-28 text-xs bg-slate-700 border-field' aria-label='Points'>
 									<SelectValue placeholder='Unestimated' />
 								</SelectTrigger>
 								<SelectContent>
@@ -304,7 +304,7 @@ export function ExpandedStoryDetails({ story, allLabels, onClose }: ExpandedStor
 									e.preventDefault()
 									deadline.commit()
 								}}
-								className='h-9 w-40 text-xs bg-slate-700 border-slate-700'
+								className='h-9 w-40 text-xs bg-slate-700 border-field'
 							/>
 							{deadline.value && (
 								<button
@@ -336,7 +336,7 @@ export function ExpandedStoryDetails({ story, allLabels, onClose }: ExpandedStor
 									'h-9 w-32 text-xs border',
 									storyStateConfig[shownState].bgClass,
 									storyStateConfig[shownState].textClass,
-									storyStateConfig[shownState].borderClass,
+									'border-current/60',
 								)}
 							>
 								<SelectValue />
@@ -391,7 +391,7 @@ export function ExpandedStoryDetails({ story, allLabels, onClose }: ExpandedStor
 										aria-invalid={proofUrlInvalid}
 										aria-describedby={proofUrlInvalid ? `proof-error-${story.id}` : undefined}
 										className={cn(
-											'h-9 text-base md:text-xs bg-slate-700 border-slate-700',
+											'h-9 text-base md:text-xs bg-slate-700 border-field',
 											proofUrlInvalid && 'border-red-400 focus-visible:ring-red-400',
 										)}
 									/>
@@ -475,7 +475,7 @@ export function ExpandedStoryDetails({ story, allLabels, onClose }: ExpandedStor
 							}}
 							placeholder='Add a description... (Markdown supported)'
 							aria-label='Description'
-							className='min-h-[200px] text-sm bg-slate-700 border-slate-700 focus:border-blue-400'
+							className='min-h-[200px] text-sm bg-slate-700 border-field focus:border-blue-400'
 							rows={8}
 						/>
 					) : shownDescription ? (

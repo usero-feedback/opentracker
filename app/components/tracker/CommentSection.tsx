@@ -115,7 +115,7 @@ export function CommentSection({ storyId, comments: initialComments, commentCoun
 				className='flex items-center gap-2 mb-3 w-full text-left hover:opacity-80 transition-opacity'
 			>
 				<span className='text-xs text-slate-400 uppercase tracking-wide'>Comments {displayCount > 0 && `(${displayCount})`}</span>
-				<span className='text-xs text-slate-500'>{isCollapsed ? '▸' : '▾'}</span>
+				<span className='text-xs text-slate-400'>{isCollapsed ? '▸' : '▾'}</span>
 			</button>
 
 			{!isCollapsed && (
@@ -151,9 +151,9 @@ export function CommentSection({ storyId, comments: initialComments, commentCoun
 					{/* Empty State */}
 					{comments !== null && comments.length === 0 && (
 						<div className='py-6 text-center mb-4'>
-							<MessageSquare className='h-8 w-8 text-slate-600 mx-auto mb-2' />
+							<MessageSquare className='h-8 w-8 text-slate-500 mx-auto mb-2' />
 							<p className='text-sm text-slate-500'>No comments yet</p>
-							{!readOnly && <p className='text-xs text-slate-600 mt-1'>Be the first to add one</p>}
+							{!readOnly && <p className='text-xs text-slate-500 mt-1'>Be the first to add one</p>}
 						</div>
 					)}
 
@@ -172,7 +172,7 @@ export function CommentSection({ storyId, comments: initialComments, commentCoun
 									}}
 									onKeyDown={handleKeyDown}
 									placeholder='Write a comment... (Markdown supported)'
-									className='min-h-[60px] text-sm bg-slate-700 border-slate-700 focus:border-blue-400 resize-none'
+									className='min-h-[60px] text-sm bg-slate-700 border-field focus:border-blue-400 resize-none'
 									rows={2}
 									aria-label='New comment'
 								/>
@@ -188,7 +188,7 @@ export function CommentSection({ storyId, comments: initialComments, commentCoun
 										type='submit'
 										size='sm'
 										disabled={!newComment.trim() || isSubmitting}
-										className='bg-blue-600 hover:bg-blue-500 h-7 px-3 text-xs'
+										className='bg-blue-600 text-white hover:bg-blue-500 h-7 px-3 text-xs'
 									>
 										{isSubmitting ? 'Posting...' : 'Comment'}
 									</Button>

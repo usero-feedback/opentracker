@@ -54,7 +54,7 @@ export default function Changelog() {
 											<h3 className='text-sm text-slate-400'>
 												<time dateTime={day.date}>{weekday(day.date)}</time>
 											</h3>
-											<ul className='mt-3 list-disc space-y-3 pl-5 leading-relaxed text-slate-300 marker:text-slate-600'>
+											<ul className='mt-3 list-disc space-y-3 pl-5 leading-relaxed text-slate-300 marker:text-slate-500'>
 												{day.changes.map(change => (
 													<li key={change} className='text-pretty'>
 														{change}

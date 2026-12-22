@@ -43,7 +43,7 @@ function CopyField({ id, label, value }: { id: string; label: string; value: str
 				readOnly
 				value={value}
 				onFocus={e => e.currentTarget.select()}
-				className='h-9 min-w-0 flex-1 rounded-md border border-slate-700 bg-slate-900 px-2.5 text-xs text-slate-300 focus:border-slate-500 focus:outline-none'
+				className='h-9 min-w-0 flex-1 rounded-md border border-field bg-slate-900 px-2.5 text-xs text-slate-300 focus:border-slate-300 focus:outline-none'
 			/>
 			<button type='button' onClick={copy} aria-label={`Copy ${label}`} className={button}>
 				{copied ? <Check className='h-3.5 w-3.5 text-emerald-400' /> : <Copy className='h-3.5 w-3.5' />}

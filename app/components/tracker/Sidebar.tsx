@@ -147,7 +147,7 @@ export function Sidebar({
 					>
 						<FolderOpen className='h-4 w-4' />
 						<span className='truncate flex-1'>{projectName}</span>
-						<ChevronRight className='h-3 w-3 opacity-50 group-hover:opacity-100' />
+						<ChevronRight className='h-3 w-3 opacity-70 group-hover:opacity-100' />
 					</Link>
 				)}
 			</div>

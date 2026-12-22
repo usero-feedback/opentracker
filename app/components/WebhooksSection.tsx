@@ -204,7 +204,7 @@ function NewSecret({ secret }: { secret: string }) {
 					readOnly
 					value={secret}
 					onFocus={e => e.currentTarget.select()}
-					className='h-9 min-w-0 flex-1 rounded-md border border-slate-700 bg-slate-900 px-2.5 text-xs text-slate-300 focus:border-slate-500 focus:outline-none'
+					className='h-9 min-w-0 flex-1 rounded-md border border-field bg-slate-900 px-2.5 text-xs text-slate-300 focus:border-slate-300 focus:outline-none'
 				/>
 				<button type='button' onClick={copy} className={cn(solidButton, 'h-9 px-3 text-xs')}>
 					{copied ? <Check className='h-3.5 w-3.5 text-emerald-600' /> : <Copy className='h-3.5 w-3.5' />}
@@ -272,7 +272,7 @@ export function WebhooksSection({ webhooks, paused, now }: { webhooks: WebhookSu
 					onChange={e => setUrl(e.target.value)}
 					aria-invalid={failed}
 					aria-describedby={failed ? 'webhook-error' : undefined}
-					className='h-10 w-full min-w-0 rounded-md border border-slate-700 bg-slate-900 px-3 text-sm text-slate-100 placeholder:text-slate-500 focus:border-slate-400 focus:outline-none focus-visible:ring-2 focus-visible:ring-slate-500/40 sm:flex-1'
+					className='h-10 w-full min-w-0 rounded-md border border-field bg-slate-900 px-3 text-sm text-slate-100 placeholder:text-slate-500 focus:border-slate-400 focus:outline-none focus-visible:ring-2 focus-visible:ring-slate-500/40 sm:flex-1'
 				/>
 				<button type='submit' disabled={!url.trim() || adding} className={cn(solidButton, 'h-10 px-4 text-sm')}>
 					{adding ? 'Adding...' : 'Add webhook'}

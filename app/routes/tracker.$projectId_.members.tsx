@@ -173,7 +173,7 @@ const ROLE_CHOICE: Record<MemberRole, string> = {
 }
 
 const field =
-	'h-10 rounded-md border border-slate-700 bg-slate-900 px-3 text-sm text-slate-100 placeholder:text-slate-500 focus:border-slate-400 focus:outline-none focus-visible:ring-2 focus-visible:ring-slate-500/40'
+	'h-10 rounded-md border border-field bg-slate-900 px-3 text-sm text-slate-100 placeholder:text-slate-500 focus:border-slate-400 focus:outline-none focus-visible:ring-2 focus-visible:ring-slate-500/40'
 const quietButton =
 	'inline-flex h-8 items-center gap-1.5 rounded-md px-2.5 text-xs text-slate-400 transition-colors hover:bg-slate-800 hover:text-slate-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-slate-500 disabled:opacity-50'
 
@@ -313,7 +313,7 @@ function InviteForm({ invites }: { invites: ReadonlyArray<{ id: string; link: st
 							value={offered.link}
 							aria-label={`Invite link for ${offered.email}`}
 							onFocus={e => e.currentTarget.select()}
-							className='h-9 min-w-0 flex-1 rounded-md border border-slate-700 bg-slate-900 px-2.5 text-xs text-slate-300 focus:border-slate-500 focus:outline-none'
+							className='h-9 min-w-0 flex-1 rounded-md border border-field bg-slate-900 px-2.5 text-xs text-slate-300 focus:border-slate-300 focus:outline-none'
 						/>
 						<button
 							type='button'
@@ -373,7 +373,7 @@ function MemberRow({
 										method: 'POST',
 									})
 								}
-								className='h-8 rounded-md border border-transparent bg-transparent px-2 text-xs text-slate-300 hover:border-slate-700 focus:border-slate-500 focus:outline-none focus-visible:ring-2 focus-visible:ring-slate-500/40'
+								className='h-8 rounded-md border border-transparent bg-transparent px-2 text-xs text-slate-300 hover:border-slate-700 focus:border-slate-300 focus:outline-none focus-visible:ring-2 focus-visible:ring-slate-500/40'
 							>
 								{MEMBER_ROLES.map(r => (
 									<option key={r} value={r}>
