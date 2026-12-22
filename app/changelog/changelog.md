@@ -22,6 +22,7 @@ Shipped something people will notice? Add a line under today's date, newest date
 - When you import from Pivotal, links between your stories open them here instead of on Pivotal.
 - Coding agents can read the plan: what lands in which iteration, and which releases are running late. They can also reorder the
   backlog and set a release's deadline.
+- When an agent is working on a story, its card says whose agent it is. The public still only sees "agent".
 - Move stories with the keyboard. Space picks one up, the arrows move it, Space drops it.
 - A story you drag lands next to the ones you saw, even if an agent is moving stories there at the same time.
 - Move a story twice in a row and it goes straight to where you put it. The second move used to wait for the first to save.
