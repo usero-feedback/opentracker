@@ -76,6 +76,8 @@ export async function projectWaits(prisma: PrismaClient, projectId: string): Pro
 	return waitsOf(rows.map(r => [r.storyId, r.blockerId] as const))
 }
 
+const TOO_MANY = `A story can wait for at most ${MAX_BLOCKERS} others.`
+
 type StoryName = { id: string; number: number }
 export type BlockerRefusal = { ok: false; error: string; status: 400 | 404 | 409 }
 /** Checked and ready to write. */
@@ -93,6 +95,13 @@ function chainText(numbers: readonly number[]): string {
 	const [first, ...rest] = names
 	const steps = rest.length <= 4 ? rest : [...rest.slice(0, 2), `${rest.length - 3} more`, ...rest.slice(-1)]
 	return `${first} already waits for ${steps.join(', which waits for ')}`
+}
+
+/** Another add at the same time can take the last place after both were checked; whoever sees too many takes theirs back. */
+async function limitRefusal(prisma: PrismaClient, storyId: string, plan: BlockerPlan): Promise<BlockerRefusal | null> {
+	const now = (await storyBlockers(prisma, [storyId])).get(storyId) ?? []
+	const staying = now.filter(b => !plan.remove.some(r => r.id === b.id))
+	return staying.length > MAX_BLOCKERS ? refuse(409, TOO_MANY) : null
 }
 
 async function loopRefusal(
@@ -152,7 +161,7 @@ export async function planBlockers(
 
 	if (wanted.some(s => s.id === story.id)) return refuse(400, `${storyName(story.number)} can't wait for itself.`)
 	const add = wanted.filter(s => !current.some(b => b.id === s.id))
-	if (add.length > 0 && wanted.length > MAX_BLOCKERS) return refuse(400, `A story can wait for at most ${MAX_BLOCKERS} others.`)
+	if (add.length > 0 && wanted.length > MAX_BLOCKERS) return refuse(400, TOO_MANY)
 	const loop = add.length === 0 ? null : await loopRefusal(prisma, projectId, story, add)
 	return loop ?? { ok: true, add, remove: current.filter(b => !wanted.some(s => s.id === b.id)) }
 }
@@ -162,7 +171,7 @@ const blockerAdded = (number: number) =>
 export const blockerRemoved = (number: number) =>
 	({ field: 'blocker', oldValue: storyName(number), newValue: null }) as const satisfies StoryChange
 
-/** Writes a plan; the changes it really made, or a refusal when someone closed a loop from the other side meanwhile. */
+/** Writes a plan; the changes it really made, or a refusal when someone else's change meanwhile makes it a loop or one too many. */
 export async function applyBlockers(
 	prisma: PrismaClient,
 	projectId: string,
@@ -182,12 +191,15 @@ export async function applyBlockers(
 			if (error.code !== 'P2002' && error.code !== 'P2003') throw error
 		}
 	}
-	const story = added.length === 0 ? null : await prisma.story.findFirst({ where: { id: storyId }, select: { id: true, number: true } })
-	// D1 has no transactions, so two adds that make a loop together are only seen once both are in
-	const loop = story ? await loopRefusal(prisma, projectId, story, added) : null
-	if (loop) {
+	const story =
+		added.length === 0 ? null : await prisma.story.findFirst({ where: { id: storyId }, select: { id: true, number: true } })
+	// D1 has no transactions, so two adds that make a loop or pass the limit together are only seen once both are in
+	const refusal = story
+		? ((await limitRefusal(prisma, storyId, plan)) ?? (await loopRefusal(prisma, projectId, story, added)))
+		: null
+	if (refusal) {
 		await prisma.storyBlocker.deleteMany({ where: { storyId, blockerId: { in: added.map(b => b.id) } } })
-		return loop
+		return refusal
 	}
 	const changes: StoryChange[] = added.map(b => blockerAdded(b.number))
 	for (const blocker of plan.remove) {

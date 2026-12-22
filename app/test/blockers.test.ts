@@ -23,7 +23,7 @@ import { buildPayloads, storySnapshots } from '~/webhooks/payload.server'
 import { queueWebhooksThrough, type QueuedEvent } from '~/webhooks/queue.server'
 import { notifyWritesThrough } from '~/live/notify.server'
 import { sessionCookie, testContext } from './context'
-import { applyMigrations, countingClient, createEmptyDb, createTestDb, MIGRATION_FILES } from './d1'
+import { applyMigrations, countingClient, createEmptyDb, createTestDb, MIGRATION_FILES, rowReadingClient } from './d1'
 import { errorOf, mcpContext, okOf, runTool } from './mcp'
 
 let test: Awaited<ReturnType<typeof createTestDb>>
@@ -202,17 +202,65 @@ describe('refusals', () => {
 		expect(await prisma.storyBlocker.count({ where: { projectId } })).toBe(2)
 	})
 
-	it('keeps neither of two adds that close a loop from both sides at once', async () => {
+	it('refuses an add that closes a loop someone else began after it was checked', async () => {
 		const [a, b] = [await add(1), await add(2)]
-		const plans = await Promise.all([
-			planBlockers(prisma, projectId, a, { set: [b] }),
-			planBlockers(prisma, projectId, b, { set: [a] }),
-		])
-		const [first, second] = plans
-		if (!first.ok || !second.ok) throw new Error('both looked fine')
-		expect((await applyBlockers(prisma, projectId, a, first)).ok).toBe(true)
-		expect(await applyBlockers(prisma, projectId, b, second)).toMatchObject({ ok: false, status: 409 })
+		const checked = await planBlockers(prisma, projectId, b, { set: [a] })
+		if (!checked.ok) throw new Error('it looked fine')
+		okOf(await setBlockedBy(a, [b]))
+		expect(await applyBlockers(prisma, projectId, b, checked)).toMatchObject({ ok: false, status: 409 })
 		expect(await prisma.storyBlocker.findMany({ where: { projectId }, select: { storyId: true } })).toEqual([{ storyId: a }])
+	})
+
+	/** Adds both at once: each is checked before either is saved, and neither looks at what is saved until both have written. */
+	async function addTogether(adds: ReadonlyArray<{ to: string; blocker: string }>) {
+		const plans = await Promise.all(adds.map(({ to, blocker }) => planBlockers(prisma, projectId, to, { add: { id: blocker } })))
+		const rows = () => prisma.storyBlocker.count({ where: { projectId } })
+		const before = await rows()
+		let bothIn: Promise<void> | undefined
+		const waitForBoth = async () => {
+			while ((await rows()) < before + adds.length) await new Promise(resolve => setTimeout(resolve, 5))
+		}
+		const { client } = countingClient(test.db, sql => (sql.startsWith('SELECT') ? (bothIn ??= waitForBoth()) : Promise.resolve()))
+		const results = await Promise.all(
+			plans.map((plan, i) => {
+				if (!plan.ok) throw new Error(plan.error)
+				return applyBlockers(client, projectId, adds[i].to, plan)
+			}),
+		)
+		await client.$disconnect()
+		return { kept: (await rows()) - before, saved: results.filter(r => r.ok).length, results }
+	}
+
+	it('never keeps both of two adds at the same time that make a loop together', async () => {
+		const [a, b] = [await add(1), await add(2)]
+		const { kept, saved, results } = await addTogether([
+			{ to: a, blocker: b },
+			{ to: b, blocker: a },
+		])
+		expect(kept).toBeLessThan(2)
+		expect(saved).toBe(kept)
+		expect(results.find(r => !r.ok)).toMatchObject({ status: 409, error: expect.stringContaining('would wait for each other') })
+	})
+
+	it('never keeps both of two adds at the same time for the last place', async () => {
+		const a = await add(1)
+		const others = await Promise.all(Array.from({ length: 21 }, (_, i) => add(i + 2)))
+		okOf(await setBlockedBy(a, others.slice(0, 19)))
+		const { kept, saved, results } = await addTogether([
+			{ to: a, blocker: others[19] },
+			{ to: a, blocker: others[20] },
+		])
+		expect(kept).toBeLessThan(2)
+		expect(saved).toBe(kept)
+		expect(results.find(r => !r.ok)).toMatchObject({ status: 409, error: 'A story can wait for at most 20 others.' })
+	})
+
+	it('swaps a full set for another in one go, though both are there for a moment', async () => {
+		const a = await add(1)
+		const others = await Promise.all(Array.from({ length: 40 }, (_, i) => add(i + 2)))
+		okOf(await setBlockedBy(a, others.slice(0, 20)))
+		okOf(await setBlockedBy(a, others.slice(20)))
+		expect((await read(a)).blockedBy.map(s => s.number)).toEqual(Array.from({ length: 20 }, (_, i) => i + 22))
 	})
 
 	it("refuses another project's story by id or number, writing nothing else in the call either", async () => {
@@ -375,15 +423,22 @@ describe('MCP and search', () => {
 		expect(await claimStory(prisma, projectId, candidate, agentActor(me))).toBe(false)
 	})
 
-	it('reads no story more on a board where nothing waits', async () => {
-		await Promise.all(Array.from({ length: 5 }, (_, i) => add(i + 1)))
-		const counter = countingClient(test.db)
-		const ctx = { ...me, prisma: counter.client }
-		await runTool(nextStory, { projectId, start: false }, ctx)
-		expect(
-			counter.sent().filter(sql => /FROM `main`\.`StoryBlocker`/.test(sql) && !/`Story`/.test(sql)).length,
-		).toBeLessThanOrEqual(2)
-		await counter.client.$disconnect()
+	it("next_story reads nothing more for another project's blockers, and a few rows for each of its own", async () => {
+		await Promise.all(Array.from({ length: 60 }, (_, i) => add(i + 1)))
+		const rows = async () => {
+			const reader = rowReadingClient(test.db)
+			okOf(await runTool(nextStory, { projectId, start: false }, { ...me, prisma: reader.client }))
+			await reader.client.$disconnect()
+			return reader.rows()
+		}
+		const none = await rows()
+		const other = await newProject()
+		await Promise.all(Array.from({ length: 60 }, (_, i) => add(i + 1, 'unstarted', other)))
+		for (let i = 1; i < 60; i++) await link(`${other}-${i}`, `${other}-60`, other)
+		expect(await rows()).toBe(none)
+		for (let i = 31; i < 60; i++) await link(`${projectId}-${i}`, `${projectId}-60`)
+		expect(await rows()).toBeGreaterThan(none)
+		expect((await rows()) - none).toBeLessThan(29 * 10)
 	})
 })
 
