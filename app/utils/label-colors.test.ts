@@ -51,6 +51,17 @@ describe('label colours', () => {
 		expect(strayed).toEqual([])
 	})
 
+	it('any colour still reads on a quiet card, never brighter than on the others', () => {
+		const wrong = EVERY.filter(color => {
+			const quiet = labelChip(color, 0.2, true)
+			return (
+				contrastRatio(rgb(quiet.color), rgb(quiet.backgroundColor)) < TEXT_CONTRAST ||
+				toOklab(rgb(quiet.color))[0] > toOklab(rgb(labelChip(color, 0.2).color))[0] + 0.01
+			)
+		})
+		expect(wrong).toEqual([])
+	})
+
 	it('leaves a colour that already reads alone', () => {
 		expect(labelChip('#fbbf24').color).toBe('#fbbf24')
 		expect(labelText('#FFFF00')).toBe('#ffff00')

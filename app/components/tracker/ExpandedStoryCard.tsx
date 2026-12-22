@@ -347,7 +347,7 @@ export function ExpandedStoryDetails({ story, allLabels, onClose }: ExpandedStor
 									return (
 										<SelectItem key={stateKey} value={stateKey}>
 											<div className='flex items-center gap-2'>
-												<span className={cn('w-2 h-2 rounded-full', stateConfig.bgClass.replace('/20', ''))} />
+												<span className={cn('w-2 h-2 rounded-full', stateConfig.dotClass)} />
 												{stateConfig.label}
 											</div>
 										</SelectItem>

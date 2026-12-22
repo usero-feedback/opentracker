@@ -116,6 +116,8 @@ interface StoryCardProps {
 	allLabels?: Label[]
 	isDragOverlay?: boolean
 	isOptimistic?: boolean
+	/** Dimmed as far as it still reads, for finished work among the open */
+	isQuiet?: boolean
 	/** When a release should land at the current velocity */
 	projectedDate?: Date
 	/** Off where the list has no order of its own, as in an epic */
@@ -137,6 +139,7 @@ export function StoryCard({
 	allLabels,
 	isDragOverlay,
 	isOptimistic,
+	isQuiet,
 	projectedDate,
 	draggable = true,
 	onPlan,
@@ -267,7 +270,7 @@ export function StoryCard({
 				)}
 			>
 				{/* Story type icon */}
-				<div className={cn('mt-0.5 shrink-0', isRelease ? 'text-blue-100' : config.color)}>
+				<div className={cn('mt-0.5 shrink-0', isRelease ? 'text-blue-100' : config.color, isQuiet && 'opacity-75')}>
 					<Icon className='h-3.5 w-3.5' />
 				</div>
 
@@ -276,6 +279,7 @@ export function StoryCard({
 					className={cn(
 						'mt-0.5 shrink-0 w-4 h-4 rounded-sm text-[10px] font-bold flex items-center justify-center',
 						!isRelease && story.points !== null && 'bg-slate-700 text-slate-300',
+						!isRelease && isQuiet && 'text-slate-400',
 					)}
 				>
 					{!isRelease && story.points}
@@ -289,7 +293,7 @@ export function StoryCard({
 						<div
 							className={cn(
 								'text-xs leading-normal px-1 pt-0.5 pb-1 border border-transparent break-words',
-								isRelease ? 'font-semibold text-blue-100' : 'text-slate-200',
+								isRelease ? 'font-semibold text-blue-100' : isQuiet ? 'text-slate-400' : 'text-slate-200',
 							)}
 						>
 							{to === undefined ? (
@@ -318,7 +322,7 @@ export function StoryCard({
 								<span
 									key={label.id}
 									className={cn('text-xs px-1.5 py-0.5 rounded wrap-anywhere', isRelease ? 'bg-white/20' : '')}
-									style={isRelease ? { color: 'inherit' } : labelChip(label.color, 0.2)}
+									style={isRelease ? { color: 'inherit' } : labelChip(label.color, 0.2, isQuiet)}
 								>
 									<EpicMark labelId={label.id} />
 									{label.name}

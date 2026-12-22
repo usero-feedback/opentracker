@@ -1752,14 +1752,9 @@ export default function Tracker() {
 												{optimisticAcceptedStories
 													.filter(story => showAccepted || story.number === expandedStoryNumber)
 													.map(story => (
-														<div
-															key={story.id}
-															ref={getStoryRef(story.id)}
-															data-story-number={story.number}
-															// Quieter than the work still open: the title in the colour of second-line text
-															className='[--color-slate-200:var(--text-color-slate-400)]'
-														>
+														<div key={story.id} ref={getStoryRef(story.id)} data-story-number={story.number}>
 															<StoryCard
+																isQuiet={expandedStoryNumber !== story.number}
 																story={story}
 																isSelected={selectedStories.has(story.id)}
 																onSelect={handleSelectStory}

@@ -23,15 +23,18 @@ export function findLabelByName<T extends { name: string }>(labels: T[], name: s
 const CARD: Rgb = [27, 38, 58]
 const LIGHTEST: Rgb = [49, 65, 88]
 const UNKNOWN: Rgb = [148, 163, 184]
+// How much of itself a label keeps on a quiet card
+const QUIET = 0.75
 
 /**
  * A label's chip in its own colour. The tint is solid, so what's under the card, a hover or a selection can't change how it
  * reads, and the text is lightened only when the colour itself is too faint on it.
  */
-export function labelChip(color: string, tint = 0.133): { backgroundColor: string; color: string } {
+export function labelChip(color: string, tint = 0.133, isQuiet = false): { backgroundColor: string; color: string } {
 	const rgb = parseHex(color) ?? UNKNOWN
-	const background = mix(rgb, CARD, tint)
-	return { backgroundColor: toHex(background), color: toHex(readableOn(rgb, background)) }
+	const background = mix(rgb, CARD, isQuiet ? tint * QUIET : tint)
+	const ink = isQuiet ? mix(rgb, background, QUIET) : rgb
+	return { backgroundColor: toHex(background), color: toHex(readableOn(ink, background)) }
 }
 
 /** A label's colour as text or a mark straight on the board. */

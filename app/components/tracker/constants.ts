@@ -17,20 +17,59 @@ export const storyStateConfig: Record<
 		bgClass: string
 		textClass: string
 		borderClass: string
+		/** Whole class names, since Tailwind only builds the ones it finds written out */
+		dotClass: string
 	}
 > = {
-	unscheduled: { label: 'Icebox', bgClass: 'bg-slate-700', textClass: 'text-slate-300', borderClass: 'border-slate-600' },
-	unstarted: { label: 'Planned', bgClass: 'bg-slate-700', textClass: 'text-slate-300', borderClass: 'border-slate-600' },
-	started: { label: 'Started', bgClass: 'bg-blue-600/20', textClass: 'text-blue-300', borderClass: 'border-blue-500/30' },
-	finished: { label: 'Finished', bgClass: 'bg-purple-600/20', textClass: 'text-purple-300', borderClass: 'border-purple-500/30' },
-	delivered: { label: 'Delivered', bgClass: 'bg-amber-600/20', textClass: 'text-amber-300', borderClass: 'border-amber-500/30' },
+	unscheduled: {
+		label: 'Icebox',
+		bgClass: 'bg-slate-700',
+		textClass: 'text-slate-300',
+		borderClass: 'border-slate-600',
+		dotClass: 'bg-slate-700',
+	},
+	unstarted: {
+		label: 'Planned',
+		bgClass: 'bg-slate-700',
+		textClass: 'text-slate-300',
+		borderClass: 'border-slate-600',
+		dotClass: 'bg-slate-700',
+	},
+	started: {
+		label: 'Started',
+		bgClass: 'bg-blue-600/20',
+		textClass: 'text-blue-300',
+		borderClass: 'border-blue-500/30',
+		dotClass: 'bg-blue-600',
+	},
+	finished: {
+		label: 'Finished',
+		bgClass: 'bg-purple-600/20',
+		textClass: 'text-purple-300',
+		borderClass: 'border-purple-500/30',
+		dotClass: 'bg-purple-600',
+	},
+	delivered: {
+		label: 'Delivered',
+		bgClass: 'bg-amber-600/20',
+		textClass: 'text-amber-300',
+		borderClass: 'border-amber-500/30',
+		dotClass: 'bg-amber-600',
+	},
 	accepted: {
 		label: 'Accepted',
 		bgClass: 'bg-emerald-600/20',
 		textClass: 'text-emerald-300',
 		borderClass: 'border-emerald-500/30',
+		dotClass: 'bg-emerald-600',
 	},
-	rejected: { label: 'Rejected', bgClass: 'bg-red-600/20', textClass: 'text-red-300', borderClass: 'border-red-500/30' },
+	rejected: {
+		label: 'Rejected',
+		bgClass: 'bg-red-600/20',
+		textClass: 'text-red-300',
+		borderClass: 'border-red-500/30',
+		dotClass: 'bg-red-600',
+	},
 }
 
 // State transition machine - defines valid actions from each state
