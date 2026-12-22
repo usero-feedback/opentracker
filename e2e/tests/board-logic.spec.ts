@@ -377,6 +377,36 @@ test.describe('Board logic', () => {
 		await expectColumn(page, 'icebox-column', ['A', 'B', 'C'])
 	})
 
+	test('a new story picked up as its save lands on a slow computer stays on the board and in hand', async ({
+		page,
+		browserName,
+	}) => {
+		test.skip(browserName !== 'chromium', 'only Chromium can slow the processor down')
+		test.setTimeout(90_000)
+		const cdp = await page.context().newCDPSession(page)
+		await cdp.send('Emulation.setCPUThrottlingRate', { rate: 4 })
+		await column(page, 'icebox-column').evaluate(el => {
+			const left: string[] = []
+			Object.assign(window, { left })
+			const shown = () => [...el.querySelectorAll('[aria-label^="Story: "]')].map(card => card.getAttribute('aria-label') ?? '')
+			let before = shown()
+			new MutationObserver(() => {
+				const now = shown()
+				left.push(...before.filter(card => !now.includes(card)))
+				before = now
+			}).observe(el, { childList: true, subtree: true })
+		})
+		for (const title of ['A', 'B', 'C', 'D']) {
+			await addStory(page, title)
+			await pickUp(page, title)
+			await page.waitForTimeout(500)
+			await expect(said(page)).toHaveText(`Picked up ${title}.`)
+			await page.keyboard.press('Escape')
+			await expect(said(page)).toHaveText(`Moving ${title} was cancelled.`)
+		}
+		expect(await page.evaluate(() => ('left' in window ? window.left : null))).toEqual([])
+	})
+
 	test('a move is announced where it really lands, and says so when it is refused', async ({ page }) => {
 		for (const title of ['W', 'U1', 'U2']) {
 			await addStory(page, title)

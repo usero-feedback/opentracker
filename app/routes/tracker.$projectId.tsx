@@ -1,4 +1,4 @@
-import { startTransition, useState, useEffect, useLayoutEffect, useRef, useMemo, useCallback } from 'react'
+import { startTransition, useDeferredValue, useState, useEffect, useLayoutEffect, useRef, useMemo, useCallback } from 'react'
 import { flushSync } from 'react-dom'
 import type {
 	ActionFunctionArgs,
@@ -726,6 +726,9 @@ export const action = async ({ params, request, context }: ActionFunctionArgs) =
 	}
 }
 
+// One array, so an idle board isn't drawn a second time
+const NO_STORIES: Story[] = []
+
 function usePendingCreates() {
 	const fetchers = useFetchers()
 	return fetchers
@@ -890,6 +893,8 @@ export default function Tracker() {
 	const [pendingReordersMap, setPendingReordersMap] = useState<Map<string, PendingReorder>>(new Map())
 
 	const pendingCreates = usePendingCreates()
+	// A finished save leaves the router's list before its reloaded board is drawn, so the story would blink out between
+	const landingCreates = useDeferredValue(pendingCreates.length > 0 ? pendingCreates : NO_STORIES)
 	const pendingDeletes = usePendingDeletes()
 	const pendingTransitions = usePendingTransitions()
 
@@ -950,7 +955,7 @@ export default function Tracker() {
 	// Map-based optimistic merge
 	const { optimisticCurrentStories, optimisticIceboxStories, optimisticAcceptedStories } = useMemo(() => {
 		// Include doneStories so accepted stories can be shown via the toggle
-		const allStories = [...currentStories, ...iceboxStories, ...doneStories, ...pendingCreates]
+		const allStories = [...landingCreates, ...currentStories, ...iceboxStories, ...doneStories, ...pendingCreates]
 		const byId = new Map(allStories.map(s => [s.id, s]))
 
 		// Remove pending deletes
@@ -996,6 +1001,7 @@ export default function Tracker() {
 		iceboxStories,
 		doneStories,
 		pendingCreates,
+		landingCreates,
 		pendingReorders,
 		pendingDeletes,
 		pendingTransitions,
