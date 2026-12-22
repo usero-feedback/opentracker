@@ -6,7 +6,7 @@ interface StartedByProps {
 	id: string
 	startedAt: Date
 	agent: string
-	/** null for the public */
+	/** null for the public, and when an import can't tell */
 	person: string | null
 	/** An open story has room for the whole line */
 	isOpen?: boolean
@@ -19,8 +19,8 @@ export function StartedBy({ id, startedAt, agent, person, isOpen }: StartedByPro
 	const label = `Started by ${names.agent === null ? names.lead : `${names.lead} with ${names.agent}`} ${startedAgoLong(startedAt, now)}`
 	return (
 		<div
-			// Above the card's link on My work, so the full text shows on hover
-			className='relative mt-1 px-1 text-[11px] leading-4 text-sky-300'
+			// Above the card's link on My work, so the full text shows on hover; only as wide as the text, so the rest stays link
+			className='relative mt-1 w-fit max-w-full px-1 text-[11px] leading-4 text-sky-300'
 			title={label}
 			data-testid='started-by'
 			// The relative time differs between server and client render
