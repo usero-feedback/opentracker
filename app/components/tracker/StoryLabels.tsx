@@ -94,7 +94,7 @@ export function StoryLabels({ storyId, labels, allLabels }: StoryLabelsProps) {
 							<button
 								type='button'
 								onClick={() => send({ type: 'removeLabel', storyId, labelId: label.id })}
-								className='hover:opacity-70'
+								className='hover:opacity-80'
 								aria-label={`Remove ${label.name} label`}
 							>
 								<X className='h-3 w-3' />

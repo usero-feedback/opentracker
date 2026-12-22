@@ -58,8 +58,8 @@
 [class*='hover:bg-slate-700']:hover {
 	--text-color-slate-500: var(--text-color-slate-400);
 }
-.bg-slate-800,
-.bg-slate-700 {
+[class*='bg-slate-800'],
+[class*='bg-slate-700'] {
 	--color-field: oklch(0.56 0.046 257.417);
 }
 

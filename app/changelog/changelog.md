@@ -32,6 +32,7 @@ Shipped something people will notice? Add a line under today's date, newest date
 - Settings keeps what you typed, and asks before you leave with unsaved changes.
 - An epic's bar only fills with accepted work. What's in progress is a faint tint.
 - Long words, labels and emails wrap instead of running off the screen.
+- Small grey text, labels and buttons are easier to read. A label in any colour, even black or navy, now shows up on its card.
 - tracker.usero.io has a privacy page: what's stored about you, who else gets it and how to get it deleted.
 - If you host your own copy, it no longer comes with our analytics and feedback widget. Add your own if you want them.
 
