@@ -24,6 +24,15 @@ async function open(page: Page, path: string) {
 	await waitForHydration(page)
 }
 
+// Phones keep the sidebar in a drawer
+async function openFromMenu(page: Page, board: string, name: RegExp) {
+	await open(page, board)
+	const menu = page.getByRole('button', { name: 'Open navigation menu' })
+	if (await menu.isVisible()) await menu.click()
+	await page.getByRole('button', { name }).filter({ visible: true }).click()
+	await page.getByRole('dialog').last().waitFor()
+}
+
 async function importBoard(page: Page): Promise<string> {
 	const { email } = await signupFreshUser(page)
 	await waitForHydration(page)
@@ -101,7 +110,7 @@ for (const { name: size, ...viewport } of SIZES) {
 			}
 
 			for (const [path, what] of [
-				['/tracker', 'projects'],
+				['/tracker?list', 'projects'],
 				['/tracker/new', 'new project'],
 				[`${board}/settings`, 'Settings'],
 				[`${board}/members`, 'Members'],
@@ -111,21 +120,34 @@ for (const { name: size, ...viewport } of SIZES) {
 				await check(page, `${size} ${what}`, faint)
 			}
 
-			await test.step('as a visitor', async () => {
+			await test.step('forms, dialogs and messages', async () => {
 				await open(page, board)
-				await page
-					.getByRole('button', { name: 'Open navigation menu' })
-					.or(page.getByRole('button', { name: /^Share/ }))
-					.filter({ visible: true })
-					.first()
-					.click()
-				if (size === 'phone')
-					await page
-						.getByRole('button', { name: /^Share/ })
-						.filter({ visible: true })
-						.click()
+				await page.getByRole('button', { name: 'Reject story' }).click()
+				await page.getByRole('checkbox', { name: 'Select story' }).first().check()
+				await page.getByRole('button', { name: 'Copy for LLM' }).click()
+				await page.getByText('Copied to clipboard').waitFor()
+				await check(page, `${size} reject form and message`, faint)
+
+				await open(page, board)
+				await page.route('**/tracker/**', route => (route.request().method() === 'POST' ? route.abort() : route.continue()))
+				await page.getByRole('button', { name: 'Finish story' }).click()
+				await page.locator('li[data-state="open"]').filter({ hasText: 'Error' }).waitFor()
+				await check(page, `${size} error message`, faint)
+				await page.unroute('**/tracker/**')
+
+				await open(page, board)
+				await page.getByRole('button', { name: 'Add story to Current' }).click()
+				await page.getByRole('dialog').waitFor()
+				await check(page, `${size} new story dialog`, faint)
+				await openFromMenu(page, board, /^Velocity$/)
+				await check(page, `${size} velocity`, faint)
+			})
+
+			await test.step('as a visitor', async () => {
+				await openFromMenu(page, board, /^Sharing/)
 				await page.getByRole('switch').click()
 				await expect(page.getByRole('switch')).toHaveAttribute('aria-checked', 'true')
+				await page.getByRole('textbox', { name: 'Public link' }).waitFor()
 				await check(page, `${size} share dialog`, faint)
 				const context = await browser.newContext({ viewport })
 				const visitor = await context.newPage()

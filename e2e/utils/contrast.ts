@@ -178,11 +178,14 @@ function measureInPage(): ContrastItem[] {
 			if (svg && el === svg) {
 				const box = el.getBoundingClientRect()
 				if (box.width > 0 && box.width <= 40 && seen(el)) {
+					// Small drawings such as a chart's legend are coloured inside, not on the svg
+					const shape =
+						svg.hasAttribute('stroke') || svg.hasAttribute('fill') ? style : getComputedStyle(svg.firstElementChild ?? svg)
 					add(
 						el,
 						'icon',
 						state,
-						style.stroke !== 'none' ? style.stroke : style.fill === 'none' ? style.color : style.fill,
+						shape.stroke !== 'none' ? shape.stroke : shape.fill === 'none' ? style.color : shape.fill,
 						box,
 						3,
 					)
@@ -269,6 +272,8 @@ function measureInPage(): ContrastItem[] {
 		const from = items.length
 		for (const mark of marks) add(el.parentElement, 'focus', 'focus', mark, box, 3)
 		for (const m of marked) m.classList.remove(FOCUS)
+		// Already focused, so nothing changed: its border is the mark
+		if (marks.length === 0 && el === document.activeElement) add(el.parentElement, 'focus', 'focus', style.borderTopColor, box, 3)
 		const best = items.splice(from).sort((a, b) => b.ratio - a.ratio)[0]
 		if (best) items.push({ ...best, what: name(el) })
 		else items.push({ kind: 'focus', state: 'focus', ratio: 1, need: 3, what: `no focus mark: ${name(el)}`, fg: '', bg: '' })
