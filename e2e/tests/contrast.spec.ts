@@ -147,7 +147,7 @@ for (const { name: size, ...viewport } of SIZES) {
 				await page.getByRole('button', { name: 'Reject story' }).click()
 				await page.getByRole('checkbox', { name: 'Select story' }).first().check()
 				await page.getByRole('button', { name: 'Copy for LLM' }).click()
-				await page.getByText('Copied to clipboard').waitFor()
+				await page.getByText('Copied to clipboard', { exact: true }).waitFor()
 				await check(page, `${size} reject form and message`, faint)
 
 				await open(page, board)
