@@ -100,7 +100,7 @@ curl "https://tracker.usero.io/api/projects/clxyz123abc/stories?state=started&la
 | `state`   | -       | `unscheduled`, `unstarted`, `started`, `finished`, `delivered`, `accepted` or `rejected` |
 | `type`    | -       | `feature`, `bug`, `chore` or `release`                                                   |
 | `label`   | -       | Exact label name                                                                         |
-| `search`  | -       | Text in the title or description, any case, or an id (below)                             |
+| `search`  | -       | Text in the title or description, any case, or an id (below); `query` looks in comments too |
 | `owner`   | -       | Email of someone on the project, or `me` for the key's user                              |
 | `limit`   | `50`    | 1 to 200                                                                                 |
 | `offset`  | `0`     | Stories to skip                                                                          |
@@ -109,7 +109,8 @@ Accepted stories are left out unless you ask for `state=accepted`.
 
 `query` takes the board's search syntax, up to 500 characters, and the other parameters narrow it further. Accepted stories it asks
 for (`includedone:true`, `state:accepted` or an id) come last, newest first; otherwise the answer has `acceptedNotShown`, how many
-more match. A query for too much at once is a 400.
+more match. A query for too much at once is a 400. Its words are looked for in comments too, with what GitHub commits and pull
+requests said, so `query=round_tax` finds the stories whose commits name it. In `query` and `search`, `%` and `_` are themselves.
 
 ```bash
 curl -G https://tracker.usero.io/api/projects/clxyz123abc/stories \

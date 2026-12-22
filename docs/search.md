@@ -33,7 +33,11 @@ A search covers the whole project and answers in board order: Current, Backlog, 
 - Case never matters. `50%` and `snake_case` are found as typed. `%` and `_` match any one character instead when a search has more
   than two such words, when over 200 stories or comments come close, or when over 20 stories have the word and over 20 more only come
   close.
-- A search holds about 25 words (about 8 in Cyrillic or Greek, where each case is looked for), 8 of them in an `OR` or excluded. Past that it says so.
+- The comments GitHub's commits and pull requests leave are searched too, so `round_tax` or `app/tax.ts` finds the stories whose
+  commits name it. They hold a commit's first line and a pull request's title, up to 200 characters, not the rest of the message.
+- `search` in MCP and REST, unlike `query`, looks only in titles and descriptions. `%` and `_` work the same way there.
+- A search holds about 25 words (about 14 with `*`, `[`, `@`, `&` or the like in them, about 8 in Cyrillic or Greek, where each case is
+  looked for), 8 of them in an `OR` or excluded. Past that it says so.
 - Someone looking at a public board without being on the project finds owners by the initials on the cards. `requester:` finds
   nothing for them, and neither does `me`. Words aren't looked for in the comments commits and pull requests leave, whose text they
   aren't shown.

@@ -127,6 +127,16 @@ const open = await call('list_stories', { projectId: idBoard.id, query: 'state:s
 check('list_stories query counts accepted matches it leaves out', open.totalCount === 1 && open.acceptedNotShown === 1, open)
 const whole = await call('list_stories', { projectId: idBoard.id, query: '"shipped long" includedone:true -type:bug' })
 check('list_stories query finds accepted work when asked', whole.totalCount === 1 && whole.stories[0].id === cited.id, whole)
+await call('add_comment', { projectId: idBoard.id, storyId: cited.id, content: 'Renamed round_tax in app/tax.ts' })
+await call('create_story', { projectId: idBoard.id, title: 'roundxtax snake_case', state: 'started' })
+const named = await call('list_stories', { projectId: idBoard.id, query: 'Round_Tax app/tax.ts includedone:true' })
+check('list_stories query finds a code name in a comment', named.totalCount === 1 && named.stories[0].id === cited.id, named)
+const without = await call('list_stories', { projectId: idBoard.id, query: '-round_tax includedone:true' })
+check('list_stories query leaves out a code name', without.totalCount === 2, without)
+const literal = await Promise.all(
+	['snake_case', 'round_tax'].map(search => call('list_stories', { projectId: idBoard.id, search })),
+)
+check('list_stories search takes a _ as itself', literal.map(l => l.totalCount).join() === '1,0', literal)
 const tooMuch = await call('list_stories', { projectId: idBoard.id, query: 'word '.repeat(60) })
 check('a query for too much is a readable error', typeof tooMuch.error === 'string', tooMuch)
 

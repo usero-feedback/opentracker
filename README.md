@@ -13,7 +13,8 @@ untick that before importing.
 
 Press `/` to search the whole project in Pivotal's syntax: `label:billing state:started`, `owner:me -type:chore`,
 `"card payments" includedone:true`. The list is under `?` on the board and in [docs/search.md](docs/search.md); the MCP server and
-the REST API take the same searches.
+the REST API take the same searches. People on the project can also find a story by a code name in its commits, such as
+`round_tax`.
 
 Your data comes back out too. The board sidebar has Export CSV (Pivotal's columns, plus Pivotal Id when stories came from there)
 and Export everything (JSON): every story with its id, comments and full history, which imports back into an identical project.

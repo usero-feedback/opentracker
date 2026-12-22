@@ -6,7 +6,7 @@ import { loadProjectedDates, projectedDay } from '~/utils/projected-dates.server
 import { REJECTION_PREFIX } from '~/utils/rejection'
 import { SEARCH_MAX } from '~/utils/search-query'
 import { WORK_IN_PROGRESS_STATES } from '~/utils/story-position'
-import { holds, isTooMuch, likePatterns, searchStories, TOO_MUCH } from '~/utils/story-search.server'
+import { isTooMuch, searchStories, TOO_MUCH, whereStoryHas } from '~/utils/story-search.server'
 import { getListStories, LIST_INCLUDE, toListStories, type Comment, type Story } from '~/utils/tracker-db.server'
 import {
 	projectIdArg,
@@ -42,7 +42,7 @@ export const STORY_FILTERS = {
 		.max(200)
 		.optional()
 		.describe(
-			'Case-insensitive substring match on title or description. An id, "187000109" or "#12", also finds the story with that number, then any with that Pivotal Tracker id: they come first, accepted or not.',
+			'Case-insensitive substring match on title or description; query looks in comments too, so use that for a name from a commit. An id, "187000109" or "#12", also finds the story with that number, then any with that Pivotal Tracker id: they come first, accepted or not.',
 		),
 	owner: z
 		.string()
@@ -105,7 +105,7 @@ export async function storyPage(ctx: McpContext, project: StoryProject, args: St
 	const namedPage = named.slice(args.offset, args.offset + args.limit)
 
 	where.state = args.state ?? { not: 'accepted' }
-	if (args.search) where.OR = textIn(args.search)
+	if (args.search) where.OR = await whereStoryHas(ctx.prisma, project.id, args.search)
 	if (isTooMuch(where)) return { error: TOO_MUCH }
 	if (named.length > 0) where.id = { notIn: named.map(s => s.id) }
 	const offset = Math.max(0, args.offset - named.length)
@@ -140,14 +140,6 @@ export async function storyPage(ctx: McpContext, project: StoryProject, args: St
 	return { ok: await pageJson(ctx, project, await toListStories(ctx.prisma, rows), args.offset, totalCount) }
 }
 
-const textIn = (text: string): Prisma.StoryWhereInput[] => {
-	const patterns = likePatterns(text)
-	return [
-		holds(patterns, (contains): Prisma.StoryWhereInput => ({ title: { contains } })),
-		holds(patterns, (contains): Prisma.StoryWhereInput => ({ description: { contains } })),
-	]
-}
-
 /** A page of what the board's search finds, narrowed by the other filters. */
 async function queryPage(
 	ctx: McpContext,
@@ -158,7 +150,7 @@ async function queryPage(
 ): Promise<McpToolResult> {
 	const id = search ? idInSearch(search) : null
 	const named = id === null ? [] : await storyIdsFor(ctx.prisma, project.id, id)
-	const text = search ? { OR: [...textIn(search), { id: { in: named } }] } : {}
+	const text = search ? { OR: [...(await whereStoryHas(ctx.prisma, project.id, search)), { id: { in: named } }] } : {}
 	const found = await searchStories(
 		ctx.prisma,
 		project.id,
@@ -202,7 +194,7 @@ export const listStories = defineTool({
 	name: 'list_stories',
 	description: `List stories in a project in board order, without comments: the current iteration and backlog top to bottom (work in progress first, then unstarted), then the icebox top to bottom. Filter by state, type, label name, text or owner ("me" lists your own work); accepted stories are excluded unless you ask for state "accepted" or search for one by id.
 
-query takes a whole search in Pivotal Tracker syntax, the same one the board's search box takes. Words and "quoted phrases" look in titles, descriptions, comments and label names, and every term must match. Keywords: name: (title only), label:, epic:, state: and type: (both take a list, state:started,finished), owner:, requester: (a name, initials or email, or me), mywork:me (their unfinished stories), id:12,187000109, is:blocked, has: and no: with label, epic, owner, requester, blocker or comment. - in front excludes (-label:later), OR and parentheses combine: (label:design OR label:ux) state:unstarted. Quote values with spaces: label:"needs design". includedone:true or state:accepted includes accepted stories, which come last, newest first; otherwise acceptedNotShown counts the accepted ones that match too. label: and epic: match the start of any word in the name, unlike the label filter, which is exact. An unknown keyword is searched as plain text.
+query takes a whole search in Pivotal Tracker syntax, the same one the board's search box takes. Words and "quoted phrases" look in titles, descriptions, comments and label names, and every term must match. Comments include the ones GitHub commits and pull requests leave (their first line), so a code name such as round_tax or app/tax.ts finds the stories whose commits mention it. Keywords: name: (title only), label:, epic:, state: and type: (both take a list, state:started,finished), owner:, requester: (a name, initials or email, or me), mywork:me (their unfinished stories), id:12,187000109, is:blocked, has: and no: with label, epic, owner, requester, blocker or comment. - in front excludes (-label:later), OR and parentheses combine: (label:design OR label:ux) state:unstarted. Quote values with spaces: label:"needs design". includedone:true or state:accepted includes accepted stories, which come last, newest first; otherwise acceptedNotShown counts the accepted ones that match too. label: and epic: match the start of any word in the name, unlike the label filter, which is exact. An unknown keyword is searched as plain text.
 
 A story imported from Pivotal Tracker has its old id as pivotalId, so an id cited in an old commit or PR finds it: pass it as search. Pages of ${LIST_STORIES_DEFAULT_LIMIT} (max ${LIST_STORIES_MAX_LIMIT}); when hasMore is true call again with offset = nextOffset. A release in the current iteration or backlog has projectedDate (YYYY-MM-DD), the last day of the iteration it lands in at the current velocity; compare it with deadline. It is null on everything else. Use get_story for one story with its comments.`,
 	inputSchema: { projectId: projectIdArg, ...STORY_FILTERS, ...PAGE_ARGS },

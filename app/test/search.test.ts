@@ -533,6 +533,20 @@ describe('MCP and REST', () => {
 		expect((await mcp({})).acceptedNotShown).toBeUndefined()
 	})
 
+	it('take a % or _ in `search` as itself', async () => {
+		for (const search of ['50%', 'snake_case', 'off SNAKE_']) {
+			expect(listed(await mcp({ search })), search).toEqual([7])
+			expect(listed(await rest({ search })), search).toEqual([7])
+			expect(listed(await mcp({ search, query: 'type:feature' })), search).toEqual([7])
+		}
+		for (const search of ['50_', 'snake%case', 'card_payments', 'c_rd']) {
+			expect(listed(await mcp({ search })), search).toEqual([])
+			expect(listed(await rest({ search })), search).toEqual([])
+		}
+		// Said in a comment, which this doesn't look at
+		expect(listed(await mcp({ search: 'say_so' }))).toEqual([])
+	})
+
 	it('no longer fail on a search longer than D1 takes in one pattern', async () => {
 		expect(listed(await mcp({ search: LONG_PHRASE }))).toEqual([7])
 		expect(listed(await mcp({ search: '請'.repeat(200) }))).toEqual([])

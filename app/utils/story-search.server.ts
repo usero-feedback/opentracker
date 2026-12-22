@@ -83,7 +83,7 @@ export function likePatterns(text: string): string[][] {
 }
 
 /** One field holds the text, whatever its case. */
-export function holds<W>(patterns: string[][], piece: (contains: string) => W): { OR: Array<{ AND: W[] }> } {
+function holds<W>(patterns: string[][], piece: (contains: string) => W): { OR: Array<{ AND: W[] }> } {
 	return { OR: patterns.map(pieces => ({ AND: pieces.map(piece) })) }
 }
 
@@ -175,6 +175,11 @@ interface Names {
 }
 
 type TextTerm = Extract<SearchTerm, { kind: 'text' }>
+/** Text and where to look for it; story is its title or description. */
+interface Words {
+	text: string
+	in: TextTerm['in'] | 'story'
+}
 
 const contains = (within: string, text: string) => within.toLowerCase().includes(text.toLowerCase())
 
@@ -193,19 +198,16 @@ const commentHas = (comment: { content: string; githubLogin: string | null }, te
 	contains(comment.content, text) || (comment.githubLogin !== null && contains(comment.content, storedSpelling(text)))
 
 /** The term in a story's own words, as far as LIKE can tell. */
-function whereWords(term: TextTerm, access: BoardAccess): Where[] {
+function whereWords(term: Words, access: BoardAccess): Where[] {
 	const patterns = likePatterns(term.text)
 	const title = holds(patterns, (contains): Where => ({ title: { contains } }))
 	if (term.in === 'title') return [title]
-	return [
-		title,
-		holds(patterns, (contains): Where => ({ description: { contains } })),
-		{ comments: { some: whereComment(term.text, access) } },
-	]
+	const own = [title, holds(patterns, (contains): Where => ({ description: { contains } }))]
+	return term.in === 'story' ? own : [...own, { comments: { some: whereComment(term.text, access) } }]
 }
 
 /** LIKE can't tell a % or _ from any other character, so this reads what it finds; null when that is too many stories. */
-async function whereLiteral(prisma: PrismaClient, projectId: string, term: TextTerm, access: BoardAccess): Promise<Where | null> {
+async function whereLiteral(prisma: PrismaClient, projectId: string, term: Words, access: BoardAccess): Promise<Where | null> {
 	const words = whereWords(term, access)
 	const anywhere = term.in === 'anywhere'
 	const take = MAX_LITERAL_READS + 1
@@ -229,11 +231,18 @@ async function whereLiteral(prisma: PrismaClient, projectId: string, term: TextT
 			: [],
 	])
 	if (stories.length === take || comments.length === take) return null
-	const inStory = stories.filter(s => contains(s.title, term.text) || (anywhere && contains(s.description, term.text)))
+	const inStory = stories.filter(s => contains(s.title, term.text) || (term.in !== 'title' && contains(s.description, term.text)))
 	const real = new Set([...inStory.map(s => s.id), ...comments.filter(c => commentHas(c, term.text)).map(c => c.storyId)])
 	if (real.size <= MAX_LITERAL_IDS) return { id: { in: [...real] } }
 	const near = [...new Set([...stories.map(s => s.id), ...comments.map(c => c.storyId)])].filter(id => !real.has(id))
 	return near.length <= MAX_LITERAL_IDS ? { AND: [{ OR: words }, { id: { notIn: near } }] } : null
+}
+
+/** Stories with the text in their title or description, for the `search` filter of MCP and REST, whose callers are on the project. */
+export async function whereStoryHas(prisma: PrismaClient, projectId: string, text: string): Promise<Where[]> {
+	const words: Words = { text, in: 'story' }
+	const literal = WILD.test(text) ? await whereLiteral(prisma, projectId, words, 'viewer') : null
+	return literal ? [literal] : whereWords(words, 'viewer')
 }
 
 async function lookUpNames(prisma: PrismaClient, projectId: string, who: Searcher, query: SearchQuery): Promise<Names> {
