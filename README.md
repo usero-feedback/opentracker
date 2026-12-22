@@ -44,19 +44,6 @@ label and its stories.
 A board can be public: anyone with its link can view it read-only, and only its owners and members can change it. Owners turn it
 on under Sharing in the board sidebar, or with `update_project`.
 
-## Philosophy
-
-Most of this is Pivotal's thinking and I haven't tried to improve on it.
-
-The backlog is in priority order, so there's no priority field. You don't put due dates on stories either. The board works the
-dates out from the points accepted in the last 3 iterations, and a release goes red when it's going to miss its deadline.
-
-A story is done when a person accepts it. An agent works under somebody's key, as that person, and it can take the top story and
-finish it. Finished only means the agent thinks it's done. Somebody still has to look. I'm not great at that myself (our board had
-85 finished stories and none accepted until 22 December).
-
-There's one workflow and not many settings. If you want custom fields or your own columns, Plane or Jira will suit you better.
-
 ## Connect an agent (optional)
 
 Sign in, open `/profile` and click "Create a key and copy the command". The key (`lt_...`) is shown once; make one per machine or
