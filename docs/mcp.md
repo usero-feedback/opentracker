@@ -70,7 +70,7 @@ key's name on its card; going back to unstarted or the icebox clears it. Every s
 returns `owners`, the emails of the people doing it.
 
 People can choose a name on their profile page. `requestedByName`, `ownerNames` (in the order of `owners`), a comment's `authorName`
-and `person` in `history` have it, or the part of the email before the @ for someone without one. Two people can have the same name,
+and `person` in `history` have it, or the part of the email before the @ for someone without one and for anyone who isn't on the project now. Two people can have the same name,
 so use emails to say who you mean. A comment's `agent` is the name of the API key that wrote it, null when a person did, when the key
 was revoked and on comments from before v1.20.0. `person` is whoever made the change or, when `actorType` is `apiKey`, whose key did;
 it is null for GitHub, an import, a revoked key, and an agent's changes from before a JSON import, which matches keys by name only.

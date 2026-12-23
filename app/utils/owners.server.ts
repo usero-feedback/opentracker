@@ -3,13 +3,12 @@ import { projectChanged } from '~/live/notify.server'
 import { canWorkIn, currentOwner, takeOffStory } from './former-owners.server'
 import { listMembers, normaliseEmail, type MemberRow } from './members.server'
 import { canOwnStories, MAX_OWNERS } from './owners'
-import { PERSON_SELECT } from './person-name'
 import { recordStoryEvents, type Actor, type StoryChange } from './story-events.server'
 
 export const OWNERS_INCLUDE = {
 	orderBy: { createdAt: 'asc' },
 	// createdAt too: past ~98 stories Prisma splits the query and sorts in memory, and its engine panics without the field
-	select: { createdAt: true, user: { select: { id: true, ...PERSON_SELECT } } },
+	select: { createdAt: true, user: { select: { id: true, email: true } } },
 } as const
 
 /** Starting a story nobody on the project owns makes whoever started it the owner, as in Pivotal, in place of people who left. */

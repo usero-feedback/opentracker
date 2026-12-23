@@ -52,7 +52,7 @@ import { ACTION_TO_STATE, applyStoryState, isTransitionAction } from '~/utils/st
 import { userActor } from '~/utils/story-events.server'
 import { revertStoryEvent } from '~/utils/story-revert.server'
 import { listMembers } from '~/utils/members.server'
-import { boardPerson, storyOwner } from '~/utils/owners'
+import { boardPerson, yourself } from '~/utils/owners'
 import { resolveMember } from '~/utils/owners.server'
 import { groupMyWork, myWorkCount } from '~/utils/my-work'
 import { getPrisma } from '~/utils/db.server'
@@ -290,7 +290,7 @@ export const loader = async ({ params, request, context }: LoaderFunctionArgs) =
 					? { number: missingNumber, existed: missingNumber === null || missingNumber < project.nextStoryNumber }
 					: null,
 			people: members.map(boardPerson),
-			me: user && access !== 'public' ? storyOwner(await asPerson(user, context)) : null,
+			me: user && access !== 'public' ? yourself(await asPerson(user, context)) : null,
 			access,
 			readOnly: !canEdit(access),
 			signedIn: user !== null,

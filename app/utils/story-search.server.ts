@@ -4,8 +4,9 @@ import { openBlocker } from './blockers.server'
 import { seesNames, type BoardAccess } from './board-access'
 import { readChunks } from './id-chunks'
 import { MY_WORK_STATES } from './my-work'
-import { emailInitials, initialsOf, matchesMember } from './owners'
-import { emailName, PERSON_SELECT, type Person } from './person-name'
+import { emailInitials, matchesMember, type Called } from './owners'
+import { emailName } from './person-name'
+import { loadTeam } from './team-names.server'
 import { storyIdsForEach } from './pivotal-id.server'
 import { parseSearch, searchTerms, type SearchNode, type SearchQuery, type SearchTerm } from './search-query'
 import { compareCurrentOrder, comparePosition, CURRENT_COLUMN_STATES } from './story-position'
@@ -109,7 +110,7 @@ export interface Searcher {
 	userId: string | null
 }
 
-type Account = Person & { id: string }
+type Account = { id: string; email: string }
 
 /** Everyone who owns a story here and, for the team, who asked for one. Reads every story, so only when a search needs it. */
 async function peopleOnStories(prisma: PrismaClient, projectId: string, access: BoardAccess): Promise<Account[]> {
@@ -118,18 +119,16 @@ async function peopleOnStories(prisma: PrismaClient, projectId: string, access: 
 		seesNames(access) ? prisma.story.groupBy({ by: ['requestedById'], where: { projectId } }) : [],
 	])
 	const ids = new Set([...owners.map(o => o.userId), ...requesters.flatMap(r => r.requestedById ?? [])])
-	return readChunks([...ids], chunk =>
-		prisma.user.findMany({ where: { id: { in: chunk } }, select: { id: true, ...PERSON_SELECT } }),
-	)
+	return readChunks([...ids], chunk => prisma.user.findMany({ where: { id: { in: chunk } }, select: { id: true, email: true } }))
 }
 
 /** By what the board calls them, or by their email as before they chose a name. */
-export function isPersonNamed(person: Person, name: string): boolean {
+export function isPersonNamed(email: string, shown: Called, name: string): boolean {
 	return (
-		initialsOf(person) === name.toUpperCase() ||
-		matchesMember(name, person.email) ||
-		startsWord(emailName(person.email), name) ||
-		(person.name !== null && startsWord(person.name, name))
+		shown.initials === name.toUpperCase() ||
+		matchesMember(name, email) ||
+		startsWord(emailName(email), name) ||
+		startsWord(shown.name, name)
 	)
 }
 
@@ -138,11 +137,11 @@ async function findPeople(
 	prisma: PrismaClient,
 	projectId: string,
 	{ access, userId }: Searcher,
-	names: readonly string[],
+	typed: readonly string[],
 ): Promise<Map<string, string[]>> {
 	const idsOf = (people: Account[], matches: (person: Account) => boolean) => people.filter(matches).map(p => p.id)
-	const others = names.filter(name => !isMe(name))
-	const mine = names.filter(isMe).map((name): [string, string[]] => [name, seesNames(access) && userId !== null ? [userId] : []])
+	const others = typed.filter(name => !isMe(name))
+	const mine = typed.filter(isMe).map((name): [string, string[]] => [name, seesNames(access) && userId !== null ? [userId] : []])
 	if (others.length === 0) return new Map(mine)
 
 	if (!seesNames(access)) {
@@ -152,11 +151,12 @@ async function findPeople(
 			...others.map((name): [string, string[]] => [name, idsOf(people, p => emailInitials(p.email) === name.toUpperCase())]),
 		])
 	}
-	const isNamed = (name: string) => (person: Account) => person.id === name || isPersonNamed(person, name)
-	const members = await prisma.projectMember.findMany({
-		where: { projectId },
-		select: { user: { select: { id: true, ...PERSON_SELECT } } },
-	})
+	const [names, members] = await Promise.all([
+		loadTeam(prisma, projectId),
+		prisma.projectMember.findMany({ where: { projectId }, select: { user: { select: { id: true, email: true } } } }),
+	])
+	const isNamed = (name: string) => (person: Account) =>
+		person.id === name || isPersonNamed(person.email, names.call(person), name)
 	const team = members.map(m => m.user)
 	// Someone who left still owns what they finished
 	const former = others.every(name => team.some(isNamed(name))) ? [] : await peopleOnStories(prisma, projectId, access)

@@ -49,8 +49,8 @@ Someone leaving, being removed or becoming a viewer sends a `story.updated` for 
 ```
 
 - `actor.type` is `person`, `agent` (an API key, by its name), `import` or `github` (whoever pushed or merged, by their login).
-- `actor.person` is what the board calls whoever did it, or whose agent did: the name they chose on their profile, else the part of
-  their email before the `@`. It is null for `import` and `github`.
+- `actor.person` is what the board calls whoever did it, or whose agent did: the name they chose on their profile, or the part of
+  their email before the `@` without one or once they are off the project. It is null for `import` and `github`.
 - `story` is the story once the request has finished. It is left out of `epic.changed`, `import` and `batch`.
 - `changes` is on `story.updated`, `story.state_changed` and `epic.changed`. Story fields are `title`, `description`, `type`,
   `points`, `priority`, `deadline`, `blockedReason`, `proofUrl`, `state`, `label`, `owner`, `requester` and `blocker`. Each

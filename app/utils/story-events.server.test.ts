@@ -11,6 +11,7 @@ import type { McpContext } from '~/mcp/types'
 import { renameApiKey } from './api-key-create.server'
 import { ownerMembership } from './members.server'
 import { moveStory } from './move-story.server'
+import { called } from './owners'
 import { canRevert, historyEntries, userActor, type Actor, type CurrentValues, type NamedEvent } from './story-events.server'
 import { revertStoryEvent } from './story-revert.server'
 import { applyStoryState } from './story-state'
@@ -328,8 +329,8 @@ describe('historyEntries', () => {
 		labels: ['ui'],
 	}
 	const at = new Date('2026-12-18T00:00:00Z')
-	const base = { createdAt: at, oldValue: null, newValue: null }
-	const will = { email: 'will@example.com', name: null }
+	const base = { createdAt: at, oldValue: null, newValue: null, valueName: null }
+	const will = called({ email: 'will@example.com', name: null })
 	const events: NamedEvent[] = [
 		{
 			...base,
@@ -355,7 +356,7 @@ describe('historyEntries', () => {
 		},
 		{
 			...base,
-			person: { email: 'pip@example.com', name: 'Zoe Quinn' },
+			person: called({ email: 'pip@example.com', name: 'Zoe Quinn' }),
 			id: '3',
 			field: 'project',
 			oldValue: 'Secret',
@@ -375,7 +376,6 @@ describe('historyEntries', () => {
 			actorLabel: 'import',
 		},
 	]
-	const names = new Map([['pip@example.com', 'Zoe Quinn']])
 
 	const roles = new Map([
 		['u1', 'owner'],
@@ -383,7 +383,7 @@ describe('historyEntries', () => {
 	] as const)
 
 	it('shows owners key names and people, and offers revert only where it changes something', () => {
-		const entries = historyEntries(events, { access: 'owner', userId: 'u1', roles, names, canEdit: true }, now)
+		const entries = historyEntries(events, { access: 'owner', userId: 'u1', roles, canEdit: true }, now)
 		expect(entries.map(e => [e.actor, e.actorKind, e.revertible])).toEqual([
 			['will', 'agent', true],
 			['You', 'you', false],
@@ -394,17 +394,17 @@ describe('historyEntries', () => {
 	})
 
 	it('never shows the public an email, a key name or another project; it sees each person’s role', () => {
-		const entries = historyEntries(events, { access: 'public', userId: null, roles, names, canEdit: false }, now)
+		const entries = historyEntries(events, { access: 'public', userId: null, roles, canEdit: false }, now)
 		expect(entries.map(e => e.actor)).toEqual(['Agent', 'Owner', 'Member', 'Pivotal import'])
 		expect(entries.every(e => !e.revertible)).toBe(true)
 		expect(entries[2]).toMatchObject({ oldValue: null, newValue: null })
 		expect(JSON.stringify(entries)).not.toMatch(/@|Zoe|will/)
-		const gone = historyEntries(events, { access: 'public', userId: null, roles: new Map(), names, canEdit: false }, now)
+		const gone = historyEntries(events, { access: 'public', userId: null, roles: new Map(), canEdit: false }, now)
 		expect(gone[1].actor).toBe('Someone')
 	})
 
 	it('shows an invited viewer names, keys and values, but no revert', () => {
-		const entries = historyEntries(events, { access: 'viewer', userId: 'u3', roles, names, canEdit: false }, now)
+		const entries = historyEntries(events, { access: 'viewer', userId: 'u3', roles, canEdit: false }, now)
 		expect(entries.map(e => [e.person, e.actor])).toEqual([
 			['will', 'will'],
 			[null, 'will'],

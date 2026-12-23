@@ -24,14 +24,8 @@ const changed = (...changes: StoryChange[]): QueuedEvent => ({
 	storyId: 's1',
 	changes,
 })
-const build = (events: QueuedEvent[], stories = [story], name: string | null = null) =>
-	buildPayloads(
-		events,
-		project,
-		new Map(stories.map(s => [s.id, s])),
-		new Map([['u1', { email: 'ana@example.com', name }]]),
-		'https://t.example',
-	)
+const build = (events: QueuedEvent[], stories = [story], name = 'ana') =>
+	buildPayloads(events, project, new Map(stories.map(s => [s.id, s])), new Map([['u1', name]]), 'https://t.example')
 
 describe('webhook payloads', () => {
 	it('sends a state change with the story, the person and the change', () => {

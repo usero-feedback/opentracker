@@ -450,8 +450,9 @@ describe('MCP and search', () => {
 			await reader.client.$disconnect()
 			return reader.rows()
 		}
-		const none = await rows()
+		// Before counting: a read of this project's members goes one row past them once another project has some
 		const other = await newProject()
+		const none = await rows()
 		await Promise.all(Array.from({ length: 60 }, (_, i) => add(i + 1, 'unstarted', other)))
 		for (let i = 1; i < 60; i++) await link(`${other}-${i}`, `${other}-60`, other)
 		expect(await rows()).toBe(none)

@@ -49,8 +49,25 @@ export function initialsOf({ email, name }: Person): string {
 	return `${first[0]}${last}`.toUpperCase()
 }
 
-export function storyOwner({ id, email, name }: Person & { id: string }): StoryOwner {
-	return { userId: id, email, name: displayName({ email, name }), initials: initialsOf({ email, name }) }
+/** How a project's team sees someone. */
+export interface Called {
+	name: string
+	initials: string
+	/** Only beside a name they chose, which anyone else could choose too */
+	email: string | null
+}
+
+export function called(person: Person): Called {
+	return { name: displayName(person), initials: initialsOf(person), email: person.name === null ? null : person.email }
+}
+
+export function storyOwner({ id, email }: { id: string; email: string }, { name, initials }: Called): StoryOwner {
+	return { userId: id, email, name, initials }
+}
+
+/** You, who always see the name you chose. */
+export function yourself(person: Person & { id: string }): StoryOwner {
+	return storyOwner(person, called(person))
 }
 
 /** The public sees initials and nothing that names or identifies the person; a chosen name's initials would say more than the email's. */

@@ -170,7 +170,8 @@ accepted or not, then stories with it in their text. The other filters still app
 note or a story in `blockedBy` whose `state` isn't `accepted`. `query=is:blocked` finds them.
 
 `requestedByName` and `ownerNames` (in the order of `owners`) are the names people chose on their profile, or the part of the
-email before the `@` for someone without one. Two people can have the same name. `requestedBy` is always the part of the email.
+email before the `@` for someone without one and for anyone who isn't on the project now. Two people can have the same name.
+`requestedBy` is always the part of the email.
 
 While `hasMore` is true, ask again with `offset` set to `nextOffset`.
 
@@ -218,8 +219,8 @@ The response is the story, plus:
 }
 ```
 
-A comment's `authorName` is the name its author chose, and `agent` the API key that wrote it for them: null when they wrote it
-themselves, when the key was revoked, and on comments from before 23 December 2026.
+A comment's `authorName` is its author's name, by the same rule as `requestedByName`, and `agent` the API key that wrote it for
+them: null when they wrote it themselves, when the key was revoked, and on comments from before 23 December 2026.
 
 ### GET /api/projects/:projectId/activity
 
@@ -257,8 +258,8 @@ curl "https://tracker.usero.io/api/projects/clxyz123abc/activity?limit=50" \
 - For the next page, pass `nextCursor` as `cursor`. It is null on the last page.
 - `actorType` is `person`, `apiKey` (by its name), `import` or `github` (whoever [pushed or merged](docs/github.md), by their
   login).
-- `person` is who made the change, by the name they chose or the part of their email before the `@`; for `apiKey`, whose key it
-  was. It is null for `github` and `import`, for a key that was revoked, and for an agent's changes from before a JSON import.
+- `person` is who made the change, by the same rule as `requestedByName`; for `apiKey`, whose key it was. It is null for `github`
+  and `import`, for a key that was revoked, and for an agent's changes from before a JSON import.
 - `field` is `created`, `title`, `description`, `type`, `points`, `priority`, `deadline`, `blockedReason`, `proofUrl`, `state`,
   `label`, `owner`, `requester`, `project` (moved from another project), `imported` or `blocker` (a story it waits for, as
   `TR-12`). Values are text, cut at 500 characters.

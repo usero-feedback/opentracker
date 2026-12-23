@@ -3,10 +3,11 @@ import { githubLoginOf } from '~/github/actor'
 import { keyDisplayName } from '~/utils/agent-presence'
 import { readChunks } from '~/utils/id-chunks'
 import { OWNERS_INCLUDE } from '~/utils/owners.server'
-import { displayName, emailName, PERSON_SELECT, type Person } from '~/utils/person-name'
+import { emailName } from '~/utils/person-name'
 import { splitEvery } from '~/utils/pivotal-import/chunks'
 import { countedPoints } from '~/utils/project-settings'
 import { IMPORT_ACTOR, type Actor, type StoryChange } from '~/utils/story-events.server'
+import { loadTeam } from '~/utils/team-names.server'
 import { MAX_BATCH_STORIES, MAX_EVENTS, type QueuedEvent, type StorySnapshot } from './queue.server'
 
 // D1 binds at most about 98 values in a query
@@ -74,19 +75,23 @@ export async function storySnapshots(
 	)
 }
 
-/** The accounts behind these changes, by id. */
-export async function actorPeople(prisma: PrismaClient, events: readonly QueuedEvent[]): Promise<Map<string, Person>> {
+/** What the project's team calls whoever made these changes, by user id. */
+export async function actorNames(
+	prisma: PrismaClient,
+	projectId: string,
+	events: readonly QueuedEvent[],
+): Promise<Map<string, string>> {
 	const ids = [...new Set(events.flatMap(e => e.actor.userId ?? []))]
-	const users = await readChunks(ids, chunk =>
-		prisma.user.findMany({ where: { id: { in: chunk } }, select: { id: true, ...PERSON_SELECT } }),
-	)
-	return new Map(users.map(user => [user.id, user]))
+	const [team, users] = await Promise.all([
+		loadTeam(prisma, projectId),
+		readChunks(ids, chunk => prisma.user.findMany({ where: { id: { in: chunk } }, select: { id: true, email: true } })),
+	])
+	return new Map(users.map(user => [user.id, team.call(user).name]))
 }
 
 // Story owners are the only people shown by email
-function actorPayload(actor: Actor, people: ReadonlyMap<string, Person>): WebhookPayload['actor'] {
-	const account = actor.userId === null ? undefined : people.get(actor.userId)
-	const person = account ? displayName(account) : null
+function actorPayload(actor: Actor, names: ReadonlyMap<string, string>): WebhookPayload['actor'] {
+	const person = names.get(actor.userId ?? '') ?? null
 	if (actor.keyId !== null) return { type: 'agent', name: keyDisplayName(actor.label), person }
 	if (actor.userId === null && actor.label === IMPORT_ACTOR.label) return { type: 'import', name: 'Pivotal import', person }
 	const login = githubLoginOf(actor)
@@ -153,7 +158,7 @@ export function buildPayloads(
 	events: QueuedEvent[],
 	project: PayloadProject,
 	stories: ReadonlyMap<string, StorySnapshot>,
-	people: ReadonlyMap<string, Person>,
+	names: ReadonlyMap<string, string>,
 	origin: string,
 ): WebhookPayload[] {
 	const board = `${origin}/tracker/${project.id}`
@@ -172,7 +177,7 @@ export function buildPayloads(
 		const base = {
 			at: event.at.toISOString(),
 			project: { id: project.id, name: project.name },
-			actor: actorPayload(event.actor, people),
+			actor: actorPayload(event.actor, names),
 		}
 		switch (event.kind) {
 			case 'story': {

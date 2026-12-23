@@ -212,7 +212,8 @@ describe('project stats', () => {
 		}
 		const [few, many] = [await count(2), await count(20)]
 		expect(many.length).toBe(few.length)
-		expect(many.length).toBeLessThanOrEqual(16)
+		// Two of them for what each team calls the people on the cards
+		expect(many.length).toBeLessThanOrEqual(18)
 	}, 60_000)
 })
 

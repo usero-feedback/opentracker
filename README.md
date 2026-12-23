@@ -29,8 +29,9 @@ Invite your team from Members in the board sidebar: type an email and pick a rol
 change anything on the board, viewers read it. The invitee gets an email when email is set up (see below) and the owner always
 gets a link to copy; opening it signs them up or in and lands them on the board. Each person's stories and comments show the name
 they set on their profile, or the first part of their email address; names aren't unique, so Members and the people pickers show
-the email too. Visitors to a public board see neither. Someone who leaves or becomes a viewer stops owning the project's
-unaccepted stories, so others can pick them up.
+the email too. The name is for the projects you're on: once you leave, or when a story of yours moves to a project you aren't on,
+people there see the first part of your email address. Visitors to a public board see neither. Someone who leaves or becomes a
+viewer stops owning the project's unaccepted stories, so others can pick them up.
 
 A story has a requester and up to five owners, picked from the team in the open story; their initials sit on the card. Starting a
 story nobody owns makes you its owner, as in Pivotal, and My work in the sidebar lists everything you own that isn't accepted yet.

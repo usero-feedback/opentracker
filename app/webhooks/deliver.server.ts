@@ -3,7 +3,7 @@ import type { AppLoadContext } from 'react-router'
 import { contextToBackendConfig } from '~/utils/backendConfig'
 import { getPrisma } from '~/utils/db.server'
 import { logDeliveries, type Delivery } from './log.server'
-import { actorPeople, buildPayloads, capPayloads, storySnapshots, type WebhookPayload } from './payload.server'
+import { actorNames, buildPayloads, capPayloads, storySnapshots, type WebhookPayload } from './payload.server'
 import type { QueuedEvent } from './queue.server'
 import { webhookUrlError, type UrlRules } from './url'
 import { hourOf, releasePosts, reservePosts } from './usage.server'
@@ -188,8 +188,11 @@ export async function sendQueued(
 		projects.map(async project => {
 			const own = events.filter(e => e.projectId === project.id)
 			const storyIds = own.flatMap(e => (e.kind === 'story' || e.kind === 'comment' ? [e.storyId] : []))
-			const [stories, people] = await Promise.all([storySnapshots(prisma, project.id, storyIds), actorPeople(prisma, own)])
-			const payloads = capPayloads(buildPayloads(own, project, stories, people, origin))
+			const [stories, names] = await Promise.all([
+				storySnapshots(prisma, project.id, storyIds),
+				actorNames(prisma, project.id, own),
+			])
+			const payloads = capPayloads(buildPayloads(own, project, stories, names, origin))
 			if (payloads.length === 0) return
 
 			const planned = project.webhooks.length * payloads.length

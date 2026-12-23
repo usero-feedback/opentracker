@@ -188,7 +188,7 @@ export function serializeStory(ctx: McpContext, project: StoryProject, story: St
 		startedAt: story.startedAt?.toISOString() ?? null,
 		startedBy: story.startedBy,
 		// The part of the email before the @, as before people could choose a name
-		requestedBy: story.requestedByEmail === null ? null : emailName(story.requestedByEmail),
+		requestedBy: story.requestedByEmail === null ? story.requestedBy : emailName(story.requestedByEmail),
 		requestedByName: story.requestedBy,
 		// Emails, so they can be passed straight back as owners
 		owners: story.owners.flatMap(o => (o.email === null ? [] : [o.email])),

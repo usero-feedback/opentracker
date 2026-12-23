@@ -3,7 +3,7 @@
 
 import { Prisma, type PrismaClient } from '@prisma/client'
 import { keyDisplayName } from './agent-presence'
-import { displayName, PERSON_SELECT, type Person } from './person-name'
+import { loadTeam, loadTeams, type Team } from './team-names.server'
 import { githubLoginOf, githubName } from '~/github/actor'
 import { visitorComments } from '~/github/visitors.server'
 import type { StoryBlocker } from './blockers'
@@ -98,34 +98,39 @@ export interface Comment {
 	content: string
 	/** Display name of whoever wrote it; null when the account is gone or the viewer is the public */
 	author: string | null
-	/** Their email; null for GitHub and, like the agent, for the public */
+	/** Their email, only beside a name they chose; null, like the agent, for the public */
 	authorEmail: string | null
 	/** Display name of the author's API key that wrote it; null for a person */
 	agent: string | null
 	createdAt: Date
 }
 
+// No chosen name: loadTeam knows who is told it
+const ACCOUNT_SELECT = { id: true, email: true } as const
+type Account = { id: string; email: string }
+
 const COMMENTS_INCLUDE = {
 	orderBy: { createdAt: 'asc' },
-	include: { author: { select: PERSON_SELECT }, apiKey: { select: { name: true } } },
+	include: { author: { select: ACCOUNT_SELECT }, apiKey: { select: { name: true } } },
 } as const
 
 interface CommentRecord {
 	id: string
 	content: string
 	createdAt: Date
-	author: Person | null
+	author: Account | null
 	apiKey: { name: string } | null
 	githubLogin: string | null
 }
 
-function mapComment({ id, content, createdAt, author, apiKey, githubLogin }: CommentRecord): Comment {
+function mapComment({ id, content, createdAt, author, apiKey, githubLogin }: CommentRecord, team: Team): Comment {
 	const name = githubLogin === null ? null : githubName(githubLogin)
+	const writer = author && team.call(author)
 	return {
 		id,
 		content,
-		author: author ? displayName(author) : name,
-		authorEmail: author?.email ?? null,
+		author: writer?.name ?? name,
+		authorEmail: writer?.email ?? null,
 		agent: apiKey ? keyDisplayName(apiKey.name) : null,
 		createdAt,
 	}
@@ -164,12 +169,12 @@ export interface Story {
 	startedBy: string | null
 	/** Display name of that key's owner, in lists only; null for a person's start, for the public and when an import can't tell */
 	startedByPerson: string | null
-	/** That owner's email, null whenever they are */
+	/** That owner's email, only beside a name they chose */
 	startedByEmail: string | null
 	proofUrl: string | null
 	/** Display name of whoever filed it; null for the public or a deleted account */
 	requestedBy: string | null
-	/** null for the public or a deleted account */
+	/** Their email, only beside a name they chose */
 	requestedByEmail: string | null
 	/** null for the public or a deleted account */
 	requestedById: string | null
@@ -205,8 +210,8 @@ export function stateChanges(
 
 // Relations and columns every story read needs for presence, proof and people
 const PRESENCE_INCLUDE = {
-	startedByKey: { select: { name: true, user: { select: PERSON_SELECT } } },
-	requestedBy: { select: PERSON_SELECT },
+	startedByKey: { select: { name: true, user: { select: ACCOUNT_SELECT } } },
+	requestedBy: { select: ACCOUNT_SELECT },
 	owners: OWNERS_INCLUDE,
 } as const
 
@@ -216,10 +221,10 @@ export const LIST_INCLUDE = { labels: { include: { label: true } }, ...PRESENCE_
 interface PresenceRecord {
 	startedAt: Date | null
 	proofUrl: string | null
-	startedByKey: { name: string; user: Person } | null
+	startedByKey: { name: string; user: Account } | null
 	requestedById: string | null
-	requestedBy: Person | null
-	owners: Array<{ user: Person & { id: string } }>
+	requestedBy: Account | null
+	owners: Array<{ user: Account }>
 }
 
 type PresenceField =
@@ -233,17 +238,18 @@ type PresenceField =
 	| 'requestedById'
 	| 'owners'
 
-function presenceFields(record: PresenceRecord): Pick<Story, PresenceField> {
+function presenceFields(record: PresenceRecord, team: Team): Pick<Story, PresenceField> {
+	const requester = record.requestedBy && team.call(record.requestedBy)
 	return {
 		startedAt: record.startedAt,
 		startedBy: record.startedByKey ? keyDisplayName(record.startedByKey.name) : null,
 		startedByPerson: null,
 		startedByEmail: null,
 		proofUrl: record.proofUrl,
-		requestedBy: record.requestedBy ? displayName(record.requestedBy) : null,
-		requestedByEmail: record.requestedBy?.email ?? null,
+		requestedBy: requester?.name ?? null,
+		requestedByEmail: requester?.email ?? null,
 		requestedById: record.requestedBy ? record.requestedById : null,
-		owners: record.owners.map(o => storyOwner(o.user)),
+		owners: record.owners.map(o => storyOwner(o.user, team.call(o.user))),
 	}
 }
 
@@ -260,38 +266,7 @@ export type StoryEdits = Partial<
 export type TextEdits = Partial<Record<'title' | 'description', { text: string; versions: readonly string[] }>>
 
 // Convert Prisma story record to Story interface
-function mapStory(record: {
-	id: string
-	number: number
-	pivotalId: string | null
-	title: string
-	description: string
-	type: string
-	state: string
-	points: number | null
-	priority: boolean
-	iteration: number | null
-	position: number
-	deadline: string | null
-	acceptedAt: Date | null
-	blockedReason: string | null
-	startedAt: Date | null
-	proofUrl: string | null
-	startedByKey: PresenceRecord['startedByKey']
-	requestedById: string | null
-	requestedBy: Person | null
-	owners: PresenceRecord['owners']
-	createdAt: Date
-	updatedAt: Date
-	labels: Array<{
-		label: {
-			id: string
-			name: string
-			color: string
-		}
-	}>
-	comments: CommentRecord[]
-}): Story {
+function mapStory(record: Omit<ListRecord, 'projectId'> & { comments: CommentRecord[] }, team: Team): Story {
 	return {
 		id: record.id,
 		number: record.number,
@@ -308,9 +283,9 @@ function mapStory(record: {
 		acceptedAt: record.acceptedAt,
 		blockedReason: record.blockedReason,
 		labels: record.labels.map(sl => sl.label),
-		comments: record.comments.map(mapComment),
+		comments: record.comments.map(c => mapComment(c, team)),
 		commentCount: record.comments.length,
-		...presenceFields(record),
+		...presenceFields(record, team),
 		createdAt: record.createdAt,
 		updatedAt: record.updatedAt,
 	}
@@ -320,6 +295,7 @@ function mapStory(record: {
 // This is used for lazy-loading optimization - comments are fetched separately when a story is expanded
 interface ListRecord {
 	id: string
+	projectId: string
 	number: number
 	pivotalId: string | null
 	title: string
@@ -337,7 +313,7 @@ interface ListRecord {
 	proofUrl: string | null
 	startedByKey: PresenceRecord['startedByKey']
 	requestedById: string | null
-	requestedBy: Person | null
+	requestedBy: Account | null
 	owners: PresenceRecord['owners']
 	createdAt: Date
 	updatedAt: Date
@@ -350,7 +326,7 @@ interface ListRecord {
 	}>
 }
 
-function mapStoryWithoutComments(record: ListRecord, commentCount: number): Story {
+function mapStoryWithoutComments(record: ListRecord, commentCount: number, team: Team): Story {
 	return {
 		id: record.id,
 		number: record.number,
@@ -369,14 +345,14 @@ function mapStoryWithoutComments(record: ListRecord, commentCount: number): Stor
 		labels: record.labels.map(sl => sl.label),
 		// comments is intentionally omitted - will be lazy-loaded when story is expanded
 		commentCount,
-		...presenceFields(record),
+		...presenceFields(record, team),
 		createdAt: record.createdAt,
 		updatedAt: record.updatedAt,
 	}
 }
 
 /** Whose agent is on each started story. A JSON import matches keys by name alone, so a start from before one names nobody. */
-async function starters(prisma: PrismaClient, records: readonly ListRecord[]): Promise<Map<string, Person>> {
+async function starters(prisma: PrismaClient, records: readonly ListRecord[]): Promise<Map<string, Account>> {
 	const started = records.flatMap(r =>
 		r.state === 'started' && r.startedAt && r.startedByKey ? [{ id: r.id, at: r.startedAt, person: r.startedByKey.user }] : [],
 	)
@@ -394,18 +370,23 @@ async function starters(prisma: PrismaClient, records: readonly ListRecord[]): P
 
 /** Stories for a list, in the order given, each with how many comments it has but not the comments. */
 export async function toListStories(prisma: PrismaClient, records: readonly ListRecord[]): Promise<Story[]> {
-	const [counts, people] = await Promise.all([
+	const projectIds = [...new Set(records.map(r => r.projectId))]
+	const [counts, people, teamOf] = await Promise.all([
 		commentCounts(
 			prisma,
 			records.map(r => r.id),
 		),
 		starters(prisma, records),
+		loadTeams(prisma, projectIds),
 	])
+	const teams = new Map(projectIds.map(id => [id, teamOf(id)]))
 	return records.map(record => {
-		const starter = people.get(record.id)
+		const team = teams.get(record.projectId) ?? teamOf(record.projectId)
+		const account = people.get(record.id)
+		const starter = account && team.call(account)
 		return {
-			...mapStoryWithoutComments(record, counts.get(record.id) ?? 0),
-			startedByPerson: starter ? displayName(starter) : null,
+			...mapStoryWithoutComments(record, counts.get(record.id) ?? 0, team),
+			startedByPerson: starter?.name ?? null,
 			startedByEmail: starter?.email ?? null,
 		}
 	})
@@ -520,7 +501,8 @@ export function createTrackerDb(
 
 		async getStoryById(id: string): Promise<Story | undefined> {
 			// Use findFirst with projectId in where clause to combine lookup and ownership check
-			const [story, blockers] = await Promise.all([
+			const [team, story, blockers] = await Promise.all([
+				loadTeam(prisma, projectId),
 				prisma.story.findFirst({
 					where: { id, projectId },
 					include: {
@@ -540,7 +522,7 @@ export function createTrackerDb(
 				return undefined
 			}
 
-			return withBlockers([mapStory(story)], blockers)[0]
+			return withBlockers([mapStory(story, team)], blockers)[0]
 		},
 
 		/** The story a link names, as a list shows it. */
@@ -585,7 +567,9 @@ export function createTrackerDb(
 			}
 
 			const comments = await prisma.comment.findMany({ where: { storyId }, ...COMMENTS_INCLUDE })
-			return isPublic ? visitorComments(comments).map(mapPublicComment) : comments.map(mapComment)
+			if (isPublic) return visitorComments(comments).map(mapPublicComment)
+			const team = await loadTeam(prisma, projectId)
+			return comments.map(c => mapComment(c, team))
 		},
 
 		/** Newest first; empty for a story outside this project. */
@@ -603,7 +587,7 @@ export function createTrackerDb(
 				take,
 				select: EVENT_SELECT,
 			})
-			return withActors(prisma, events)
+			return withActors(prisma, projectId, events)
 		},
 
 		/** The newest changes and, counted apart so a run of reordering hides none of them, the newest moves; newest first. */
@@ -621,7 +605,7 @@ export function createTrackerDb(
 			const events = [...changes, ...moves].sort(
 				(a, b) => b.createdAt.getTime() - a.createdAt.getTime() || (a.id < b.id ? 1 : -1),
 			)
-			return withActors(prisma, events)
+			return withActors(prisma, projectId, events)
 		},
 
 		/** Every story's changes but moves within a list, newest first, from just after `before` on. */
@@ -638,7 +622,7 @@ export function createTrackerDb(
 				take,
 				select: { ...EVENT_SELECT, story: { select: { id: true, number: true, title: true } } },
 			})
-			return withActors(prisma, events)
+			return withActors(prisma, projectId, events)
 		},
 
 		/** One event, only while its story is in this project. */
@@ -656,6 +640,7 @@ export function createTrackerDb(
 		// Numbers come from a per-project counter, so deleting the newest story never frees its number
 		async createStory(data: NewStory): Promise<Story> {
 			const id = data.id ?? crypto.randomUUID()
+			const team = await loadTeam(prisma, projectId)
 			const created = await createWithRetry(async () => {
 				const [column, number] = await Promise.all([
 					prisma.story.findMany({
@@ -701,7 +686,7 @@ export function createTrackerDb(
 						...PRESENCE_INCLUDE,
 					},
 				})
-				return mapStory(story)
+				return mapStory(story, team)
 			})
 			changed()
 			await recordChanges(created.id, [{ field: 'created', oldValue: null, newValue: created.title }])
@@ -1214,7 +1199,7 @@ export function createTrackerDb(
 			})
 			changed()
 			queueWebhook(prisma, projectId, actor, { kind: 'comment', storyId, comment: { id: comment.id, content } })
-			return mapComment(comment)
+			return mapComment(comment, await loadTeam(prisma, projectId))
 		},
 
 		async deleteComment(commentId: string): Promise<boolean> {

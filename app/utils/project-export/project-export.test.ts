@@ -389,7 +389,7 @@ describe('full project export', () => {
 		})
 		const events = await createTrackerDb(prisma, copyId).getStoryHistory(storyId, 50)
 		expect(events.find(e => e.id === 'from-file')?.person).toBeNull()
-		expect(events.find(e => e.id === 'made-here')?.person?.email).toBe(owner.email)
+		expect(events.find(e => e.id === 'made-here')?.person?.name).toBe(emailName(owner.email))
 	}, 30_000)
 
 	it('names only people on the project, and an import keeps the ones it can match', async () => {

@@ -1,27 +1,37 @@
 import type { PrismaClient } from '@prisma/client'
 import type { AppLoadContext } from 'react-router'
-import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
+import { z } from 'zod'
 import { parseLiveMessage } from '~/live/messages'
 import { resetToolCallRateLimit } from '~/mcp/rateLimit'
 import { addComment } from '~/mcp/tools/addComment'
 import { createStory } from '~/mcp/tools/createStory'
 import { getStory } from '~/mcp/tools/getStory'
 import { listStories } from '~/mcp/tools/listStories'
+import { moveStory as moveStoryTool } from '~/mcp/tools/moveStory'
+import { myWork } from '~/mcp/tools/myWork'
 import { updateStory } from '~/mcp/tools/updateStory'
 import type { McpContext } from '~/mcp/types'
 import { loader as rootLoader } from '~/root'
 import { action as profileAction, loader as profileLoader } from '~/routes/_.profile'
+import { loader as restActivity } from '~/routes/api.projects.$projectId.activity'
+import { loader as restStories } from '~/routes/api.projects.$projectId.stories'
+import { loader as restStory } from '~/routes/api.projects.$projectId.stories.$storyId'
 import { action as boardAction, loader as boardLoader } from '~/routes/tracker.$projectId'
 import { loader as commentsLoader } from '~/routes/tracker.$projectId_.comments'
 import { loader as csvLoader } from '~/routes/tracker.$projectId_.export[.]csv'
 import { loader as jsonLoader } from '~/routes/tracker.$projectId_.export[.]json'
 import { loader as historyLoader } from '~/routes/tracker.$projectId_.history'
-import { loader as membersLoader } from '~/routes/tracker.$projectId_.members'
+import { action as membersAction, loader as membersLoader } from '~/routes/tracker.$projectId_.members'
 import { loader as searchLoader } from '~/routes/tracker.$projectId_.search'
 import { loader as projectsLoader } from '~/routes/tracker._index'
+import { apiKeyStorageFields } from '~/utils/api-auth.server'
+import { getPrisma } from '~/utils/db.server'
 import { jsonToFormData } from '~/utils/deserialise'
 import { createInvite, findInvite } from '~/utils/members.server'
+import { userActor } from '~/utils/story-events.server'
 import { createTrackerDb } from '~/utils/tracker-db.server'
+import { sendQueued, type Transport } from '~/webhooks/deliver.server'
 import { sessionCookie, testContext } from './context'
 import { applyMigrations, createEmptyDb, createTestDb, MIGRATION_FILES } from './d1'
 import { mcpContext, okOf, runTool } from './mcp'
@@ -256,6 +266,164 @@ describe('whose agent it was, in history', () => {
 	})
 })
 
+describe('people who are not on the project now', () => {
+	// Everything a teammate, their agent and the project's webhook are told
+	async function everything(webhooks: AppLoadContext['webhookEvents'] = []) {
+		const agents = { vic: await mcpContext(prisma, users.vic, crypto.randomUUID()), sam: agent }
+		const key = `lt_${crypto.randomUUID()}`
+		await prisma.apiKey.create({
+			data: { userId: users.vic.id, name: crypto.randomUUID(), ...(await apiKeyStorageFields(key)) },
+		})
+		const rest = (path: string) => ({
+			request: new Request(`http://localhost/api/projects/${projectId}${path}`, { headers: { Authorization: `Bearer ${key}` } }),
+			params: { projectId, storyId },
+			context: fresh(),
+		})
+		await prisma.webhook.deleteMany({ where: { projectId } })
+		await prisma.webhook.create({ data: { projectId, slot: 1, url: 'https://receiver.example/hook', secret: 's' } })
+		const sent: string[] = []
+		const transport: Transport = {
+			fetch: async (_url, init) => {
+				sent.push(String(init.body))
+				return new Response(null, { status: 200 })
+			},
+			sleep: async () => {},
+			now: () => Date.now(),
+		}
+		await sendQueued(prisma, webhooks, { origin: 'http://localhost', rules: { dev: false, ownHosts: [] }, transport })
+		// My work spans every project; she may well have her name on another
+		const projects = await projectsLoader({ request: request('sam', '/tracker?list'), params: {}, context: fresh() })
+		if (projects instanceof Response) throw new Error('expected the projects page')
+		const mine = z.array(z.looseObject({ project: z.object({ id: z.string() }) }))
+		const here = (work: unknown) => mine.parse(work).filter(entry => entry.project.id === projectId)
+		return {
+			viewerBoard: await board('vic'),
+			memberBoard: await board('sam'),
+			history: await history('vic'),
+			comments: await comments('vic'),
+			myWork: here(projects.data.myWork),
+			mcpStory: okOf(await runTool(getStory, { projectId, storyId }, agents.vic)),
+			mcpStories: okOf(await runTool(listStories, { projectId }, agents.vic)),
+			mcpMyWork: here(okOf(await runTool(myWork, {}, agents.sam)).stories),
+			restStory: (await restStory(rest(`/stories/${storyId}`))).data,
+			restStories: (await restStories(rest('/stories'))).data,
+			restActivity: (await restActivity(rest('/activity'))).data,
+			webhooks: sent.map(body => JSON.parse(body)),
+		}
+	}
+	type Everything = Awaited<ReturnType<typeof everything>>
+
+	const byAna = { author: 'ana.q84', authorEmail: null }
+	function expectOnlyEmailPart(told: Everything) {
+		for (const [surface, data] of Object.entries(told)) {
+			expect(JSON.stringify(data), surface).not.toMatch(/Zoe|Quinn|"ZQ"/)
+			// Not an empty answer
+			expect(JSON.stringify(data), surface).toContain('ana.q84')
+		}
+		const story = told.viewerBoard.currentStories.find(s => s.id === storyId)
+		expect(story).toMatchObject({
+			requestedBy: 'ana.q84',
+			requestedByEmail: null,
+			startedByPerson: 'ana.q84',
+			startedBy: 'anas laptop',
+			startedByEmail: null,
+		})
+		expect(told.comments.find(c => c.content === 'From Ana')).toMatchObject(byAna)
+		// The same name for her as whoever did it and as whoever it was done to
+		const added = told.history.entries.find(e => e.field === 'owner' && e.newValue === users.ana.email)
+		expect(added).toMatchObject({ actor: 'anas laptop', person: 'ana.q84', email: null, valueName: null })
+		const renamed = told.history.entries.find(e => e.field === 'title')
+		expect(renamed).toMatchObject({ actor: 'ana.q84', actorKind: 'person', email: null })
+		for (const answer of [told.mcpStory, told.restStory]) {
+			expect(answer).toMatchObject({
+				requestedBy: 'ana.q84',
+				requestedByName: 'ana.q84',
+				comments: expect.arrayContaining([
+					expect.objectContaining({ content: 'From Ana', author: 'ana.q84', authorName: 'ana.q84' }),
+				]),
+				history: expect.arrayContaining([
+					expect.objectContaining({ field: 'title', actor: 'ana.q84', person: 'ana.q84' }),
+					expect.objectContaining({ field: 'created', actor: 'anas laptop', person: 'ana.q84' }),
+				]),
+			})
+		}
+	}
+
+	// Her agent files and starts a story, so she asked for it and owns it; she comments on it, renames it and adds Sam as an owner
+	async function anasStory() {
+		const laptop = await mcpContext(prisma, users.ana, 'anas laptop')
+		storyId = String(okOf(await runTool(createStory, { projectId, title: 'Hers', state: 'started' }, laptop)).id)
+		await act('ana', { type: 'addComment', storyId, content: 'From Ana' })
+		await act('ana', { type: 'update', storyId, title: 'Hers, renamed' })
+		await act('ana', { type: 'addOwner', storyId, userId: users.sam.id })
+	}
+
+	async function expectFoundByEmailPartOnly() {
+		for (const query of ['owner:zoe', 'requester:zoe', 'requester:"Zoe Quinn"', 'requester:ZQ', 'mywork:quinn']) {
+			expect(await search('vic', query), query).not.toContain(storyId)
+			const found = okOf(await runTool(listStories, { projectId, query }, agent))
+			expect(JSON.stringify(found.stories), query).not.toContain(storyId)
+		}
+		for (const query of ['requester:ana', 'requester:ana.q84', 'requester:AQ']) {
+			expect(await search('vic', query), query).toContain(storyId)
+		}
+	}
+
+	afterEach(async () => {
+		await prisma.apiKey.deleteMany({ where: { name: 'anas laptop' } })
+	})
+
+	it('are called by the part of their email when their story moves to a project they aren’t on', async () => {
+		await setName('ana', 'Zoe Quinn')
+		await anasStory()
+		const other = await prisma.project.create({ data: { name: 'Other', userId: users.sam.id, pivotalIdsFrom: null } })
+		await prisma.projectMember.createMany({
+			data: [
+				{ projectId: other.id, userId: users.sam.id, role: 'owner' },
+				{ projectId: other.id, userId: users.vic.id, role: 'viewer' },
+			],
+		})
+		// Where she is on the team, she has her name
+		expect((await card('vic')).requestedBy).toBe('Zoe Quinn')
+		const context = fresh()
+		okOf(
+			await runTool(moveStoryTool, { projectId, storyId, toProjectId: other.id }, { ...agent, prisma: getPrisma({ context }) }),
+		)
+		// A live update only says to load the board again, which is the page data below
+		expect([...context.liveChanges].sort()).toEqual([projectId, other.id].sort())
+		projectId = other.id
+
+		// Someone not on the project behind a change to it: her request was still running when the story moved
+		const late = { projectId, actor: userActor(users.ana), at: new Date(), kind: 'comment', storyId } as const
+		const events = [...context.webhookEvents, { ...late, comment: { id: 'c', content: 'Late' } }]
+		expectOnlyEmailPart(await everything(events))
+		await expectFoundByEmailPartOnly()
+		expect(JSON.stringify(await comments('vic'))).not.toContain('@')
+	})
+
+	it('are called by the part of their email once they leave, also when they choose a name later', async () => {
+		await anasStory()
+		await setName('ana', 'Bo Yang')
+		const context = fresh()
+		const leave = { request: request('ana', `/tracker/${projectId}/members`, { type: 'leave' }), params: { projectId }, context }
+		await membersAction(leave)
+		expect([...context.liveChanges]).toEqual([projectId])
+		await setName('ana', 'Zoe Quinn')
+
+		const told = await everything(context.webhookEvents)
+		expectOnlyEmailPart(told)
+		expect(told.webhooks.map(w => w.actor)).toContainEqual({ type: 'person', name: 'ana.q84', person: 'ana.q84' })
+		await expectFoundByEmailPartOnly()
+	})
+
+	it('never have their email sent beside a name they didn’t choose, on the project or not', async () => {
+		await anasStory()
+		const { currentStories } = await board('vic')
+		expect(currentStories.map(s => [s.requestedByEmail, s.startedByEmail])).toEqual(currentStories.map(() => [null, null]))
+		expect(JSON.stringify(await comments('vic'))).not.toContain('@')
+	})
+})
+
 describe('a visitor to a public board', () => {
 	it('gets exactly what they got before anyone chose a name', async () => {
 		const everything = async (who: Who | null) => {
@@ -352,10 +520,46 @@ describe('the migration', () => {
 					.prepare('INSERT INTO "User" ("id", "email", "password", "updatedAt") VALUES (?, ?, ?, ?)')
 					.bind(id, `${id}@example.com`, 'x', now)
 					.run()
+			const run = (sql: string, ...values: string[]) =>
+				db
+					.prepare(sql)
+					.bind(...values)
+					.run()
+			const addComment = (id: string) =>
+				run(
+					'INSERT INTO "Comment" ("id", "storyId", "content", "authorId", "updatedAt") VALUES (?, ?, ?, ?, ?)',
+					...[id, 's1', id, 'before', now],
+				)
 			await addUser('before')
+			await run('INSERT INTO "Project" ("id", "name", "userId", "updatedAt") VALUES (?, ?, ?, ?)', 'p1', 'P', 'before', now)
+			await run(
+				'INSERT INTO "Story" ("id", "number", "projectId", "title", "type", "updatedAt") VALUES (?, 1, ?, ?, ?, ?)',
+				...['s1', 'p1', 'S', 'feature', now],
+			)
+			await run(
+				'INSERT INTO "ApiKey" ("id", "userId", "name", "keyHash", "prefix") VALUES (?, ?, ?, ?, ?)',
+				...['k1', 'before', 'laptop', 'hash', 'lt_'],
+			)
+			await addComment('old')
 			await applyMigrations(db, MIGRATION_FILES.slice(added))
 			// The old version names the columns it knows, so its writes leave the new ones null
 			await addUser('after')
+			await addComment('old version')
+			await addComment('by an agent')
+			await run('UPDATE "Comment" SET "apiKeyId" = ? WHERE "id" = ?', 'k1', 'by an agent')
+			const written = async () => (await db.prepare('SELECT "id", "apiKeyId" FROM "Comment" ORDER BY "id"').all()).results
+			expect(await written()).toEqual([
+				{ id: 'by an agent', apiKeyId: 'k1' },
+				{ id: 'old', apiKeyId: null },
+				{ id: 'old version', apiKeyId: null },
+			])
+			// The old version deletes a key without knowing comments point at it
+			await run('DELETE FROM "ApiKey" WHERE "id" = ?', 'k1')
+			expect((await written()).map(c => [c.id, c.apiKeyId])).toEqual([
+				['by an agent', null],
+				['old', null],
+				['old version', null],
+			])
 			const { results } = await db.prepare('SELECT "id", "name" FROM "User" ORDER BY "id"').all()
 			expect(results).toEqual([
 				{ id: 'after', name: null },

@@ -1,5 +1,4 @@
 import { keyDisplayName } from '~/utils/agent-presence'
-import { displayName } from '~/utils/person-name'
 import { loadProjectedDates, projectedDay } from '~/utils/projected-dates.server'
 import { eventGitHubLogin, type NamedEvent } from '~/utils/story-events.server'
 import { forAgents, MOVE_FOLD_MS, moveText } from '~/utils/story-moves'
@@ -15,10 +14,8 @@ const HISTORY_VALUE_MAX = 500
 /** person is what the board calls whoever did it, or whose key did; actor is as it was before people could choose a name. */
 function actorOf(event: NamedEvent) {
 	const actor = keyDisplayName(event.actorLabel)
-	if (event.actorKeyId !== null) {
-		return { actor, actorType: 'apiKey', person: event.person ? displayName(event.person) : null }
-	}
-	if (event.actorUserId !== null) return { actor, actorType: 'person', person: event.person?.name ?? actor }
+	if (event.actorKeyId !== null) return { actor, actorType: 'apiKey', person: event.person?.name ?? null }
+	if (event.actorUserId !== null) return { actor, actorType: 'person', person: event.person?.email ? event.person.name : actor }
 	const login = eventGitHubLogin(event)
 	return login === null
 		? { actor: event.actorLabel, actorType: 'import', person: null }
