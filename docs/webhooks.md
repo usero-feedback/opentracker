@@ -29,7 +29,7 @@ Someone leaving, being removed or becoming a viewer sends a `story.updated` for 
   "event": "story.state_changed",
   "at": "2026-12-18T09:12:44.120Z",
   "project": { "id": "clxyz123abc", "name": "Acme web" },
-  "actor": { "type": "person", "name": "ana" },
+  "actor": { "type": "person", "name": "ana", "person": "Ana Lopez" },
   "story": {
     "number": 42,
     "id": "0b6f3c1e-7d0a-4c55-9b39-2f6f0f4f9a11",
@@ -49,6 +49,8 @@ Someone leaving, being removed or becoming a viewer sends a `story.updated` for 
 ```
 
 - `actor.type` is `person`, `agent` (an API key, by its name), `import` or `github` (whoever pushed or merged, by their login).
+- `actor.person` is what the board calls whoever did it, or whose agent did: the name they chose on their profile, else the part of
+  their email before the `@`. It is null for `import` and `github`.
 - `story` is the story once the request has finished. It is left out of `epic.changed`, `import` and `batch`.
 - `changes` is on `story.updated`, `story.state_changed` and `epic.changed`. Story fields are `title`, `description`, `type`,
   `points`, `priority`, `deadline`, `blockedReason`, `proofUrl`, `state`, `label`, `owner`, `requester` and `blocker`. Each
@@ -59,7 +61,7 @@ Someone leaving, being removed or becoming a viewer sends a `story.updated` for 
 - `epic.changed` has `epic: { id, name, description, url }`. Its fields are `created`, `name`, `description`, `position` (1 is the
   top) and `deleted`.
 - `batch` has `batch: { events, stories }`: how many events were left out, and the numbers of up to 50 stories they were about.
-- Story owners are emails. Everyone else is the part of their email before the `@`.
+- Story owners are emails. Everyone else but `actor.person` is the part of their email before the `@`.
 
 ## Check the signature
 

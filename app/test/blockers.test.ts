@@ -485,7 +485,7 @@ describe('visitors, history and webhooks', () => {
 		events.length = 0
 		await setBlockedBy(a, [c, d])
 		const project = { id: projectId, name: 'Blockers', estimateBugsAndChores: false }
-		const payloads = buildPayloads(events, project, await storySnapshots(prisma, projectId, [a]), 'https://t.example')
+		const payloads = buildPayloads(events, project, await storySnapshots(prisma, projectId, [a]), new Map(), 'https://t.example')
 		expect(payloads).toMatchObject([
 			{
 				event: 'story.updated',

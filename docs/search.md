@@ -26,6 +26,7 @@ A search covers the whole project and answers in board order: Current, Backlog, 
 | `label:""`                       | The same as `no:label`; also for epic, owner and requester                                            |
 | `includedone:true`               | Accepted stories too                                                                                  |
 
+- A person's name is the one they chose on their profile. The part of their email before the `@` finds them as well.
 - Accepted stories are left out, and counted, unless the search has `includedone:true`, `state:accepted` or their id.
 - A search that is only an id (`187000109`, `#12`) puts the story with that number first, then any with that Pivotal id, then
   stories that mention it.

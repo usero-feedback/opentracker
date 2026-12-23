@@ -373,6 +373,11 @@ check('update_project with nothing to change is an error', typeof empty.error ==
 
 const note = await call('add_comment', { projectId, storyId: finished.id, content: 'Moving this' })
 check('add_comment records the key user as author', typeof note.author === 'string' && note.author.length > 0, note)
+check(
+	'add_comment names the person and their agent',
+	note.authorName?.length > 0 && note.agent?.length > 0 && finished.requestedByName === note.authorName,
+	note,
+)
 check('stories record who filed them', typeof finished.requestedBy === 'string' && finished.requestedBy === note.author, finished)
 const moved = await call('move_story', { projectId, storyId: finished.id, toProjectId: scratch.id })
 check(
@@ -505,6 +510,7 @@ check(
 		history[0]?.newValue === 'unstarted' &&
 		history[0]?.actor === agentStarted.startedBy &&
 		history[0]?.actorType === 'apiKey' &&
+		history[0]?.person === withHistory.requestedByName &&
 		history.some(e => e.field === 'proofUrl' && e.oldValue === proofUrl && e.newValue === null) &&
 		history.at(-1)?.field === 'created',
 	history,

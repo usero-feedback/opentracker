@@ -68,7 +68,8 @@ Validation lives in `app/utils/project-export/format.ts` (zod); this page and th
 ## People
 
 `requester`, `owners` and comment `author` are the emails of people on the project when it was exported. Someone who has left
-is null, or missing from `owners`. `owners` is in the order they were added.
+is null, or missing from `owners`. `owners` is in the order they were added. The names people choose on their profile are not in the
+file, and neither is which agent wrote a comment: after an import it shows its author alone.
 
 A comment a commit or pull request left has no `author`; `githubLogin` is who pushed or merged it, and null on every other comment.
 

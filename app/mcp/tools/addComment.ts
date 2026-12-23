@@ -1,10 +1,11 @@
 import { z } from 'zod'
-import { agentDb, projectIdArg, requireProjectAccess, storyIdArg, storyUrl } from '../access'
+import { agentDb, commentAuthor, projectIdArg, requireProjectAccess, storyIdArg, storyUrl } from '../access'
 import { defineTool } from '../types'
 
 export const addComment = defineTool({
 	name: 'add_comment',
-	description: 'Add a comment to a story (markdown). Good for progress notes, links to commits or PRs, and review findings.',
+	description:
+		"Add a comment to a story (markdown). Good for progress notes, links to commits or PRs, and review findings. The board shows it as the key's user, then your API key's name.",
 	inputSchema: {
 		projectId: projectIdArg,
 		storyId: storyIdArg,
@@ -23,7 +24,7 @@ export const addComment = defineTool({
 				id: comment.id,
 				storyId: args.storyId,
 				content: comment.content,
-				author: comment.author,
+				...commentAuthor(comment),
 				createdAt: comment.createdAt.toISOString(),
 				url: storyUrl(ctx, args.projectId, story.number),
 			},

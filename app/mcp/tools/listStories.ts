@@ -74,7 +74,9 @@ export async function rejectionComments(
 					select: { id: true, storyId: true, content: true, createdAt: true },
 				})
 	const byStory = new Map<string, Comment[]>()
-	for (const c of rows) byStory.set(c.storyId, [...(byStory.get(c.storyId) ?? []), { ...c, author: null }])
+	for (const c of rows) {
+		byStory.set(c.storyId, [...(byStory.get(c.storyId) ?? []), { ...c, author: null, authorEmail: null, agent: null }])
+	}
 	return byStory
 }
 

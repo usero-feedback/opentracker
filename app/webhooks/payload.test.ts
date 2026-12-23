@@ -24,8 +24,14 @@ const changed = (...changes: StoryChange[]): QueuedEvent => ({
 	storyId: 's1',
 	changes,
 })
-const build = (events: QueuedEvent[], stories = [story]) =>
-	buildPayloads(events, project, new Map(stories.map(s => [s.id, s])), 'https://t.example')
+const build = (events: QueuedEvent[], stories = [story], name: string | null = null) =>
+	buildPayloads(
+		events,
+		project,
+		new Map(stories.map(s => [s.id, s])),
+		new Map([['u1', { email: 'ana@example.com', name }]]),
+		'https://t.example',
+	)
 
 describe('webhook payloads', () => {
 	it('sends a state change with the story, the person and the change', () => {
@@ -34,7 +40,7 @@ describe('webhook payloads', () => {
 				event: 'story.state_changed',
 				at: '2026-12-18T09:00:00.000Z',
 				project: { id: 'p1', name: 'Acme' },
-				actor: { type: 'person', name: 'ana' },
+				actor: { type: 'person', name: 'ana', person: 'ana' },
 				story: {
 					number: 12,
 					id: 's1',
@@ -93,8 +99,17 @@ describe('webhook payloads', () => {
 		const [payload] = build([
 			{ ...changed({ field: 'requester', oldValue: 'bo@example.com', newValue: 'cy@example.com' }), actor: agent },
 		])
-		expect(payload?.actor).toEqual({ type: 'agent', name: 'bot' })
+		expect(payload?.actor).toEqual({ type: 'agent', name: 'bot', person: 'ana' })
 		expect(payload?.changes).toEqual([{ field: 'requester', from: 'bo', to: 'cy' }])
+	})
+
+	it('adds the name someone chose beside the one receivers already read', () => {
+		const change = changed({ field: 'state', oldValue: 'unstarted', newValue: 'started' })
+		const agent = keyActor({ id: 'u1' }, { id: 'k1', name: 'claude code' })
+		const [byPerson] = build([change], [story], 'Ana Lopez')
+		const [byAgent] = build([{ ...change, actor: agent }], [story], 'Ana Lopez')
+		expect(byPerson?.actor).toEqual({ type: 'person', name: 'ana', person: 'Ana Lopez' })
+		expect(byAgent?.actor).toEqual({ type: 'agent', name: 'claude code', person: 'Ana Lopez' })
 	})
 
 	it('covers deletes, comments, epics and imports', () => {

@@ -4,10 +4,11 @@ import { canEdit, canManage, isMemberRole, type MemberRole } from '~/utils/board
 import { MAX_OWNERS } from '~/utils/owners'
 import { STATS_PROJECT_SELECT, type StatsProject } from '~/utils/overview.server'
 import { resolveMember, resolveOwners } from '~/utils/owners.server'
+import { emailName } from '~/utils/person-name'
 import { ANY_SCALE_POINTS, countedPoints, pointScaleOf, scaleValues } from '~/utils/project-settings'
 import { latestRejectionReason } from '~/utils/rejection'
 import { keyActor, type Actor } from '~/utils/story-events.server'
-import { createTrackerDb, type Label, type Story, type StoryState, type StoryType } from '~/utils/tracker-db.server'
+import { createTrackerDb, type Comment, type Label, type Story, type StoryState, type StoryType } from '~/utils/tracker-db.server'
 import type { McpContext } from './types'
 
 export function agentActor(ctx: McpContext): Actor {
@@ -161,6 +162,11 @@ export async function resolveLabels(
 	return { ok: true, labels: rows }
 }
 
+/** author stays the part of the email before the @ (or the GitHub login); authorName is what the board calls them, agent the key that wrote it. */
+export function commentAuthor({ author, authorEmail, agent }: Comment) {
+	return { author: authorEmail === null ? author : emailName(authorEmail), authorName: author, agent }
+}
+
 export function serializeStory(ctx: McpContext, project: StoryProject, story: Story, includeComments: boolean) {
 	return {
 		id: story.id,
@@ -181,9 +187,12 @@ export function serializeStory(ctx: McpContext, project: StoryProject, story: St
 		blockedBy: (story.blockers ?? []).map(({ id, number, title, state }) => ({ id, number, title, state })),
 		startedAt: story.startedAt?.toISOString() ?? null,
 		startedBy: story.startedBy,
-		requestedBy: story.requestedBy,
+		// The part of the email before the @, as before people could choose a name
+		requestedBy: story.requestedByEmail === null ? null : emailName(story.requestedByEmail),
+		requestedByName: story.requestedBy,
 		// Emails, so they can be passed straight back as owners
 		owners: story.owners.flatMap(o => (o.email === null ? [] : [o.email])),
+		ownerNames: story.owners.flatMap(o => (o.name === null ? [] : [o.name])),
 		proofUrl: story.proofUrl,
 		// Every caller loads at least the "Rejected: " comments of a rejected story
 		rejectionReason: story.state === 'rejected' ? latestRejectionReason(story.comments ?? []) : null,
@@ -194,7 +203,7 @@ export function serializeStory(ctx: McpContext, project: StoryProject, story: St
 					comments: (story.comments ?? []).map(c => ({
 						id: c.id,
 						content: c.content,
-						author: c.author,
+						...commentAuthor(c),
 						createdAt: c.createdAt.toISOString(),
 					})),
 				}
