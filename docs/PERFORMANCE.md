@@ -12,7 +12,7 @@ A page is slow when it asks the database one thing, waits, then asks the next. T
 
 ## The check
 
-`app/test/page-trips.test.ts` runs in CI. It counts the trips and queries of each page, board save and MCP tool, and fails over a limit,
+`app/test/page-trips.test.ts` runs in CI with the unit tests. It counts the trips and queries of each page, board save and MCP tool, and fails over a limit,
 listing what was sent. It counts instead of timing, so a busy machine can't fail it. The limits are what each took on 23 December 2026,
 not a rule: if one more trip makes a page better, raise the number in the same commit. If a page got cheaper, lower it.
 
