@@ -21,8 +21,9 @@ export type MovePlacement =
 	| { column: 'icebox' }
 	| { column: 'current'; state: InProgressState }
 	| { column: 'done'; acceptedAt: Date }
+	| { column: 'closed' }
 
-/** Work in flight keeps its state, accepted work stays accepted, everything else is re-planned from the icebox. */
+/** Work in flight keeps its state, accepted and closed stories stay so, everything else is re-planned from the icebox. */
 export function movePlacement(story: { state: StoryState; acceptedAt: Date | null }, now = new Date()): MovePlacement {
 	switch (story.state) {
 		case 'accepted':
@@ -35,6 +36,8 @@ export function movePlacement(story: { state: StoryState; acceptedAt: Date | nul
 		case 'unscheduled':
 		case 'unstarted':
 			return { column: 'icebox' }
+		case 'closed':
+			return { column: 'closed' }
 	}
 	story.state satisfies never
 	return { column: 'icebox' }
@@ -87,8 +90,12 @@ export async function moveStory(
 	await carryPrivateRepo(prisma, fromProjectId, toProjectId, story.proofUrl)
 
 	const fields =
-		placement.column === 'icebox'
-			? { state: 'unscheduled' as const, iteration: null, acceptedAt: null }
+		placement.column === 'icebox' || placement.column === 'closed'
+			? {
+					state: placement.column === 'closed' ? ('closed' as const) : ('unscheduled' as const),
+					iteration: null,
+					acceptedAt: null,
+				}
 			: placement.column === 'current'
 				? { state: 'unstarted' as const, iteration: currentIteration, acceptedAt: null }
 				: {
@@ -100,7 +107,8 @@ export async function moveStory(
 	await createWithRetry(async () => {
 		const [number, position] = await Promise.all([
 			reserveStoryNumber(prisma, toProjectId),
-			target.endOfColumn(placement.column === 'icebox' ? 'icebox' : 'current', storyId),
+			// A closed one keeps a place in the icebox, for when it is reopened
+			target.endOfColumn(fields.iteration === null ? 'icebox' : 'current', storyId),
 		])
 		await prisma.story.update({
 			where: { id: storyId },

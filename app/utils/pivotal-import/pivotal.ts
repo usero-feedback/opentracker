@@ -41,7 +41,17 @@ export interface PivotalStory {
 }
 
 const TYPES: readonly PivotalType[] = ['feature', 'bug', 'chore', 'release', 'epic']
-const STATES: readonly StoryState[] = ['unscheduled', 'unstarted', 'started', 'finished', 'delivered', 'accepted', 'rejected']
+// closed is ours, from our own CSV export
+const STATES: readonly StoryState[] = [
+	'unscheduled',
+	'unstarted',
+	'started',
+	'finished',
+	'delivered',
+	'accepted',
+	'rejected',
+	'closed',
+]
 const REQUIRED = ['title', 'type', 'current state'] as const
 
 const MONTHS = ['jan', 'feb', 'mar', 'apr', 'may', 'jun', 'jul', 'aug', 'sep', 'oct', 'nov', 'dec']

@@ -79,6 +79,9 @@ beforeAll(async () => {
 				},
 			})
 		}
+		await prisma.story.create({
+			data: { id: `${project}-closed`, projectId: project, number: 25, title: 'Story closed', type: 'feature', state: 'closed' },
+		})
 		await prisma.storyBlocker.create({ data: { projectId: project, storyId: `${project}-s1`, blockerId: `${project}-s7` } })
 	}
 	cookie = await sessionCookie(testContext(far.db), people[0])
@@ -136,7 +139,8 @@ describe('trips to the database', () => {
 		['projects', [projectsLoader, rootLoader], '/tracker', true, [6, 21]],
 		['comments', [commentsLoader], '/tracker/p1/comments?story=p1-s1', true, [3, 9]],
 		['history', [historyLoader], '/tracker/p1/history?story=p1-s1&moves=1&blockers=1', true, [4, 24]],
-		['search', [searchLoader], '/tracker/p1/search?q=Story', true, [3, 6]],
+		['search', [searchLoader], '/tracker/p1/search?q=Story&closed=1', true, [3, 7]],
+		['search of accepted and closed', [searchLoader], '/tracker/p1/search?q=state:accepted,closed&closed=1', true, [3, 8]],
 		['settings', [settingsLoader], '/tracker/p1/settings', true, [2, 7]],
 		['members', [membersLoader], '/tracker/p1/members', true, [3, 6]],
 		['velocity', [burnupLoader], '/tracker/p1/burnup', true, [2, 4]],
@@ -147,6 +151,8 @@ describe('trips to the database', () => {
 	it.each<[string, Record<string, unknown>, [number, number]]>([
 		['start a story', { type: 'transition', storyId: 'p1-s1', action: 'start' }, [8, 13]],
 		['comment', { type: 'addComment', storyId: 'p1-s7', content: 'Hello' }, [8, 15]],
+		['close with a comment', { type: 'close', storyId: 'p1-s2', content: 'No' }, [10, 16]],
+		['reopen', { type: 'reopen', storyId: 'p1-closed' }, [5, 7]],
 		['edit a title', { type: 'update', storyId: 'p1-s7', title: 'Renamed' }, [10, 20]],
 		[
 			'drop a story',

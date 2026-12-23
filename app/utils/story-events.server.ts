@@ -292,6 +292,10 @@ export function canRevert(event: { field: StoryField; oldValue: string | null; n
 				? event.newValue !== null && now.labels.includes(event.newValue)
 				: !now.labels.includes(event.oldValue)
 		case 'state':
+			// Only undoing the close itself takes a story out of closed, and an accepted one can't be closed
+			if (now.state === 'closed' && event.newValue !== 'closed') return false
+			if (now.state === 'accepted' && event.oldValue === 'closed') return false
+			return event.oldValue !== null && event.oldValue !== now.state
 		case 'title':
 		case 'type':
 			return event.oldValue !== null && event.oldValue !== now[event.field]

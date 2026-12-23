@@ -32,6 +32,7 @@ import { Button } from '~/components/ui/button'
 import { placeAt, placeStory } from '~/utils/place-story.server'
 import { createTrackerDb, type NewStory, type TextEdits } from '~/utils/tracker-db.server'
 import { BLOCKED_REASON_MAX } from '~/utils/blocked'
+import { sendClosedApart } from '~/utils/blockers'
 import { projectBlockers, withBlockers } from '~/utils/blockers.server'
 import { deadlineArg } from '~/utils/deadline'
 import { normaliseLabelName } from '~/utils/label-colors'
@@ -48,7 +49,14 @@ import {
 	type Drop,
 	type DropPlacement,
 } from '~/utils/story-position'
-import { ACTION_TO_STATE, applyStoryState, isTransitionAction } from '~/utils/story-state'
+import {
+	ACTION_TO_STATE,
+	applyStoryState,
+	closeRefusalText,
+	isTransitionAction,
+	REOPEN_FIRST,
+	stateRefusal,
+} from '~/utils/story-state'
 import { userActor } from '~/utils/story-events.server'
 import { revertStoryEvent } from '~/utils/story-revert.server'
 import { listMembers } from '~/utils/members.server'
@@ -66,6 +74,7 @@ import { epicDescriptionArg, epicNameArg, epicRankArg } from '~/utils/epics'
 import { createEpic, deleteEpic, listEpics, updateEpic } from '~/utils/epics.server'
 import { namesStory, parseStoryParam, parseStoryRef } from '~/utils/story-link'
 import { needsBoardLoad } from '~/utils/board-url'
+import { amongClosed } from '~/utils/search-query'
 import { fillPivotalIdsLater } from '~/utils/pivotal-id.server'
 import { visitorView } from '~/github/visitors.server'
 import { useBoardUrl } from '~/hooks/use-board-url'
@@ -248,7 +257,7 @@ export const loader = async ({ params, request, context }: LoaderFunctionArgs) =
 		const listedAndLinked = unlisted ? [...loaded, unlisted] : loaded
 		const forVisitor = access === 'public' ? await visitorView(prisma, projectId, listedAndLinked) : null
 		const shown = (stories: typeof loaded) => {
-			const visible = withBlockers(storiesFor(access, counted(stories)), blockers)
+			const visible = withBlockers(storiesFor(access, counted(stories)), blockers).map(sendClosedApart)
 			return forVisitor ? visible.map(forVisitor) : visible
 		}
 		return data<TrackerLoaderData>({
@@ -277,7 +286,8 @@ export const loader = async ({ params, request, context }: LoaderFunctionArgs) =
 			},
 			velocityData,
 			linkedNumber: linked?.number ?? null,
-			linkedStory: unlisted ? (shown([unlisted])[0] ?? null) : null,
+			linkedStory: unlisted && unlisted.state !== 'closed' ? (shown([unlisted])[0] ?? null) : null,
+			closedStory: unlisted?.state === 'closed' ? (shown([unlisted])[0] ?? null) : null,
 			missingStory:
 				storyParam && !linked
 					? { number: missingNumber, existed: missingNumber === null || missingNumber < project.nextStoryNumber }
@@ -314,7 +324,8 @@ export const shouldRevalidate = ({
 	if (!moving || !board) return defaultShouldRevalidate
 	const stories = [...board.currentStories, ...board.iceboxStories, ...board.acceptedStories]
 	const accepted = [...(board.doneStories ?? []), ...(board.epicAccepted?.stories ?? [])]
-	return needsBoardLoad(currentUrl, nextUrl, param => [...stories, ...accepted].some(namesStory(param)))
+	const closed = board.closedStory ? [board.closedStory] : []
+	return needsBoardLoad(currentUrl, nextUrl, param => [...stories, ...accepted, ...closed].some(namesStory(param)))
 }
 
 // Saves only. A read sent as an action cancels an earlier save's reload when it lands, so reads get a loader route
@@ -410,6 +421,17 @@ const ActionSchema = z.discriminatedUnion('type', [
 		content: z.string().min(1),
 	}),
 	z.object({
+		// "We're not doing this", with what is in the comment box, if anything: both are saved or neither
+		type: z.literal('close'),
+		storyId: z.string(),
+		content: z.string().trim().optional(),
+	}),
+	z.object({
+		// Back into the icebox
+		type: z.literal('reopen'),
+		storyId: z.string(),
+	}),
+	z.object({
 		type: z.literal('setPublic'),
 		isPublic: z.boolean(),
 	}),
@@ -472,12 +494,14 @@ const ActionSchema = z.discriminatedUnion('type', [
 	}),
 ])
 
-function dropRefusal(reason: 'missing' | 'accepted' | 'elsewhere' | 'busy', column: BoardColumn): string {
+function dropRefusal(reason: 'missing' | 'accepted' | 'closed' | 'elsewhere' | 'busy', column: BoardColumn): string {
 	switch (reason) {
 		case 'missing':
 			return 'This story was deleted or moved to another project.'
 		case 'accepted':
 			return 'This story has been accepted, so it stays in Done.'
+		case 'closed':
+			return REOPEN_FIRST
 		case 'elsewhere':
 			return `Someone moved this story to ${column === 'icebox' ? 'Current / Backlog' : 'the Icebox'} meanwhile, so it stays there.`
 		case 'busy':
@@ -535,6 +559,7 @@ export const action = async ({ params, request, context }: ActionFunctionArgs) =
 				if (!storyState) {
 					return data({ error: 'Story not found' }, { status: 404 })
 				}
+				if (storyState.state === 'closed') return data({ error: REOPEN_FIRST }, { status: 409 })
 				if (!canTransition(storyState.state, action)) {
 					return data({ error: `Invalid transition: cannot ${action} from ${storyState.state}` }, { status: 400 })
 				}
@@ -578,6 +603,10 @@ export const action = async ({ params, request, context }: ActionFunctionArgs) =
 				break
 			}
 			case 'update': {
+				// Before anything is written: someone closed it while this card was open
+				const from = actionData.state === undefined ? undefined : await trackerDb.getStoryState(actionData.storyId)
+				const refusal = from && actionData.state !== undefined ? stateRefusal(from.state, actionData.state) : null
+				if (refusal) return data({ error: refusal }, { status: 409 })
 				const updates: Parameters<typeof trackerDb.updateStory>[1] = {}
 				const { title, baseTitle, description, baseDescription, sent = [] } = actionData
 				const edits: TextEdits = {}
@@ -616,10 +645,7 @@ export const action = async ({ params, request, context }: ActionFunctionArgs) =
 				}
 				const updated = await trackerDb.updateStory(actionData.storyId, updates)
 				if (!updated) return data({ error: 'Story not found' }, { status: 404 })
-				if (actionData.state !== undefined) {
-					const from = await trackerDb.getStoryState(actionData.storyId)
-					if (from) await applyStoryState(trackerDb, actionData.storyId, from, actionData.state)
-				}
+				if (from && actionData.state !== undefined) await applyStoryState(trackerDb, actionData.storyId, from, actionData.state)
 				break
 			}
 			case 'toggleTask': {
@@ -670,6 +696,20 @@ export const action = async ({ params, request, context }: ActionFunctionArgs) =
 				await trackerDb.addComment(actionData.storyId, actionData.content)
 				// The open card renders this list, so the new comment shows without a reopen
 				return data({ success: true, comments: await trackerDb.getStoryComments(actionData.storyId) })
+			}
+			case 'close': {
+				const { storyId, content } = actionData
+				const result = await trackerDb.closeStory(storyId, content === '' ? undefined : content)
+				if (result !== 'ok') return data({ error: closeRefusalText(result) }, { status: result === 'notFound' ? 404 : 409 })
+				return data({ success: true, comments: await trackerDb.getStoryComments(storyId) })
+			}
+			case 'reopen': {
+				const reopened = await trackerDb.reopenStory(actionData.storyId)
+				// Already open is what was asked for
+				if (!reopened && !(await trackerDb.getStoryState(actionData.storyId))) {
+					return data({ error: 'Story not found' }, { status: 404 })
+				}
+				break
 			}
 			case 'setVelocity': {
 				await prisma.project.update({ where: { id: projectId }, data: { velocityOverride: actionData.velocity } })
@@ -816,6 +856,7 @@ export default function Tracker() {
 		velocityData,
 		linkedNumber,
 		linkedStory,
+		closedStory,
 		missingStory,
 		people,
 		me,
@@ -852,8 +893,14 @@ export default function Tracker() {
 	const submit = useSubmit()
 	const boardUrl = useBoardUrl({
 		stories: useMemo(
-			() => [...currentStories, ...iceboxStories, ...doneStories, ...(epicAccepted?.stories ?? [])],
-			[currentStories, iceboxStories, doneStories, epicAccepted],
+			() => [
+				...currentStories,
+				...iceboxStories,
+				...doneStories,
+				...(epicAccepted?.stories ?? []),
+				...(closedStory ? [closedStory] : []),
+			],
+			[currentStories, iceboxStories, doneStories, epicAccepted, closedStory],
 		),
 		linkedNumber,
 		isInEpic: (story, epicId) => story.labels.some(l => l.id === epics.find(e => e.id === epicId)?.labelId),
@@ -997,7 +1044,9 @@ export default function Tracker() {
 	// Mobile tab for switching between Current and Icebox
 	// A new project opens on the Icebox, where its first story goes
 	const openInIcebox = optimisticIceboxStories.some(s => s.number === expandedStoryNumber)
-	const openInCurrent = optimisticCurrentStories.some(s => s.number === expandedStoryNumber)
+	// A closed story is in no list, so an open one stands above Current
+	const openClosed = closedStory?.number === expandedStoryNumber ? (closedStory ?? null) : null
+	const openInCurrent = openClosed !== null || optimisticCurrentStories.some(s => s.number === expandedStoryNumber)
 	const [mobileTab, setMobileTab] = useState<'current' | 'icebox'>(
 		openInIcebox || (currentStories.length === 0 && iceboxStories.length === 0 && !readOnly) ? 'icebox' : 'current',
 	)
@@ -1751,6 +1800,7 @@ export default function Tracker() {
 									currentNumbers={currentNumbers}
 									onOpen={openFound}
 									onIncludeDone={() => boardUrl.search(`includedone:true ${search.query}`)}
+									onOnlyClosed={() => boardUrl.search(amongClosed(search.query ?? ''))}
 									onHelp={() => setShowSearchHelp(true)}
 								/>
 							)}
@@ -1775,6 +1825,7 @@ export default function Tracker() {
 											{!readOnly && <AddStoryRow column='current' onAdded={handleAdded} onDetails={openDetails} />}
 
 											<div className='flex-1 overflow-y-auto'>
+												{openClosed && columnCard(openClosed)}
 												{/* Show accepted stories toggle */}
 												{optimisticAcceptedStories.length > 0 && (
 													<button

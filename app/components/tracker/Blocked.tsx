@@ -2,8 +2,9 @@ import { Check, OctagonX, Plus, X } from 'lucide-react'
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { Link, useFetcher, useFetchers, useSubmit } from 'react-router'
 import { cn } from '~/lib/utils'
-import { acceptQuestion, isBlocked, storyName, type Blockable, type StoryBlocker } from '~/utils/blockers'
+import { acceptQuestion, allBlockers, isBlocked, storyName, type Blockable, type StoryBlocker } from '~/utils/blockers'
 import { formDataToJson, jsonToFormData } from '~/utils/deserialise'
+import { isSettled } from '~/utils/story-position'
 import { applyBlockerOps, blockerIdOf, blockerOpKey, isBlockerOpKey, parseBlockerOp, type BlockerOp } from './blocker-ops'
 import { BlockerPicker, pickerKey } from './BlockerPicker'
 import { useBoardStories } from './BoardAccess'
@@ -22,7 +23,7 @@ interface Save {
 const UNSENT_MS = 1000
 
 /** What blocks a story, with changes still being saved. One per card, which hands it to the open story. */
-export function useBlocked(story: Pick<Story, 'id' | 'blockedReason' | 'blockers'>) {
+export function useBlocked(story: Pick<Story, 'id' | 'blockedReason' | 'blockers' | 'closedBlockers'>) {
 	const { open } = useBoardStories()
 	const submit = useSubmit()
 	const noteKey = `blocked-${story.id}`
@@ -62,7 +63,7 @@ export function useBlocked(story: Pick<Story, 'id' | 'blockedReason' | 'blockers
 		/** The note the board last heard, without one still being saved */
 		savedNote: story.blockedReason,
 		blockedReason: typeof note === 'string' || note === null ? note : story.blockedReason,
-		blockers: applyBlockerOps(story.blockers ?? [], open, pending),
+		blockers: applyBlockerOps(allBlockers(story), open, pending),
 		isSaving,
 		/** With the versions this one was typed over, the server refuses to replace anyone else's */
 		setNote: (reason: string | null, versions?: readonly string[]) =>
@@ -121,7 +122,7 @@ function RemoveButton({ label, onClick, disabled }: { label: string; onClick: ()
 function StoryRow({ story, isSaving, onRemove }: { story: StoryBlocker; isSaving?: boolean; onRemove?: () => void }) {
 	const { openStory } = useBoardStories()
 	const { label, textClass } = stateLook(story.state)
-	const isDone = story.state === 'accepted'
+	const isDone = isSettled(story.state)
 	return (
 		<li className='flex items-start gap-2 text-xs leading-5'>
 			<Link
@@ -141,7 +142,7 @@ function StoryRow({ story, isSaving, onRemove }: { story: StoryBlocker; isSaving
 				<span className='underline-offset-2 group-hover/link:underline'>{story.title}</span>
 			</Link>
 			<span className={cn('my-1 inline-flex shrink-0 items-center gap-1', textClass)}>
-				{isDone && <Check className='h-3 w-3' aria-hidden />}
+				{story.state === 'accepted' && <Check className='h-3 w-3' aria-hidden />}
 				{label}
 			</span>
 			{onRemove && <RemoveButton label={`Remove blocker ${storyName(story.number)}`} onClick={onRemove} disabled={isSaving} />}
@@ -151,11 +152,11 @@ function StoryRow({ story, isSaving, onRemove }: { story: StoryBlocker; isSaving
 
 const FOLDED = 5
 
-/** A long list folds to its first few, the ones still open before the accepted. */
+/** A long list folds to its first few, the ones still open before the accepted and closed. */
 function StoryRows({ stories, row }: { stories: readonly StoryBlocker[]; row: (story: StoryBlocker) => ReactNode }) {
 	const [showAll, setShowAll] = useState(false)
 	const folds = stories.length > FOLDED + 1
-	const first = [...stories].sort((a, b) => Number(a.state === 'accepted') - Number(b.state === 'accepted')).slice(0, FOLDED)
+	const first = [...stories].sort((a, b) => Number(isSettled(a.state)) - Number(isSettled(b.state))).slice(0, FOLDED)
 	const shown = folds && !showAll ? stories.filter(s => first.includes(s)) : stories
 	return (
 		<>
@@ -176,7 +177,7 @@ function StoryRows({ stories, row }: { stories: readonly StoryBlocker[]; row: (s
 	)
 }
 
-/** Red while something blocks the story; once every blocker is accepted it stays where it was, and says so. */
+/** Red while something blocks the story; once every blocker is accepted or closed it stays where it was, and says so. */
 function Panel({
 	blocked,
 	isDone,
@@ -333,7 +334,7 @@ export function BlockedField({
 /** The other direction: the open stories waiting for this one. */
 export function BlocksField({ storyId }: { storyId: string }) {
 	const { open } = useBoardStories()
-	const waiting = open.filter(s => s.blockers?.some(b => b.id === storyId))
+	const waiting = open.filter(s => allBlockers(s).some(b => b.id === storyId))
 	if (waiting.length === 0) return null
 	return (
 		<div className='border-t border-slate-700 px-3 py-1.5 @md:flex @md:items-start @md:gap-2'>

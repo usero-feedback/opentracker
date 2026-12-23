@@ -1,4 +1,4 @@
-import type { createTrackerDb, StoryState } from './tracker-db.server'
+import type { CloseRefusal, createTrackerDb, StoryState } from './tracker-db.server'
 
 export type StateDb = Pick<
 	ReturnType<typeof createTrackerDb>,
@@ -11,6 +11,8 @@ export type StateDb = Pick<
 	| 'deliverStory'
 	| 'acceptStory'
 	| 'rejectStory'
+	| 'closeStory'
+	| 'reopenStory'
 >
 
 // The one state change path (board, edit form, MCP); keeps icebox = unscheduled = no iteration and repairs a story that broke it.
@@ -20,6 +22,14 @@ export async function applyStoryState(
 	from: { state: StoryState; iteration: number | null },
 	to: StoryState,
 ): Promise<void> {
+	if (to === 'closed') {
+		await db.closeStory(storyId)
+		return
+	}
+	if (from.state === 'closed') {
+		if (to !== 'accepted') await db.reopenStory(storyId, to)
+		return
+	}
 	if (to === 'unscheduled') {
 		if (from.state !== 'unscheduled' || from.iteration !== null) await db.moveToIcebox(storyId)
 		return
@@ -51,6 +61,27 @@ export async function applyStoryState(
 		case 'rejected':
 			await db.rejectStory(storyId)
 			return
+	}
+}
+
+export const REOPEN_FIRST = 'This story is closed. Reopen it first.'
+
+/** Why a state can't be set, for the board and the MCP; null when it can. A closed story only reopens, so nobody restarts one unaware. */
+export function stateRefusal(from: StoryState, to: StoryState): string | null {
+	if (from === 'closed' && to !== 'closed' && to !== 'unscheduled') return REOPEN_FIRST
+	return from === 'accepted' && to === 'closed' ? closeRefusalText('accepted') : null
+}
+
+export function closeRefusalText(refusal: CloseRefusal): string {
+	switch (refusal) {
+		case 'notFound':
+			return 'Story not found'
+		case 'accepted':
+			return "This story is accepted, so it can't be closed."
+		case 'closed':
+			return 'This story is already closed.'
+		case 'busy':
+			return 'Someone else is changing this story. Try again.'
 	}
 }
 

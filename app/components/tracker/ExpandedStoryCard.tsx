@@ -30,7 +30,8 @@ const TaskTick = z.object({ type: z.literal('toggleTask'), storyId: z.string(), 
 const taskFetcherKey = (storyId: string, line: number) => `task-${storyId}-${line}`
 
 const STORY_TYPES = ['feature', 'bug', 'chore', 'release'] as const satisfies readonly StoryType[]
-const STORY_STATES = Object.keys(storyStateConfig) as StoryState[]
+// Close and Reopen have buttons of their own
+const STORY_STATES = (Object.keys(storyStateConfig) as StoryState[]).filter(s => s !== 'closed')
 const asStoryType = (value: string): StoryType => STORY_TYPES.find(t => t === value) ?? 'feature'
 const asStoryState = (value: string): StoryState => STORY_STATES.find(s => s === value) ?? 'unscheduled'
 
@@ -318,38 +319,42 @@ export function ExpandedStoryDetails({ story, blocked, allLabels, onClose }: Exp
 
 					<div className={rowClass}>
 						<span className={rowLabel}>State</span>
-						<Select
-							value={shownState}
-							onValueChange={v => {
-								if (v === 'accepted' && !confirmAcceptBlocked(blocked)) return
-								state.commit(v)
-							}}
-						>
-							<SelectTrigger
-								aria-label='State'
-								className={cn(
-									'h-9 w-32 text-xs border',
-									storyStateConfig[shownState].bgClass,
-									storyStateConfig[shownState].textClass,
-									'border-current/60',
-								)}
+						{story.state === 'closed' ? (
+							<span className='text-xs text-slate-300'>{storyStateConfig.closed.label}</span>
+						) : (
+							<Select
+								value={shownState}
+								onValueChange={v => {
+									if (v === 'accepted' && !confirmAcceptBlocked(blocked)) return
+									state.commit(v)
+								}}
 							>
-								<SelectValue />
-							</SelectTrigger>
-							<SelectContent>
-								{STORY_STATES.map(stateKey => {
-									const stateConfig = storyStateConfig[stateKey]
-									return (
-										<SelectItem key={stateKey} value={stateKey}>
-											<div className='flex items-center gap-2'>
-												<span className={cn('w-2 h-2 rounded-full', stateConfig.dotClass)} />
-												{stateConfig.label}
-											</div>
-										</SelectItem>
-									)
-								})}
-							</SelectContent>
-						</Select>
+								<SelectTrigger
+									aria-label='State'
+									className={cn(
+										'h-9 w-32 text-xs border',
+										storyStateConfig[shownState].bgClass,
+										storyStateConfig[shownState].textClass,
+										'border-current/60',
+									)}
+								>
+									<SelectValue />
+								</SelectTrigger>
+								<SelectContent>
+									{STORY_STATES.map(stateKey => {
+										const stateConfig = storyStateConfig[stateKey]
+										return (
+											<SelectItem key={stateKey} value={stateKey}>
+												<div className='flex items-center gap-2'>
+													<span className={cn('w-2 h-2 rounded-full', stateConfig.dotClass)} />
+													{stateConfig.label}
+												</div>
+											</SelectItem>
+										)
+									})}
+								</SelectContent>
+							</Select>
+						)}
 						<SaveMark status={state.status} error={state.error} field='State' />
 					</div>
 
@@ -514,7 +519,7 @@ export function ExpandedStoryDetails({ story, blocked, allLabels, onClose }: Exp
 				</div>
 
 				{/* Comments - lazy-loaded when story is expanded */}
-				<CommentSection storyId={story.id} comments={story.comments} commentCount={story.commentCount} />
+				<CommentSection storyId={story.id} state={story.state} comments={story.comments} commentCount={story.commentCount} />
 
 				<StoryHistory storyId={story.id} />
 			</div>

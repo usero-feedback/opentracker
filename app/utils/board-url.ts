@@ -61,6 +61,8 @@ export const withEpic = (search: string, epicId: string | null): string =>
 
 /** The view that shows the story a link names; the link's own view if the story is in it. */
 export function viewForStory({ view }: BoardUrl, story: { state: StoryState }, inEpic: boolean): BoardView {
+	// In no list, so it opens over the board
+	if (story.state === 'closed') return 'current'
 	if (view === 'epics' && inEpic) return view
 	if (story.state === 'accepted') return 'done'
 	return view === 'icebox' && story.state === 'unscheduled' ? 'icebox' : 'current'

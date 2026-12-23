@@ -1,3 +1,4 @@
+import { isSettled } from './story-position'
 import type { StoryState } from './tracker-db.server'
 
 /** A story another one waits for. */
@@ -17,9 +18,26 @@ export interface Blockable {
 	blockers?: readonly StoryBlocker[]
 }
 
-/** The stories it still waits for: a blocker is open until its story is accepted, and again if that is undone. */
+/** The stories it still waits for: a blocker is open until its story is accepted or closed, and again if that is undone. */
 export function openBlockers({ blockers = [] }: Pick<Blockable, 'blockers'>): StoryBlocker[] {
-	return blockers.filter(b => b.state !== 'accepted')
+	return blockers.filter(b => !isSettled(b.state))
+}
+
+/** A story as a page gets it. A tab opened before stories could close can't draw a closed blocker, so those come apart. */
+export interface SentBlockers {
+	blockers?: readonly StoryBlocker[]
+	closedBlockers?: readonly StoryBlocker[]
+}
+
+export function sendClosedApart<T extends { blockers?: StoryBlocker[] }>(story: T): T & { closedBlockers?: StoryBlocker[] } {
+	const closed = story.blockers?.filter(b => b.state === 'closed') ?? []
+	if (closed.length === 0) return story
+	return { ...story, blockers: story.blockers?.filter(b => b.state !== 'closed'), closedBlockers: closed }
+}
+
+/** Every blocker of a story a page got, by number. */
+export function allBlockers({ blockers = [], closedBlockers = [] }: SentBlockers): readonly StoryBlocker[] {
+	return closedBlockers.length === 0 ? blockers : [...blockers, ...closedBlockers].sort((a, b) => a.number - b.number)
 }
 
 export function isBlocked(story: Blockable): boolean {

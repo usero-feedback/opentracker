@@ -67,7 +67,7 @@ export function useBoardSearch(query: string, setQuery: (query: string) => void,
 	load.current = fetcher.load
 	const searching = isSearch(query)
 	const ask = useCallback(
-		() => void load.current(`/tracker/${projectId}/search?${new URLSearchParams({ q: query }).toString()}`),
+		() => void load.current(`/tracker/${projectId}/search?${new URLSearchParams({ q: query, closed: '1' }).toString()}`),
 		[projectId, query],
 	)
 	useEffect(() => {
@@ -233,6 +233,7 @@ export function SearchResults({
 	currentNumbers,
 	onOpen,
 	onIncludeDone,
+	onOnlyClosed,
 	onHelp,
 }: {
 	search: BoardSearch
@@ -243,6 +244,7 @@ export function SearchResults({
 	currentNumbers: ReadonlySet<number>
 	onOpen: (story: SearchRow) => void
 	onIncludeDone: () => void
+	onOnlyClosed: () => void
 	onHelp: () => void
 }) {
 	const { answer, previous, opened } = search
@@ -255,6 +257,7 @@ export function SearchResults({
 	const where = (story: SearchRow, named: readonly string[]) => {
 		// Its number here is on the row already
 		const wasPivotal = id !== null && named.includes(story.id) && story.number !== Number(id)
+		if (story.state === 'closed') return wasPivotal ? `Was Pivotal ${id}, now closed` : 'Closed'
 		if (wasPivotal) return `Was Pivotal ${id}, now in ${placeOf(story)}`
 		const isSaid = story.state === 'accepted' || story.state === 'unscheduled' || story.state === 'unstarted'
 		return `In ${placeOf(story)}${isSaid ? '' : `, ${stateLook(story.state).label.toLowerCase()}`}`
@@ -268,6 +271,8 @@ export function SearchResults({
 	const found = answer && 'rows' in answer ? answer : null
 	const shown = found ?? (answer === null && previous && 'rows' in previous ? previous : null)
 	const acceptedToo = found?.acceptedToo ?? 0
+	// A server from before stories could close sends none
+	const closedToo = found?.closedToo ?? 0
 	return (
 		<section aria-label='Search results' className='flex min-w-0 flex-1 flex-col overflow-hidden bg-slate-900/30'>
 			<div className='flex flex-wrap items-center gap-x-4 gap-y-1 border-b border-slate-700 px-3 py-2 text-xs text-slate-400'>
@@ -278,7 +283,13 @@ export function SearchResults({
 					{found && found.total > found.rows.length && `, the first ${found.rows.length} shown`}
 					{found && found.total === 0 && (
 						<>
-							{acceptedToo > 0 ? 'Only accepted stories match' : 'No stories match'}{' '}
+							{acceptedToo > 0 && closedToo > 0
+								? 'Only accepted and closed stories match'
+								: acceptedToo > 0
+									? 'Only accepted stories match'
+									: closedToo > 0
+										? 'Only closed stories match'
+										: 'No stories match'}{' '}
 							<span className='text-slate-200 wrap-anywhere'>{query}</span>
 						</>
 					)}
@@ -293,7 +304,16 @@ export function SearchResults({
 						{found && found.total > 0 && ' too'}
 					</button>
 				)}
-				{found && found.total === 0 && acceptedToo === 0 && (
+				{closedToo > 0 && (
+					<button
+						type='button'
+						onClick={onOnlyClosed}
+						className='rounded font-semibold text-slate-300 hover:text-slate-100 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-slate-400'
+					>
+						Show {closedToo.toLocaleString('en')} closed {closedToo === 1 ? 'story' : 'stories'}
+					</button>
+				)}
+				{found && found.total === 0 && acceptedToo === 0 && closedToo === 0 && (
 					<button
 						type='button'
 						onClick={onHelp}

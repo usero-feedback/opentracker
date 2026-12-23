@@ -13,15 +13,16 @@ import { HoldTyping } from './HoldTyping'
 import { useKeptFocus } from './open-fields'
 import { useComments } from './use-comments'
 import { UserAvatar, useCurrentUserName } from './UserAvatar'
-import type { Comment } from './types'
+import type { Comment, StoryState } from './types'
 
 interface CommentSectionProps {
 	storyId: string
+	state: StoryState
 	comments?: Comment[] // Optional - if undefined, comments will be lazy-loaded
 	commentCount: number // Always provided from the story's commentCount
 }
 
-type CommentsResponse = { success: true; comments: Comment[] } | { error: string }
+type CommentsResponse = { success: true; comments: Comment[] } | { success: true } | { error: string }
 
 function formatRelativeTime(date: Date): string {
 	const now = new Date()
@@ -38,7 +39,7 @@ function formatRelativeTime(date: Date): string {
 	return new Date(date).toLocaleDateString('en-GB', { day: 'numeric', month: 'short' })
 }
 
-export function CommentSection({ storyId, comments: initialComments, commentCount }: CommentSectionProps) {
+export function CommentSection({ storyId, state: storyState, comments: initialComments, commentCount }: CommentSectionProps) {
 	const { readOnly } = useBoardViewer()
 	// Keyed, so a card that moves while a comment posts still hears the answer
 	const fetcher = useFetcher<CommentsResponse>({ key: `comment-${storyId}` })
@@ -73,6 +74,8 @@ export function CommentSection({ storyId, comments: initialComments, commentCoun
 		const sent = posting.current
 		posting.current = null
 		if (sent === null) return
+		// Closed or reopened with nothing to say
+		if (sent === '' && answer && !('error' in answer)) return
 		if (answer && 'comments' in answer) write(afterSending(newComment, sent))
 		else setError(answer && 'error' in answer ? answer.error : 'Not saved')
 	}, [state, answer, formData])
@@ -96,6 +99,20 @@ export function CommentSection({ storyId, comments: initialComments, commentCoun
 		setError(null)
 		posting.current = newComment.trim()
 		void fetcher.submit(jsonToFormData({ type: 'addComment', storyId, content: posting.current }), { method: 'POST' })
+	}
+
+	const handleClose = () => {
+		if (isSubmitting) return
+		setError(null)
+		posting.current = newComment.trim()
+		void fetcher.submit(jsonToFormData({ type: 'close', storyId, content: posting.current }), { method: 'POST' })
+	}
+	// What is typed stays in the box
+	const handleReopen = () => {
+		if (isSubmitting) return
+		setError(null)
+		posting.current = ''
+		void fetcher.submit(jsonToFormData({ type: 'reopen', storyId }), { method: 'POST' })
 	}
 
 	const handleKeyDown = (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
@@ -184,14 +201,28 @@ export function CommentSection({ storyId, comments: initialComments, commentCoun
 											{error}
 										</span>
 									)}
-									<Button
-										type='submit'
-										size='sm'
-										disabled={!newComment.trim() || isSubmitting}
-										className='bg-blue-600 text-white hover:bg-blue-500 h-7 px-3 text-xs'
-									>
-										{isSubmitting ? 'Posting...' : 'Comment'}
-									</Button>
+									<div className='flex items-center gap-2'>
+										{storyState !== 'accepted' && (
+											<Button
+												type='button'
+												size='sm'
+												variant='ghost'
+												disabled={isSubmitting}
+												onClick={storyState === 'closed' ? handleReopen : handleClose}
+												className='h-7 px-3 text-xs'
+											>
+												{storyState === 'closed' ? 'Reopen' : newComment.trim() ? 'Close with comment' : 'Close'}
+											</Button>
+										)}
+										<Button
+											type='submit'
+											size='sm'
+											disabled={!newComment.trim() || isSubmitting}
+											className='bg-blue-600 text-white hover:bg-blue-500 h-7 px-3 text-xs'
+										>
+											{isSubmitting ? 'Posting...' : 'Comment'}
+										</Button>
+									</div>
 								</div>
 							</div>
 						</form>

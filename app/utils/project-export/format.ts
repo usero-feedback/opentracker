@@ -24,7 +24,16 @@ const labelName = z.string().trim().min(1).max(100)
 const person = z.string().max(500)
 
 export const STORY_TYPES = ['feature', 'bug', 'chore', 'release'] as const
-export const STORY_STATES = ['unscheduled', 'unstarted', 'started', 'finished', 'delivered', 'accepted', 'rejected'] as const
+export const STORY_STATES = [
+	'unscheduled',
+	'unstarted',
+	'started',
+	'finished',
+	'delivered',
+	'accepted',
+	'rejected',
+	'closed',
+] as const
 export const ACTOR_TYPES = ['person', 'agent', 'import', 'github'] as const
 
 export const ExportHistorySchema = z.object({

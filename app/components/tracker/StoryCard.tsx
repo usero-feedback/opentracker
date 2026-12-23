@@ -7,6 +7,7 @@ import { cn } from '~/lib/utils'
 import { jsonToFormData } from '~/utils/deserialise'
 import { blockedBy, blockedText } from '~/utils/blockers'
 import { labelChip } from '~/utils/label-colors'
+import { isSettled } from '~/utils/story-position'
 import { taskProgress } from '~/utils/tasks'
 import { useBoardPeople, useBoardViewer } from './BoardAccess'
 import { OwnerStack, useShownOwners } from './OwnerStack'
@@ -167,8 +168,8 @@ export function StoryCard({
 	const blocking = useBlocked(story)
 	const blocked = blockedText(blocking)
 
-	// Accepted stories are locked, as in Pivotal
-	const canDrag = !readOnly && draggable && story.state !== 'accepted'
+	// Accepted stories are locked, as in Pivotal, and closed ones are in no list
+	const canDrag = !readOnly && draggable && !isSettled(story.state)
 	const { attributes, listeners, setNodeRef, setActivatorNodeRef, transform, transition, isDragging } = useSortable({
 		id: story.id,
 		data: {
@@ -375,6 +376,7 @@ export function StoryCard({
 					<div className='ml-auto flex items-center gap-1 shrink-0' onClick={e => e.stopPropagation()}>
 						{proofUrl && !rejecting && <ProofLink url={proofUrl} />}
 						{!rejecting && <OwnerStack owners={owners} meId={meId} />}
+						{story.state === 'closed' && <ReadOnlyState state={story.state} />}
 						{rejecting ? null : story.state === 'delivered' ? (
 							<>
 								<button

@@ -12,7 +12,7 @@ type TrackerDb = ReturnType<typeof createTrackerDb>
 type RevertResult = { ok: true } | { error: string; status: number }
 
 const StoryTypeValue = z.enum(['feature', 'bug', 'chore', 'release'])
-const StoryStateValue = z.enum(['unscheduled', 'unstarted', 'started', 'finished', 'delivered', 'accepted', 'rejected'])
+const StoryStateValue = z.enum(['unscheduled', 'unstarted', 'started', 'finished', 'delivered', 'accepted', 'rejected', 'closed'])
 const PointsValue = z.coerce.number().int().min(0)
 // An imported file can put any text in a story's history, so old values pass the checks an edit does
 const DeadlineValue = deadlineArg.nullable()

@@ -1,9 +1,9 @@
-import { MAX_BLOCKERS, waitChain, waitsOf, type StoryBlocker } from '~/utils/blockers'
+import { allBlockers, MAX_BLOCKERS, waitChain, waitsOf, type SentBlockers, type StoryBlocker } from '~/utils/blockers'
 
 /** The most stories listed at once; typing narrows the rest */
 const MAX_LISTED = 50
 
-type PickableStory = StoryBlocker & { blockers?: readonly StoryBlocker[] }
+type PickableStory = StoryBlocker & SentBlockers
 
 export type BlockerOption =
 	/** No text removes the note */
@@ -52,7 +52,7 @@ export function blockerOptions({
 }): BlockerOption[] {
 	const text = query.trim()
 	if (editingNote) return [{ kind: 'note', text }]
-	const waits = waitsOf(stories.flatMap(s => (s.blockers ?? []).map(b => [s.id, b.id] as const)))
+	const waits = waitsOf(stories.flatMap(s => allBlockers(s).map(b => [s.id, b.id] as const)))
 	// A story still being created has no number yet
 	const others = stories.filter(s => s.id !== storyId && s.number !== 0)
 	const found = findStories(others, query)

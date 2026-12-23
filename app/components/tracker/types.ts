@@ -53,6 +53,8 @@ export interface TrackerLoaderData {
 	linkedNumber: number | null
 	/** That story itself when none of the lists above has it: one accepted in an earlier iteration */
 	linkedStory: Story | null
+	/** That story when it is closed, so in no list. Apart from linkedStory, as a tab opened before stories could close can't draw it; missing from a server that old */
+	closedStory?: Story | null
 	/** ?story= names a story this project doesn't have; existed once, or never did */
 	missingStory: { number: number | null; existed: boolean } | null
 	/** Everyone on the project for the owner and requester pickers; empty for viewers and the public */

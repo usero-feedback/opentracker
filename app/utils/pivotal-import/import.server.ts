@@ -58,7 +58,7 @@ const ImportStorySchema = z
 		title: z.string().trim().min(1).max(5000),
 		description: z.string().max(IMPORT_TEXT_MAX),
 		type: z.enum(['feature', 'bug', 'chore', 'release']),
-		state: z.enum(['unscheduled', 'unstarted', 'started', 'finished', 'delivered', 'accepted', 'rejected']),
+		state: z.enum(['unscheduled', 'unstarted', 'started', 'finished', 'delivered', 'accepted', 'rejected', 'closed']),
 		// Checked against the project's own scale when the chunk is saved
 		points: z
 			.number()
@@ -190,7 +190,7 @@ export function placement(
 	calendar: IterationCalendar,
 	now: Date,
 ): { iteration: number | null; acceptedAt: Date | null } {
-	if (story.state === 'unscheduled') return { iteration: null, acceptedAt: null }
+	if (story.state === 'unscheduled' || story.state === 'closed') return { iteration: null, acceptedAt: null }
 	if (story.state !== 'accepted') return { iteration: iterationNumberAt(calendar, now), acceptedAt: null }
 	const acceptedAt = story.acceptedAt ? new Date(story.acceptedAt) : now
 	return { iteration: iterationNumberAt(calendar, acceptedAt), acceptedAt }

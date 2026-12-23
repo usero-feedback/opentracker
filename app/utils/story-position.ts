@@ -13,6 +13,13 @@ export function isCurrentColumnState(state: StoryState): boolean {
 	return (CURRENT_COLUMN_STATES as readonly StoryState[]).includes(state)
 }
 
+/** Nobody has anything left to do: it is done, or it won't be. Neither column shows them and neither blocks another story. */
+export const SETTLED_STATES = ['accepted', 'closed'] as const satisfies readonly StoryState[]
+
+export function isSettled(state: string): boolean {
+	return (SETTLED_STATES as readonly string[]).includes(state)
+}
+
 export const WORK_IN_PROGRESS_STATES = ['started', 'finished', 'delivered', 'rejected'] as const satisfies readonly StoryState[]
 
 export function isWorkInProgress(state: string): boolean {
@@ -45,6 +52,7 @@ const STATE_PRIORITY: Record<StoryState, number> = {
 	unstarted: 4,
 	unscheduled: 99,
 	accepted: 99,
+	closed: 99,
 }
 
 interface Positioned {
