@@ -86,8 +86,8 @@ export default function Privacy() {
 						<Rows>
 							<Row name='Your account'>
 								<p>
-									Your email address and when the account was created and last changed. If you set a password, only a salted hash
-									of it is stored.
+									Your email address, your name if you add one on your profile, and when the account was created and last changed.
+									If you set a password, only a salted hash of it is stored.
 								</p>
 							</Row>
 							<Row name='Your boards'>
@@ -161,7 +161,7 @@ export default function Privacy() {
 					<Section id='visible' title='Who can see your boards'>
 						<Rows>
 							<Row name='Private boards'>
-								<p>The people on them. They can see each other's email addresses.</p>
+								<p>The people on them. They can see each other's names and email addresses.</p>
 							</Row>
 							<Row name='Public boards'>
 								<p>
@@ -169,8 +169,9 @@ export default function Privacy() {
 									epics and history without an account. Search engines can list them.
 								</p>
 								<p>
-									Visitors see initials for story owners and no names on comments. In the history, old titles and descriptions are
-									hidden. Text typed into a story or comment shows as written, so any name or email address in it is public too.
+									Visitors see initials for story owners, taken from their email addresses, and no names on comments. In the
+									history, old titles and descriptions are hidden. Text typed into a story or comment shows as written, so any
+									name or email address in it is public too.
 								</p>
 							</Row>
 							<Row name='Agents and scripts'>
@@ -178,8 +179,8 @@ export default function Privacy() {
 							</Row>
 							<Row name='Webhooks'>
 								<p>
-									An owner can have a board's changes sent to a URL they choose. That includes comments and the email addresses of
-									story owners.
+									An owner can have a board's changes sent to a URL they choose. That includes comments, the email addresses of
+									story owners and the name of whoever made the change.
 								</p>
 							</Row>
 						</Rows>
@@ -194,7 +195,8 @@ export default function Privacy() {
 							<Row name='Amazon SES'>
 								<p>
 									Sends invite and password reset emails. It receives the recipient's address and the message. An invite has the
-									board's name and the part of the inviter's email address before the @.
+									board's name and the inviter's name and email address, or only the part before the @ if they haven't added a
+									name.
 								</p>
 							</Row>
 							<Row name='Google Analytics'>

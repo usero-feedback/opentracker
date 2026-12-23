@@ -9,6 +9,7 @@ Shipped something people will notice? Add a line under today's date, newest date
 
 ## 2026-12-23
 
+- Set the name your team sees, on your profile page. History and comments now say whose agent it was as well.
 - Block a story with other stories, or with a note. A story stops blocking once it's accepted. A note stays until you remove it.
 - Small grey text, labels and buttons are easier to read. A label in any colour, even black or navy, now shows up on its card.
 

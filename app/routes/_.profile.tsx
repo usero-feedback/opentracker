@@ -6,6 +6,7 @@ import { z } from 'zod'
 import { ApiKeysSection, duplicateKeyNameMessage, KEY_NAME_MAX } from '~/components/ApiKeysSection'
 import { RHFError } from '~/components/ErrorText'
 import { GeneralErrorBoundary } from '~/components/GeneralErrorBoundary'
+import { NameForm, type NameAnswer } from '~/components/NameForm'
 import { PasswordInput } from '~/components/PasswordInput'
 import { StatusButton } from '~/components/StatusButton'
 import { Button } from '~/components/ui/button'
@@ -19,6 +20,7 @@ import { createApiKey, renameApiKey } from '~/utils/api-key-create.server'
 import { getPrisma } from '~/utils/db.server'
 import { deserialise, jsonToFormData } from '~/utils/deserialise'
 import { normaliseEmail } from '~/utils/members.server'
+import { PersonNameSchema } from '~/utils/person-name'
 import { routes } from '~/utils/routes'
 import {
 	createUserSessionAndRedirect,
@@ -67,6 +69,11 @@ const ActionSchema = z.discriminatedUnion('type', [
 		type: z.literal('setPassword'),
 		newPassword: PasswordSchema,
 	}),
+	// Checked in the action, whose answer says what is wrong with it
+	z.object({
+		type: z.literal('setName'),
+		name: z.string(),
+	}),
 	z.object({
 		type: z.literal('createApiKey'),
 		name: KeyNameSchema,
@@ -91,6 +98,7 @@ export const loader = async ({ request, context }: LoaderFunctionArgs) => {
 		select: {
 			id: true,
 			email: true,
+			name: true,
 			password: true,
 			googleId: true,
 			createdAt: true,
@@ -111,6 +119,7 @@ export const loader = async ({ request, context }: LoaderFunctionArgs) => {
 		user: {
 			id: dbUser.id,
 			email: dbUser.email,
+			name: dbUser.name,
 			hasPassword: dbUser.password !== '',
 			googleConnected: dbUser.googleId !== null,
 			createdAt: dbUser.createdAt.toISOString(),
@@ -133,7 +142,15 @@ export const action = ({ request, context }: ActionFunctionArgs) =>
 
 			const parsed = await deserialise(request, ActionSchema)
 
-			if (parsed.type === 'createApiKey') {
+			if (parsed.type === 'setName') {
+				const name = PersonNameSchema.safeParse(parsed.name)
+				if (!name.success) return { nameError: name.error.issues[0].message } satisfies NameAnswer
+				const savedName = name.data === '' ? null : name.data
+				const sessionVersion = sessionVersionOf(await getUserSession(request, context))
+				const { count } = await prisma.user.updateMany({ where: { id: user.id, sessionVersion }, data: { name: savedName } })
+				if (count === 0) return redirect(getLoginRedirectString(request, routes.userProfile))
+				return { savedName } satisfies NameAnswer
+			} else if (parsed.type === 'createApiKey') {
 				const sessionVersion = sessionVersionOf(await getUserSession(request, context))
 				const created = await createApiKey(prisma, { id: user.id, sessionVersion }, parsed.name)
 				if ('sessionEnded' in created) return redirect(getLoginRedirectString(request, routes.userProfile))
@@ -373,6 +390,8 @@ export default function ProfilePage() {
 			)}
 
 			<ApiKeysSection apiKeys={apiKeys} mcpUrl={mcpUrl} />
+
+			<NameForm email={user.email} name={user.name} />
 
 			{/* Profile Form */}
 			<Card>
