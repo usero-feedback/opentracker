@@ -230,6 +230,8 @@ describe('board action by role', () => {
 			reorder: { type: 'reorder', storyId, order: 5, column: 'icebox' },
 			setVelocity: { type: 'setVelocity', velocity: 3 },
 			addComment: { type: 'addComment', storyId, content: 'Hello' },
+			close: { type: 'close', storyId, content: 'Not now' },
+			reopen: { type: 'reopen', storyId },
 			setPublic: { type: 'setPublic', isPublic: false },
 			setBlocked: { type: 'setBlocked', storyId, reason: 'Waiting' },
 			addBlocker: { type: 'addBlocker', storyId, blocker: otherId },

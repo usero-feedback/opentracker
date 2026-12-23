@@ -172,6 +172,9 @@ async function seedProject(userId: string): Promise<string> {
 		prisma.story.create({
 			data: { ...base, number: 12, title: 'v1.0', type: 'release', state: 'unstarted', deadline: '2025-06-30', position: 4 },
 		}),
+		prisma.story.create({
+			data: { ...base, number: 13, title: 'Not doing', type: 'feature', state: 'closed', points: 3, iteration: 4, position: 5 },
+		}),
 	])
 	const [, started] = stories
 	// The first waits for a story further down the file, the second for one that no longer blocks
@@ -254,8 +257,9 @@ describe('full project export', () => {
 		const sourceId = await seedProject(owner.id)
 		const first = await exportProject(sourceId)
 		expect(first.file).toMatchObject({ format: 'opentracker-export', version: 1, exportedAt: NOW.toISOString() })
-		expect(first.file.stories.map(s => s.number)).toEqual([1, 3, 7, 12])
-		expect(first.file.stories.map(s => s.blockedBy)).toEqual([[12], [1, 7], [], []])
+		expect(first.file.stories.map(s => s.number)).toEqual([1, 3, 7, 12, 13])
+		expect(first.file.stories.map(s => s.blockedBy)).toEqual([[12], [1, 7], [], [], []])
+		expect(first.file.stories[4]).toMatchObject({ state: 'closed', iteration: 4, position: 5 })
 		const started = first.file.stories[1]
 		expect(started).toMatchObject({
 			startedBy: 'claude-laptop',
