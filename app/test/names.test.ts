@@ -241,6 +241,21 @@ describe('whose agent it was, in history', () => {
 		}
 	})
 
+	it('says it on blocker lines too, and a visitor still sees "Agent"', async () => {
+		const other = String(okOf(await runTool(createStory, { projectId, title: 'First' }, agent)).id)
+		await runTool(updateStory, { projectId, storyId, blockedBy: [other], blockedReason: 'Waiting for a key' }, agent)
+		const lines = async (who: Who | null) =>
+			(await history(who)).entries.flatMap(e => (e.field.startsWith('block') ? [[e.field, e.person, e.actor]] : [])).sort()
+		expect(await lines('ana')).toEqual([
+			['blockedReason', 'sam.q84', 'claude code'],
+			['blocker', 'sam.q84', 'claude code'],
+		])
+		expect(await lines(null)).toEqual([
+			['blockedReason', null, 'Agent'],
+			['blocker', null, 'Agent'],
+		])
+	})
+
 	it('shows the agent alone once its key is deleted, and the comment as its author’s', async () => {
 		const spare = await mcpContext(prisma, users.sam, 'spare laptop')
 		await runTool(updateStory, { projectId, storyId, title: 'Tax v2' }, spare)
