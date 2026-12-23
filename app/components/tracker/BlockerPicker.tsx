@@ -178,7 +178,7 @@ export function BlockerPicker(props: BlockerPickerProps) {
 						onClose(false)
 					}
 				}}
-				placeholder='Find a story or type a note'
+				placeholder={editingNote ? 'Type a note' : 'Find a story or type a note'}
 				className='w-full border-b border-slate-500 bg-slate-800 px-3 py-2 text-base text-slate-100 placeholder:text-slate-400 focus:outline-none md:text-xs'
 			/>
 			{typed.overtaken && (
