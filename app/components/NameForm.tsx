@@ -75,7 +75,7 @@ export function NameForm({ email, name }: Person) {
 						) : isSaved ? (
 							<span className='text-emerald-300'>Saved</span>
 						) : (
-							`People on your boards see this instead of ${emailName(email)}.`
+							'Shown to your team. Invites add your email.'
 						)}
 					</p>
 				</form>

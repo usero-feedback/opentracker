@@ -80,12 +80,15 @@ test('a name set on the profile shows on the board and in history and comments, 
 })
 
 test('a name that can’t be used says why, and an empty one goes back to the email', async ({ page }) => {
-	const { email } = await signupFreshUser(page)
+	await signupFreshUser(page)
 	const note = page.locator('#name-note')
 	await saveName(page, '<b>Zoe</b>')
 	await expect(note).toHaveText("Use letters, numbers, spaces and . , ' - only.")
 	await page.getByLabel('Your name').fill('Zoe')
-	await expect(note).toHaveText(`People on your boards see this instead of ${email.split('@')[0]}.`)
+	await expect(note).toHaveText('Shown to your team. Invites add your email.')
+	// One line, on the narrowest phone too
+	await page.setViewportSize({ width: 375, height: 800 })
+	expect((await note.boundingBox())?.height).toBeLessThan(24)
 	await page.getByRole('button', { name: 'Save name' }).click()
 	await expect(note).toHaveText('Saved')
 	await page.reload()

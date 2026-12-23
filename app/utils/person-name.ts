@@ -6,6 +6,7 @@ export interface Person {
 	name: string | null
 }
 
+/** For team-names.server.ts, which decides who is told a name, and members.server.ts; team-names.test.ts keeps it out of anywhere else. */
 export const PERSON_SELECT = { email: true, name: true } as const
 
 /** "will" for will@example.com: what someone without a name is called, and all that MCP, REST and webhooks said before names. */
@@ -36,7 +37,23 @@ export const NAME_MAX = 50
 const NOT_ALLOWED = "Use letters, numbers, spaces and . , ' - only."
 // No @, brackets or spaced dots: "octocat (GitHub)" and "Sam · claude code" mean something on a card
 const ALLOWED = /^[\p{L}\p{M}\p{N} .,'’·-]+$/u
-const LOOSE_DOT = /(^| )·|·( |$)/
+// ꞏ and ᐧ are letters to Unicode and look like the dot
+const LOOSE_DOT = /(^| )·|·( |$)|[\uA78F\u1427]/
+// What the board calls whoever made a change when it isn't naming them, and "me" in a search
+const BOARD_WORDS: ReadonlySet<string> = new Set([
+	'you',
+	'me',
+	'agent',
+	'someone',
+	'unknown',
+	'pivotalimport',
+	'import',
+	'github',
+	'owner',
+	'member',
+	'viewer',
+])
+const isBoardWord = (name: string) => BOARD_WORDS.has(name.toLowerCase().replace(/[^\p{L}\p{N}]/gu, ''))
 // Accents piled up on one letter spill over the lines around it
 const PILED_MARKS = /^\p{M}|\p{M}{4}/u
 
@@ -63,5 +80,6 @@ export const PersonNameSchema = z
 				name =>
 					name === '' || (ALLOWED.test(name) && /[\p{L}\p{N}]/u.test(name) && !LOOSE_DOT.test(name) && !PILED_MARKS.test(name)),
 				NOT_ALLOWED,
-			),
+			)
+			.refine(name => !isBoardWord(name), 'The board uses that word itself. Pick another name.'),
 	)

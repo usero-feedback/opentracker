@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { matchesQuery } from '~/components/tracker/PeoplePicker'
 import { isGitHubName } from '~/github/actor'
-import { emailInitials, initialsOf } from './owners'
+import { called, emailInitials, initialsOf } from './owners'
 import { displayName, emailName, NAME_MAX, nameTooltip, nameWithEmail, PersonNameSchema } from './person-name'
 import { isPersonNamed } from './story-search.server'
 
@@ -62,11 +62,33 @@ describe('a name as typed', () => {
 		'octocat (GitHub)',
 		'Sam · claude code',
 		'· Sam',
+		'Sam \uA78F claude code',
+		'Sam\u1427claude code',
 		'...',
 		'\u0301Sam',
 		'S\u0316\u0317\u0318\u0319am',
 		'Sam 🎿',
 	])('can’t be %s', name => expect(refusal(name)).toBe("Use letters, numbers, spaces and . , ' - only."))
+
+	it.each([
+		'You',
+		'agent',
+		'Pivotal import',
+		'PIVOTAL-IMPORT',
+		'Someone.',
+		'GitHub',
+		'Owner',
+		'member',
+		'Viewer',
+		'Me',
+		'Unknown',
+	])('can’t be %s, which the board says itself', name =>
+		expect(refusal(name)).toBe('The board uses that word itself. Pick another name.'),
+	)
+
+	it('can hold one of those words', () => {
+		for (const name of ['You Li', 'Agent Smith', 'Mei']) expect(saved(name)).toBe(name)
+	})
 
 	it(`holds ${NAME_MAX} characters, counted as people do`, () => {
 		expect(saved('𠮷'.repeat(NAME_MAX))).toBe('𠮷'.repeat(NAME_MAX))
@@ -85,9 +107,11 @@ describe('finding someone', () => {
 
 	it('takes the name, any word of it, its initials, and the email as before', () => {
 		for (const typed of ['Sam Lee', 'sam', 'lee', 'SL', 'sl84', 'sl', 'sl84@example.com']) {
-			expect(isPersonNamed(sam, typed), typed).toBe(true)
+			expect(isPersonNamed(sam.email, called(sam), typed), typed).toBe(true)
 		}
-		for (const typed of ['am', 'example', 'Sam Smith']) expect(isPersonNamed(sam, typed), typed).toBe(false)
+		for (const typed of ['am', 'example', 'Sam Smith']) {
+			expect(isPersonNamed(sam.email, called(sam), typed), typed).toBe(false)
+		}
 	})
 
 	it('does the same in the owner and requester pickers', () => {
