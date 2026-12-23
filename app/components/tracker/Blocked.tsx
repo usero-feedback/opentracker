@@ -1,5 +1,5 @@
 import { Check, OctagonX, Plus, X } from 'lucide-react'
-import { startTransition, useRef, useState, type ReactNode } from 'react'
+import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { Link, useFetcher, useFetchers, useSubmit } from 'react-router'
 import { cn } from '~/lib/utils'
 import { acceptQuestion, isBlocked, storyName, type Blockable, type StoryBlocker } from '~/utils/blockers'
@@ -13,6 +13,14 @@ import type { Story } from './types'
 
 type Change = BlockerOp | { type: 'setBlocked'; storyId: string; reason: string | null; versions?: readonly string[] }
 
+/** Shown until a board newer than the one it was made on is drawn */
+interface Save {
+	change: Change
+	over: object
+	done: boolean
+}
+const UNSENT_MS = 1000
+
 /** What blocks a story, with changes still being saved. One per card, which hands it to the open story. */
 export function useBlocked(story: Pick<Story, 'id' | 'blockedReason' | 'blockers'>) {
 	const { open } = useBoardStories()
@@ -24,19 +32,24 @@ export function useBlocked(story: Pick<Story, 'id' | 'blockedReason' | 'blockers
 		return parseBlockerOp(formDataToJson(f.formData)) ?? []
 	})
 	// A finished save leaves the fetchers before its reloaded board is drawn, which would blink the change away
-	const [sent, setSent] = useState<Change[]>([])
+	const [saves, setSaves] = useState<Save[]>([])
+	const sent = saves.map(s => s.change)
+	useEffect(() => {
+		if (saves.some(s => s.done && s.over !== story)) setSaves(prev => prev.filter(s => !s.done || s.over === story))
+	}, [saves, story])
 	const sentOps = sent.filter(change => change.type !== 'setBlocked')
 	const pending = [...inFlight.filter(op => !sentOps.some(s => blockerOpKey(s) === blockerOpKey(op))), ...sentOps]
 	const isSaving = (id: string) => pending.some(op => blockerIdOf(op) === id)
 	const save = (change: Change) => {
-		setSent(prev => [...prev, change])
+		setSaves(prev => [...prev, { change, over: story, done: false }])
 		void submit(jsonToFormData(change), {
 			method: 'POST',
 			navigate: false,
 			fetcherKey: change.type === 'setBlocked' ? noteKey : blockerOpKey(change),
 		}).finally(() => {
-			// In a transition, as the router's own updates are, so it goes together with the board that has the change
-			startTransition(() => setSent(prev => prev.filter(c => c !== change)))
+			setSaves(prev => prev.map(s => (s.change === change ? { ...s, done: true } : s)))
+			// A save that never reached the server brings no new board
+			setTimeout(() => setSaves(prev => prev.filter(s => s.change !== change)), UNSENT_MS)
 		})
 	}
 	const saveOp = (op: BlockerOp) => {

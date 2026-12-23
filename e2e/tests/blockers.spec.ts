@@ -214,7 +214,7 @@ test.describe('Typing what blocks a story', () => {
 	test.beforeEach(() => test.setTimeout(60_000))
 
 	/** A board with Launch open, and more stories by title and state. */
-	async function open(page: Page, others: Record<string, string> = {}, note?: string) {
+	async function open(page: Page, others: Record<string, string> = {}, note?: string, isLive = true) {
 		await signupFreshUser(page)
 		const projectId = await createProject(page, `Typing ${Date.now()}`)
 		const key = await createApiKey(page)
@@ -224,7 +224,13 @@ test.describe('Typing what blocks a story', () => {
 		const made: Record<string, z.infer<typeof Saved>> = {}
 		for (const [title, state] of Object.entries(others)) made[title] = await add(title, state)
 		if (note !== undefined) await agent('update_story', { storyId: launch.id, blockedReason: note })
-		await openBoard(page, projectId, `?story=${launch.number}`)
+		if (isLive) await openBoard(page, projectId, `?story=${launch.number}`)
+		else {
+			// The page's end of the socket never opens, so it hears of nothing
+			await page.routeWebSocket(/\/live$/, () => {})
+			await page.goto(`/tracker/${projectId}?story=${launch.number}`)
+			await waitForHydration(page)
+		}
 		const card = story(page, 'Launch')
 		const Read = z.object({ blockedReason: z.string().nullable(), blockedBy: z.array(z.object({ number: z.number() })) })
 		return {
@@ -375,8 +381,7 @@ test.describe('Typing what blocks a story', () => {
 	})
 
 	test('a note typed before hearing of a teammate’s is refused and kept', async ({ page }) => {
-		await page.routeWebSocket(/\/live$/, () => {})
-		const { card, mark, picker, change, saved } = await open(page)
+		const { card, mark, picker, change, saved } = await open(page, {}, undefined, false)
 		await mark.click()
 		await picker.fill('Mine')
 		await change({ blockedReason: 'Theirs' })
