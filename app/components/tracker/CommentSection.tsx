@@ -4,7 +4,9 @@ import { Loader2, MessageSquare } from 'lucide-react'
 import { Textarea } from '~/components/ui/textarea'
 import { Button } from '~/components/ui/button'
 import { Markdown } from '~/components/ui/markdown'
+import { startedByNames } from '~/utils/agent-presence'
 import { formDataToJson, jsonToFormData } from '~/utils/deserialise'
+import { nameTooltip } from '~/utils/person-name'
 import { afterSending, clearDraft, readDraft, writeDraft } from '~/utils/story-drafts'
 import { useBoardPeople, useBoardViewer } from './BoardAccess'
 import { HoldTyping } from './HoldTyping'
@@ -141,9 +143,7 @@ export function CommentSection({ storyId, comments: initialComments, commentCoun
 					{comments !== null && comments.length > 0 && (
 						<div className='space-y-0 mb-4' aria-label='Comments'>
 							{comments.map(comment => (
-								<CommentRow key={comment.id} author={comment.author} time={formatRelativeTime(comment.createdAt)}>
-									{comment.content}
-								</CommentRow>
+								<CommentRow key={comment.id} comment={comment} />
 							))}
 						</div>
 					)}
@@ -202,17 +202,25 @@ export function CommentSection({ storyId, comments: initialComments, commentCoun
 	)
 }
 
-function CommentRow({ author, time, children }: { author: string | null; time: string; children: string }) {
+function CommentRow({ comment }: { comment: Comment }) {
+	const { author, authorEmail, agent, content, createdAt } = comment
+	// A key named like its owner is said once. A server older than this tab sends no agent
+	const names = author ? startedByNames(author, agent ?? author) : null
 	return (
 		<div className='flex gap-3 py-3 border-b border-slate-700/50 last:border-b-0'>
 			<UserAvatar name={author} />
 			<div className='flex-1 min-w-0'>
 				<div className='flex items-baseline gap-2'>
-					{author && <span className='text-xs font-medium text-slate-300 truncate'>{author}</span>}
-					<span className='text-[10px] text-slate-500 shrink-0'>{time}</span>
+					{names && (
+						<span className='truncate text-xs font-medium text-slate-300' title={nameTooltip(author, authorEmail)}>
+							<bdi>{names.lead}</bdi>
+							{names.agent !== null && <span className='font-normal text-slate-400'> · {names.agent}</span>}
+						</span>
+					)}
+					<span className='text-[10px] text-slate-500 shrink-0'>{formatRelativeTime(createdAt)}</span>
 				</div>
 				<div className='mt-1 text-sm text-slate-300 leading-relaxed'>
-					<Markdown>{children}</Markdown>
+					<Markdown>{content}</Markdown>
 				</div>
 			</div>
 		</div>

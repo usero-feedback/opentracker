@@ -3,6 +3,8 @@ import { githubLoginOf, githubName } from '~/github/actor'
 import { queueStoryWebhooks, queueWebhook } from '~/webhooks/queue.server'
 import { keyDisplayName } from './agent-presence'
 import { seesNames, type BoardAccess, type MemberRole } from './board-access'
+import { readChunks } from './id-chunks'
+import { displayName, PERSON_SELECT, type Person } from './person-name'
 import { EVENT_ROWS_PER_INSERT, REMOVAL_ROWS_PER_INSERT, splitEvery } from './pivotal-import/chunks'
 import { isStoryField, type StoryField } from './story-fields'
 import { forTeam, forVisitors, moveText } from './story-moves'
@@ -173,13 +175,50 @@ export interface StoredEvent {
 	createdAt: Date
 }
 
-/** A renamed key shows its name now on every change it made; a revoked one keeps the name recorded at the time. */
-export async function withKeyNames<T extends StoredEvent>(prisma: PrismaClient, events: T[]): Promise<T[]> {
-	const keyIds = [...new Set(events.flatMap(e => (e.actorKeyId === null ? [] : [e.actorKeyId])))]
-	if (keyIds.length === 0) return events
-	const keys = await prisma.apiKey.findMany({ where: { id: { in: keyIds } }, select: { id: true, name: true } })
-	const names = new Map(keys.map(k => [k.id, k.name]))
-	return events.map(e => ({ ...e, actorLabel: names.get(e.actorKeyId ?? '') ?? e.actorLabel }))
+export interface NamedEvent extends StoredEvent {
+	/** The account behind it now; for an agent, whoever its key belongs to. Null when there is none or we can't be sure */
+	person: Person | null
+}
+
+/** When each of these stories last came from a JSON import. It matches keys by name alone, so an agent from before proves nobody. */
+export async function importTimes(prisma: PrismaClient, storyIds: readonly string[]): Promise<Map<string, Date>> {
+	const imports = await readChunks([...new Set(storyIds)], chunk =>
+		prisma.storyEvent.groupBy({
+			by: ['storyId'],
+			where: { storyId: { in: chunk }, field: 'imported' },
+			_max: { createdAt: true },
+		}),
+	)
+	return new Map(imports.flatMap(i => (i._max.createdAt ? [[i.storyId, i._max.createdAt]] : [])))
+}
+
+/** A renamed key shows its name now on every change it made; a revoked one keeps the name recorded at the time, and names nobody. */
+export async function withActors<T extends StoredEvent & { storyId: string }>(
+	prisma: PrismaClient,
+	events: T[],
+): Promise<Array<T & NamedEvent>> {
+	const byAgents = events.filter(e => e.actorKeyId !== null)
+	const keyIds = [...new Set(byAgents.flatMap(e => e.actorKeyId ?? []))]
+	const userIds = [...new Set(events.flatMap(e => (e.actorKeyId === null ? (e.actorUserId ?? []) : [])))]
+	const [keyRows, userRows, importedAt] = await Promise.all([
+		readChunks(keyIds, chunk =>
+			prisma.apiKey.findMany({ where: { id: { in: chunk } }, select: { id: true, name: true, user: { select: PERSON_SELECT } } }),
+		),
+		readChunks(userIds, chunk => prisma.user.findMany({ where: { id: { in: chunk } }, select: { id: true, ...PERSON_SELECT } })),
+		importTimes(
+			prisma,
+			byAgents.map(e => e.storyId),
+		),
+	])
+	const keys = new Map(keyRows.map(k => [k.id, k]))
+	const users = new Map(userRows.map(({ id, email, name }) => [id, { email, name }]))
+	return events.map(e => {
+		if (e.actorKeyId === null) return { ...e, person: users.get(e.actorUserId ?? '') ?? null }
+		const key = keys.get(e.actorKeyId)
+		const imported = importedAt.get(e.storyId)
+		const isSure = imported === undefined || imported < e.createdAt
+		return { ...e, actorLabel: key?.name ?? e.actorLabel, person: isSure ? (key?.user ?? null) : null }
+	})
 }
 
 /** The GitHub login behind a recorded change, or null when something else made it. */
@@ -198,6 +237,13 @@ export interface HistoryEntry {
 	valuesHidden: boolean
 	actor: string
 	actorKind: ActorKind
+	// The three below are null for the public, and missing from a server older than this tab
+	/** Whose agent the actor is; null for anyone else and when we can't be sure */
+	person?: string | null
+	/** The email behind a name someone chose */
+	email?: string | null
+	/** The name the owner or requester in the value chose; its email is the value itself */
+	valueName?: string | null
 	at: string
 	revertible: boolean
 }
@@ -261,6 +307,8 @@ export interface HistoryReader {
 	userId: string | null
 	/** Each member's role now, for the labels the public sees instead of names */
 	roles: ReadonlyMap<string, MemberRole>
+	/** Names members chose, by email. Members only: an imported file can hold anyone's email, and must not reveal their name */
+	names: ReadonlyMap<string, string>
 	canEdit: boolean
 }
 
@@ -273,7 +321,7 @@ function actorKindOf(event: StoredEvent, reader: HistoryReader): ActorKind {
 }
 
 // Starts the line as written; key and people names keep their own case
-function actorNameOf(event: StoredEvent, kind: ActorKind, reader: HistoryReader): string {
+function actorNameOf(event: NamedEvent, kind: ActorKind, reader: HistoryReader): string {
 	const named = seesNames(reader.access)
 	switch (kind) {
 		case 'agent':
@@ -285,7 +333,7 @@ function actorNameOf(event: StoredEvent, kind: ActorKind, reader: HistoryReader)
 		case 'you':
 			return 'You'
 		case 'person': {
-			if (named) return keyDisplayName(event.actorLabel)
+			if (named) return event.person?.name ?? keyDisplayName(event.actorLabel)
 			const role = event.actorUserId === null ? undefined : reader.roles.get(event.actorUserId)
 			return role ? ROLE_LABEL[role] : 'Someone'
 		}
@@ -303,8 +351,25 @@ const HIDDEN_FROM_VIEWERS: ReadonlySet<StoryField> = new Set([
 	'imported',
 ])
 
+/** What only the team is told about who made a change. */
+function peopleIn(
+	event: NamedEvent,
+	kind: ActorKind,
+	reader: HistoryReader,
+): Pick<HistoryEntry, 'person' | 'email' | 'valueName'> {
+	if (!seesNames(reader.access)) return { person: null, email: null, valueName: null }
+	const { person } = event
+	const isAboutSomeone = event.field === 'owner' || event.field === 'requester'
+	const about = isAboutSomeone ? (event.newValue ?? event.oldValue) : null
+	return {
+		person: kind === 'agent' && person ? displayName(person) : null,
+		email: kind !== 'you' && person?.name ? person.email : null,
+		valueName: about === null ? null : (reader.names.get(about) ?? null),
+	}
+}
+
 /** Display names for the reader: the team sees key names, people and every value; the public sees roles, never an email or old text. */
-export function historyEntries(events: StoredEvent[], reader: HistoryReader, current: CurrentValues): HistoryEntry[] {
+export function historyEntries(events: NamedEvent[], reader: HistoryReader, current: CurrentValues): HistoryEntry[] {
 	return events.flatMap((event, i) => {
 		if (!isStoryField(event.field)) return []
 		const kind = actorKindOf(event, reader)
@@ -323,6 +388,7 @@ export function historyEntries(events: StoredEvent[], reader: HistoryReader, cur
 				valuesHidden,
 				actor: actorNameOf(event, kind, reader),
 				actorKind: kind,
+				...peopleIn(event, kind, reader),
 				at: event.createdAt.toISOString(),
 				revertible: reader.canEdit && canRevert(entry, current),
 			},

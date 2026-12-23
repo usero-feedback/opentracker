@@ -358,6 +358,7 @@ export function StoryCard({
 							startedAt={story.startedAt}
 							agent={story.startedBy}
 							person={story.startedByPerson}
+							email={story.startedByEmail}
 							isOpen={isExpanded}
 						/>
 					)}

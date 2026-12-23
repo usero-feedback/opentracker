@@ -1,5 +1,5 @@
-import { displayName } from '~/utils/board-access'
 import { isRealDate } from '~/utils/deadline'
+import { emailName } from '~/utils/person-name'
 import type { HistoryEntry } from '~/utils/story-events.server'
 
 export type ChangeDetail = 'lines' | 'text' | null
@@ -28,11 +28,14 @@ function stateText(from: string | null, to: string | null): string {
 }
 
 /** What the actor did, as the rest of the line after their name, and whether the change opens to show its text. */
-export function describeChange(entry: Pick<HistoryEntry, 'field' | 'oldValue' | 'newValue'> & { valuesHidden?: boolean }): {
+export function describeChange(
+	entry: Pick<HistoryEntry, 'field' | 'oldValue' | 'newValue' | 'valueName'> & { valuesHidden?: boolean },
+): {
 	text: string
 	detail: ChangeDetail
 } {
 	const { oldValue: from, newValue: to } = entry
+	const nameOf = (email: string) => entry.valueName ?? emailName(email)
 	const hidden = entry.valuesHidden === true
 	switch (entry.field) {
 		case 'created':
@@ -78,11 +81,11 @@ export function describeChange(entry: Pick<HistoryEntry, 'field' | 'oldValue' | 
 		case 'owner':
 			if (hidden) return { text: 'changed the owners', detail: null }
 			return to !== null
-				? { text: `added owner ${displayName(to)}`, detail: null }
-				: { text: `removed owner ${displayName(from ?? '')}`, detail: null }
+				? { text: `added owner ${nameOf(to)}`, detail: null }
+				: { text: `removed owner ${nameOf(from ?? '')}`, detail: null }
 		case 'requester':
 			if (hidden || to === null) return { text: 'changed the requester', detail: null }
-			return { text: `changed the requester to ${displayName(to)}`, detail: null }
+			return { text: `changed the requester to ${nameOf(to)}`, detail: null }
 		case 'position':
 			// Reads "up, above TR-5 Add tax"; opens to show where it stood before
 			return { text: to === null ? 'moved this in the list' : `moved this ${to}`, detail: from === null ? null : 'text' }

@@ -56,7 +56,7 @@ import { boardPerson, storyOwner } from '~/utils/owners'
 import { resolveMember } from '~/utils/owners.server'
 import { groupMyWork, myWorkCount } from '~/utils/my-work'
 import { getPrisma } from '~/utils/db.server'
-import { getLoginRedirectString, getUser } from '~/utils/session.server'
+import { asPerson, getLoginRedirectString, getUser } from '~/utils/session.server'
 import { storiesFor } from '~/utils/agent-presence'
 import { boardAccess, canEdit, canRunIntent, membershipOf } from '~/utils/board-access'
 import { runBoardAction } from '~/utils/board-action'
@@ -290,7 +290,7 @@ export const loader = async ({ params, request, context }: LoaderFunctionArgs) =
 					? { number: missingNumber, existed: missingNumber === null || missingNumber < project.nextStoryNumber }
 					: null,
 			people: members.map(boardPerson),
-			me: user && access !== 'public' ? storyOwner(user) : null,
+			me: user && access !== 'public' ? storyOwner(await asPerson(user, context)) : null,
 			access,
 			readOnly: !canEdit(access),
 			signedIn: user !== null,
@@ -968,6 +968,7 @@ export default function Tracker() {
 					startedAt: newState === 'started' ? new Date() : story.startedAt,
 					startedBy: newState === 'started' ? null : story.startedBy,
 					startedByPerson: newState === 'started' ? null : story.startedByPerson,
+					startedByEmail: newState === 'started' ? null : story.startedByEmail,
 					acceptedAt: newState === 'accepted' ? (story.acceptedAt ?? new Date()) : null,
 					// Starting a story nobody owns makes it yours, as the server will
 					owners: newState === 'started' && story.owners.length === 0 && me ? [me] : story.owners,

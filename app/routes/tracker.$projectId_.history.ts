@@ -3,6 +3,7 @@ import { data } from 'react-router'
 import { z } from 'zod'
 import { boardAccess, canEdit, isMemberRole, membershipOf, type MemberRole } from '~/utils/board-access'
 import { getPrisma } from '~/utils/db.server'
+import { PERSON_SELECT } from '~/utils/person-name'
 import { getUser } from '~/utils/session.server'
 import { HISTORY_PAGE, historyEntries, type HistoryData } from '~/utils/story-events.server'
 import { createTrackerDb } from '~/utils/tracker-db.server'
@@ -51,13 +52,17 @@ export const loader = async ({ params, request, context }: LoaderFunctionArgs) =
 			moves: moves !== undefined,
 			blockers: blockers !== undefined,
 		}),
-		prisma.projectMember.findMany({ where: { projectId }, select: { userId: true, role: true } }),
+		prisma.projectMember.findMany({
+			where: { projectId },
+			select: { userId: true, role: true, user: { select: PERSON_SELECT } },
+		}),
 	])
 	if (!story) throw new Response('Story not found', { status: 404 })
 
 	const roles = new Map<string, MemberRole>(members.flatMap(m => (isMemberRole(m.role) ? [[m.userId, m.role] as const] : [])))
 	const current = { ...story, labels: story.labels.map(l => l.name) }
-	const reader = { access, userId: user?.id ?? null, roles, canEdit: canEdit(access) }
+	const names = new Map(members.flatMap(m => (m.user.name === null ? [] : [[m.user.email, m.user.name]])))
+	const reader = { access, userId: user?.id ?? null, roles, names, canEdit: canEdit(access) }
 	return data<HistoryData>({
 		entries: historyEntries(events.slice(0, limit), reader, current),
 		hasMore: events.length > limit,

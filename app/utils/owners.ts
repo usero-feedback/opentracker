@@ -1,4 +1,5 @@
-import { displayName, seesNames, type BoardAccess, type MemberRole } from './board-access'
+import { seesNames, type BoardAccess, type MemberRole } from './board-access'
+import { displayName, emailName, type Person } from './person-name'
 
 /** Pivotal allowed five owners on a story; past that it is a team, not a pair. */
 export const MAX_OWNERS = 5
@@ -27,31 +28,35 @@ export interface BoardPerson {
 	canOwn: boolean
 }
 
-export function boardPerson(member: { userId: string; email: string; role: MemberRole }): BoardPerson {
-	return {
-		userId: member.userId,
-		email: member.email,
-		name: displayName(member.email),
-		initials: initialsOf(member.email),
-		canOwn: canOwnStories(member.role),
-	}
+export function boardPerson({ role, ...person }: Omit<BoardPerson, 'canOwn'> & { role: MemberRole }): BoardPerson {
+	return { ...person, canOwn: canOwnStories(role) }
 }
 
-/** "WS" for will.smith@example.com, "WI" for will@example.com. */
-export function initialsOf(email: string): string {
-	const local = displayName(email)
+/** "WS" for will.smith@example.com, "WI" for will@example.com. The only initials the public ever sees. */
+export function emailInitials(email: string): string {
+	const local = emailName(email)
 	const parts = local.split(/[._+-]+/).filter(Boolean)
 	const letters = parts.length >= 2 ? `${parts[0].charAt(0)}${parts[1].charAt(0)}` : (parts[0] ?? local).slice(0, 2)
 	return letters.toUpperCase() || '?'
 }
 
-export function storyOwner(user: { id: string; email: string }): StoryOwner {
-	return { userId: user.id, email: user.email, name: displayName(user.email), initials: initialsOf(user.email) }
+/** "ML" for Mary Ann Lee, "SA" for Sam; from the email without a chosen name. */
+export function initialsOf({ email, name }: Person): string {
+	const words = name?.match(/[\p{L}\p{N}][^\s-]*/gu)
+	if (!words) return emailInitials(email)
+	const first = Array.from(words[0])
+	const last = words.length > 1 ? Array.from(words[words.length - 1])[0] : (first[1] ?? '')
+	return `${first[0]}${last}`.toUpperCase()
 }
 
-/** The public sees initials and nothing that names or identifies the person. */
+export function storyOwner({ id, email, name }: Person & { id: string }): StoryOwner {
+	return { userId: id, email, name: displayName({ email, name }), initials: initialsOf({ email, name }) }
+}
+
+/** The public sees initials and nothing that names or identifies the person; a chosen name's initials would say more than the email's. */
 export function ownersFor(access: BoardAccess, owners: StoryOwner[]): StoryOwner[] {
-	return seesNames(access) ? owners : owners.map(o => ({ userId: null, email: null, name: null, initials: o.initials }))
+	if (seesNames(access)) return owners
+	return owners.map(o => ({ userId: null, email: null, name: null, initials: o.email === null ? '?' : emailInitials(o.email) }))
 }
 
 const squash = (text: string) => text.toLowerCase().replace(/[^a-z0-9]/g, '')
@@ -60,5 +65,5 @@ const squash = (text: string) => text.toLowerCase().replace(/[^a-z0-9]/g, '')
 export function matchesMember(name: string, email: string): boolean {
 	const wanted = name.trim().toLowerCase()
 	if (wanted === '') return false
-	return wanted === email.toLowerCase() || (squash(wanted) !== '' && squash(wanted) === squash(displayName(email)))
+	return wanted === email.toLowerCase() || (squash(wanted) !== '' && squash(wanted) === squash(emailName(email)))
 }

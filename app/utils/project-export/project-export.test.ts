@@ -7,8 +7,8 @@ import { sessionCookie, testContext } from '~/test/context'
 import { countingClient, createTestDb } from '~/test/d1'
 import { chunkExportStories, exportInsertCount, MAX_INSERTS_PER_REQUEST } from '../pivotal-import/chunks'
 import { fixedCalendar, replanCalendar } from '../iterations'
-import { displayName } from '../board-access'
 import { ownerMembership } from '../members.server'
+import { emailName } from '../person-name'
 import { serializeSchedule } from '../project-settings'
 import { createTrackerDb } from '../tracker-db.server'
 import { importBlockers, ImportNotFoundError } from '../pivotal-import/import.server'
@@ -375,7 +375,21 @@ describe('full project export', () => {
 			where: { projectId: copyId, number: 3 },
 			data: { startedAt: new Date(NOW.getTime() + 1000), startedByKeyId: ownKey.id },
 		})
-		expect(await onCard(copyId)).toEqual([displayName(owner.email), 'claude-laptop'])
+		expect(await onCard(copyId)).toEqual([emailName(owner.email), 'claude-laptop'])
+
+		// History: the agent's changes from the file name nobody, the one made here names its owner
+		const { id: storyId } = await prisma.story.findFirstOrThrow({ where: { projectId: copyId, number: 3 } })
+		const row = { storyId, projectId: copyId, field: 'priority', oldValue: 'false', newValue: 'true' }
+		const byAgent = { ...row, actorUserId: owner.id, actorKeyId: ownKey.id, actorLabel: 'claude-laptop' }
+		await prisma.storyEvent.createMany({
+			data: [
+				{ ...byAgent, id: 'from-file', createdAt: new Date(NOW.getTime() - 60_000) },
+				{ ...byAgent, id: 'made-here', createdAt: new Date(NOW.getTime() + 60_000) },
+			],
+		})
+		const events = await createTrackerDb(prisma, copyId).getStoryHistory(storyId, 50)
+		expect(events.find(e => e.id === 'from-file')?.person).toBeNull()
+		expect(events.find(e => e.id === 'made-here')?.person?.email).toBe(owner.email)
 	}, 30_000)
 
 	it('names only people on the project, and an import keeps the ones it can match', async () => {

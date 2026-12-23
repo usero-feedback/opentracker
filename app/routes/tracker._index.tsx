@@ -13,7 +13,7 @@ import { isMemberRole } from '~/utils/board-access'
 import { getPrisma } from '~/utils/db.server'
 import { myWorkCards, projectStats, STATS_PROJECT_SELECT } from '~/utils/overview.server'
 import { storyOwner } from '~/utils/owners'
-import { requireUser } from '~/utils/session.server'
+import { asPerson, requireUser } from '~/utils/session.server'
 
 export const meta: MetaFunction = () => {
 	return [
@@ -87,7 +87,7 @@ export const loader = async ({ request, context }: LoaderFunctionArgs) => {
 			return projectStats ? [{ id, name, role, updatedAt, iterationLength, stats: projectStats }] : []
 		}),
 		myWork,
-		me: storyOwner(user),
+		me: storyOwner(await asPerson(user, context)),
 	})
 }
 

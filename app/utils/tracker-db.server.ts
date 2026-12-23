@@ -3,7 +3,7 @@
 
 import { Prisma, type PrismaClient } from '@prisma/client'
 import { keyDisplayName } from './agent-presence'
-import { displayName } from './board-access'
+import { displayName, PERSON_SELECT, type Person } from './person-name'
 import { githubLoginOf, githubName } from '~/github/actor'
 import { visitorComments } from '~/github/visitors.server'
 import type { StoryBlocker } from './blockers'
@@ -36,11 +36,13 @@ import { createWithRetry, reserveStoryNumber } from './story-number'
 import {
 	asText,
 	fieldChanges,
+	importTimes,
 	labelChanges,
 	recordRemovals,
 	recordStoryEvents,
-	withKeyNames,
+	withActors,
 	type Actor,
+	type NamedEvent,
 	type StoredEvent,
 	type StoryChange,
 } from './story-events.server'
@@ -70,6 +72,7 @@ const FIELD_VALUES_SELECT = {
 
 const EVENT_SELECT = {
 	id: true,
+	storyId: true,
 	field: true,
 	oldValue: true,
 	newValue: true,
@@ -95,28 +98,43 @@ export interface Comment {
 	content: string
 	/** Display name of whoever wrote it; null when the account is gone or the viewer is the public */
 	author: string | null
+	/** Their email; null for GitHub and, like the agent, for the public */
+	authorEmail: string | null
+	/** Display name of the author's API key that wrote it; null for a person */
+	agent: string | null
 	createdAt: Date
 }
 
-const COMMENTS_INCLUDE = { orderBy: { createdAt: 'asc' }, include: { author: { select: { email: true } } } } as const
+const COMMENTS_INCLUDE = {
+	orderBy: { createdAt: 'asc' },
+	include: { author: { select: PERSON_SELECT }, apiKey: { select: { name: true } } },
+} as const
 
 interface CommentRecord {
 	id: string
 	content: string
 	createdAt: Date
-	author: { email: string } | null
+	author: Person | null
+	apiKey: { name: string } | null
 	githubLogin: string | null
 }
 
-function mapComment({ id, content, createdAt, author, githubLogin }: CommentRecord): Comment {
+function mapComment({ id, content, createdAt, author, apiKey, githubLogin }: CommentRecord): Comment {
 	const name = githubLogin === null ? null : githubName(githubLogin)
-	return { id, content, author: author ? displayName(author.email) : name, createdAt }
+	return {
+		id,
+		content,
+		author: author ? displayName(author) : name,
+		authorEmail: author?.email ?? null,
+		agent: apiKey ? keyDisplayName(apiKey.name) : null,
+		createdAt,
+	}
 }
 
 /** For the public: no names, and nothing a commit or pull request said, since its repository may be private. */
 function mapPublicComment(c: CommentRecord): Comment {
 	const content = c.githubLogin === null ? c.content : 'Mentioned on GitHub.'
-	return { id: c.id, content, author: null, createdAt: c.createdAt }
+	return { id: c.id, content, author: null, authorEmail: null, agent: null, createdAt: c.createdAt }
 }
 
 export interface Story {
@@ -146,9 +164,13 @@ export interface Story {
 	startedBy: string | null
 	/** Display name of that key's owner, in lists only; null for a person's start, for the public and when an import can't tell */
 	startedByPerson: string | null
+	/** That owner's email, null whenever they are */
+	startedByEmail: string | null
 	proofUrl: string | null
 	/** Display name of whoever filed it; null for the public or a deleted account */
 	requestedBy: string | null
+	/** null for the public or a deleted account */
+	requestedByEmail: string | null
 	/** null for the public or a deleted account */
 	requestedById: string | null
 	/** Who is doing it, in the order they were added */
@@ -183,8 +205,8 @@ export function stateChanges(
 
 // Relations and columns every story read needs for presence, proof and people
 const PRESENCE_INCLUDE = {
-	startedByKey: { select: { name: true, user: { select: { email: true } } } },
-	requestedBy: { select: { email: true } },
+	startedByKey: { select: { name: true, user: { select: PERSON_SELECT } } },
+	requestedBy: { select: PERSON_SELECT },
 	owners: OWNERS_INCLUDE,
 } as const
 
@@ -194,21 +216,32 @@ export const LIST_INCLUDE = { labels: { include: { label: true } }, ...PRESENCE_
 interface PresenceRecord {
 	startedAt: Date | null
 	proofUrl: string | null
-	startedByKey: { name: string; user: { email: string } } | null
+	startedByKey: { name: string; user: Person } | null
 	requestedById: string | null
-	requestedBy: { email: string } | null
-	owners: Array<{ user: { id: string; email: string } }>
+	requestedBy: Person | null
+	owners: Array<{ user: Person & { id: string } }>
 }
 
-function presenceFields(
-	record: PresenceRecord,
-): Pick<Story, 'startedAt' | 'startedBy' | 'startedByPerson' | 'proofUrl' | 'requestedBy' | 'requestedById' | 'owners'> {
+type PresenceField =
+	| 'startedAt'
+	| 'startedBy'
+	| 'startedByPerson'
+	| 'startedByEmail'
+	| 'proofUrl'
+	| 'requestedBy'
+	| 'requestedByEmail'
+	| 'requestedById'
+	| 'owners'
+
+function presenceFields(record: PresenceRecord): Pick<Story, PresenceField> {
 	return {
 		startedAt: record.startedAt,
 		startedBy: record.startedByKey ? keyDisplayName(record.startedByKey.name) : null,
 		startedByPerson: null,
+		startedByEmail: null,
 		proofUrl: record.proofUrl,
-		requestedBy: record.requestedBy ? displayName(record.requestedBy.email) : null,
+		requestedBy: record.requestedBy ? displayName(record.requestedBy) : null,
+		requestedByEmail: record.requestedBy?.email ?? null,
 		requestedById: record.requestedBy ? record.requestedById : null,
 		owners: record.owners.map(o => storyOwner(o.user)),
 	}
@@ -244,9 +277,9 @@ function mapStory(record: {
 	blockedReason: string | null
 	startedAt: Date | null
 	proofUrl: string | null
-	startedByKey: { name: string; user: { email: string } } | null
+	startedByKey: PresenceRecord['startedByKey']
 	requestedById: string | null
-	requestedBy: { email: string } | null
+	requestedBy: Person | null
 	owners: PresenceRecord['owners']
 	createdAt: Date
 	updatedAt: Date
@@ -302,9 +335,9 @@ interface ListRecord {
 	blockedReason: string | null
 	startedAt: Date | null
 	proofUrl: string | null
-	startedByKey: { name: string; user: { email: string } } | null
+	startedByKey: PresenceRecord['startedByKey']
 	requestedById: string | null
-	requestedBy: { email: string } | null
+	requestedBy: Person | null
 	owners: PresenceRecord['owners']
 	createdAt: Date
 	updatedAt: Date
@@ -343,26 +376,18 @@ function mapStoryWithoutComments(record: ListRecord, commentCount: number): Stor
 }
 
 /** Whose agent is on each started story. A JSON import matches keys by name alone, so a start from before one names nobody. */
-async function starterNames(prisma: PrismaClient, records: readonly ListRecord[]): Promise<Map<string, string>> {
+async function starters(prisma: PrismaClient, records: readonly ListRecord[]): Promise<Map<string, Person>> {
 	const started = records.flatMap(r =>
-		r.state === 'started' && r.startedAt && r.startedByKey
-			? [{ id: r.id, at: r.startedAt, name: displayName(r.startedByKey.user.email) }]
-			: [],
+		r.state === 'started' && r.startedAt && r.startedByKey ? [{ id: r.id, at: r.startedAt, person: r.startedByKey.user }] : [],
 	)
-	const imports = await readChunks(
+	const importedAt = await importTimes(
+		prisma,
 		started.map(s => s.id),
-		chunk =>
-			prisma.storyEvent.groupBy({
-				by: ['storyId'],
-				where: { storyId: { in: chunk }, field: 'imported' },
-				_max: { createdAt: true },
-			}),
 	)
-	const importedAt = new Map(imports.map(i => [i.storyId, i._max.createdAt]))
 	return new Map(
 		started.flatMap(s => {
 			const at = importedAt.get(s.id)
-			return at && at >= s.at ? [] : [[s.id, s.name]]
+			return at && at >= s.at ? [] : [[s.id, s.person]]
 		}),
 	)
 }
@@ -374,12 +399,16 @@ export async function toListStories(prisma: PrismaClient, records: readonly List
 			prisma,
 			records.map(r => r.id),
 		),
-		starterNames(prisma, records),
+		starters(prisma, records),
 	])
-	return records.map(record => ({
-		...mapStoryWithoutComments(record, counts.get(record.id) ?? 0),
-		startedByPerson: people.get(record.id) ?? null,
-	}))
+	return records.map(record => {
+		const starter = people.get(record.id)
+		return {
+			...mapStoryWithoutComments(record, counts.get(record.id) ?? 0),
+			startedByPerson: starter ? displayName(starter) : null,
+			startedByEmail: starter?.email ?? null,
+		}
+	})
 }
 
 /** toListStories, with what each waits for. A whole board reads its project's blockers once instead. */
@@ -564,7 +593,7 @@ export function createTrackerDb(
 			storyId: string,
 			take: number,
 			{ moves = true, blockers = true }: { moves?: boolean; blockers?: boolean } = {},
-		): Promise<StoredEvent[]> {
+		): Promise<NamedEvent[]> {
 			const story = await prisma.story.findFirst({ where: { id: storyId, projectId }, select: { id: true } })
 			if (!story) return []
 			const left = [...(moves ? [] : ['position']), ...(blockers ? [] : ['blocker'])]
@@ -574,11 +603,11 @@ export function createTrackerDb(
 				take,
 				select: EVENT_SELECT,
 			})
-			return withKeyNames(prisma, events)
+			return withActors(prisma, events)
 		},
 
 		/** The newest changes and, counted apart so a run of reordering hides none of them, the newest moves; newest first. */
-		async getNewestHistory(storyId: string, take: { changes: number; moves: number }): Promise<StoredEvent[]> {
+		async getNewestHistory(storyId: string, take: { changes: number; moves: number }): Promise<NamedEvent[]> {
 			const story = await prisma.story.findFirst({ where: { id: storyId, projectId }, select: { id: true } })
 			if (!story) return []
 			const newest = (field: Prisma.StringFilter | string, count: number) =>
@@ -592,7 +621,7 @@ export function createTrackerDb(
 			const events = [...changes, ...moves].sort(
 				(a, b) => b.createdAt.getTime() - a.createdAt.getTime() || (a.id < b.id ? 1 : -1),
 			)
-			return withKeyNames(prisma, events)
+			return withActors(prisma, events)
 		},
 
 		/** Every story's changes but moves within a list, newest first, from just after `before` on. */
@@ -609,14 +638,14 @@ export function createTrackerDb(
 				take,
 				select: { ...EVENT_SELECT, story: { select: { id: true, number: true, title: true } } },
 			})
-			return withKeyNames(prisma, events)
+			return withActors(prisma, events)
 		},
 
 		/** One event, only while its story is in this project. */
 		async getStoryEvent(eventId: string): Promise<(StoredEvent & { storyId: string }) | undefined> {
 			const event = await prisma.storyEvent.findFirst({
 				where: { id: eventId, story: { projectId } },
-				select: { ...EVENT_SELECT, storyId: true },
+				select: EVENT_SELECT,
 			})
 			return event ?? undefined
 		},
@@ -1180,7 +1209,7 @@ export function createTrackerDb(
 		// Comments
 		async addComment(storyId: string, content: string): Promise<Comment> {
 			const comment = await prisma.comment.create({
-				data: { storyId, content, authorId: actorUserId, githubLogin: githubLoginOf(actor) },
+				data: { storyId, content, authorId: actorUserId, apiKeyId: actorKeyId, githubLogin: githubLoginOf(actor) },
 				include: COMMENTS_INCLUDE.include,
 			})
 			changed()

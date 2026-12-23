@@ -16,7 +16,7 @@ export function githubName(login: string): string {
 	return `${login} (GitHub)`
 }
 
-/** Whether a comment's author is a GitHub login; people's names here come from an email address, which can't end like this. */
+/** Whether a comment's author is a GitHub login; people's names, chosen or from an email address, can't end like this. */
 export function isGitHubName(name: string): boolean {
 	return name.endsWith(' (GitHub)')
 }

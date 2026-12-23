@@ -2,6 +2,7 @@ import { Check } from 'lucide-react'
 import { useEffect, useId, useRef, useState } from 'react'
 import { cn } from '~/lib/utils'
 import type { BoardPerson } from '~/utils/owners'
+import { emailName } from '~/utils/person-name'
 import { Monogram } from './OwnerStack'
 
 interface PeoplePickerProps {
@@ -16,9 +17,9 @@ interface PeoplePickerProps {
 }
 
 // A team shares its email domain, so the domain only counts once an @ is typed
-function matchesQuery(person: BoardPerson, query: string): boolean {
+export function matchesQuery({ name, email }: Pick<BoardPerson, 'name' | 'email'>, query: string): boolean {
 	const q = query.trim().toLowerCase()
-	return (q.includes('@') ? person.email : person.name).toLowerCase().includes(q)
+	return (q.includes('@') ? [email] : [name, emailName(email)]).some(text => text.toLowerCase().includes(q))
 }
 
 // Type to filter, arrows to move, Enter to pick; Esc closes the picker, not the story

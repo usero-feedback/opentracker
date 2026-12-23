@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { ACTION_INTENTS } from '~/routes/tracker.$projectId'
-import { boardAccess, canEdit, canManage, canRunIntent, displayName, OWNER_INTENTS, seesNames } from './board-access'
+import { boardAccess, canEdit, canManage, canRunIntent, OWNER_INTENTS, seesNames } from './board-access'
 
 const project = (isPublic: boolean, role?: string) => ({ isPublic, members: role ? [{ role }] : [] })
 
@@ -45,12 +45,5 @@ describe('what each level may do', () => {
 		expect(levels.map(canEdit)).toEqual([true, true, false, false, false])
 		expect(levels.map(canManage)).toEqual([true, false, false, false, false])
 		expect((['owner', 'member', 'viewer', 'public'] as const).map(seesNames)).toEqual([true, true, true, false])
-	})
-})
-
-describe('displayName', () => {
-	it('is the part before the @', () => {
-		expect(displayName('Pip.Smith@Example.com')).toBe('Pip.Smith')
-		expect(displayName('no-at-sign')).toBe('no-at-sign')
 	})
 })

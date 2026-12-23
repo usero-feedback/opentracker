@@ -2,8 +2,9 @@ import { useEffect, useRef, useState } from 'react'
 import { useFetcher, useParams } from 'react-router'
 import { ChevronRight, Loader2, Undo2 } from 'lucide-react'
 import { cn } from '~/lib/utils'
-import { startedAgo } from '~/utils/agent-presence'
+import { startedAgo, startedByNames, startedByText } from '~/utils/agent-presence'
 import { jsonToFormData } from '~/utils/deserialise'
+import { nameTooltip } from '~/utils/person-name'
 import type { HistoryAnswer } from '~/routes/tracker.$projectId_.history'
 import { lineDiff } from '~/utils/line-diff'
 import type { HistoryData, HistoryEntry } from '~/utils/story-events.server'
@@ -110,7 +111,7 @@ function RevertButton({ entry }: { entry: HistoryEntry }) {
 				failed ? 'text-red-300' : 'text-slate-500 hover:bg-slate-700 hover:text-slate-100 group-hover:text-slate-300',
 			)}
 			title='Set this back to how it was before this change'
-			aria-label={`Revert: ${entry.actor} ${describeChange(entry).text}`}
+			aria-label={`Revert: ${startedByText(entry.person, null, entry.actor)} ${describeChange(entry).text}`}
 		>
 			{busy ? <Loader2 className='h-3 w-3 animate-spin' aria-hidden /> : <Undo2 className='h-3 w-3' aria-hidden />}
 			{busy ? 'Reverting' : failed ? 'Not reverted' : 'Revert'}
@@ -128,10 +129,17 @@ function HistoryRow({ entry, now }: { entry: HistoryEntry; now: Date }) {
 			: entry.actorKind === 'import' || entry.actorKind === 'github'
 				? 'bg-slate-800 ring-slate-500'
 				: 'bg-slate-300 ring-slate-300/15'
+	const names = startedByNames(entry.person, entry.actor)
 	const line = (
 		<>
-			<span className={cn('font-medium', entry.actorKind === 'agent' ? 'text-sky-300' : 'text-slate-100')}>{entry.actor}</span>{' '}
-			<span className='text-slate-300'>
+			<bdi
+				className={cn('font-medium', entry.actorKind === 'agent' ? 'text-sky-300' : 'text-slate-100')}
+				title={nameTooltip(names.lead, entry.email)}
+			>
+				{names.lead}
+			</bdi>
+			{names.agent !== null && <span className='text-slate-400'> · {names.agent}</span>}{' '}
+			<span className='text-slate-300' title={entry.valueName ? (entry.newValue ?? entry.oldValue ?? undefined) : undefined}>
 				<WholeNumbers text={text} />
 			</span>{' '}
 			<span className='whitespace-nowrap text-slate-500'>

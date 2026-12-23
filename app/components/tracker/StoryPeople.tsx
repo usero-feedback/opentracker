@@ -4,6 +4,7 @@ import { useFetcher, useSubmit } from 'react-router'
 import { z } from 'zod'
 import { formDataToJson, jsonToFormData } from '~/utils/deserialise'
 import { MAX_OWNERS, type BoardPerson } from '~/utils/owners'
+import { nameTooltip, nameWithEmail } from '~/utils/person-name'
 import { useBoardPeople } from './BoardAccess'
 import { ownerOpKey, type OwnerOp } from './owner-ops'
 import { Monogram, useShownOwners } from './OwnerStack'
@@ -42,13 +43,15 @@ export function OwnersField({ story }: { story: Story }) {
 						className='inline-flex h-7 items-center gap-1.5 rounded-full bg-slate-700/70 pl-1 pr-0.5 text-xs text-slate-200'
 					>
 						<Monogram initials={owner.initials} mine={me !== null && owner.userId === me.userId} />
-						<span className='max-w-[10rem] truncate'>{owner.name}</span>
+						<span className='max-w-[10rem] truncate' title={nameTooltip(owner.name, owner.email)}>
+							{owner.name}
+						</span>
 						<button
 							type='button'
 							onClick={() => save('removeOwner', owner.userId)}
 							disabled={isSaving(owner.userId)}
 							className='inline-flex h-6 w-6 items-center justify-center rounded-full text-slate-400 hover:bg-slate-600 hover:text-slate-100'
-							aria-label={`Remove owner ${owner.name ?? owner.initials}`}
+							aria-label={`Remove owner ${owner.name === null ? owner.initials : nameWithEmail(owner.name, owner.email)}`}
 						>
 							<X className='h-3 w-3' />
 						</button>
@@ -91,7 +94,7 @@ export function RequesterField({ story }: { story: Story }) {
 	const pendingPerson = pending?.success ? people.find(p => p.userId === pending.data.userId) : undefined
 	const requesterId = pendingPerson?.userId ?? story.requestedById
 	const requester = people.find(p => p.userId === requesterId)
-	const name = pendingPerson?.name ?? story.requestedBy
+	const { name, email } = pendingPerson ?? { name: story.requestedBy, email: story.requestedByEmail }
 
 	return (
 		<div className={`${rowClass} border-b border-slate-700`}>
@@ -101,7 +104,8 @@ export function RequesterField({ story }: { story: Story }) {
 					type='button'
 					onClick={() => setPicking(true)}
 					className='group inline-flex h-7 max-w-full items-center gap-1.5 rounded-full pl-1 pr-2 text-xs text-slate-200 transition-colors hover:bg-slate-700/70'
-					aria-label={`Requester: ${name ?? 'unknown'}. Change requester`}
+					title={nameTooltip(name, email)}
+					aria-label={`Requester: ${name === null ? 'unknown' : nameWithEmail(name, email)}. Change requester`}
 					aria-expanded={picking}
 				>
 					<Monogram initials={requester?.initials ?? '?'} mine={me !== null && requesterId === me.userId} />

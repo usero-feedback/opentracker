@@ -2,6 +2,7 @@ import { useFetchers } from 'react-router'
 import { cn } from '~/lib/utils'
 import { formDataToJson } from '~/utils/deserialise'
 import type { StoryOwner } from '~/utils/owners'
+import { nameWithEmail } from '~/utils/person-name'
 import { useBoardPeople } from './BoardAccess'
 import { applyOwnerOps, isOwnerOpKey, parseOwnerOp, type OwnerOp } from './owner-ops'
 import type { Story } from './types'
@@ -40,7 +41,7 @@ export function OwnerStack({ owners, meId }: { owners: StoryOwner[]; meId: strin
 	// You come first, so +N never hides that a story is yours
 	const shown = [...owners.filter(isMe), ...owners.filter(o => !isMe(o))].slice(0, MAX_SHOWN)
 	const extra = owners.length - shown.length
-	const names = owners.map(o => o.name ?? o.initials)
+	const names = owners.map(o => (o.name === null ? o.initials : nameWithEmail(o.name, o.email)))
 	const label = `Owned by ${names.join(', ')}`
 	return (
 		<span

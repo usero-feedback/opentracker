@@ -7,7 +7,7 @@ import { RootErrorBoundary } from '~/components/GeneralErrorBoundary'
 import { cn } from '~/lib/utils'
 import { EmailSchema } from '~/types'
 import { contextToBackendConfig } from '~/utils/backendConfig'
-import { boardAccess, canManage, displayName, MEMBER_ROLES, membershipOf, type MemberRole } from '~/utils/board-access'
+import { boardAccess, canManage, MEMBER_ROLES, membershipOf, type MemberRole } from '~/utils/board-access'
 import { getPrisma } from '~/utils/db.server'
 import { deserialise, formDataToJson, jsonToFormData } from '~/utils/deserialise'
 import { isEmailConfigured, sendEmailViaSES } from '~/utils/email.server'
@@ -17,6 +17,7 @@ import {
 	claimInviteEmail,
 	createInvite,
 	type InviteEmailVerdict,
+	inviterName,
 	inviteToken,
 	invitePath,
 	listMembers,
@@ -25,7 +26,8 @@ import {
 	revokeInvite,
 } from '~/utils/members.server'
 import { projectChanged, revokeUserLater } from '~/live/notify.server'
-import { getUserSession, requireUser, sessionVersionOf } from '~/utils/session.server'
+import { nameWithEmail } from '~/utils/person-name'
+import { asPerson, getUserSession, requireUser, sessionVersionOf } from '~/utils/session.server'
 import { userActor } from '~/utils/story-events.server'
 
 export const meta: MetaFunction<typeof loader> = ({ data }) => [
@@ -121,7 +123,8 @@ export const action = async ({ params, request, context }: ActionFunctionArgs) =
 		const invited = (email: InviteEmailOutcome) =>
 			data<MembersActionData>({ type: 'invited', email: created.invite.email, link, sent: email })
 		// Sent now, in this request; the copyable link covers a slow, missing or limited mail setup
-		const message = inviteEmail({ inviterName: displayName(user.email), projectName: project.name, role: inviteRole, url: link })
+		const from = inviterName(await asPerson(user, context))
+		const message = inviteEmail({ inviterName: from, projectName: project.name, role: inviteRole, url: link })
 		if (!isEmailConfigured(context)) {
 			await sendEmailViaSES({ to: created.invite.email, ...message }, context)
 			return invited('off')
@@ -199,7 +202,7 @@ function Initial({ name }: { name: string }) {
 			aria-hidden
 			className='flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-slate-800 text-xs font-semibold uppercase text-slate-300'
 		>
-			{name.charAt(0)}
+			{Array.from(name)[0]}
 		</span>
 	)
 }
@@ -363,7 +366,7 @@ function MemberRow({
 					{manage ? (
 						<>
 							<label htmlFor={`role-${member.userId}`} className='sr-only'>
-								Role for {member.name}
+								Role for {nameWithEmail(member.name, member.email)}
 							</label>
 							<select
 								id={`role-${member.userId}`}
@@ -387,7 +390,7 @@ function MemberRow({
 					)}
 					{(manage || isMe) &&
 						(confirming ? (
-							<span className='flex items-center gap-1'>
+							<span className='flex min-w-0 items-center gap-1'>
 								<button
 									type='button'
 									onClick={() =>
@@ -395,7 +398,7 @@ function MemberRow({
 											method: 'POST',
 										})
 									}
-									className='inline-flex h-8 items-center rounded-md bg-rose-500/15 px-2.5 text-xs text-rose-200 transition-colors hover:bg-rose-500/25 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-rose-400'
+									className='inline-flex min-h-8 min-w-0 items-center rounded-md bg-rose-500/15 px-2.5 py-1 text-left text-xs wrap-anywhere text-rose-200 transition-colors hover:bg-rose-500/25 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-rose-400'
 								>
 									{isMe ? 'Leave project' : `Remove ${member.name}`}
 								</button>

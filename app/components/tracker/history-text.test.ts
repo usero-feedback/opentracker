@@ -29,6 +29,9 @@ describe('history lines', () => {
 		expect(describeChange({ field: 'requester', oldValue: null, newValue: 'ana@example.com' }).text).toBe(
 			'changed the requester to ana',
 		)
+		const named = { oldValue: null, newValue: 'sam@example.com', valueName: 'Sam Lee' }
+		expect(describeChange({ ...named, field: 'owner' }).text).toBe('added owner Sam Lee')
+		expect(describeChange({ ...named, field: 'requester' }).text).toBe('changed the requester to Sam Lee')
 		const hidden = { oldValue: null, newValue: null, valuesHidden: true }
 		expect(describeChange({ ...hidden, field: 'owner' }).text).toBe('changed the owners')
 		expect(describeChange({ ...hidden, field: 'requester' }).text).toBe('changed the requester')

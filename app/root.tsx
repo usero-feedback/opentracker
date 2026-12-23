@@ -22,7 +22,7 @@ import { GoogleAnalytics } from '~/components/GoogleAnalytics'
 import { Toaster } from '~/components/ui/toaster'
 import { clearUserId, setUserId } from '~/utils/analytics'
 import { buildFrontendConfig } from '~/utils/frontendConfig'
-import { getUser } from '~/utils/session.server'
+import { asPerson, getUser } from '~/utils/session.server'
 import interFont from './fonts/inter-latin-roman.woff2?url'
 import './app.css'
 
@@ -36,7 +36,7 @@ export async function loader({ context, request }: Route.LoaderArgs) {
 	const user = await getUser(request, context)
 	return {
 		frontendConfig,
-		user,
+		user: user && (await asPerson(user, context)),
 	}
 }
 

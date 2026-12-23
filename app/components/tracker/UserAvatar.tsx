@@ -3,17 +3,17 @@ import { User } from 'lucide-react'
 import { GithubMark } from '~/components/GithubMark'
 import { isGitHubName } from '~/github/actor'
 import { cn } from '~/lib/utils'
-import { displayName } from '~/utils/board-access'
+import { displayName } from '~/utils/person-name'
 import type { loader as rootLoader } from '~/root'
 
 /** The signed-in person's display name, for what they are about to write. */
 export function useCurrentUserName(): string | null {
-	const email = useRouteLoaderData<typeof rootLoader>('root')?.user?.email
-	return email ? displayName(email) : null
+	const user = useRouteLoaderData<typeof rootLoader>('root')?.user
+	return user ? displayName(user) : null
 }
 
 export function UserAvatar({ name, className }: { name: string | null; className?: string }) {
-	const initial = name?.charAt(0).toUpperCase()
+	const initial = name === null ? undefined : Array.from(name)[0]?.toUpperCase()
 	return (
 		<div
 			className={cn(

@@ -1,5 +1,5 @@
 import { cn } from '~/lib/utils'
-import { startedAgo, startedAgoLong, startedByNames } from '~/utils/agent-presence'
+import { startedAgo, startedAgoLong, startedByNames, startedByText } from '~/utils/agent-presence'
 
 interface StartedByProps {
 	/** Names the full text, for the card's aria-describedby */
@@ -8,15 +8,17 @@ interface StartedByProps {
 	agent: string
 	/** null for the public, and when an import can't tell */
 	person: string | null
+	/** The person's */
+	email: string | null
 	/** An open story has room for the whole line */
 	isOpen?: boolean
 }
 
 // "will · Claude Code · 12m" under a story an agent started; a person's start shows nothing
-export function StartedBy({ id, startedAt, agent, person, isOpen }: StartedByProps) {
+export function StartedBy({ id, startedAt, agent, person, email, isOpen }: StartedByProps) {
 	const now = new Date()
 	const names = startedByNames(person, agent)
-	const label = `Started by ${names.agent === null ? names.lead : `${names.lead} with ${names.agent}`} ${startedAgoLong(startedAt, now)}`
+	const label = `Started by ${startedByText(person, email, agent)} ${startedAgoLong(startedAt, now)}`
 	return (
 		<div
 			// Above the card's link on My work, so the full text shows on hover; only as wide as the text, so the rest stays link
@@ -41,7 +43,7 @@ export function StartedBy({ id, startedAt, agent, person, isOpen }: StartedByPro
 						!isOpen && 'truncate group-focus-visible:whitespace-normal group-has-[a:focus-visible]:whitespace-normal',
 					)}
 				>
-					<span className='font-medium'>{names.lead}</span>
+					<bdi className='font-medium'>{names.lead}</bdi>
 					{names.agent !== null && <span className='text-slate-400'> · {names.agent}</span>}
 				</span>
 				<span className='shrink-0 self-end tabular-nums text-slate-400' suppressHydrationWarning>

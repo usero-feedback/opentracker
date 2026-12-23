@@ -6,6 +6,8 @@ const comment = (id: string, minute: number): Comment => ({
 	id,
 	content: id,
 	author: null,
+	authorEmail: null,
+	agent: null,
 	createdAt: new Date(Date.UTC(2026, 11, 18, 10, minute)),
 })
 

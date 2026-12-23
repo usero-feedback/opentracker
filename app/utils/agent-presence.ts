@@ -1,5 +1,6 @@
 import { seesNames, type BoardAccess } from './board-access'
 import { ownersFor, type StoryOwner } from './owners'
+import { nameWithEmail } from './person-name'
 
 // Key names are labels the owner chose; one that is an email shows only its local part on the board
 export function keyDisplayName(name: string): string {
@@ -19,12 +20,21 @@ export function startedByNames(person: string | null | undefined, agent: string)
 	return { lead: person, agent: person.toLowerCase() === agent.toLowerCase() ? null : agent }
 }
 
+/** "Sam Lee (sam@example.com) with Claude Code", for a tooltip or a screen reader. */
+export function startedByText(person: string | null | undefined, email: string | null | undefined, agent: string): string {
+	const names = startedByNames(person, agent)
+	const lead = person ? nameWithEmail(names.lead, email) : names.lead
+	return names.agent === null ? lead : `${lead} with ${names.agent}`
+}
+
 /** Strips key and people names from stories for the public; owners keep only their initials. */
 export function storiesFor<
 	T extends {
 		startedBy: string | null
 		startedByPerson: string | null
+		startedByEmail: string | null
 		requestedBy: string | null
+		requestedByEmail: string | null
 		requestedById: string | null
 		owners: StoryOwner[]
 	},
@@ -35,7 +45,9 @@ export function storiesFor<
 				...story,
 				startedBy: startedByFor(access, story.startedBy),
 				startedByPerson: null,
+				startedByEmail: null,
 				requestedBy: null,
+				requestedByEmail: null,
 				requestedById: null,
 				owners: ownersFor(access, story.owners),
 			}))

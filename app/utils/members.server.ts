@@ -1,7 +1,8 @@
 import { Prisma, type PrismaClient } from '@prisma/client'
-import { displayName, isMemberRole, type MemberRole } from './board-access'
+import { isMemberRole, type MemberRole } from './board-access'
 import { dropFormerOwner } from './former-owners.server'
-import { canOwnStories } from './owners'
+import { canOwnStories, initialsOf } from './owners'
+import { displayName, nameWithEmail, PERSON_SELECT, type Person } from './person-name'
 import type { Actor } from './story-events.server'
 
 export const INVITE_TTL_DAYS = 14
@@ -45,7 +46,9 @@ export function invitePath(token: string): string {
 export interface MemberRow {
 	userId: string
 	email: string
+	/** Display name */
 	name: string
+	initials: string
 	role: MemberRole
 }
 
@@ -59,11 +62,11 @@ export interface PendingInvite {
 export async function listMembers(prisma: PrismaClient, projectId: string): Promise<MemberRow[]> {
 	const rows = await prisma.projectMember.findMany({
 		where: { projectId },
-		select: { userId: true, role: true, user: { select: { email: true } } },
+		select: { userId: true, role: true, user: { select: PERSON_SELECT } },
 		orderBy: { createdAt: 'asc' },
 	})
-	return rows.flatMap(r =>
-		isMemberRole(r.role) ? [{ userId: r.userId, email: r.user.email, name: displayName(r.user.email), role: r.role }] : [],
+	return rows.flatMap(({ userId, role, user }) =>
+		isMemberRole(role) ? [{ userId, email: user.email, name: displayName(user), initials: initialsOf(user), role }] : [],
 	)
 }
 
@@ -174,6 +177,11 @@ export async function revokeInvite(prisma: PrismaClient, projectId: string, invi
 	return count > 0
 }
 
+/** Who an invite is from. A chosen name comes with its email: someone outside the project has nothing else to check it by. */
+export function inviterName(person: Person): string {
+	return nameWithEmail(displayName(person), person.email)
+}
+
 export interface InviteDetails {
 	id: string
 	projectId: string
@@ -196,7 +204,7 @@ export async function findInvite(prisma: PrismaClient, token: string): Promise<I
 			expiresAt: true,
 			acceptedAt: true,
 			project: { select: { name: true } },
-			invitedBy: { select: { email: true } },
+			invitedBy: { select: PERSON_SELECT },
 		},
 	})
 	if (!invite || !isMemberRole(invite.role)) return null
@@ -206,7 +214,7 @@ export async function findInvite(prisma: PrismaClient, token: string): Promise<I
 		projectName: invite.project.name,
 		email: invite.email,
 		role: invite.role,
-		inviterName: displayName(invite.invitedBy.email),
+		inviterName: inviterName(invite.invitedBy),
 		expiresAt: invite.expiresAt,
 		acceptedAt: invite.acceptedAt,
 	}

@@ -5,6 +5,7 @@ import { labelChip } from '~/utils/label-colors'
 import { Markdown } from '~/components/ui/markdown'
 import { isRealDate } from '~/utils/deadline'
 import { openBlockers } from '~/utils/blockers'
+import { nameTooltip } from '~/utils/person-name'
 import { proofUrlLabel } from '~/utils/proof-url'
 import { storyLink } from '~/utils/story-link'
 import { storyStateConfig, storyTypeConfig } from './constants'
@@ -115,7 +116,9 @@ export function ReadOnlyStoryDetails({ story, onClose }: { story: Story; onClose
 				{story.requestedBy && (
 					<div className='flex items-center px-3 py-2 border-b border-slate-700'>
 						<dt className={rowLabel}>Requester</dt>
-						<dd className='text-xs text-slate-300 truncate'>{story.requestedBy}</dd>
+						<dd className='text-xs text-slate-300 truncate' title={nameTooltip(story.requestedBy, story.requestedByEmail)}>
+							{story.requestedBy}
+						</dd>
 					</div>
 				)}
 				{story.owners.length > 0 && (
@@ -123,7 +126,11 @@ export function ReadOnlyStoryDetails({ story, onClose }: { story: Story; onClose
 						<dt className={rowLabel}>Owners</dt>
 						<dd className='flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1 text-xs text-slate-300 wrap-anywhere'>
 							{story.owners.map((owner, i) => (
-								<span key={owner.userId ?? `${owner.initials}-${i}`} className='inline-flex items-center gap-1.5'>
+								<span
+									key={owner.userId ?? `${owner.initials}-${i}`}
+									className='inline-flex items-center gap-1.5'
+									title={nameTooltip(owner.name, owner.email)}
+								>
 									<Monogram initials={owner.initials} mine={me !== null && owner.userId === me.userId} />
 									{owner.name}
 								</span>

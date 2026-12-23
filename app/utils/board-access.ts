@@ -42,9 +42,3 @@ export function canRunIntent(access: BoardAccess | null, intent: string): boolea
 export function seesNames(access: BoardAccess): boolean {
 	return access !== 'public'
 }
-
-/** "will" for will@example.com; the app has no names, so the local part stands in. */
-export function displayName(email: string): string {
-	const at = email.indexOf('@')
-	return at > 0 ? email.slice(0, at) : email
-}

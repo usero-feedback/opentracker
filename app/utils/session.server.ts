@@ -12,6 +12,7 @@ import { z } from 'zod'
 import { getRedirectToFromSearchParams, redirectToKey } from '~/types'
 import { contextToBackendConfig } from '~/utils/backendConfig'
 import { getPrisma } from '~/utils/db.server'
+import type { Person } from '~/utils/person-name'
 import { routes } from '~/utils/routes'
 import { signedInHintCookie } from '~/utils/signedInHint'
 import { BackendToastConfig } from '~/utils/ToasterTypes'
@@ -50,7 +51,13 @@ export async function getUser(request: Request, context: AppLoadContext): Promis
 export async function getUserFromSession(session: Session<SessionData, SessionData>, context: AppLoadContext) {
 	const user = UserSessionInfo.safeParse(session.get(userKey))
 	if (!user.success) return null
-	return sessionVersionOf(session) === (await currentSessionVersion(user.data.id, context)) ? user.data : null
+	const account = await currentAccount(user.data.id, context)
+	return account !== null && sessionVersionOf(session) === account.sessionVersion ? user.data : null
+}
+
+/** The signed-in person with the name they chose, which the session cookie doesn't hold: it would go stale in other browsers. */
+export async function asPerson(user: UserSessionInfo, context: AppLoadContext): Promise<Person & { id: string }> {
+	return { id: user.id, email: user.email, name: (await currentAccount(user.id, context))?.name ?? null }
 }
 
 /** The account version this session was made at; one that can't be read is -1, which no account has. */
@@ -59,17 +66,19 @@ export function sessionVersionOf(session: Session<SessionData, SessionData>): nu
 }
 
 // Several loaders ask in one request; they share one read
-const currentVersions = new WeakMap<AppLoadContext, Map<string, Promise<number | null>>>()
+type Account = { sessionVersion: number; name: string | null }
+const currentAccounts = new WeakMap<AppLoadContext, Map<string, Promise<Account | null>>>()
 
-function currentSessionVersion(userId: string, context: AppLoadContext): Promise<number | null> {
-	const versions = currentVersions.get(context) ?? new Map<string, Promise<number | null>>()
-	currentVersions.set(context, versions)
-	const known = versions.get(userId)
+function currentAccount(userId: string, context: AppLoadContext): Promise<Account | null> {
+	const accounts = currentAccounts.get(context) ?? new Map<string, Promise<Account | null>>()
+	currentAccounts.set(context, accounts)
+	const known = accounts.get(userId)
 	if (known) return known
+	// Prisma's own promise only runs once awaited, and again each time
 	const read = getPrisma({ context })
-		.user.findUnique({ where: { id: userId }, select: { sessionVersion: true } })
-		.then(user => user?.sessionVersion ?? null)
-	versions.set(userId, read)
+		.user.findUnique({ where: { id: userId }, select: { sessionVersion: true, name: true } })
+		.then(user => user)
+	accounts.set(userId, read)
 	return read
 }
 
