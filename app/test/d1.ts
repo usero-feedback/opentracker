@@ -2,7 +2,7 @@ import { readdirSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { PrismaD1 } from '@prisma/adapter-d1'
 import { PrismaClient } from '@prisma/client'
-import { Miniflare } from 'miniflare'
+import { convertV4MiniflareOptions, Miniflare } from 'miniflare'
 
 const MIGRATIONS_DIR = join(import.meta.dirname, '../../migrations')
 
@@ -34,19 +34,21 @@ export async function applyMigrations(db: D1, files: readonly string[]): Promise
 }
 
 /** An in-memory D1 with no migrations, for testing a migration against rows written before it. */
-export async function createEmptyDb() {
-	const mf = new Miniflare({
-		modules: true,
-		script: 'export default { fetch() { return new Response(null) } }',
-		d1Databases: ['DB'],
-	})
+export async function createEmptyDb(): Promise<{ db: D1; dispose: () => Promise<void> }> {
+	const mf = new Miniflare(
+		convertV4MiniflareOptions({
+			modules: true,
+			script: 'export default { fetch() { return new Response(null) } }',
+			d1Databases: ['DB'],
+		}),
+	)
 	const db = await mf.getD1Database('DB')
 	await db.exec('PRAGMA foreign_keys = ON')
 	return { db, dispose: () => mf.dispose() }
 }
 
 /** An in-memory D1 with every migration applied, for tests that need real queries. Call dispose() in afterAll. */
-export async function createTestDb() {
+export async function createTestDb(): Promise<{ prisma: PrismaClient; db: D1; dispose: () => Promise<void> }> {
 	const { db, dispose } = await createEmptyDb()
 	await applyMigrations(db, MIGRATION_FILES)
 	const prisma = new PrismaClient({ adapter: new PrismaD1(db) })

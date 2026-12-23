@@ -15,7 +15,7 @@ beforeEach(() => app.handle.mockClear())
 type WorkerRequest = Parameters<typeof worker.fetch>[0]
 async function send(url: string, headers: Record<string, string>, method = 'POST'): Promise<number> {
 	const request = new Request(url, { method, headers })
-	const ctx = { waitUntil: () => {}, passThroughOnException: () => {}, props: {} }
+	const ctx = { waitUntil: () => {}, passThroughOnException: () => {}, props: {} } as unknown as ExecutionContext
 	// Node's Request stands in for workerd's, which only adds cf
 	const response = await worker.fetch(request as unknown as WorkerRequest, { SESSION_SECRET: 's' } as unknown as Env, ctx)
 	expect(app.handle).toHaveBeenCalledTimes(response.status === 403 ? 0 : 1)
