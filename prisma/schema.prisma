@@ -16,6 +16,8 @@ datasource db {
 model User {
   id       String @id @default(cuid())
   email    String @unique
+  // What the team sees them called; null = the part of the email before the @
+  name     String?
   // Empty: no password, signs in with Google
   password String
   // Google's "sub", which stays the same when the person changes their address
@@ -108,6 +110,7 @@ model ApiKey {
   createdAt  DateTime  @default(now())
 
   startedStories Story[]
+  comments       Comment[]
 
   @@unique([userId, name])
   @@index([userId])
@@ -234,12 +237,16 @@ model Comment {
   content   String
   authorId  String?
   author    User?    @relation(fields: [authorId], references: [id], onDelete: SetNull)
+  // The author's agent that wrote it; null for a person, a revoked key and comments from before this was kept
+  apiKeyId  String?
+  apiKey    ApiKey?  @relation(fields: [apiKeyId], references: [id], onDelete: SetNull)
   // The GitHub user whose push or pull request left it; null for a comment someone wrote
   githubLogin String?
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
 
   @@index([storyId])
+  @@index([apiKeyId])
 }
 
 // One change to one field of a story; values are stored as text, null meaning none
