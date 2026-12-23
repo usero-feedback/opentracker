@@ -23,6 +23,9 @@ It is Pivotal Tracker's, so old habits work.
 A story only moves forward. An accepted or delivered story stays where it is, a rejected one can be finished again, and one in the
 icebox moves when you finish or deliver it but not when you only name it. A number no story has is ignored.
 
+A closed story stays closed, whatever the commit or pull request says: someone decided against it, and a commit shouldn't undo that
+unseen. It still gets the comment and the link, so whoever looks can reopen it.
+
 Old Pivotal ids work too: `[Finishes #187000109]` finishes the story imported from there. A story whose own number that is comes
 first, and when two stories carry the same Pivotal id it is the one with the lowest number here, as with `/pivotal/187000109`.
 

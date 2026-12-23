@@ -5,6 +5,7 @@ searches. The syntax is Pivotal Tracker's, from the keyword tables on its "Advan
 [Internet Archive kept it](http://web.archive.org/web/20250120130603/http://www.pivotaltracker.com/help/articles/advanced_search/).
 
 A search covers the whole project and answers in board order: Current, Backlog, Icebox, then Done with the newest first.
+Closed stories, when asked for, come after all of those, the last changed first.
 
 | Type                             | Finds                                                                                                 |
 | -------------------------------- | ----------------------------------------------------------------------------------------------------- |
@@ -15,13 +16,13 @@ A search covers the whole project and answers in board order: Current, Backlog, 
 | `name:card`                      | Only in the title (`title:` too)                                                                      |
 | `label:billing`, `label:"a b"`   | A label with a word starting like this                                                                |
 | `epic:billing`                   | The same for epics                                                                                    |
-| `state:started,finished`         | `unscheduled`, `unstarted` (or `planned`), `started`, `finished`, `delivered`, `accepted`, `rejected` |
+| `state:started,finished`         | `unscheduled`, `unstarted` (or `planned`), `started`, `finished`, `delivered`, `accepted`, `rejected`, `closed` |
 | `type:bug,chore`                 | `feature`, `bug`, `chore`, `release`                                                                  |
 | `owner:sam`, `owned_by:sam`      | A person by name, part of it, initials or email; `me` is you                                          |
 | `requester:sam`, `requested_by:` | Who asked for it, the same way                                                                        |
 | `mywork:`, `mywork:sam`          | What you, or they, own that is planned or under way                                                   |
-| `id:12,187000109`                | Numbers here or old Pivotal ids, accepted or not                                                      |
-| `is:blocked`                     | Has a note on what blocks it, or waits for a story that isn't accepted yet (`has:blocker` too)        |
+| `id:12,187000109`                | Numbers here or old Pivotal ids, accepted, closed or neither                                          |
+| `is:blocked`                     | Has a note on what blocks it, or waits for a story that isn't accepted or closed yet (`has:blocker` too) |
 | `has:label`, `no:label`          | With or without a `label`, `epic`, `owner`, `requester`, `blocker` or `comment`; plurals work         |
 | `label:""`                       | The same as `no:label`; also for epic, owner and requester                                            |
 | `includedone:true`               | Accepted stories too                                                                                  |
@@ -29,6 +30,8 @@ A search covers the whole project and answers in board order: Current, Backlog, 
 - A person's name is the one they chose on their profile. The part of their email before the `@` finds them as well, and is all that finds
   someone who isn't on the project now.
 - Accepted stories are left out, and counted, unless the search has `includedone:true`, `state:accepted` or their id.
+- Closed stories are left out and counted the same way. `state:closed` or their id finds them; `includedone:true` doesn't, since they
+  were never done.
 - A search that is only an id (`187000109`, `#12`) puts the story with that number first, then any with that Pivotal id, then
   stories that mention it.
 - Anything else before a colon is text, so `sprint:4` looks for "sprint:4". So is a value a keyword doesn't have.

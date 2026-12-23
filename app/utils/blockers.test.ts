@@ -1,12 +1,31 @@
 import { describe, expect, it } from 'vitest'
-import { acceptQuestion, blockedText, isBlocked, openBlockers, waitChain, waitsOf, type StoryBlocker } from './blockers'
+import {
+	acceptQuestion,
+	allBlockers,
+	blockedText,
+	isBlocked,
+	openBlockers,
+	sendClosedApart,
+	waitChain,
+	waitsOf,
+	type StoryBlocker,
+} from './blockers'
 
 const blocker = (number: number, state: StoryBlocker['state']): StoryBlocker => ({ id: `s${number}`, number, title: 'x', state })
 
 describe('blocked state', () => {
-	it('is open in every state but accepted', () => {
-		const states = ['unscheduled', 'unstarted', 'started', 'finished', 'delivered', 'rejected', 'accepted'] as const
-		expect(openBlockers({ blockers: states.map((s, i) => blocker(i, s)) }).map(b => b.state)).toEqual(states.slice(0, -1))
+	it('is open in every state but accepted and closed', () => {
+		const states = ['unscheduled', 'unstarted', 'started', 'finished', 'delivered', 'rejected', 'accepted', 'closed'] as const
+		expect(openBlockers({ blockers: states.map((s, i) => blocker(i, s)) }).map(b => b.state)).toEqual(states.slice(0, -2))
+	})
+
+	it('sends closed blockers apart from the rest, and puts them back in number order', () => {
+		const blockers = [blocker(2, 'started'), blocker(3, 'closed'), blocker(5, 'accepted')]
+		const sent = sendClosedApart({ id: 'a', blockers })
+		expect(sent).toEqual({ id: 'a', blockers: [blockers[0], blockers[2]], closedBlockers: [blockers[1]] })
+		expect(allBlockers(sent)).toEqual(blockers)
+		expect(sendClosedApart({ id: 'a' })).toEqual({ id: 'a' })
+		expect(allBlockers({})).toEqual([])
 	})
 
 	it('comes from the note, a waiting story or both, and a story from an older server has neither list nor crash', () => {

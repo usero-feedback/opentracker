@@ -55,8 +55,10 @@ Someone leaving, being removed or becoming a viewer sends a `story.updated` for 
 - `changes` is on `story.updated`, `story.state_changed` and `epic.changed`. Story fields are `title`, `description`, `type`,
   `points`, `priority`, `deadline`, `blockedReason`, `proofUrl`, `state`, `label`, `owner`, `requester` and `blocker`. Each
   label, owner or blocker (a story it waits for, as `TR-12`) added is its own entry with `from: null`; each one removed has `to: null`.
-- A story that waits for another sends nothing when that one is accepted and unblocks it: the `story.state_changed` of the accepted
-  story is the event.
+- `state` is `unscheduled` (the icebox), `unstarted`, `started`, `finished`, `delivered`, `accepted`, `rejected` or `closed` (it won't
+  be done). Closing with a comment sends `story.state_changed`, then `comment.added`; reopening is a change from `closed`.
+- A story that waits for another sends nothing when that one is accepted or closed and unblocks it: the `story.state_changed` of the
+  other story is the event.
 - `comment.added` also has `comment: { id, content }`.
 - `epic.changed` has `epic: { id, name, description, url }`. Its fields are `created`, `name`, `description`, `position` (1 is the
   top) and `deleted`.

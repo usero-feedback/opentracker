@@ -484,6 +484,10 @@ describe('a push', () => {
 		['[Delivers #N]', 'started', 'delivered'],
 		['[Delivers #N]', 'finished', 'delivered'],
 		['[Delivers #N]', 'accepted', 'accepted'],
+		// Someone decided against it, so only someone looking at it reopens it
+		['[#N]', 'closed', 'closed'],
+		['[Finishes #N]', 'closed', 'closed'],
+		['[Delivers #N]', 'closed', 'closed'],
 		['Revert "[Finishes #N] Tax"', 'started', 'started'],
 	])('%s on a story that is %s leaves it %s, linked', async (text, state, to) => {
 		const iteration = state === 'unscheduled' ? null : 1

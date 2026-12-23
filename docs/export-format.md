@@ -5,6 +5,9 @@ owners and members can download it (`GET /tracker/<projectId>/export.json`); vie
 holds people's emails. Importing it on the new project page gives an identical project: same settings, story numbers, order,
 states, iterations, labels, epics, comments and history.
 
+The other export, CSV, has Pivotal's columns. Pivotal had no closed state, so a closed story has `closed` under Current State, at the
+end of the file. Importing that CSV here keeps it closed; another tool may not know the word.
+
 Validation lives in `app/utils/project-export/format.ts` (zod); this page and that file must agree.
 
 ## Shape
@@ -37,14 +40,14 @@ Validation lives in `app/utils/project-export/format.ts` (zod); this page and th
 
 - Times are ISO 8601 in UTC. `null` means none.
 - `type`: feature, bug, chore, release. `state`: unscheduled (icebox), unstarted, started, finished, delivered, accepted,
-  rejected. `deadline` (YYYY-MM-DD) is for releases only.
+  rejected, closed (it won't be done). A server from before `closed` existed refuses a file with one. `deadline` (YYYY-MM-DD) is for releases only.
 - `pivotalId` is the story's id in Pivotal Tracker, as text, or null when it didn't come from there. A file made before this
   field has none; the import then takes it from the "Pivotal #187000109" note a Pivotal import leaves under the description.
 - `points`: usually a value on the project's `pointScale`, or null. An estimate made before the scale changed keeps its value.
 - `labels` on a story are names from the top-level `labels` list, sorted.
 - `epics` are in priority order. `label` names the epic and is one of `labels`; every story with that label is in the epic.
-- `blockedReason` is a typed note. `blockedBy` are the numbers of the stories it waits for, accepted ones included; each blocks until its
-  `state` is accepted. A file made before this field has none.
+- `blockedReason` is a typed note. `blockedBy` are the numbers of the stories it waits for, accepted and closed ones included; each blocks until
+  its `state` is accepted or closed. A file made before this field has none.
 - `startedBy` is the API key name of the agent that started the story.
 - Stories are in number order, one per line. Comments and history are oldest first.
 

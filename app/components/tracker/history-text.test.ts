@@ -9,6 +9,8 @@ describe('history lines', () => {
 		expect(describeChange({ field: 'state', oldValue: 'started', newValue: 'finished' }).text).toBe('finished this')
 		expect(describeChange({ field: 'state', oldValue: 'rejected', newValue: 'started' }).text).toBe('restarted this')
 		expect(describeChange({ field: 'state', oldValue: 'unscheduled', newValue: 'unstarted' }).text).toBe('planned this')
+		expect(describeChange({ field: 'state', oldValue: 'started', newValue: 'closed' }).text).toBe('closed this')
+		expect(describeChange({ field: 'state', oldValue: 'closed', newValue: 'unscheduled' }).text).toBe('reopened this')
 		expect(describeChange({ field: 'label', oldValue: 'ui', newValue: null }).text).toBe('removed label ui')
 		expect(describeChange({ field: 'project', oldValue: null, newValue: null }).text).toBe('moved this here from another project')
 		expect(describeChange({ field: 'description', oldValue: 'a', newValue: 'b' })).toEqual({

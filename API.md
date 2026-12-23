@@ -97,7 +97,7 @@ curl "https://tracker.usero.io/api/projects/clxyz123abc/stories?state=started&la
 | Parameter | Default | Description                                                                                       |
 | --------- | ------- | ------------------------------------------------------------------------------------------------- |
 | `query`   | -       | A whole search, as on the board: `label:billing state:started` ([docs/search.md](docs/search.md)) |
-| `state`   | -       | `unscheduled`, `unstarted`, `started`, `finished`, `delivered`, `accepted` or `rejected`          |
+| `state`   | -       | `unscheduled`, `unstarted`, `started`, `finished`, `delivered`, `accepted`, `rejected` or `closed` |
 | `type`    | -       | `feature`, `bug`, `chore` or `release`                                                            |
 | `label`   | -       | Exact label name                                                                                  |
 | `search`  | -       | Text in the title or description, any case, or an id (below); `query` looks in comments too       |
@@ -105,11 +105,12 @@ curl "https://tracker.usero.io/api/projects/clxyz123abc/stories?state=started&la
 | `limit`   | `50`    | 1 to 200                                                                                          |
 | `offset`  | `0`     | Stories to skip                                                                                   |
 
-Accepted stories are left out unless you ask for `state=accepted`.
+Accepted stories are left out unless you ask for `state=accepted`, and closed ones, which won't be done, unless you ask for
+`state=closed`. Stories are closed and reopened on the board or with the MCP `update_story` tool.
 
 `query` takes the board's search syntax, up to 500 characters, and the other parameters narrow it further. Accepted stories it
 asks for (`includedone:true`, `state:accepted` or an id) come last, newest first; otherwise the answer has `acceptedNotShown`, how
-many more match. A query for too much at once is a 400. Its words are looked for in comments too, with what GitHub commits and
+many more match. `state:closed` or an id asks for closed ones, which come after those; `closedNotShown` counts the rest. A query for too much at once is a 400. Its words are looked for in comments too, with what GitHub commits and
 pull requests said, so `query=round_tax` finds the stories whose commits name it. In `query` and `search`, `%` and `_` are
 themselves.
 
@@ -121,7 +122,7 @@ curl -G https://tracker.usero.io/api/projects/clxyz123abc/stories \
 
 `pivotalId` is the story's id in Pivotal Tracker, or null when it didn't come from there. A `search` that is only an id, such as
 `187000109` or `#187000109` (`%23187000109` in a URL), puts the story with that number first, then any with that Pivotal id,
-accepted or not, then stories with it in their text. The other filters still apply.
+accepted, closed or neither, then stories with it in their text. The other filters still apply.
 
 ```json
 {
@@ -166,8 +167,8 @@ accepted or not, then stories with it in their text. The other filters still app
 }
 ```
 
-`blockedReason` is a typed note, `blockedBy` the stories it waits for, accepted ones included. `blocked` is true while there is a
-note or a story in `blockedBy` whose `state` isn't `accepted`. `query=is:blocked` finds them.
+`blockedReason` is a typed note, `blockedBy` the stories it waits for, accepted and closed ones included. `blocked` is true while there is
+a note or a story in `blockedBy` whose `state` isn't `accepted` or `closed`. `query=is:blocked` finds them.
 
 `requestedByName` and `ownerNames` (in the order of `owners`) are the names people chose on their profile, or the part of the
 email before the `@` for someone without one and for anyone who isn't on the project now. Two people can have the same name.
@@ -175,7 +176,7 @@ email before the `@` for someone without one and for anyone who isn't on the pro
 
 While `hasMore` is true, ask again with `offset` set to `nextOffset`.
 
-On a release that isn't accepted or in the icebox, `projectedDate` (`YYYY-MM-DD`) is the last day of the iteration it lands in at
+On a release that isn't accepted, closed or in the icebox, `projectedDate` (`YYYY-MM-DD`) is the last day of the iteration it lands in at
 the current velocity.
 
 ### GET /api/projects/:projectId/stories/:storyId

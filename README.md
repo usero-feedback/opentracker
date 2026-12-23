@@ -6,6 +6,9 @@ Broadcom shut Pivotal Tracker down in April 2025. This is the same board: icebox
 points on the scale you pick (linear, powers of 2 or Fibonacci), iterations of 1 to 4 weeks fill to your velocity, and a story
 goes started, finished, delivered, then accepted or rejected.
 
+A story you're not going to do can be closed, with a comment if you like. It leaves the board, counts toward nothing and keeps its
+history and comments. `state:closed` in the search finds it, and reopening puts it back in the icebox.
+
 Have a Pivotal Tracker CSV export? Pick it on the new project page and the stories, epics, labels and comments land on a new
 board. Old ids keep working: search the board for `187000109` or `#187000109`, or open `/pivotal/187000109`, and you get the
 story, accepted ones included. Links to Pivotal stories inside descriptions and comments point at the imported ones, unless you
@@ -86,7 +89,7 @@ the iterations and dates the board shows, with each release against its deadline
 handles the state changes: `started` when the agent begins (the card shows whose agent it is, the API key's name and how long ago,
 and a story with no owners becomes the key user's), `owners` to set who is doing it, `finished` when the work is done with
 `proofUrl` set to the PR or preview link (shown on the card beside Accept and Reject), `blockedBy` to name the stories it waits
-for until they are accepted, and the agent leaves its notes with `add_comment`. To work the board in a loop, the agent calls
+for until they are accepted or closed, `closed` with a `comment` when it won't be done (`unscheduled` reopens it), and the agent leaves its notes with `add_comment`. To work the board in a loop, the agent calls
 `next_story` (rejected stories first, with the reviewer's `rejectionReason`, then the top of the queue, skipping stories a
 teammate owns and those waiting for another story, started for it so two agents never take the same one), does the work, marks it
 `finished` and calls `next_story` again; `my_work` lists its own work across every project. Delivered, accepted and rejected are
