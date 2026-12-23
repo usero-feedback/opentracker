@@ -4,6 +4,7 @@ import {
 	boardActionSaved,
 	createApiKey,
 	createProject,
+	errorToast,
 	mcp,
 	openBoard,
 	signupFreshUser,
@@ -206,5 +207,233 @@ test.describe('Stories that wait for other stories', () => {
 		await expect(by.getByRole('status')).toHaveText('Unblocked', { timeout: 10_000 })
 		await expect(by.getByRole('listitem')).toHaveText(`TR-${sign.number} Sign the contractAccepted`)
 		await expect(card.getByText('Blocked', { exact: true })).toHaveCount(0)
+	})
+})
+
+test.describe('Typing what blocks a story', () => {
+	test.beforeEach(() => test.setTimeout(60_000))
+
+	/** A board with Launch open, and more stories by title and state. */
+	async function open(page: Page, others: Record<string, string> = {}, note?: string) {
+		await signupFreshUser(page)
+		const projectId = await createProject(page, `Typing ${Date.now()}`)
+		const key = await createApiKey(page)
+		const agent = (tool: string, args: Record<string, unknown>) => mcp(page, key, tool, { projectId, ...args })
+		const add = async (title: string, state: string) => Saved.parse(await agent('create_story', { title, state }))
+		const launch = await add('Launch', 'unstarted')
+		const made: Record<string, z.infer<typeof Saved>> = {}
+		for (const [title, state] of Object.entries(others)) made[title] = await add(title, state)
+		if (note !== undefined) await agent('update_story', { storyId: launch.id, blockedReason: note })
+		await openBoard(page, projectId, `?story=${launch.number}`)
+		const card = story(page, 'Launch')
+		const Read = z.object({ blockedReason: z.string().nullable(), blockedBy: z.array(z.object({ number: z.number() })) })
+		return {
+			made,
+			agent,
+			launch,
+			card,
+			change: (args: Record<string, unknown>) => agent('update_story', { storyId: launch.id, ...args }),
+			saved: async () => Read.parse(await agent('get_story', { storyId: launch.id })),
+			mark: card.getByRole('button', { name: 'Mark blocked' }),
+			picker: card.getByRole('combobox', { name: 'Blocked by' }),
+			options: card.getByRole('listbox', { name: 'Blocked by' }).getByRole('option'),
+			by: card.getByRole('group', { name: 'Blocked by' }),
+		}
+	}
+	const drafts = (page: Page) => page.evaluate(() => Object.keys(localStorage).filter(k => /^draft:.*:(note|blocker)$/.test(k)))
+	const failSaves = (page: Page) =>
+		page.route(/\/tracker\/[^/]+\.data/, route => (route.request().method() === 'POST' ? route.abort() : route.fallback()))
+
+	test('a note comes back after clicking outside, Tab and a reload, until Esc', async ({ page }) => {
+		const { card, mark, picker } = await open(page)
+		await mark.click()
+		await picker.fill('Waiting for the bank')
+		await card.getByText('Story type').click()
+		await expect(picker).toHaveCount(0)
+		await mark.click()
+		await expect(picker).toHaveValue('Waiting for the bank')
+
+		await picker.fill('Waiting for the bank keys')
+		await picker.press('Tab')
+		await expect(picker).toHaveCount(0)
+		await page.reload()
+		await waitForHydration(page)
+		await mark.click()
+		await expect(picker).toHaveValue('Waiting for the bank keys')
+
+		await picker.press('Escape')
+		await mark.click()
+		await expect(picker).toHaveValue('')
+		expect(await drafts(page)).toEqual([])
+	})
+
+	test('a note that was not saved comes back, and goes once it is', async ({ page }) => {
+		const { mark, picker, by, saved } = await open(page)
+		await failSaves(page)
+		await mark.click()
+		await picker.fill('Waiting for the bank')
+		await picker.press('Enter')
+		await expect(errorToast(page, 'Not saved')).toHaveCount(1)
+		await expect(by).toHaveCount(0)
+		await mark.click()
+		await expect(picker).toHaveValue('Waiting for the bank')
+
+		await page.unrouteAll()
+		const done = boardActionSaved(page, 'setBlocked')
+		await picker.press('Enter')
+		await done
+		expect((await saved()).blockedReason).toBe('Waiting for the bank')
+		await expect.poll(() => drafts(page)).toEqual([])
+	})
+
+	test('a live update that moves the card keeps the picker open, with the text and the cursor', async ({ page }) => {
+		const { mark, picker, change } = await open(page)
+		await mark.click()
+		await picker.fill('Waiting for keys')
+		await picker.press('ArrowLeft')
+		await change({ state: 'unscheduled' })
+		await expect(page.locator('[data-column="icebox-column"]').getByLabel('Story title')).toBeVisible({ timeout: 10_000 })
+		await expect(picker).toBeFocused()
+		await page.keyboard.type('!')
+		await expect(picker).toHaveValue('Waiting for key!s')
+	})
+
+	test('changing a note never picks a story: a number is a note, and an emptied one is removed', async ({ page }) => {
+		const { made, card, picker, options, by, saved } = await open(page, { Contract: 'started' }, 'Bank keys')
+		const note = String(made.Contract.number)
+		await card.getByRole('button', { name: 'Bank keys' }).click()
+		await picker.fill(note)
+		await expect(options).toHaveText([`Change note to ${note}`])
+		let done = boardActionSaved(page, 'setBlocked')
+		await picker.press('Enter')
+		await done
+		expect(await saved()).toEqual({ blockedReason: note, blockedBy: [] })
+
+		await by.getByRole('button', { name: note, exact: true }).click()
+		await picker.fill('')
+		await expect(options).toHaveText(['Remove note'])
+		done = boardActionSaved(page, 'setBlocked')
+		await picker.press('Enter')
+		await done
+		expect(await saved()).toEqual({ blockedReason: null, blockedBy: [] })
+		await expect(by).toHaveCount(0)
+	})
+
+	test('a live update never puts another story under the highlight', async ({ page }) => {
+		const { made, agent, mark, picker, options, saved } = await open(page, {
+			'Paint the sign': 'unstarted',
+			'Paint the door': 'unscheduled',
+		})
+		const lit = options.and(page.locator('.bg-slate-700\\/70'))
+		await mark.click()
+		await picker.fill('paint')
+		await expect(lit).toContainText('Paint the sign')
+		// A started story is listed first
+		await agent('create_story', { title: 'Paint the van', state: 'started' })
+		await expect(options.first()).toContainText('Paint the van', { timeout: 10_000 })
+		await expect(lit).toContainText('Paint the sign')
+		await expect(picker).toHaveValue('paint')
+
+		await agent('update_story', { storyId: made['Paint the sign'].id, state: 'accepted' })
+		await expect(options.filter({ hasText: 'Paint the sign' })).toHaveCount(0, { timeout: 10_000 })
+		await expect(lit).toHaveCount(0)
+		await picker.press('Enter')
+		await expect(picker).toBeVisible()
+		expect((await saved()).blockedBy).toEqual([])
+		await picker.press('ArrowDown')
+		const done = boardActionSaved(page, 'addBlocker')
+		await picker.press('Enter')
+		await done
+		expect((await saved()).blockedBy).toHaveLength(1)
+	})
+
+	test('a teammate’s note is never undone, and a real clash asks which to keep', async ({ page }) => {
+		const { card, picker, change, saved } = await open(page, {}, 'Bank keys')
+		await card.getByRole('button', { name: 'Bank keys' }).click()
+		await change({ blockedReason: 'Theirs' })
+		await expect(picker).toHaveValue('Theirs', { timeout: 10_000 })
+		await picker.press('Enter')
+		await expect(picker).toHaveCount(0)
+		expect((await saved()).blockedReason).toBe('Theirs')
+
+		await card.getByRole('button', { name: 'Theirs' }).click()
+		await picker.fill('Mine')
+		await change({ blockedReason: 'Theirs again' })
+		const clash = card.getByRole('group', { name: 'Note draft' })
+		await expect(clash.getByText('Theirs again')).toBeVisible({ timeout: 10_000 })
+		await picker.press('Enter')
+		await expect(picker).toHaveValue('Mine')
+		expect((await saved()).blockedReason).toBe('Theirs again')
+		// Reachable from the keyboard
+		await picker.press('Tab')
+		await expect(clash.getByRole('button', { name: 'Use this' })).toBeFocused()
+		const done = boardActionSaved(page, 'setBlocked')
+		await clash.getByRole('button', { name: 'Save draft' }).click()
+		await done
+		expect((await saved()).blockedReason).toBe('Mine')
+		await expect.poll(() => drafts(page)).toEqual([])
+	})
+
+	test('a note typed before hearing of a teammate’s is refused and kept', async ({ page }) => {
+		await page.routeWebSocket(/\/live$/, () => {})
+		const { card, mark, picker, change, saved } = await open(page)
+		await mark.click()
+		await picker.fill('Mine')
+		await change({ blockedReason: 'Theirs' })
+		await picker.press('Enter')
+		await expect(errorToast(page, 'Yours is kept as a draft.')).toHaveCount(1)
+		expect((await saved()).blockedReason).toBe('Theirs')
+		await card.getByRole('button', { name: 'Add blocker' }).click()
+		await expect(picker).toHaveValue('Mine')
+		await card.getByRole('group', { name: 'Note draft' }).getByRole('button', { name: 'Use this' }).click()
+		await expect(card.getByRole('button', { name: 'Theirs' })).toBeVisible()
+		expect(await drafts(page)).toEqual([])
+	})
+
+	test('a blocker shows while its save is slow, and goes again when it fails', async ({ page }) => {
+		const { made, mark, picker, by, card, saved } = await open(page, { Contract: 'started' })
+		const gate = Promise.withResolvers<void>()
+		await page.route(/\/tracker\/[^/]+\.data/, async route => {
+			if (route.request().method() === 'POST') await gate.promise
+			await route.continue()
+		})
+		await mark.click()
+		await picker.fill('contract')
+		let done = boardActionSaved(page, 'addBlocker')
+		await picker.press('Enter')
+		const row = by.getByRole('listitem').filter({ hasText: 'Contract' })
+		const remove = by.getByRole('button', { name: `Remove blocker TR-${made.Contract.number}` })
+		await expect(row).toBeVisible()
+		await expect(remove).toBeDisabled()
+		await expect(card.getByText('Blocked', { exact: true })).toBeVisible()
+		gate.resolve()
+		await done
+		await expect(remove).toBeEnabled()
+		expect((await saved()).blockedBy).toHaveLength(1)
+
+		await page.unrouteAll()
+		await failSaves(page)
+		await remove.click()
+		await expect(errorToast(page, 'Not saved')).toHaveCount(1)
+		await expect(row).toBeVisible()
+		await page.unrouteAll()
+		done = boardActionSaved(page, 'removeBlocker')
+		await remove.click()
+		await done
+		await failSaves(page)
+		await mark.click()
+		await picker.fill('contract')
+		await picker.press('Enter')
+		await expect(errorToast(page, 'Not saved')).not.toHaveCount(0)
+		await expect(by).toHaveCount(0)
+		await expect(mark).toBeFocused()
+		expect((await saved()).blockedBy).toEqual([])
+	})
+
+	test('says when a number finds nothing', async ({ page }) => {
+		const { card, mark, picker } = await open(page)
+		await mark.click()
+		await picker.fill('#99')
+		await expect(card.getByRole('status').filter({ hasText: 'No open story TR-99' })).toBeVisible()
 	})
 })
