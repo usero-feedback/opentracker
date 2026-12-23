@@ -24,7 +24,7 @@ describe('blocked state', () => {
 		const sent = sendClosedApart({ id: 'a', blockers })
 		expect(sent).toEqual({ id: 'a', blockers: [blockers[0], blockers[2]], closedBlockers: [blockers[1]] })
 		expect(allBlockers(sent)).toEqual(blockers)
-		expect(sendClosedApart({ id: 'a' })).toEqual({ id: 'a' })
+		expect(sendClosedApart({})).toEqual({})
 		expect(allBlockers({})).toEqual([])
 	})
 

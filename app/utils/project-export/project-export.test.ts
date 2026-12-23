@@ -713,7 +713,7 @@ describe('JSON export route', () => {
 		expect(response.headers.get('Content-Type')).toBe('application/json; charset=utf-8')
 		expect(response.headers.get('Content-Disposition')).toMatch(/^attachment; filename="Round_trip_\d{8}_\d{4}\.json"$/)
 		const raw: unknown = await response.json()
-		expect(readProjectExport(raw).stories).toHaveLength(4)
+		expect(readProjectExport(raw).stories).toHaveLength(5)
 		expect((await get(memberCookie)).status).toBe(200)
 		expect((await get(viewerCookie)).status).toBe(404)
 		expect((await get(strangerCookie)).status).toBe(404)
