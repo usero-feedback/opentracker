@@ -357,7 +357,7 @@ describe('full project export', () => {
 		// The importer owns the story, but Pip's agent, whose key has the same name, started it
 		await prisma.story.updateMany({ where: { projectId: sourceId, number: 3 }, data: { startedByKeyId: pipsKey.id } })
 		const onCard = async (projectId: string) => {
-			const card = (await createTrackerDb(prisma, projectId).getCurrentStories()).find(s => s.number === 3)
+			const card = (await createTrackerDb(prisma, projectId).getBoardStories()).current.find(s => s.number === 3)
 			return [card?.startedByPerson, card?.startedBy]
 		}
 		expect(await onCard(sourceId)).toEqual(['pip.import', 'claude-laptop'])

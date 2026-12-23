@@ -24,6 +24,10 @@ Pivotal Tracker style story board with an MCP server for coding agents. React Ro
 - Changing a shipped MCP tool or REST endpoint updates its description, `docs/mcp.md` (table, changelog, version), `API.md` and
   `README.md` in the same push.
 
+# Performance
+
+- Before adding a query to a page, board save or MCP tool, or when `page-trips.test.ts` fails, read `docs/PERFORMANCE.md`.
+
 # Code style
 
 - Strict typing. Never `any`; use `unknown` and narrow.

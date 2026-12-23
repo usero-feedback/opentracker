@@ -176,7 +176,7 @@ describe('reorder_story and the board', () => {
 			const [dragged, over] = [(step * 3) % 8, (step * 5 + 1) % 8]
 			if (dragged === over) continue
 			const placement = step % 2 === 0 ? 'before' : 'after'
-			const current = await db.getCurrentStories()
+			const { current } = await db.getBoardStories()
 			const card = current.find(s => s.id === idOf(`s${dragged}`))
 			if (!card) throw new Error('story lost')
 			const spot = dropSpot(current, card.id, card.state, idOf(`s${over}`), placement)

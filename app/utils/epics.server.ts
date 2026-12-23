@@ -5,7 +5,7 @@ import { findLabelByName, normaliseLabelName } from './label-colors'
 import { splitEvery } from './pivotal-import/chunks'
 import type { EstimateRules } from './project-settings'
 import type { Actor } from './story-events.server'
-import { createTrackerDb, type StoryState, type StoryType } from './tracker-db.server'
+import { createTrackerDb, type Label, type StoryState, type StoryType } from './tracker-db.server'
 import { queueWebhook, type EpicChange } from '~/webhooks/queue.server'
 
 type EpicResult = { ok: true; epicId: string } | { ok: false; error: string; status: number }
@@ -23,11 +23,22 @@ export async function listEpics(
 	prisma: PrismaClient,
 	projectId: string,
 	rules: Pick<EstimateRules, 'estimateBugsAndChores'>,
+	/** The project's labels, for a caller that reads them anyway */
+	labelsRead: Promise<Label[]> = createTrackerDb(prisma, projectId).getAllLabels(),
 ): Promise<EpicSummary[]> {
-	const epics = await prisma.epic.findMany({
-		where: { projectId },
-		orderBy: [...EPIC_ORDER],
-		select: { id: true, labelId: true, description: true, label: { select: { name: true, color: true } } },
+	const [rows, labels] = await Promise.all([
+		prisma.epic.findMany({
+			where: { projectId },
+			orderBy: [...EPIC_ORDER],
+			select: { id: true, labelId: true, description: true },
+		}),
+		// Beside the epics, not selected through them, which would wait for them first
+		labelsRead,
+	])
+	const labelById = new Map(labels.map(l => [l.id, l]))
+	const epics = rows.flatMap(epic => {
+		const label = labelById.get(epic.labelId)
+		return label ? [{ ...epic, label }] : []
 	})
 	if (epics.length === 0) return []
 	const pages = await Promise.all(

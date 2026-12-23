@@ -85,7 +85,7 @@ describe('list_stories', () => {
 		await Promise.all(titles.map(title => runTool(createStory, { projectId, title: `${title} current`, state: 'unstarted' }, me)))
 
 		const db = createTrackerDb(prisma, projectId)
-		const [icebox, current] = await Promise.all([db.getIceboxStories(), db.getCurrentStories()])
+		const { icebox, current } = await db.getBoardStories()
 		expect(new Set(icebox.map(s => s.position)).size).toBe(10)
 		expect(new Set(current.map(s => s.position)).size).toBe(10)
 		const board = [...[...current].sort(compareCurrentOrder), ...[...icebox].sort(comparePosition)].map(s => s.title)

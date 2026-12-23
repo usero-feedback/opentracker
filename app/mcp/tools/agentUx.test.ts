@@ -61,7 +61,7 @@ describe('who started a story', () => {
 		const story = await create(p, 'started', pipsAgent)
 		expect(story).not.toHaveProperty('startedByPerson')
 		const names = async () => {
-			const [card] = await createTrackerDb(prisma, p).getCurrentStories()
+			const [card] = (await createTrackerDb(prisma, p).getBoardStories()).current
 			return [card.startedByPerson, card.startedBy]
 		}
 		expect(await names()).toEqual(['pip', 'Codex'])

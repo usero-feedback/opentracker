@@ -1,9 +1,8 @@
 import type { ClientLoaderFunctionArgs, LoaderFunctionArgs } from 'react-router'
 import { data } from 'react-router'
 import { toast } from '~/hooks/use-toast'
-import { boardAccess, membershipOf, seesNames } from '~/utils/board-access'
-import { getPrisma } from '~/utils/db.server'
-import { getUser } from '~/utils/session.server'
+import { seesNames } from '~/utils/board-access'
+import { openBoard } from '~/utils/open-board.server'
 import { createTrackerDb, type Comment } from '~/utils/tracker-db.server'
 
 export type CommentsData = { comments: Comment[] } | { error: string }
@@ -14,13 +13,9 @@ export const loader = async ({ params, request, context }: LoaderFunctionArgs) =
 	const storyId = new URL(request.url).searchParams.get('story')
 	if (!projectId || !storyId) throw new Response('Bad request', { status: 400 })
 
-	const prisma = getPrisma({ context })
-	const user = await getUser(request, context)
-	const project = await prisma.project.findUnique({
-		where: { id: projectId },
-		select: { isPublic: true, members: membershipOf(user?.id ?? null) },
-	})
-	const access = boardAccess(project)
+	const { prisma, access } = await openBoard(request, context, projectId, prisma =>
+		prisma.project.findUnique({ where: { id: projectId }, select: { isPublic: true } }),
+	)
 	if (!access) throw new Response('Project not found', { status: 404 })
 
 	return data({ comments: await createTrackerDb(prisma, projectId).getStoryComments(storyId, { isPublic: !seesNames(access) }) })

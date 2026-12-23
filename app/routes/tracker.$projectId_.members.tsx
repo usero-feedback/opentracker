@@ -7,8 +7,9 @@ import { RootErrorBoundary } from '~/components/GeneralErrorBoundary'
 import { cn } from '~/lib/utils'
 import { EmailSchema } from '~/types'
 import { contextToBackendConfig } from '~/utils/backendConfig'
-import { boardAccess, canManage, MEMBER_ROLES, membershipOf, type MemberRole } from '~/utils/board-access'
+import { canManage, MEMBER_ROLES, type MemberRole } from '~/utils/board-access'
 import { getPrisma } from '~/utils/db.server'
+import { openBoard } from '~/utils/open-board.server'
 import { deserialise, formDataToJson, jsonToFormData } from '~/utils/deserialise'
 import { isEmailConfigured, sendEmailViaSES } from '~/utils/email.server'
 import { inviteEmail } from '~/utils/invite-email'
@@ -27,7 +28,7 @@ import {
 } from '~/utils/members.server'
 import { projectChanged, revokeUserLater } from '~/live/notify.server'
 import { nameWithEmail } from '~/utils/person-name'
-import { asPerson, getUserSession, requireUser, sessionVersionOf } from '~/utils/session.server'
+import { asPerson, getLoginRedirectString, getUserSession, sessionVersionOf } from '~/utils/session.server'
 import { userActor } from '~/utils/story-events.server'
 
 export const meta: MetaFunction<typeof loader> = ({ data }) => [
@@ -36,14 +37,12 @@ export const meta: MetaFunction<typeof loader> = ({ data }) => [
 ]
 
 async function requireMember(request: Request, context: LoaderFunctionArgs['context'], projectId: string) {
-	const user = await requireUser(request, context)
-	const project = await getPrisma({ context }).project.findUnique({
-		where: { id: projectId },
-		select: { id: true, name: true, isPublic: true, members: membershipOf(user.id) },
-	})
-	const access = boardAccess(project)
+	const { user, project, access } = await openBoard(request, context, projectId, prisma =>
+		prisma.project.findUnique({ where: { id: projectId }, select: { id: true, name: true, isPublic: true } }),
+	)
+	if (!user) throw redirect(getLoginRedirectString(request))
 	// The public can see a public board, but its people are the team's business
-	if (!project || !access || access === 'public') throw new Response('Project not found', { status: 404 })
+	if (!project || access === 'public') throw new Response('Project not found', { status: 404 })
 	return { user, project, role: access }
 }
 

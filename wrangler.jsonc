@@ -60,11 +60,9 @@
 			"database_id": "fdb49023-f119-4a04-bac2-f0b43645a765",
 		},
 	],
-	/**
-	 * Smart Placement
-	 * Docs: https://developers.cloudflare.com/workers/configuration/smart-placement/#smart-placement
-	 */
-	"placement": { "mode": "smart" },
+	// Runs the Worker beside the database (Seattle, WNAM): a page asks it several times in a row, and "smart" had picked Dallas.
+	// Self-hosters: use the region nearest your own D1, or "mode": "smart".
+	"placement": { "region": "aws:us-west-2" },
 
 	/**
 	 * Bindings

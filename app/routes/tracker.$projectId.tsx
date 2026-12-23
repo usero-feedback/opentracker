@@ -56,9 +56,10 @@ import { boardPerson, yourself } from '~/utils/owners'
 import { resolveMember } from '~/utils/owners.server'
 import { groupMyWork, myWorkCount } from '~/utils/my-work'
 import { getPrisma } from '~/utils/db.server'
-import { asPerson, getLoginRedirectString, getUser } from '~/utils/session.server'
+import { openBoard } from '~/utils/open-board.server'
+import { asPerson, getLoginRedirectString } from '~/utils/session.server'
 import { storiesFor } from '~/utils/agent-presence'
-import { boardAccess, canEdit, canRunIntent, membershipOf } from '~/utils/board-access'
+import { canEdit, canRunIntent } from '~/utils/board-access'
 import { runBoardAction } from '~/utils/board-action'
 import { deserialise, jsonToFormData, formDataToJson } from '~/utils/deserialise'
 import { epicDescriptionArg, epicNameArg, epicRankArg } from '~/utils/epics'
@@ -153,8 +154,6 @@ export const meta: MetaFunction<typeof loader> = ({ data }) => {
 
 // Loader
 export const loader = async ({ params, request, context }: LoaderFunctionArgs) => {
-	const user = await getUser(request, context)
-
 	const url = new URL(request.url)
 	const storyParam = parseStoryParam(url.searchParams.get('story'))
 
@@ -164,29 +163,24 @@ export const loader = async ({ params, request, context }: LoaderFunctionArgs) =
 		throw new Response('Project ID is required', { status: 400 })
 	}
 
-	const prisma = getPrisma({ context })
-
-	const project = await prisma.project.findUnique({
-		where: { id: projectId },
-		select: {
-			members: membershipOf(user?.id ?? null),
-			_count: { select: { members: true } },
-			name: true,
-			velocity: true,
-			velocityOverride: true,
-			velocityWindow: true,
-			pointScale: true,
-			estimateBugsAndChores: true,
-			isPublic: true,
-			nextStoryNumber: true,
-			pivotalIdsFrom: true,
-			...CALENDAR_SELECT,
-		},
-	})
-
-	// Missing and private-to-someone-else look the same, so ids cannot be probed
-	const access = boardAccess(project)
-	if (!project || !access) {
+	const { prisma, user, project, access } = await openBoard(request, context, projectId, prisma =>
+		prisma.project.findUnique({
+			where: { id: projectId },
+			select: {
+				name: true,
+				velocity: true,
+				velocityOverride: true,
+				velocityWindow: true,
+				pointScale: true,
+				estimateBugsAndChores: true,
+				isPublic: true,
+				nextStoryNumber: true,
+				pivotalIdsFrom: true,
+				...CALENDAR_SELECT,
+			},
+		}),
+	)
+	if (!project) {
 		if (!user) throw redirect(getLoginRedirectString(request))
 		throw new Response('Project not found', { status: 404 })
 	}
@@ -202,33 +196,29 @@ export const loader = async ({ params, request, context }: LoaderFunctionArgs) =
 		const counted = <T extends { type: string; points: number | null }>(stories: T[]): T[] =>
 			stories.map(story => ({ ...story, points: countedPoints(story, project) }))
 		const openEpicId = url.searchParams.get('epic')
-		const [
-			currentStories,
-			iceboxStories,
-			acceptedStories,
-			doneStories,
-			blockers,
-			acceptedRows,
-			labels,
-			stats,
-			members,
-			epics,
-			openEpic,
-		] = await Promise.all([
-			trackerDb.getCurrentStories(),
-			trackerDb.getIceboxStories(),
-			trackerDb.getDoneStories(currentIterationStart),
-			url.searchParams.get('view') === 'done' ? trackerDb.getDoneStories() : null,
+		const wantsDone = url.searchParams.get('view') === 'done'
+		const isThisIteration = (story: Story) => (story.acceptedAt ?? story.updatedAt) >= currentIterationStart
+		const labelsRead = trackerDb.getAllLabels()
+		// Each of these starts at once; a read added after them makes everyone wait for one more trip to the database
+		const [board, blockers, acceptedRows, labels, members, viewersTeamSize, epics, epicAccepted] = await Promise.all([
+			trackerDb.getBoardStories(wantsDone ? undefined : currentIterationStart, labelsRead),
 			projectBlockers(prisma, [projectId]),
 			trackerDb.getAcceptedPoints(),
-			trackerDb.getAllLabels(),
-			trackerDb.getStats(),
+			labelsRead,
 			// The pickers' list: only people who can change owners get it
 			canEdit(access) ? listMembers(prisma, projectId) : [],
-			listEpics(prisma, projectId, project),
-			openEpicId === null ? null : prisma.epic.findFirst({ where: { id: openEpicId, projectId }, select: { labelId: true } }),
+			access === 'viewer' ? prisma.projectMember.count({ where: { projectId } }) : null,
+			listEpics(prisma, projectId, project, labelsRead),
+			openEpicId === null ? [] : trackerDb.getAcceptedInEpic(openEpicId),
 		])
-		const epicAccepted = openEpic ? await trackerDb.getAcceptedWithLabel(openEpic.labelId) : []
+		const { current: currentStories, icebox: iceboxStories } = board
+		const doneStories = wantsDone ? board.accepted : null
+		const acceptedStories = wantsDone ? board.accepted.filter(isThisIteration) : board.accepted
+		const stats = {
+			currentCount: currentStories.length,
+			iceboxCount: iceboxStories.length,
+			doneCount: acceptedRows.length,
+		}
 
 		const loaded = [...currentStories, ...iceboxStories, ...(doneStories ?? acceptedStories), ...epicAccepted]
 		const listed = storyParam && loaded.find(namesStory(storyParam))
@@ -280,7 +270,7 @@ export const loader = async ({ params, request, context }: LoaderFunctionArgs) =
 				isPublic: project.isPublic,
 				url: `${url.origin}/tracker/${projectId}`,
 				// The team's size is the team's business
-				memberCount: access === 'public' ? null : project._count.members,
+				memberCount: access === 'public' ? null : (viewersTeamSize ?? members.length),
 			},
 			velocityData,
 			linkedNumber: linked?.number ?? null,
@@ -495,17 +485,11 @@ export const clientAction = ({ request, serverAction }: ClientActionFunctionArgs
 
 // Action
 export const action = async ({ params, request, context }: ActionFunctionArgs) => {
-	const user = await getUser(request, context)
-
 	// Get projectId from URL params
 	const projectId = params.projectId
 	if (!projectId) {
 		return data({ error: 'Project ID is required' }, { status: 400 })
 	}
-
-	const prisma = getPrisma({ context })
-	// Writes need owner or member below, so a signed-out request never reaches one
-	const trackerDb = user ? createTrackerDb(prisma, projectId, { actor: userActor(user) }) : createTrackerDb(prisma, projectId)
 
 	// Parse action data first so we know which queries to run
 	let actionData: z.infer<typeof ActionSchema>
@@ -515,32 +499,21 @@ export const action = async ({ params, request, context }: ActionFunctionArgs) =
 		return data({ error: 'Invalid action data' }, { status: 400 })
 	}
 
-	// Determine if this action needs getStoryState
-	const actionsNeedingStoryState = ['transition', 'addComment'] as const
-	const needsStoryState =
-		actionsNeedingStoryState.includes(actionData.type as (typeof actionsNeedingStoryState)[number]) && 'storyId' in actionData
-
-	// Run verifyProject and getStoryState in parallel when both are needed
-	const projectSelect = { isPublic: true, members: membershipOf(user?.id ?? null) }
-	let project: { isPublic: boolean; members: Array<{ role: string }> } | null
-	let storyState: Awaited<ReturnType<typeof trackerDb.getStoryState>> = undefined
-
-	if (needsStoryState && 'storyId' in actionData) {
-		const [projectResult, storyStateResult] = await Promise.all([
-			prisma.project.findUnique({ where: { id: projectId }, select: projectSelect }),
-			trackerDb.getStoryState(actionData.storyId),
-		])
-		project = projectResult
-		storyState = storyStateResult
-	} else {
-		project = await prisma.project.findUnique({ where: { id: projectId }, select: projectSelect })
-	}
+	// What these check before they write, read beside the access check
+	const checkedId = actionData.type === 'transition' || actionData.type === 'addComment' ? actionData.storyId : null
+	const [{ prisma, user, access }, storyState] = await Promise.all([
+		openBoard(request, context, projectId, prisma =>
+			prisma.project.findUnique({ where: { id: projectId }, select: { isPublic: true } }),
+		),
+		checkedId === null ? undefined : createTrackerDb(getPrisma({ context }), projectId).getStoryState(checkedId),
+	])
 
 	// Viewers and the public may only read; owners and members write; sharing is owner-only
-	const access = boardAccess(project)
 	if (!access) {
 		return data({ error: 'Project not found' }, { status: 404 })
 	}
+	// Writes need owner or member below, so a signed-out request never reaches one
+	const trackerDb = user ? createTrackerDb(prisma, projectId, { actor: userActor(user) }) : createTrackerDb(prisma, projectId)
 	if (!canRunIntent(access, actionData.type)) {
 		const error = canEdit(access) ? 'Only a project owner can change this' : 'You can view this project but not change it'
 		return data({ error }, { status: 403 })

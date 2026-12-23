@@ -103,19 +103,16 @@ describe('toggleTask', () => {
 })
 
 describe('board loader queries', () => {
-	it('counts each column with one aggregate', async () => {
-		expect(await createTrackerDb(prisma, projectId).getStats()).toEqual({
-			currentCount: 3,
-			iceboxCount: 1,
-			doneCount: 3,
-		})
+	it('puts each story in its column', async () => {
+		const { current, icebox, accepted } = await createTrackerDb(prisma, projectId).getBoardStories()
+		expect([current.length, icebox.length, accepted.length]).toEqual([3, 1, 3])
 	})
 
 	it('loads full rows only for stories accepted since a date, falling back to updatedAt', async () => {
 		const db = createTrackerDb(prisma, projectId)
-		const recent = await db.getDoneStories(at('2026-12-15T00:00:00Z'))
+		const recent = (await db.getBoardStories(at('2026-12-15T00:00:00Z'))).accepted
 		expect(recent.map(s => s.points).sort()).toEqual([1, 2])
-		expect(await db.getDoneStories()).toHaveLength(3)
+		expect((await db.getBoardStories()).accepted).toHaveLength(3)
 	})
 
 	it('gives velocity points and accept dates for every accepted story', async () => {
@@ -179,8 +176,8 @@ describe('createStory', () => {
 		await add('Iced', 'unscheduled')
 		await add('Later', 'unstarted')
 
-		const current = await db.getCurrentStories()
+		const { current, icebox } = await db.getBoardStories()
 		expect(current.map(s => s.title)).toEqual(['Finished', 'Begun', 'Waiting', 'Also waiting', 'Later'])
-		expect((await db.getIceboxStories()).map(s => s.title)).toEqual(['Iced'])
+		expect(icebox.map(s => s.title)).toEqual(['Iced'])
 	})
 })

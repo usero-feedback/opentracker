@@ -28,7 +28,7 @@ permissions:
   pull-requests: write
 
 env:
-  NODE_VERSION: '20'
+  NODE_VERSION: '24'
 
 jobs:
   typecheck:
@@ -48,6 +48,10 @@ jobs:
 
       - name: Run Type Check
         run: npm run typecheck
+
+      # Fails when a page starts waiting on the database more than it did (docs/PERFORMANCE.md)
+      - name: Check Page Speed
+        run: npx vitest run app/test/page-trips.test.ts
 
   deploy_preview:
     name: Deploy Preview

@@ -11,8 +11,8 @@ import { useLeaveGuard } from '~/hooks/use-leave-guard'
 import { cn } from '~/lib/utils'
 import { projectChanged } from '~/live/notify.server'
 import { contextToBackendConfig } from '~/utils/backendConfig'
-import { boardAccess, canManage, membershipOf } from '~/utils/board-access'
-import { getPrisma } from '~/utils/db.server'
+import { canManage } from '~/utils/board-access'
+import { openBoard } from '~/utils/open-board.server'
 import { deserialise, jsonToFormData } from '~/utils/deserialise'
 import {
 	currentLength,
@@ -41,7 +41,7 @@ import {
 	type SettingsEdit,
 } from '~/utils/project-settings'
 import { saveProjectSettings } from '~/utils/project-settings.server'
-import { requireUser } from '~/utils/session.server'
+import { getLoginRedirectString } from '~/utils/session.server'
 import { urlRules } from '~/webhooks/deliver.server'
 import { deliveriesPaused } from '~/webhooks/usage.server'
 import { addWebhook, deleteWebhook, enableWebhook, listWebhooks } from '~/webhooks/webhooks.server'
@@ -53,25 +53,24 @@ export const meta: MetaFunction<typeof loader> = ({ data }) => [
 
 // Owners only. A project they can't see looks missing; one they can see says why
 async function requireOwner(request: Request, context: LoaderFunctionArgs['context'], projectId: string) {
-	const user = await requireUser(request, context)
-	const prisma = getPrisma({ context })
-	const project = await prisma.project.findUnique({
-		where: { id: projectId },
-		select: {
-			id: true,
-			name: true,
-			isPublic: true,
-			members: membershipOf(user.id),
-			pointScale: true,
-			estimateBugsAndChores: true,
-			velocity: true,
-			velocityWindow: true,
-			...CALENDAR_SELECT,
-		},
-	})
-	const access = boardAccess(project)
+	const { prisma, user, project, access } = await openBoard(request, context, projectId, prisma =>
+		prisma.project.findUnique({
+			where: { id: projectId },
+			select: {
+				id: true,
+				name: true,
+				isPublic: true,
+				pointScale: true,
+				estimateBugsAndChores: true,
+				velocity: true,
+				velocityWindow: true,
+				...CALENDAR_SELECT,
+			},
+		}),
+	)
+	if (!user) throw redirect(getLoginRedirectString(request))
 	// As on Members, a public board's visitors learn nothing about its team
-	if (!project || !access || access === 'public') throw new Response('Project not found', { status: 404 })
+	if (!project || access === 'public') throw new Response('Project not found', { status: 404 })
 	if (!canManage(access)) throw new Response('Only owners can change settings', { status: 403 })
 	return { prisma, project }
 }

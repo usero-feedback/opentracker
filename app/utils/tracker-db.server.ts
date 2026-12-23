@@ -18,6 +18,7 @@ import {
 	type BlockerRefusal,
 } from './blockers.server'
 import { commentCounts } from './comment-counts.server'
+import { groupBy } from './group-by'
 import { readChunks } from './id-chunks'
 import { iterationNumberAt } from './iterations'
 import { CALENDAR_SELECT, projectCalendar } from './project-settings'
@@ -215,9 +216,6 @@ const PRESENCE_INCLUDE = {
 	owners: OWNERS_INCLUDE,
 } as const
 
-// Comments load when a story is opened; toListStories counts them
-export const LIST_INCLUDE = { labels: { include: { label: true } }, ...PRESENCE_INCLUDE } as const
-
 interface PresenceRecord {
 	startedAt: Date | null
 	proofUrl: string | null
@@ -266,7 +264,7 @@ export type StoryEdits = Partial<
 export type TextEdits = Partial<Record<'title' | 'description', { text: string; versions: readonly string[] }>>
 
 // Convert Prisma story record to Story interface
-function mapStory(record: Omit<ListRecord, 'projectId'> & { comments: CommentRecord[] }, team: Team): Story {
+function mapStory(record: Omit<ListRecord, 'projectId' | 'startedByKeyId'> & { comments: CommentRecord[] }, team: Team): Story {
 	return {
 		id: record.id,
 		number: record.number,
@@ -293,7 +291,7 @@ function mapStory(record: Omit<ListRecord, 'projectId'> & { comments: CommentRec
 
 // Convert Prisma story record to Story interface WITHOUT loading comments (for list views)
 // This is used for lazy-loading optimization - comments are fetched separately when a story is expanded
-interface ListRecord {
+export interface StoryRow {
 	id: string
 	projectId: string
 	number: number
@@ -311,12 +309,16 @@ interface ListRecord {
 	blockedReason: string | null
 	startedAt: Date | null
 	proofUrl: string | null
-	startedByKey: PresenceRecord['startedByKey']
+	startedByKeyId: string | null
 	requestedById: string | null
-	requestedBy: Account | null
-	owners: PresenceRecord['owners']
 	createdAt: Date
 	updatedAt: Date
+}
+
+type ListRecord = StoryRow & {
+	startedByKey: PresenceRecord['startedByKey']
+	requestedBy: Account | null
+	owners: PresenceRecord['owners']
 	labels: Array<{
 		label: {
 			id: string
@@ -351,38 +353,119 @@ function mapStoryWithoutComments(record: ListRecord, commentCount: number, team:
 	}
 }
 
-/** Whose agent is on each started story. A JSON import matches keys by name alone, so a start from before one names nobody. */
-async function starters(prisma: PrismaClient, records: readonly ListRecord[]): Promise<Map<string, Account>> {
-	const started = records.flatMap(r =>
-		r.state === 'started' && r.startedAt && r.startedByKey ? [{ id: r.id, at: r.startedAt, person: r.startedByKey.user }] : [],
-	)
-	const importedAt = await importTimes(
-		prisma,
-		started.map(s => s.id),
-	)
-	return new Map(
-		started.flatMap(s => {
-			const at = importedAt.get(s.id)
-			return at && at >= s.at ? [] : [[s.id, s.person]]
+/** A story's comments, oldest first, with who wrote them, in two waits. */
+async function commentRecords(prisma: PrismaClient, storyId: string): Promise<CommentRecord[]> {
+	const comments = await prisma.comment.findMany({ where: { storyId }, orderBy: { createdAt: 'asc' } })
+	const [users, keys] = await Promise.all([
+		readChunks(distinct(comments.map(c => c.authorId)), chunk =>
+			prisma.user.findMany({ where: { id: { in: chunk } }, select: ACCOUNT_SELECT }),
+		),
+		readChunks(distinct(comments.map(c => c.apiKeyId)), chunk =>
+			prisma.apiKey.findMany({ where: { id: { in: chunk } }, select: { id: true, name: true } }),
+		),
+	])
+	return comments.map(comment => ({
+		...comment,
+		author: users.find(u => u.id === comment.authorId) ?? null,
+		apiKey: keys.find(k => k.id === comment.apiKeyId) ?? null,
+	}))
+}
+
+const distinct = <T>(values: ReadonlyArray<T | null>) => [...new Set(values)].filter(value => value !== null)
+
+/** Labels, owners and people for these stories in two waits; an `include` reads each relation in turn, eight waits. */
+async function withRelations(
+	prisma: PrismaClient,
+	rows: readonly StoryRow[],
+	labelsRead?: Promise<Label[]>,
+): Promise<ListRecord[]> {
+	const ids = rows.map(r => r.id)
+	const label = { id: true, name: true, color: true } as const
+	const [links, projectLabels, owners, keys] = await Promise.all([
+		readChunks(ids, chunk =>
+			prisma.storyLabel.findMany({ where: { storyId: { in: chunk } }, select: { storyId: true, labelId: true } }),
+		),
+		labelsRead ??
+			readChunks(distinct(rows.map(r => r.projectId)), chunk =>
+				prisma.label.findMany({ where: { projectId: { in: chunk } }, select: label }),
+			),
+		readChunks(ids, chunk =>
+			prisma.storyOwner.findMany({
+				where: { storyId: { in: chunk } },
+				orderBy: { createdAt: 'asc' },
+				select: { storyId: true, userId: true },
+			}),
+		),
+		readChunks(distinct(rows.map(r => r.startedByKeyId)), chunk =>
+			prisma.apiKey.findMany({ where: { id: { in: chunk } }, select: { id: true, name: true, userId: true } }),
+		),
+	])
+	const labelById = new Map(projectLabels.map(l => [l.id, l]))
+	const userIds = distinct([...rows.map(r => r.requestedById), ...owners.map(o => o.userId), ...keys.map(k => k.userId)])
+	const [strays, users] = await Promise.all([
+		// Another project's label, should a story ever carry one
+		readChunks(
+			distinct(links.map(l => l.labelId)).filter(id => !labelById.has(id)),
+			chunk => prisma.label.findMany({ where: { id: { in: chunk } }, select: label }),
+		),
+		readChunks(userIds, chunk => prisma.user.findMany({ where: { id: { in: chunk } }, select: ACCOUNT_SELECT })),
+	])
+	for (const stray of strays) labelById.set(stray.id, stray)
+	const userById = new Map(users.map(u => [u.id, u]))
+	const keyById = new Map(
+		keys.flatMap(({ id, name, userId }) => {
+			const user = userById.get(userId)
+			return user ? [[id, { name, user }] as const] : []
 		}),
 	)
+	const linksOf = groupBy(links, l => l.storyId)
+	const ownersOf = groupBy(owners, o => o.storyId)
+	return rows.map(row => ({
+		...row,
+		startedByKey: keyById.get(row.startedByKeyId ?? '') ?? null,
+		requestedBy: userById.get(row.requestedById ?? '') ?? null,
+		owners: (ownersOf.get(row.id) ?? []).flatMap(o => {
+			const user = userById.get(o.userId)
+			return user ? [{ user }] : []
+		}),
+		labels: (linksOf.get(row.id) ?? []).flatMap(l => {
+			const found = labelById.get(l.labelId)
+			return found ? [{ label: found }] : []
+		}),
+	}))
 }
 
 /** Stories for a list, in the order given, each with how many comments it has but not the comments. */
-export async function toListStories(prisma: PrismaClient, records: readonly ListRecord[]): Promise<Story[]> {
-	const projectIds = [...new Set(records.map(r => r.projectId))]
-	const [counts, people, teamOf] = await Promise.all([
+export async function toListStories(
+	prisma: PrismaClient,
+	rows: readonly StoryRow[],
+	/** The project's labels, for a caller that reads them anyway */
+	labelsRead?: Promise<Label[]>,
+): Promise<Story[]> {
+	if (rows.length === 0) return []
+	const projectIds = distinct(rows.map(r => r.projectId))
+	const started = rows.filter(r => r.state === 'started' && r.startedAt && r.startedByKeyId)
+	const [records, counts, importedAt, teamOf] = await Promise.all([
+		withRelations(prisma, rows, labelsRead),
 		commentCounts(
 			prisma,
-			records.map(r => r.id),
+			rows.map(r => r.id),
 		),
-		starters(prisma, records),
+		importTimes(
+			prisma,
+			started.map(r => r.id),
+		),
 		loadTeams(prisma, projectIds),
 	])
 	const teams = new Map(projectIds.map(id => [id, teamOf(id)]))
+	// Whose agent is on it. A JSON import matches keys by name alone, so a start from before one names nobody
+	const starterOf = ({ id, state, startedAt, startedByKey }: ListRecord) => {
+		const imported = importedAt.get(id)
+		return state === 'started' && startedAt && !(imported && imported >= startedAt) ? startedByKey?.user : undefined
+	}
 	return records.map(record => {
 		const team = teams.get(record.projectId) ?? teamOf(record.projectId)
-		const account = people.get(record.id)
+		const account = starterOf(record)
 		const starter = account && team.call(account)
 		return {
 			...mapStoryWithoutComments(record, counts.get(record.id) ?? 0, team),
@@ -393,7 +476,7 @@ export async function toListStories(prisma: PrismaClient, records: readonly List
 }
 
 /** toListStories, with what each waits for. A whole board reads its project's blockers once instead. */
-export async function listStoriesWithBlockers(prisma: PrismaClient, records: readonly ListRecord[]): Promise<Story[]> {
+export async function listStoriesWithBlockers(prisma: PrismaClient, records: readonly StoryRow[]): Promise<Story[]> {
 	const [stories, blockers] = await Promise.all([
 		toListStories(prisma, records),
 		storyBlockers(
@@ -406,7 +489,7 @@ export async function listStoriesWithBlockers(prisma: PrismaClient, records: rea
 
 /** These stories by id, for a list; the caller has checked access to each. */
 export async function getListStories(prisma: PrismaClient, ids: readonly string[]): Promise<Map<string, Story>> {
-	const records = await readChunks(ids, chunk => prisma.story.findMany({ where: { id: { in: chunk } }, include: LIST_INCLUDE }))
+	const records = await readChunks(ids, chunk => prisma.story.findMany({ where: { id: { in: chunk } } }))
 	const stories = await listStoriesWithBlockers(prisma, records)
 	return new Map(stories.map(story => [story.id, story]))
 }
@@ -437,54 +520,42 @@ export function createTrackerDb(
 		actor,
 
 		// Stories - query methods
-		async getCurrentStories(): Promise<Story[]> {
-			const stories = await prisma.story.findMany({
-				where: {
-					projectId,
-					state: { in: [...CURRENT_COLUMN_STATES] },
-				},
-				include: LIST_INCLUDE,
-				orderBy: [{ position: 'asc' }, { number: 'asc' }],
-			})
-
-			return toListStories(prisma, stories)
-		},
-
-		async getIceboxStories(): Promise<Story[]> {
-			const stories = await prisma.story.findMany({
-				where: {
-					projectId,
-					state: 'unscheduled',
-				},
-				include: LIST_INCLUDE,
-				orderBy: [{ position: 'asc' }, { number: 'asc' }],
-			})
-
-			return toListStories(prisma, stories)
-		},
-
-		// All accepted stories, or only those accepted since a date (a null acceptedAt falls back to updatedAt)
-		async getDoneStories(since?: Date): Promise<Story[]> {
-			const read = (where: Prisma.StoryWhereInput) =>
+		/** The board's columns: every open story, and those accepted since a date or, without one, ever. Read together, so what they share is read once. */
+		async getBoardStories(
+			since?: Date,
+			labelsRead?: Promise<Label[]>,
+		): Promise<{ current: Story[]; icebox: Story[]; accepted: Story[] }> {
+			const readAccepted = (where: Prisma.StoryWhereInput) =>
 				prisma.story.findMany({
 					where: { projectId, state: 'accepted', ...where },
-					include: LIST_INCLUDE,
 					orderBy: [{ acceptedAt: 'desc' }, { updatedAt: 'desc' }],
 				})
-			if (!since) return toListStories(prisma, await read({}))
-			// Two queries, not an OR, so each is an index range instead of a scan of every accepted story
-			const [dated, undated] = await Promise.all([
-				read({ acceptedAt: { gte: since } }),
-				read({ acceptedAt: null, updatedAt: { gte: since } }),
+			const [open, ...accepted] = await Promise.all([
+				prisma.story.findMany({
+					where: { projectId, state: { in: [...CURRENT_COLUMN_STATES, 'unscheduled'] } },
+					orderBy: [{ position: 'asc' }, { number: 'asc' }],
+				}),
+				// Two queries, not an OR, so each is an index range instead of a scan of every accepted story.
+				// A null acceptedAt falls back to updatedAt
+				...(since
+					? [readAccepted({ acceptedAt: { gte: since } }), readAccepted({ acceptedAt: null, updatedAt: { gte: since } })]
+					: [readAccepted({})]),
 			])
-			return toListStories(prisma, [...dated, ...undated])
+			const stories = await toListStories(prisma, [...open, ...accepted.flat()], labelsRead)
+			return {
+				current: stories.filter(s => isCurrentColumnState(s.state)),
+				icebox: stories.filter(s => s.state === 'unscheduled'),
+				accepted: stories.filter(s => s.state === 'accepted'),
+			}
 		},
 
 		/** An epic's accepted stories, newest first. */
-		async getAcceptedWithLabel(labelId: string): Promise<Story[]> {
+		async getAcceptedInEpic(epicId: string): Promise<Story[]> {
+			// Its label first: matched through the epic, D1 looks the epic up again for every accepted story
+			const epic = await prisma.epic.findFirst({ where: { id: epicId, projectId }, select: { labelId: true } })
+			if (!epic) return []
 			const stories = await prisma.story.findMany({
-				where: { projectId, state: 'accepted', labels: { some: { labelId } } },
-				include: LIST_INCLUDE,
+				where: { projectId, state: 'accepted', labels: { some: { labelId: epic.labelId } } },
 				orderBy: [{ acceptedAt: 'desc' }, { updatedAt: 'desc' }],
 			})
 			return toListStories(prisma, stories)
@@ -501,28 +572,14 @@ export function createTrackerDb(
 
 		async getStoryById(id: string): Promise<Story | undefined> {
 			// Use findFirst with projectId in where clause to combine lookup and ownership check
-			const [team, story, blockers] = await Promise.all([
+			const [team, records, comments, blockers] = await Promise.all([
 				loadTeam(prisma, projectId),
-				prisma.story.findFirst({
-					where: { id, projectId },
-					include: {
-						labels: {
-							include: {
-								label: true,
-							},
-						},
-						comments: COMMENTS_INCLUDE,
-						...PRESENCE_INCLUDE,
-					},
-				}),
+				prisma.story.findFirst({ where: { id, projectId } }).then(row => withRelations(prisma, row ? [row] : [])),
+				commentRecords(prisma, id),
 				storyBlockers(prisma, [id]),
 			])
-
-			if (!story) {
-				return undefined
-			}
-
-			return withBlockers([mapStory(story, team)], blockers)[0]
+			const story = records.at(0)
+			return story && withBlockers([mapStory({ ...story, comments }, team)], blockers)[0]
 		},
 
 		/** The story a link names, as a list shows it. */
@@ -530,7 +587,7 @@ export function createTrackerDb(
 			// Past the column's range there is nothing to find, and asking would throw
 			if ('number' in link && link.number > 2 ** 31 - 1) return undefined
 			const where = 'number' in link ? { projectId, number: link.number } : { projectId, id: link.id }
-			const story = await prisma.story.findFirst({ where, include: LIST_INCLUDE })
+			const story = await prisma.story.findFirst({ where })
 			return story ? (await listStoriesWithBlockers(prisma, [story]))[0] : undefined
 		},
 
@@ -556,19 +613,14 @@ export function createTrackerDb(
 
 		// Get comments for a story (lazy-loaded when story is expanded)
 		async getStoryComments(storyId: string, { isPublic = false }: { isPublic?: boolean } = {}): Promise<Comment[]> {
-			// Verify story belongs to this project
-			const story = await prisma.story.findFirst({
-				where: { id: storyId, projectId },
-				select: { id: true },
-			})
-
-			if (!story) {
-				return []
-			}
-
-			const comments = await prisma.comment.findMany({ where: { storyId }, ...COMMENTS_INCLUDE })
-			if (isPublic) return visitorComments(comments).map(mapPublicComment)
-			const team = await loadTeam(prisma, projectId)
+			const [story, comments, team] = await Promise.all([
+				// Verify story belongs to this project
+				prisma.story.findFirst({ where: { id: storyId, projectId }, select: { id: true } }),
+				commentRecords(prisma, storyId),
+				isPublic ? null : loadTeam(prisma, projectId),
+			])
+			if (!story) return []
+			if (!team) return visitorComments(comments).map(mapPublicComment)
 			return comments.map(c => mapComment(c, team))
 		},
 
@@ -578,22 +630,22 @@ export function createTrackerDb(
 			take: number,
 			{ moves = true, blockers = true }: { moves?: boolean; blockers?: boolean } = {},
 		): Promise<NamedEvent[]> {
-			const story = await prisma.story.findFirst({ where: { id: storyId, projectId }, select: { id: true } })
-			if (!story) return []
 			const left = [...(moves ? [] : ['position']), ...(blockers ? [] : ['blocker'])]
-			const events = await prisma.storyEvent.findMany({
-				where: { storyId, field: { notIn: left } },
-				orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
-				take,
-				select: EVENT_SELECT,
-			})
+			const [story, events] = await Promise.all([
+				prisma.story.findFirst({ where: { id: storyId, projectId }, select: { id: true } }),
+				prisma.storyEvent.findMany({
+					where: { storyId, field: { notIn: left } },
+					orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
+					take,
+					select: EVENT_SELECT,
+				}),
+			])
+			if (!story) return []
 			return withActors(prisma, projectId, events)
 		},
 
 		/** The newest changes and, counted apart so a run of reordering hides none of them, the newest moves; newest first. */
 		async getNewestHistory(storyId: string, take: { changes: number; moves: number }): Promise<NamedEvent[]> {
-			const story = await prisma.story.findFirst({ where: { id: storyId, projectId }, select: { id: true } })
-			if (!story) return []
 			const newest = (field: Prisma.StringFilter | string, count: number) =>
 				prisma.storyEvent.findMany({
 					where: { storyId, field },
@@ -601,7 +653,12 @@ export function createTrackerDb(
 					take: count,
 					select: EVENT_SELECT,
 				})
-			const [changes, moves] = await Promise.all([newest({ not: 'position' }, take.changes), newest('position', take.moves)])
+			const [story, changes, moves] = await Promise.all([
+				prisma.story.findFirst({ where: { id: storyId, projectId }, select: { id: true } }),
+				newest({ not: 'position' }, take.changes),
+				newest('position', take.moves),
+			])
+			if (!story) return []
 			const events = [...changes, ...moves].sort(
 				(a, b) => b.createdAt.getTime() - a.createdAt.getTime() || (a.id < b.id ? 1 : -1),
 			)
@@ -1211,18 +1268,6 @@ export function createTrackerDb(
 				return true
 			} catch {
 				return false
-			}
-		},
-
-		// Stats
-		async getStats(): Promise<{ currentCount: number; iceboxCount: number; doneCount: number }> {
-			const groups = await prisma.story.groupBy({ by: ['state'], where: { projectId }, _count: { _all: true } })
-			const count = (match: (state: StoryState) => boolean) =>
-				groups.filter(g => match(g.state as StoryState)).reduce((total, g) => total + g._count._all, 0)
-			return {
-				currentCount: count(isCurrentColumnState),
-				iceboxCount: count(state => state === 'unscheduled'),
-				doneCount: count(state => state === 'accepted'),
 			}
 		},
 	}

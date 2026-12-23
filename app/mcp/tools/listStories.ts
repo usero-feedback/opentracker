@@ -7,7 +7,7 @@ import { REJECTION_PREFIX } from '~/utils/rejection'
 import { SEARCH_MAX } from '~/utils/search-query'
 import { WORK_IN_PROGRESS_STATES } from '~/utils/story-position'
 import { isTooMuch, searchStories, TOO_MUCH, whereStoryHas } from '~/utils/story-search.server'
-import { getListStories, LIST_INCLUDE, listStoriesWithBlockers, type Comment, type Story } from '~/utils/tracker-db.server'
+import { getListStories, listStoriesWithBlockers, type Comment, type Story } from '~/utils/tracker-db.server'
 import {
 	projectIdArg,
 	requireProjectAccess,
@@ -101,7 +101,6 @@ export async function storyPage(ctx: McpContext, project: StoryProject, args: St
 			? []
 			: await ctx.prisma.story.findMany({
 					where: { AND: [where, { state: args.state, id: { in: ids } }] },
-					include: LIST_INCLUDE,
 				})
 	named.sort((a, b) => ids.indexOf(a.id) - ids.indexOf(b.id))
 	const namedPage = named.slice(args.offset, args.offset + args.limit)
@@ -131,7 +130,6 @@ export async function storyPage(ctx: McpContext, project: StoryProject, args: St
 			? Promise.resolve([])
 			: ctx.prisma.story.findMany({
 					where: segment,
-					include: LIST_INCLUDE,
 					orderBy: [{ position: 'asc' }, { number: 'asc' }],
 					skip,
 					take,

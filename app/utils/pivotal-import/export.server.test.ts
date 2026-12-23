@@ -106,7 +106,7 @@ async function board(projectId: string) {
 		labels: s.labels.map(l => l.name).sort(),
 		comments: (await db.getStoryComments(s.id)).map(c => c.content),
 	})
-	const [current, icebox, done] = await Promise.all([db.getCurrentStories(), db.getIceboxStories(), db.getDoneStories()])
+	const { current, icebox, accepted: done } = await db.getBoardStories()
 	return {
 		current: await Promise.all(current.map(shape)),
 		icebox: await Promise.all(icebox.map(shape)),

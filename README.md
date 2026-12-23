@@ -106,6 +106,8 @@ pastes the URL and secret into a GitHub webhook. The syntax, which pushes count 
 
 ## Run it locally
 
+Needs Node 22.19 or newer.
+
 ```sh
 npm ci
 cp .dev.vars.example .dev.vars   # set SESSION_SECRET; everything else is optional
@@ -126,6 +128,7 @@ old Prisma client, and the board returns 500 or 503 until it's rebuilt.
 ```sh
 npx wrangler d1 create leantracker
 # paste the database_id into wrangler.jsonc (d1_databases) and set routes to your domain, or delete routes to use workers.dev
+# set placement there to the region nearest your database, or to { "mode": "smart" }; ours is Oregon, and far from your data every page is slow
 npx wrangler d1 migrations apply leantracker --remote
 npx wrangler secret put SESSION_SECRET
 npm run deploy

@@ -1,9 +1,7 @@
 import type { ClientLoaderFunctionArgs, LoaderFunctionArgs } from 'react-router'
 import { checkRateLimit } from '~/mcp/rateLimit'
-import { boardAccess, membershipOf } from '~/utils/board-access'
-import { getPrisma } from '~/utils/db.server'
+import { openBoard } from '~/utils/open-board.server'
 import { clientIp } from '~/utils/rateLimit.server'
-import { getUser } from '~/utils/session.server'
 import { searchStories, type SearchPage } from '~/utils/story-search.server'
 
 /** The most rows the board draws; Pivotal stopped at 500. */
@@ -31,13 +29,9 @@ export const loader = async ({ params, request, context }: LoaderFunctionArgs): 
 	const query = queryIn(request)
 	if (!projectId || query === '') throw new Response('Bad request', { status: 400 })
 
-	const prisma = getPrisma({ context })
-	const user = await getUser(request, context)
-	const project = await prisma.project.findUnique({
-		where: { id: projectId },
-		select: { isPublic: true, members: membershipOf(user?.id ?? null) },
-	})
-	const access = boardAccess(project)
+	const { prisma, user, access } = await openBoard(request, context, projectId, prisma =>
+		prisma.project.findUnique({ where: { id: projectId }, select: { isPublic: true } }),
+	)
 	if (!access) throw new Response('Project not found', { status: 404 })
 
 	const limit = checkRateLimit(`search:${user?.id ?? clientIp(request)}`, SEARCHES_PER_MINUTE)

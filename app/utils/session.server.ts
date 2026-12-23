@@ -55,6 +55,12 @@ export async function getUserFromSession(session: Session<SessionData, SessionDa
 	return account !== null && sessionVersionOf(session) === account.sessionVersion ? user.data : null
 }
 
+/** Who the session cookie says it is, before the database has said the session still stands. Only for starting reads early. */
+export async function claimedUserId(request: Request, context: AppLoadContext): Promise<string | null> {
+	const session = await getUserSession(request, context)
+	return UserSessionInfo.safeParse(session.get(userKey)).data?.id ?? null
+}
+
 /** The signed-in person with the name they chose, which the session cookie doesn't hold: it would go stale in other browsers. */
 export async function asPerson(user: UserSessionInfo, context: AppLoadContext): Promise<Person & { id: string }> {
 	return { id: user.id, email: user.email, name: (await currentAccount(user.id, context))?.name ?? null }

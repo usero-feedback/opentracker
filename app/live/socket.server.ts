@@ -1,8 +1,6 @@
 import type { AppLoadContext } from 'react-router'
-import { boardAccess, membershipOf } from '~/utils/board-access'
 import { hasForeignOrigin } from '~/utils/crossSite.server'
-import { getPrisma } from '~/utils/db.server'
-import { getUser } from '~/utils/session.server'
+import { openBoard } from '~/utils/open-board.server'
 
 const LIVE_PATH = /^\/tracker\/([^/]+)\/live$/
 
@@ -18,12 +16,9 @@ export async function handleLiveSocket(request: Request, context: AppLoadContext
 	const host = request.headers.get('Host') ?? new URL(request.url).host
 	if (hasForeignOrigin(request, host)) return new Response('Forbidden', { status: 403 })
 
-	const user = await getUser(request, context)
-	const project = await getPrisma({ context }).project.findUnique({
-		where: { id: projectId },
-		select: { isPublic: true, members: membershipOf(user?.id ?? null) },
-	})
-	const access = boardAccess(project)
+	const { user, access } = await openBoard(request, context, projectId, prisma =>
+		prisma.project.findUnique({ where: { id: projectId }, select: { isPublic: true } }),
+	)
 	if (!access) return new Response('Project not found', { status: 404 })
 
 	const url = new URL('https://board-live/socket')

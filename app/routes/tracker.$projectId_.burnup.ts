@@ -1,22 +1,20 @@
 import type { LoaderFunctionArgs } from 'react-router'
 import { burnupSeries, nextReleaseScope } from '~/utils/burn'
-import { boardAccess, membershipOf } from '~/utils/board-access'
-import { getPrisma } from '~/utils/db.server'
+import { openBoard } from '~/utils/open-board.server'
 import { CALENDAR_SELECT, countedPoints, projectCalendar } from '~/utils/project-settings'
-import { getUser } from '~/utils/session.server'
 
 // Burnup series for the velocity view, fetched when it opens so the board loader stays light
 export const loader = async ({ params, request, context }: LoaderFunctionArgs) => {
 	const projectId = params.projectId
 	if (!projectId) return new Response('Project ID is required', { status: 400 })
 
-	const prisma = getPrisma({ context })
-	const user = await getUser(request, context)
-	const project = await prisma.project.findUnique({
-		where: { id: projectId },
-		select: { isPublic: true, members: membershipOf(user?.id ?? null), estimateBugsAndChores: true, ...CALENDAR_SELECT },
-	})
-	if (!project || !boardAccess(project)) return new Response('Project not found', { status: 404 })
+	const { prisma, project } = await openBoard(request, context, projectId, prisma =>
+		prisma.project.findUnique({
+			where: { id: projectId },
+			select: { isPublic: true, estimateBugsAndChores: true, ...CALENDAR_SELECT },
+		}),
+	)
+	if (!project) return new Response('Project not found', { status: 404 })
 
 	// Estimated stories outside the icebox, plus releases for the release line
 	const rows = await prisma.story.findMany({

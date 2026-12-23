@@ -13,7 +13,7 @@ import { isMemberRole } from '~/utils/board-access'
 import { getPrisma } from '~/utils/db.server'
 import { myWorkCards, projectStats, STATS_PROJECT_SELECT } from '~/utils/overview.server'
 import { yourself } from '~/utils/owners'
-import { asPerson, requireUser } from '~/utils/session.server'
+import { asPerson, claimedUserId, requireUser } from '~/utils/session.server'
 
 export const meta: MetaFunction = () => {
 	return [
@@ -52,23 +52,17 @@ function formatRelativeTime(date: Date): string {
 }
 
 export const loader = async ({ request, context }: LoaderFunctionArgs) => {
-	const user = await requireUser(request, context)
 	const prisma = getPrisma({ context })
-
-	const memberships = await prisma.projectMember.findMany({
-		where: { userId: user.id },
-		orderBy: { project: { updatedAt: 'desc' } },
-		select: {
-			role: true,
-			project: {
-				select: {
-					name: true,
-					updatedAt: true,
-					...STATS_PROJECT_SELECT,
-				},
-			},
-		},
-	})
+	const claimedId = await claimedUserId(request, context)
+	// Read beside the check that the session still stands; requireUser throws before any of it is used
+	const [user, memberships] = await Promise.all([
+		requireUser(request, context),
+		prisma.projectMember.findMany({
+			where: { userId: claimedId ?? '' },
+			orderBy: { project: { updatedAt: 'desc' } },
+			select: { role: true, project: { select: { name: true, updatedAt: true, ...STATS_PROJECT_SELECT } } },
+		}),
+	])
 	const projects = memberships.flatMap(m => (isMemberRole(m.role) ? [{ ...m.project, role: m.role }] : []))
 
 	// Skip the list when there is nothing to choose from, unless it was asked for (?list)
