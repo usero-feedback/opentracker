@@ -321,6 +321,8 @@ export const shouldRevalidate = ({
 }
 
 // Saves only. A read sent as an action cancels an earlier save's reload when it lands, so reads get a loader route
+const KEPT_AS_DRAFT = 'Someone else changed this. Yours is kept as a draft.'
+
 const ActionSchema = z.discriminatedUnion('type', [
 	z.object({
 		type: z.literal('transition'),
@@ -419,6 +421,8 @@ const ActionSchema = z.discriminatedUnion('type', [
 		storyId: z.string(),
 		// null unblocks
 		reason: z.string().trim().min(1).max(BLOCKED_REASON_MAX).nullable(),
+		// The notes this one was typed over, '' for none; any other is someone else's, and is kept
+		versions: z.array(z.string()).max(10).optional(),
 	}),
 	z.object({
 		// Makes the story wait for another one in this project
@@ -627,7 +631,7 @@ export const action = async ({ params, request, context }: ActionFunctionArgs) =
 					const result = await trackerDb.editText(actionData.storyId, edits)
 					if (result === 'notFound') return data({ error: 'Story not found' }, { status: 404 })
 					if (result === 'conflict') {
-						return data({ error: 'Someone else changed this. Yours is kept as a draft.' }, { status: 409 })
+						return data({ error: KEPT_AS_DRAFT }, { status: 409 })
 					}
 				}
 				const updated = await trackerDb.updateStory(actionData.storyId, updates)
@@ -699,8 +703,9 @@ export const action = async ({ params, request, context }: ActionFunctionArgs) =
 				break
 			}
 			case 'setBlocked': {
-				const story = await trackerDb.updateStory(actionData.storyId, { blockedReason: actionData.reason })
-				if (!story) return data({ error: 'Story not found' }, { status: 404 })
+				const result = await trackerDb.setBlockedReason(actionData.storyId, actionData.reason, actionData.versions)
+				if (result === 'notFound') return data({ error: 'Story not found' }, { status: 404 })
+				if (result === 'conflict') return data({ error: KEPT_AS_DRAFT }, { status: 409 })
 				break
 			}
 			case 'addBlocker': {

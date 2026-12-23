@@ -29,7 +29,7 @@ export function trackOpen(key: string, storyId: string, onLeave: () => void): ()
 export const wasFocused = (key: string) => focused.has(key)
 
 /** Puts the cursor back where it was when a card moves mid-typing. `shown` is whether the field is rendered. */
-export function useKeptFocus(key: string, ref: RefObject<HTMLTextAreaElement | null>, shown = true): void {
+export function useKeptFocus(key: string, ref: RefObject<HTMLTextAreaElement | HTMLInputElement | null>, shown = true): void {
 	useLayoutEffect(() => {
 		const field = ref.current
 		if (!shown || !field) return
@@ -48,7 +48,7 @@ export function useKeptFocus(key: string, ref: RefObject<HTMLTextAreaElement | n
 		}
 		return () => {
 			if (document.activeElement !== field) return
-			focused.set(key, { start: field.selectionStart, end: field.selectionEnd, scrollTop: field.scrollTop })
+			focused.set(key, { start: field.selectionStart ?? 0, end: field.selectionEnd ?? 0, scrollTop: field.scrollTop })
 			setTimeout(() => focused.delete(key))
 		}
 	}, [key, ref, shown])

@@ -14,7 +14,7 @@ import { parseTasks, setTaskDone } from '~/utils/tasks'
 import { storyTypeConfig, storyStateConfig } from './constants'
 import { inDialog, pickerPoints, useBoardViewer } from './BoardAccess'
 import { isEstimable } from '~/utils/project-settings'
-import { BlockedField, BlocksField, confirmAcceptBlocked, type BlockedPicking, type useBlocked } from './Blocked'
+import { BlockedField, BlocksField, confirmAcceptBlocked, keptPicking, type BlockedPicking, type useBlocked } from './Blocked'
 import { CommentSection } from './CommentSection'
 import { SaveMark } from './SaveMark'
 import { StoryHistory } from './StoryHistory'
@@ -89,6 +89,7 @@ export function ExpandedStoryDetails({ story, blocked, allLabels, onClose }: Exp
 	useKeptFocus(descriptionKey, editorRef, isEditingDescription)
 	const [copied, setCopied] = useState<'id' | 'link' | null>(null)
 	const [picking, setPicking] = useState<BlockedPicking>(null)
+	useLayoutEffect(() => setPicking(open => open ?? keptPicking(story.id)), [story.id])
 	const blockedShown = blocked.blockedReason !== null || blocked.blockers.length > 0 || picking !== null
 	const markBlockedRef = useRef<HTMLButtonElement>(null)
 	const wasBlockedShown = useRef(blockedShown)

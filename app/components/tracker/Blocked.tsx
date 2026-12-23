@@ -5,12 +5,13 @@ import { cn } from '~/lib/utils'
 import { acceptQuestion, isBlocked, storyName, type Blockable, type StoryBlocker } from '~/utils/blockers'
 import { formDataToJson, jsonToFormData } from '~/utils/deserialise'
 import { applyBlockerOps, blockerIdOf, blockerOpKey, isBlockerOpKey, parseBlockerOp, type BlockerOp } from './blocker-ops'
-import { BlockerPicker } from './BlockerPicker'
+import { BlockerPicker, pickerKey } from './BlockerPicker'
 import { useBoardStories } from './BoardAccess'
 import { storyStateConfig } from './constants'
+import { wasFocused } from './open-fields'
 import type { Story } from './types'
 
-type Change = BlockerOp | { type: 'setBlocked'; storyId: string; reason: string | null }
+type Change = BlockerOp | { type: 'setBlocked'; storyId: string; reason: string | null; versions?: readonly string[] }
 
 /** What blocks a story, with changes still being saved. One per card, which hands it to the open story. */
 export function useBlocked(story: Pick<Story, 'id' | 'blockedReason' | 'blockers'>) {
@@ -45,10 +46,14 @@ export function useBlocked(story: Pick<Story, 'id' | 'blockedReason' | 'blockers
 	const sentNote = sent.filter(change => change.type === 'setBlocked').at(-1)?.reason
 	const note = sentNote === undefined && noteFetcher.formData ? formDataToJson(noteFetcher.formData).reason : sentNote
 	return {
+		/** The note the board last heard, without one still being saved */
+		savedNote: story.blockedReason,
 		blockedReason: typeof note === 'string' || note === null ? note : story.blockedReason,
 		blockers: applyBlockerOps(story.blockers ?? [], open, pending),
 		isSaving,
-		setNote: (reason: string | null) => save({ type: 'setBlocked', storyId: story.id, reason }),
+		/** With the versions this one was typed over, the server refuses to replace anyone else's */
+		setNote: (reason: string | null, versions?: readonly string[]) =>
+			save({ type: 'setBlocked', storyId: story.id, reason, versions }),
 		/** A refusal is toasted by the board */
 		add: (id: string) => saveOp({ type: 'addBlocker', storyId: story.id, blocker: id }),
 		remove: (id: string) => saveOp({ type: 'removeBlocker', storyId: story.id, blockerId: id }),
@@ -215,6 +220,10 @@ export function BlockedPanel({ note, blockers }: { note: string | null; blockers
 /** What the picker is open for; null when it is closed. */
 export type BlockedPicking = 'add' | 'note' | null
 
+/** What the picker was open for when a live update moved its card; null when it wasn't. */
+export const keptPicking = (storyId: string): BlockedPicking =>
+	wasFocused(pickerKey(storyId, false)) ? 'add' : wasFocused(pickerKey(storyId, true)) ? 'note' : null
+
 export function BlockedField({
 	story,
 	blocked,
@@ -267,14 +276,15 @@ export function BlockedField({
 						storyId={story.id}
 						blockers={blockers}
 						note={note}
+						savedNote={blocked.savedNote}
 						editingNote={picking === 'note'}
 						onToggle={({ id }, isPicked) => {
 							if (isPicked) blocked.remove(id)
 							else blocked.add(id)
 							close()
 						}}
-						onNote={text => {
-							if (text !== note) blocked.setNote(text)
+						onNote={(text, versions) => {
+							blocked.setNote(text === '' ? null : text, versions)
 							close()
 						}}
 						onClose={byKey => (byKey ? close() : onPicking(null))}

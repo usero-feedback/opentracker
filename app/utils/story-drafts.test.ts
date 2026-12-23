@@ -196,6 +196,15 @@ describe('stored drafts', () => {
 		clearSavedDraft({ type: 'addComment', storyId: 's1', content: 'Sent' })
 		expect(readDraft('s1', 'comment', 'me')).toEqual(draft('Sent, and more', ''))
 
+		writeDraft('s1', 'blocker', 'me', draft('Keys', ''))
+		clearSavedDraft({ type: 'setBlocked', storyId: 's1', reason: 'Other' })
+		expect(readDraft('s1', 'blocker', 'me')).not.toBeNull()
+		clearSavedDraft({ type: 'setBlocked', storyId: 's1', reason: 'Keys' })
+		expect(readDraft('s1', 'blocker', 'me')).toBeNull()
+		writeDraft('s1', 'note', 'me', draft('', 'Keys'))
+		clearSavedDraft({ type: 'setBlocked', storyId: 's1', reason: null })
+		expect(readDraft('s1', 'note', 'me')).toBeNull()
+
 		clearSavedDraft({ type: 'transition', storyId: 's1', action: 'start' })
 		expect(readDraft('s1', 'comment', 'me')).not.toBeNull()
 	})

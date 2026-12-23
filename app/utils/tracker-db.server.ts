@@ -741,6 +741,31 @@ export function createTrackerDb(
 			return this.getStoryById(id)
 		},
 
+		/** Sets or clears the typed note; with versions, only over one of them ('' for none). */
+		async setBlockedReason(
+			id: string,
+			reason: string | null,
+			versions?: readonly string[],
+		): Promise<'ok' | 'notFound' | 'conflict'> {
+			if (versions === undefined) return (await this.updateStory(id, { blockedReason: reason })) ? 'ok' : 'notFound'
+			for (let attempt = 0; attempt < 3; attempt++) {
+				const story = await prisma.story.findFirst({ where: { id, projectId }, select: { blockedReason: true } })
+				if (!story) return 'notFound'
+				const { blockedReason: stored } = story
+				if (stored === reason) return 'ok'
+				if (savedVersion('note', versions, stored ?? '') === undefined) return 'conflict'
+				const result = await prisma.story.updateMany({
+					where: { id, projectId, blockedReason: stored },
+					data: { blockedReason: reason, updatedAt: new Date() },
+				})
+				if (result.count === 0) continue
+				changed()
+				await recordChanges(id, [{ field: 'blockedReason', oldValue: stored, newValue: reason }])
+				return 'ok'
+			}
+			return 'conflict'
+		},
+
 		// Compare-and-swap on the stored description, so concurrent ticks and edits never overwrite each other
 		async toggleTask(id: string, line: number, done: boolean, text: string): Promise<TaskToggleResult> {
 			for (let attempt = 0; attempt < 3; attempt++) {

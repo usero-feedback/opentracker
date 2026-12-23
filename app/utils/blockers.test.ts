@@ -29,6 +29,15 @@ describe('blocked state', () => {
 		expect(acceptQuestion({ blockedReason: null })).toBeNull()
 	})
 
+	it('shortens what it names before accepting, so a browser never cuts off the question', () => {
+		const long = Array.from({ length: 20 }, (_, i) => ({ ...blocker(i + 1, 'started'), title: '🎪 tent '.repeat(60) }))
+		const question = acceptQuestion({ blockedReason: 'Keys\n\nand '.repeat(50), blockers: long }) ?? ''
+		expect(question.length).toBeLessThan(700)
+		expect(question).toMatch(/^This story is blocked:\nKeys and Keys .*…\nTR-1 🎪 tent/)
+		expect(question).toMatch(/\n15 more\n\nAccept it anyway\?$/)
+		expect(blockedText({ blockedReason: null, blockers: long.slice(0, 1) })).toContain(long[0].title)
+	})
+
 	it('names five of a long list and counts the rest', () => {
 		const many = { blockedReason: null, blockers: Array.from({ length: 20 }, (_, i) => blocker(i + 1, 'started')) }
 		expect(blockedText(many)).toBe('Blocked by TR-1 x, TR-2 x, TR-3 x, TR-4 x, TR-5 x, 15 more')

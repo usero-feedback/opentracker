@@ -31,11 +31,13 @@ export const storyName = (number: number) => `TR-${number}`
 
 const MAX_NAMED = 5
 
+const asIs = (text: string) => text
+
 /** What blocks it, one entry each: the note, then the stories still open; a long list ends in "15 more". */
-export function blockedBy(story: Blockable): string[] {
-	const open = openBlockers(story).map(b => `${storyName(b.number)} ${b.title}`)
+export function blockedBy(story: Blockable, shorten = asIs): string[] {
+	const open = openBlockers(story).map(b => `${storyName(b.number)} ${shorten(b.title)}`)
 	const named = open.length > MAX_NAMED + 1 ? [...open.slice(0, MAX_NAMED), `${open.length - MAX_NAMED} more`] : open
-	return story.blockedReason === null ? named : [story.blockedReason, ...named]
+	return story.blockedReason === null ? named : [shorten(story.blockedReason), ...named]
 }
 
 /** Why it is blocked, in one line; null when it isn't. */
@@ -44,9 +46,22 @@ export function blockedText(story: Blockable): string | null {
 	return by.length === 0 ? null : `Blocked${story.blockedReason === null ? ' by' : ':'} ${by.join(', ')}`
 }
 
+const ASKED_MAX = 80
+
+// A browser cuts off a long dialog, and the question comes last
+function forDialog(text: string): string {
+	const letters = [...text.replace(/\s+/g, ' ')]
+	return letters.length > ASKED_MAX
+		? `${letters
+				.slice(0, ASKED_MAX - 1)
+				.join('')
+				.trimEnd()}…`
+		: letters.join('')
+}
+
 /** What accepting it asks first; null when nothing blocks it. */
 export function acceptQuestion(story: Blockable): string | null {
-	const by = blockedBy(story)
+	const by = blockedBy(story, forDialog)
 	if (by.length === 0) return null
 	const lead = `This story is blocked${story.blockedReason === null ? ' by' : ''}`
 	const what =

@@ -41,8 +41,8 @@ describe('blockerOptions', () => {
 		expect([typedNumber('TR-99'), typedNumber('track')]).toEqual(['99', null])
 	})
 
-	it('puts the note first while editing it, so Enter saves it', () => {
-		expect(options('contract', { editingNote: true })).toEqual(['note: contract', '12'])
+	it('offers only the note while editing one, whatever it says, and an emptied one to remove it', () => {
+		for (const text of ['contract', '12', 'TR-12', '']) expect(options(text, { editingNote: true })).toEqual([`note: ${text}`])
 	})
 
 	it('marks the ones picked, and refuses those that wait for this story, through others too', () => {
@@ -59,5 +59,13 @@ describe('blockerOptions', () => {
 	it('lists at most 50', () => {
 		const stories = Array.from({ length: 300 }, (_, i) => story(i + 1, 'Same'))
 		expect(options('', { stories })).toHaveLength(50)
+	})
+
+	it('finds a number among 20,000 stories fast enough to type', () => {
+		const stories = Array.from({ length: 20_000 }, (_, i) => story(i + 1, `Same ${i % 10}`))
+		const start = performance.now()
+		expect(options('1', { stories })).toHaveLength(50)
+		// Milliseconds here, over a second when each title was looked up in a list
+		expect(performance.now() - start).toBeLessThan(500)
 	})
 })

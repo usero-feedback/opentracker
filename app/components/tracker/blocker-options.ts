@@ -6,6 +6,7 @@ const MAX_LISTED = 50
 type PickableStory = StoryBlocker & { blockers?: readonly StoryBlocker[] }
 
 export type BlockerOption =
+	/** No text removes the note */
 	| { kind: 'note'; text: string }
 	| {
 			kind: 'story'
@@ -28,11 +29,13 @@ function findStories(stories: readonly PickableStory[], query: string): readonly
 	const inTitle = (s: PickableStory) => words.every(word => s.title.toLowerCase().includes(word))
 	if (digits === null) return stories.filter(inTitle)
 	if (digits === '') return stories
-	const byNumber = stories.filter(s => String(s.number).startsWith(digits)).sort((a, b) => a.number - b.number)
-	return [...byNumber, ...stories.filter(s => !byNumber.includes(s) && inTitle(s))]
+	const byNumber = new Set(stories.filter(s => String(s.number).startsWith(digits)).sort((a, b) => a.number - b.number))
+	return [...byNumber, ...stories.filter(s => !byNumber.has(s) && inTitle(s))]
 }
 
-/** The stories that match what is typed, then the same text as a note; the note comes first while editing one. */
+export const optionId = (option: BlockerOption) => (option.kind === 'note' ? 'note' : option.story.id)
+
+/** The stories that match what is typed, then the same text as a note. While editing a note, whatever is typed is the note. */
 export function blockerOptions({
 	query,
 	stories,
@@ -47,6 +50,8 @@ export function blockerOptions({
 	blockers: readonly StoryBlocker[]
 	editingNote: boolean
 }): BlockerOption[] {
+	const text = query.trim()
+	if (editingNote) return [{ kind: 'note', text }]
 	const waits = waitsOf(stories.flatMap(s => (s.blockers ?? []).map(b => [s.id, b.id] as const)))
 	// A story still being created has no number yet
 	const others = stories.filter(s => s.id !== storyId && s.number !== 0)
@@ -63,6 +68,5 @@ export function blockerOptions({
 						: null
 			return { kind: 'story', story: { id, number, title, state }, isPicked, refusal }
 		})
-	const note: BlockerOption[] = typedNumber(query) === null ? [{ kind: 'note', text: query.trim() }] : []
-	return editingNote ? [...note, ...found] : [...found, ...note]
+	return typedNumber(query) === null ? [...found, { kind: 'note', text }] : found
 }

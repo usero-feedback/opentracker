@@ -150,6 +150,25 @@ describe('what blocks a story', () => {
 		expect(await prisma.story.findUniqueOrThrow({ where: { id: a } })).toEqual(before)
 	})
 
+	it('a note only replaces the ones it was typed over, never a teammate’s', async () => {
+		const a = await add(1)
+		const reasonOf = async () => (await prisma.story.findUniqueOrThrow({ where: { id: a } })).blockedReason
+		const set = (reason: string | null, versions: string[]) => act({ type: 'setBlocked', storyId: a, reason, versions })
+		expect(await set('Keys', [''])).toEqual({ status: 200, error: null })
+		const refused = { status: 409, error: 'Someone else changed this. Yours is kept as a draft.' }
+		expect(await set('Mine', [''])).toEqual(refused)
+		expect(await set(null, ['Old'])).toEqual(refused)
+		expect(await reasonOf()).toBe('Keys')
+		expect((await set('Bank keys', ['Old', 'Keys'])).status).toBe(200)
+		expect((await set(null, ['Bank keys'])).status).toBe(200)
+		expect(await reasonOf()).toBeNull()
+		expect((await history(a)).map(h => [h.oldValue, h.newValue])).toEqual([
+			['Bank keys', null],
+			['Keys', 'Bank keys'],
+			[null, 'Keys'],
+		])
+	})
+
 	it('leaves the typed note alone, and either one blocks', async () => {
 		const [a, b] = [await add(1), await add(2)]
 		await act({ type: 'setBlocked', storyId: a, reason: 'Bank keys' })

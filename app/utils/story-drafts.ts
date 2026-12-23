@@ -1,7 +1,8 @@
 import { z } from 'zod'
 import { keepTheirTicks } from './tasks'
 
-export type DraftField = 'title' | 'description' | 'comment'
+// 'note' is a blocked note being changed, 'blocker' what is typed to add one or to find a story
+export type DraftField = 'title' | 'description' | 'comment' | 'note' | 'blocker'
 
 // Text typed into a story that the server has not confirmed yet
 const DraftSchema = z.object({
@@ -178,21 +179,26 @@ const DraftSave = z.union([
 	z.object({ type: z.literal('update'), storyId: z.string(), title: z.string() }),
 	z.object({ type: z.literal('update'), storyId: z.string(), description: z.string() }),
 	z.object({ type: z.literal('addComment'), storyId: z.string(), content: z.string() }),
+	z.object({ type: z.literal('setBlocked'), storyId: z.string(), reason: z.string().nullable() }),
 ])
 
 /** Forgets the draft a board save carried, unless more was typed since. Works after its card has gone. */
 export function clearSavedDraft(payload: unknown): void {
 	const save = DraftSave.safeParse(payload)
 	if (!save.success) return
-	const [field, text]: [DraftField, string] =
+	const [fields, text]: [DraftField[], string] =
 		'content' in save.data
-			? ['comment', save.data.content]
-			: 'title' in save.data
-				? ['title', save.data.title]
-				: ['description', save.data.description]
+			? [['comment'], save.data.content]
+			: 'reason' in save.data
+				? [['note', 'blocker'], save.data.reason ?? '']
+				: 'title' in save.data
+					? [['title'], save.data.title]
+					: [['description'], save.data.description]
 	// The save doesn't say whose it was, but only this page's own drafts are in `written`
-	for (const key of [...written].filter(k => k.endsWith(`:${save.data.storyId}:${field}`))) {
-		const stored = readStored(key)
-		if (stored && trimmed(field, stored.text) === trimmed(field, text)) clearKey(key)
+	for (const field of fields) {
+		for (const key of [...written].filter(k => k.endsWith(`:${save.data.storyId}:${field}`))) {
+			const stored = readStored(key)
+			if (stored && trimmed(field, stored.text) === trimmed(field, text)) clearKey(key)
+		}
 	}
 }
