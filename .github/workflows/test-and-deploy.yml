@@ -55,7 +55,8 @@ jobs:
 
   browser_tests:
     name: Browser Tests (${{ matrix.shard }})
-    runs-on: ubuntu-latest
+    # The newest Ubuntu this Playwright has browsers for
+    runs-on: ubuntu-24.04
     if: github.event_name == 'pull_request' && github.event.action != 'closed'
     strategy:
       fail-fast: false

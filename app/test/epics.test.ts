@@ -216,7 +216,7 @@ describe('epics on the board', () => {
 		}
 	})
 
-	it('loads with one query when there are no epics, and never scans every StoryLabel', async () => {
+	it('loads with one trip when there are no epics, and never scans every StoryLabel', async () => {
 		const rules = { estimateBugsAndChores: false }
 		const queries: Array<{ sql: string; values: unknown[] }> = []
 		const recorded = new Proxy(db, {
@@ -236,7 +236,8 @@ describe('epics on the board', () => {
 		const client = new PrismaClient({ adapter: new PrismaD1(recorded) })
 		try {
 			expect(await listEpics(client, projectId, rules)).toEqual([])
-			expect(queries).toHaveLength(1)
+			// The labels are read beside the epics, so a board with epics doesn't wait for them after
+			expect(queries).toHaveLength(2)
 
 			await act({ type: 'createEpic', name: 'Billing' })
 			await act({ type: 'createEpic', name: 'Onboarding' })
