@@ -24,7 +24,8 @@ import {
 } from './format'
 
 const StoryType = z.enum(STORY_TYPES)
-const StoryState = z.enum(STORY_STATES)
+// After a rollback a newer version's state would otherwise fail the whole export
+const StoryState = z.enum(STORY_STATES).catch('unscheduled')
 
 // Stories per page; each page is five or six single-table reads, so 20,000 stories stay near 200 queries
 export const EXPORT_PAGE = 500

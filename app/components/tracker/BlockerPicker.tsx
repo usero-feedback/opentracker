@@ -6,7 +6,7 @@ import { MAX_BLOCKERS, storyName, type StoryBlocker } from '~/utils/blockers'
 import { clearDraft, isOvertaken, markSent, readDraft, writeDraft, type Draft } from '~/utils/story-drafts'
 import { useBoardPeople, useBoardStories } from './BoardAccess'
 import { blockerOptions, optionId, typedNumber, type BlockerOption } from './blocker-options'
-import { storyStateConfig } from './constants'
+import { stateLook } from './constants'
 import { DraftNote } from './DraftNote'
 import { useKeptFocus } from './open-fields'
 
@@ -241,8 +241,8 @@ export function BlockerPicker(props: BlockerPickerProps) {
 								{option.isPicked ? (
 									<Check className='h-3.5 w-3.5 shrink-0 text-sky-300' aria-hidden />
 								) : (
-									<span className={cn('shrink-0', option.refusal === null && storyStateConfig[option.story.state].textClass)}>
-										{option.refusal === 'waits' ? 'Waits for this' : storyStateConfig[option.story.state].label}
+									<span className={cn('shrink-0', option.refusal === null && stateLook(option.story.state).textClass)}>
+										{option.refusal === 'waits' ? 'Waits for this' : stateLook(option.story.state).label}
 									</span>
 								)}
 							</>

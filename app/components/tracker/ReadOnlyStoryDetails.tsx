@@ -8,7 +8,7 @@ import { openBlockers } from '~/utils/blockers'
 import { nameTooltip } from '~/utils/person-name'
 import { proofUrlLabel } from '~/utils/proof-url'
 import { storyLink } from '~/utils/story-link'
-import { storyStateConfig, storyTypeConfig } from './constants'
+import { stateLook, storyTypeConfig } from './constants'
 import { inDialog, useBoardPeople } from './BoardAccess'
 import { Monogram } from './OwnerStack'
 import { BlockedPanel } from './Blocked'
@@ -25,7 +25,7 @@ export function ReadOnlyStoryDetails({ story, onClose }: { story: Story; onClose
 	const [copied, setCopied] = useState(false)
 	const { me } = useBoardPeople()
 	const type = storyTypeConfig[story.type]
-	const state = storyStateConfig[story.state]
+	const state = stateLook(story.state)
 	const Icon = type.icon
 
 	useEffect(() => {

@@ -12,7 +12,7 @@ import { useBoardPeople, useBoardViewer } from './BoardAccess'
 import { OwnerStack, useShownOwners } from './OwnerStack'
 import { BlockedMark, confirmAcceptBlocked, useBlocked } from './Blocked'
 import { EpicMark } from './EpicMark'
-import { getStateButton, storyStateConfig, storyTypeConfig } from './constants'
+import { getStateButton, stateLook, storyTypeConfig } from './constants'
 import { EstimateButtons, needsEstimate } from './EstimateButtons'
 import { ExpandedStoryDetails } from './ExpandedStoryCard'
 import { ProofLink } from './ProofLink'
@@ -30,7 +30,7 @@ import type { Label, Story, StoryState } from './types'
 // Viewers see where a story is instead of the button that would move it on
 function ReadOnlyState({ state }: { state: StoryState }) {
 	if (state === 'unscheduled' || state === 'unstarted') return null
-	const config = storyStateConfig[state]
+	const config = stateLook(state)
 	return (
 		<span
 			className={cn(
