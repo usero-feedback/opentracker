@@ -66,8 +66,11 @@ it('an error its caller sends to Sentry is logged without being sent again', () 
 
 it('names the page without the token of an invite or a reset link', () => {
 	const page = (path: string) => utils.pageOf(new Request(`https://tracker.usero.io${path}`))
-	expect(page('/invite/s3cret')).toBe('GET /invite/[token]')
-	expect(page('/invite/s3cret.data?x=1')).toBe('GET /invite/[token]')
+	expect(page('/invite/s3cret')).toBe('GET /invite/[hidden]')
+	expect(page('/invite/s3cret.data?x=1')).toBe('GET /invite/[hidden]')
+	expect(page('/Invite/s3cret')).toBe('GET /Invite/[hidden]')
+	expect(page('/%69nvite/s3cret')).toBe('GET /%69nvite/[hidden]')
+	expect(page('//invite/s3cret')).toBe('GET //[hidden]')
 	expect(page('/reset-password?token=s3cret')).toBe('GET /reset-password')
 	expect(page('/tracker/abc/search?q=tax')).toBe('GET /tracker/abc/search')
 })

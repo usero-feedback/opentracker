@@ -19,3 +19,13 @@ it('takes what is thrown that is not an error', () => {
 	expect(describeError('plain')).toBe('plain')
 	expect(describeError(undefined)).toBe('undefined')
 })
+
+it('never throws, whatever was thrown or is the cause', () => {
+	const loop: { self?: unknown } = {}
+	loop.self = loop
+	expect(describeError(loop)).toBe('[object Object]')
+	expect(describeError(new Error('Save failed', { cause: loop }))).toContain('Caused by: [object Object]')
+	expect(describeError(new Error('Save failed', { cause: { id: 1n } }))).toContain('Caused by: [object Object]')
+	expect(describeError(Object.assign(new Error('Odd'), { stack: 42 }))).toBe('Error: Odd')
+	expect(describeError(Object.assign(new Error(), { message: 42 }))).toContain('42')
+})

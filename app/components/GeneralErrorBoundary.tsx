@@ -14,7 +14,9 @@ function ErrorView({ withHeader }: { withHeader: boolean }) {
 	// Someone on the project, so it says what they can't do and leads back to the board
 	const refusal = isRouteErrorResponse(error) && status === 403 && typeof error.data === 'string' ? error.data : null
 	const stack = import.meta.env.DEV && error instanceof Error ? error.stack : undefined
-	if (!notFound && refusal === null) console.error('ErrorBoundary:', errorToString(error))
+	// On the server handleError has already reported everything but a thrown Response
+	const isReported = import.meta.env.SSR && !isRouteErrorResponse(error)
+	if (!notFound && refusal === null && !isReported) console.error('ErrorBoundary:', errorToString(error))
 
 	// The same whether the id is wrong or the story is in a project that isn't theirs
 	const byPivotalId = pathname.startsWith('/pivotal/')

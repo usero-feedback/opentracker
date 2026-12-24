@@ -6,7 +6,11 @@ export type SentryResult =
 
 /** The page a request was for, without what lets someone in: a reset link's token is in the query, an invite's in the path. */
 export function pageOf(request: Request): string {
-	return `${request.method} ${new URL(request.url).pathname.replace(/^(\/invite\/)[^/]+/, '$1[token]')}`
+	const { pathname } = new URL(request.url)
+	const parts = pathname.split('/')
+	// Routes match in any case and with letters escaped, so only a path that can't be an invite's is shown whole
+	const isShown = parts.length < 3 || /^(tracker|api|blog|auth|mcp|pivotal)$/.test(parts[1])
+	return `${request.method} ${isShown ? pathname : `/${parts[1]}/[hidden]`}`
 }
 
 const inFull = (args: unknown[]) => args.map(arg => (arg instanceof Error ? describeError(arg) : arg))
