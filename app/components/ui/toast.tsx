@@ -34,7 +34,7 @@ const toastVariants = cva(
 			/** Where it is on a phone */
 			place: {
 				top: 'data-[state=open]:slide-in-from-top-full',
-				low: 'border-slate-500 bg-slate-800 py-3 pl-4 pr-3 data-[state=open]:slide-in-from-bottom-full sm:pr-9',
+				low: 'border-slate-500 bg-slate-800 py-3 pl-4 pr-3 data-[state=open]:slide-in-from-bottom-full sm:pr-11',
 			},
 		},
 		defaultVariants: {
@@ -78,6 +78,7 @@ const ToastClose = React.forwardRef<
 			className,
 		)}
 		toast-close=''
+		aria-label='Dismiss'
 		{...props}
 	>
 		<X className='h-4 w-4' />

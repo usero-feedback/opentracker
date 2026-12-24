@@ -17,7 +17,9 @@ export function Toaster() {
 						</div>
 						{action}
 						{/* Unseen on a phone, where a swipe does it, it would take taps meant for the button beside it */}
-						<ToastClose className={low ? 'max-sm:hidden' : undefined} />
+						<ToastClose
+							className={low ? 'right-2 top-1/2 -translate-y-1/2 text-slate-400 opacity-100 max-sm:hidden' : undefined}
+						/>
 					</Toast>
 				)
 			})}
