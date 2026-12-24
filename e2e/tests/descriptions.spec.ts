@@ -154,7 +154,7 @@ test.describe('While a description is missing', () => {
 		await release()
 		await expect(text(page, 'Agreed words')).toBeVisible()
 		const ticked = boardActionSaved(page, 'toggleTask')
-		await page.getByRole('checkbox', { name: 'Ship it' }).click()
+		await page.locator('.prose input[type=checkbox]').first().click()
 		await ticked
 		await edit(page).click()
 		await expect(editor(page)).toHaveValue(TASKS.replace('[ ]', '[x]'))

@@ -56,6 +56,11 @@ export class Descriptions {
 		return this.failed.has(id)
 	}
 
+	/** Its card has closed, so opening it again starts afresh. */
+	forgetFailure(id: string): void {
+		this.failed.delete(id)
+	}
+
 	/** Answers can arrive out of order, so an older one never replaces a newer. */
 	keep(...descriptions: StoryDescription[]): void {
 		const news = descriptions.filter(d => (this.kept.get(d.id)?.version ?? -Infinity) < d.version)

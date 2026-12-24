@@ -81,6 +81,7 @@ import { fillPivotalIdsLater } from '~/utils/pivotal-id.server'
 import { visitorView } from '~/github/visitors.server'
 import { useBoardUrl } from '~/hooks/use-board-url'
 import { useLiveBoard } from '~/hooks/use-live-board'
+import { usePreloadedRoute } from '~/hooks/use-preloaded-route'
 import { boardCache } from '~/live/board-cache'
 import { earlyBoards } from '~/live/early-boards'
 import { boardAt } from '~/live/fetch-board'
@@ -912,6 +913,8 @@ export default function Tracker() {
 	const boardPeople = useMemo(() => ({ people, me }), [people, me])
 	const { projectId = '' } = useParams()
 	const descriptions = useBoardDescriptions(projectId, openDescription ?? null)
+	// Opening a story loads its comments; without this code, a first one opened offline would reload the page and lose the board
+	usePreloadedRoute('routes/tracker.$projectId_.comments')
 	const epicCount = readOnly && epics.length === 0 ? undefined : epics.length
 	// This iteration's accepts, or the Done view's newest iterations once it has loaded them, and a linked older one
 	const doneStories = useMemo(

@@ -91,6 +91,7 @@ export function useDescription(story: Story): LoadedDescription {
 	useEffect(() => {
 		if (!isCurrent) void store.load([{ id, version }])
 	}, [store, isCurrent, id, version])
+	useEffect(() => () => store.forgetFailure(id), [store, id])
 	return { loaded, isCurrent, failed: failed && !isCurrent, retry: () => void store.load([{ id, version }]) }
 }
 

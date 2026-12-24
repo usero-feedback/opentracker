@@ -153,6 +153,16 @@ describe('an opened story', () => {
 		expect(store.hasFailed('old')).toBe(false)
 	})
 
+	it('forgets the failure once its card has closed', async () => {
+		const { store, asked } = slow()
+		const loaded = store.load([{ id: 'a', version: 1 }])
+		asked[0].fail()
+		await loaded
+		store.forgetFailure('a')
+		expect(store.hasFailed('a')).toBe(false)
+		expect(store.isCurrent({ id: 'a', version: 1 })).toBe(false)
+	})
+
 	it('waits for the newest version when it changes on the way', async () => {
 		const { store, asked } = slow()
 		void store.load([{ id: 'a', version: 1 }])

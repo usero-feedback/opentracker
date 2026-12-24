@@ -1,12 +1,14 @@
-import { useCallback, useContext, useEffect, useRef, type FocusEvent, type PointerEvent } from 'react'
-import { preloadModule } from 'react-dom'
-import { UNSAFE_FrameworkContext, useNavigation } from 'react-router'
+import { useCallback, useEffect, useRef, type FocusEvent, type PointerEvent } from 'react'
+import { useNavigation } from 'react-router'
 import { earlyBoards } from '~/live/early-boards'
 import { BOARD_ROUTE, fetchBoard } from '~/live/fetch-board'
 import { savesData } from '~/utils/saves-data'
+import { usePreloadedRoute } from './use-preloaded-route'
 
 // Long enough that a pointer crossing the page starts nothing
 const HOVER_MS = 100
+
+const mayLoadAhead = () => !savesData()
 
 interface BoardIntent {
 	onPointerEnter: (e: PointerEvent) => void
@@ -26,13 +28,7 @@ export function useBoardPrefetch(): (projectId: string) => BoardIntent {
 	const cancel = useCallback(() => clearTimeout(timer.current), [])
 	useEffect(() => cancel, [cancel])
 
-	// Not <PrefetchPageLinks>: it also runs the script, and reloads this page, again and again, if that fails
-	const manifest = useContext(UNSAFE_FrameworkContext)?.manifest
-	useEffect(() => {
-		const route = manifest?.routes[BOARD_ROUTE]
-		if (!route || savesData()) return
-		for (const href of [route.module, ...(route.imports ?? [])]) preloadModule(href, { as: 'script' })
-	}, [manifest])
+	usePreloadedRoute(BOARD_ROUTE, mayLoadAhead)
 
 	const isOpening = useNavigation().state !== 'idle'
 	return projectId => {
