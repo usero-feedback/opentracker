@@ -441,6 +441,21 @@ describe('undo after something else changed the story', () => {
 		expect((await order()).current).toEqual([2, 3, 1])
 	})
 
+	it('is refused when making room at its old place has moved its neighbours past it', async () => {
+		const at = [1, 1.00000002, 1.00000004, 1.00000006, 1.00000008, 1.0000001, 9]
+		const ids: string[] = []
+		for (const [i, position] of at.entries()) ids.push(await add(i + 1, 'unstarted', { position }))
+		const step = await change(drop(ids[5], 'current', 'current', [ids[6]], []))
+		const last = await change(drop(ids[6], 'current', 'current', [ids[0]], [ids[1], ids[2]]))
+		const now = { row: await row(ids[5]), order: await order() }
+		expect(now.order.current).toEqual([1, 7, 2, 3, 4, 5, 6])
+		expect((await undo(step)).refused).toBe(CHANGED)
+		expect({ row: await row(ids[5]), order: await order() }).toEqual(now)
+		// The drop that made the room still knows its own place
+		expect((await undo(last)).refused).toBeNull()
+		expect((await order()).current).toEqual([1, 2, 3, 4, 5, 7, 6])
+	})
+
 	it('is refused for one deleted or moved to another project, and back again', async () => {
 		const [deleted, moved] = [await add(1, 'delivered'), await add(2, 'delivered')]
 		const accept = (storyId: string) => change({ type: 'transition', storyId, action: 'accept' })

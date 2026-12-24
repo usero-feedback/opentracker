@@ -33,10 +33,11 @@ describe('stored moves', () => {
 	})
 
 	it('count several writes of one change as one, from before the first', () => {
-		const first = storeMoves(withMove(storeMoves([move('old')]), move('new', 5)))
-		const both = withMove(first, { ...move('new', 6), to: 'started' })
+		const near = { above: ['a'], below: [] }
+		const first = storeMoves(withMove(storeMoves([move('old')]), { ...move('new', 5), near }))
+		const both = withMove(first, { ...move('new', 6), to: 'started', near: { above: [], below: ['a'] } })
 		expect(both.map(m => m.id)).toEqual(['new', 'old'])
-		expect(both[0]).toMatchObject({ to: 'started', before: { position: 5 } })
+		expect(both[0]).toMatchObject({ to: 'started', before: { position: 5 }, near })
 	})
 })
 

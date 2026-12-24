@@ -8,6 +8,7 @@ import {
 	dropSlot,
 	endPosition,
 	fitsDrop,
+	fittingSlots,
 	groupIn,
 	isWorkInProgress,
 	MIN_GAP,
@@ -18,7 +19,7 @@ import {
 } from './story-position'
 import { REOPEN_FIRST } from './story-state'
 import type { createTrackerDb, StoryState } from './tracker-db.server'
-import type { UndoRefusal } from './undo'
+import { NEAR_MAX, type StoryMoveRecord, type StoryNear, type UndoRefusal } from './undo'
 
 type TrackerDb = Pick<ReturnType<typeof createTrackerDb>, 'getStoryState' | 'reorderStory' | 'makeRoomBetween' | 'recordMove'>
 
@@ -139,7 +140,7 @@ async function findPlace(
 				await db.makeRoomBetween(id, above, below, peers.slice(peers.indexOf(below)))
 				continue
 			}
-			const moved = await db.reorderStory(id, position, column)
+			const moved = await db.reorderStory(id, position, column, nearOf(open, story))
 			if ('error' in moved) {
 				// Accepted or closed since the read: the next pass finds it gone and says which
 				if (moved.status === 400) continue
@@ -188,6 +189,27 @@ function moveIn(open: OpenStory[], story: OpenStory, column: BoardColumn, from: 
 	return { storyId: story.id, start: { above: others[start - 1], below: others[start], at: from }, others, slot }
 }
 
+/** The stories around it in its own list, for an undo to find its place by. */
+function nearOf(open: OpenStory[], story: OpenStory): StoryNear {
+	const ids = groupIn(open, story, columnOf(story) ?? 'current').peers.map(s => s.id)
+	const own = ids.indexOf(story.id)
+	return { above: ids.slice(0, own).reverse().slice(0, NEAR_MAX), below: ids.slice(own + 1, own + 1 + NEAR_MAX) }
+}
+
+/**
+ * Whether the position a story had is still between the stories it stood between. Many drops into one spot use up the room there,
+ * and making more moves those on, past the positions others left behind.
+ */
+function isPlaceThere(open: OpenStory[], id: string, { before, near }: StoryMoveRecord): boolean {
+	const story = open.find(s => s.id === id)
+	const column = columnOfState(before.state)
+	if (!story || !column || !near) return true
+	const was = { ...story, state: before.state, position: before.position }
+	const others = groupIn(open, was, column).peers.filter(s => s.id !== id)
+	const slot = others.filter(s => comparePosition(s, was) < 0).length
+	return fittingSlots(others, { ...near, at: before.position }).includes(slot)
+}
+
 /** Undoes a person's change of a story's state or place; null once it is undone, else why nothing was. */
 export async function undoStoryMove(
 	prisma: PrismaClient,
@@ -196,17 +218,18 @@ export async function undoStoryMove(
 	id: string,
 	moveId: string,
 ): Promise<UndoRefusal | null> {
-	const undone = await db.undoMove(id, moveId)
+	let open: OpenStory[] = []
+	const undone = await db.undoMove(id, moveId, async move => {
+		// A change by a button kept no neighbours, and says nothing of a move in history
+		if (!move.near) return true
+		open = await openStories(prisma, projectId)
+		return isPlaceThere(open, id, move)
+	})
 	if (typeof undone === 'string') return undone
 	const { from, to } = undone
 	const column = columnOfState(to.state)
 	// A change of state has its own row in history, as it does everywhere
 	if (from.state !== to.state || column === null) return null
-	// It is undone by now, so failing to read the board only costs history a row
-	const open = await openStories(prisma, projectId).catch((error: unknown): OpenStory[] => {
-		console.error(`undoStoryMove could not read the board (storyId=${id}):`, error)
-		return []
-	})
 	const story = open.find(s => s.id === id)
 	const move = story && moveIn(open, story, column, from.position, to.position)
 	if (move) await db.recordMove(move)
@@ -227,8 +250,8 @@ export async function placeAt(
 		console.error(`placeAt could not read the board (storyId=${id}):`, error)
 		return []
 	})
-	const moved = await db.reorderStory(id, position, column)
 	const story = open.find(s => s.id === id)
+	const moved = await db.reorderStory(id, position, column, story && nearOf(open, story))
 	if ('error' in moved || !story || columnOf(story) !== column || columnOfState(moved.from) !== column) return moved
 	const move = moveIn(open, story, column, story.position, position)
 	if (move) await db.recordMove(move)

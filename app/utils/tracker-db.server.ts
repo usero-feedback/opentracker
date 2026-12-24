@@ -56,7 +56,17 @@ import type { StoryParam } from './story-link'
 import { keepTheirTicks, parseTasks, setTaskDone } from './tasks'
 import { storyOwner, type StoryOwner } from './owners'
 import { addOwner, OWNERS_INCLUDE, ownIfUnowned, removeOwner, replaceOwners, type OwnerAdd } from './owners.server'
-import { readMoves, sealedMoves, storeMoves, withMove, type StoryPlaceValues, type UndoRefusal, type UndoStep } from './undo'
+import {
+	readMoves,
+	sealedMoves,
+	storeMoves,
+	withMove,
+	type StoryMoveRecord,
+	type StoryNear,
+	type StoryPlaceValues,
+	type UndoRefusal,
+	type UndoStep,
+} from './undo'
 import { isWaiting } from './waiting'
 import { projectChanged } from '~/live/notify.server'
 import { storySnapshots } from '~/webhooks/payload.server'
@@ -1086,6 +1096,8 @@ export function createTrackerDb(
 			},
 			/** Only while the story is still in this state; false when it isn't. A closed one is moved only by naming it here */
 			onlyFrom?: StoryState,
+			/** Where it stood, for a move */
+			near?: StoryNear,
 		): Promise<boolean> {
 			const isMove = fields.state !== undefined || fields.position !== undefined || fields.iteration !== undefined
 			// Leaving accepted clears the acceptance date so velocity stops counting it
@@ -1100,7 +1112,7 @@ export function createTrackerDb(
 				const moves =
 					personId === null
 						? null
-						: withMove(before.recentMoves, { id: changeId, by: personId, to, at: now, before: placeValues(before) })
+						: withMove(before.recentMoves, { id: changeId, by: personId, to, at: now, before: placeValues(before), near })
 				const written = {
 					...fields,
 					acceptedAt,
@@ -1133,14 +1145,19 @@ export function createTrackerDb(
 
 		/**
 		 * Puts back what this person's change of state or place replaced, while nothing has changed either since. Being undone, it
-		 * leaves the change before it as the last one, which can then be undone too.
+		 * leaves the change before it as the last one, which can then be undone too. `isThere` says whether its old place still is.
 		 */
-		async undoMove(id: string, moveId: string): Promise<{ from: StoredState; to: StoryPlaceValues } | UndoRefusal> {
+		async undoMove(
+			id: string,
+			moveId: string,
+			isThere: (move: StoryMoveRecord) => Promise<boolean>,
+		): Promise<{ from: StoredState; to: StoryPlaceValues } | UndoRefusal> {
 			for (let attempt = 0; attempt < STATE_ATTEMPTS; attempt++) {
 				const story = await readState(id)
 				if (!story) return 'gone'
 				const [move, ...earlier] = readMoves(story.recentMoves)
 				if (!move || move.id !== moveId || move.by !== personId || move.to !== story.state) return 'changed'
+				if (!(await isThere(move))) return 'changed'
 				const { startedByKeyId } = move.before
 				// A key revoked since can't be named again
 				const hasKey = startedByKeyId !== null && (await prisma.apiKey.count({ where: { id: startedByKeyId } })) > 0
@@ -1364,6 +1381,7 @@ export function createTrackerDb(
 			id: string,
 			position: number,
 			column: 'current' | 'icebox',
+			near?: StoryNear,
 		): Promise<{ ok: true; from: StoryState } | { error: string; status: number }> {
 			for (let attempt = 0; attempt < 3; attempt++) {
 				const story = await this.getStoryState(id)
@@ -1380,7 +1398,7 @@ export function createTrackerDb(
 					fields.state = story.state === 'unscheduled' ? 'unstarted' : story.state
 				}
 				// Started or accepted since the read: look again rather than put it back
-				if (await this.updateStoryFields(id, fields, story.state)) return { ok: true, from: story.state }
+				if (await this.updateStoryFields(id, fields, story.state, near)) return { ok: true, from: story.state }
 			}
 			return { error: 'Someone else is changing this story. Try again.', status: 409 }
 		},

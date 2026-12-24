@@ -31,6 +31,13 @@ const PlaceSchema = z.object({
 /** Everything a change of state or place writes. */
 export type StoryPlaceValues = z.infer<typeof PlaceSchema>
 
+/** The stories a moved one stood between, by id, nearest first. */
+const NearSchema = z.object({ above: z.array(z.string()), below: z.array(z.string()) })
+export type StoryNear = z.infer<typeof NearSchema>
+
+/** How many of them a move keeps on each side: enough to outvote one that has moved away since. */
+export const NEAR_MAX = 3
+
 const MoveSchema = z.object({
 	id: z.string(),
 	/** The person who made it */
@@ -40,6 +47,8 @@ const MoveSchema = z.object({
 	/** Also the time on the owner a start added */
 	at: time,
 	before: PlaceSchema,
+	/** Only for a move: a change of state by a button never reads the list */
+	near: NearSchema.optional(),
 })
 
 /** One person's change of a story's state or place, with what it replaced. */
@@ -66,7 +75,7 @@ export const sealedMoves = (): string => JSON.stringify({ sealed: crypto.randomU
 export function withMove(stored: string | null, move: StoryMoveRecord): StoryMoveRecord[] {
 	const [top, ...rest] = readMoves(stored)
 	if (!top) return [move]
-	return top.id === move.id ? [{ ...move, before: top.before }, ...rest] : [move, top, ...rest]
+	return top.id === move.id ? [{ ...move, before: top.before, near: top.near }, ...rest] : [move, top, ...rest]
 }
 
 /** What the board's answer to a change of state or place says of it, so the tab can ask to undo it. */
