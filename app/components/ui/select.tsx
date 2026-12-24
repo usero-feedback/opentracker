@@ -13,9 +13,16 @@ const SelectValue = SelectPrimitive.Value
 const SelectTrigger = React.forwardRef<
 	React.ElementRef<typeof SelectPrimitive.Trigger>,
 	React.ComponentPropsWithoutRef<typeof SelectPrimitive.Trigger>
->(({ className, children, ...props }, ref) => (
+>(({ className, children, onKeyDown, ...props }, ref) => (
 	<SelectPrimitive.Trigger
 		ref={ref}
+		// Shut, the list would take a letter or digit as a choice, so one stray key could accept a story
+		onKeyDown={event => {
+			onKeyDown?.(event)
+			// Not / or ?, which are the board's own shortcuts
+			const isTyped = /^[\p{L}\p{N}]$/u.test(event.key) && !event.ctrlKey && !event.metaKey && !event.altKey
+			if (isTyped) event.preventDefault()
+		}}
 		className={cn(
 			'flex h-9 w-full items-center justify-between whitespace-nowrap rounded-md border border-field bg-transparent px-3 py-2 text-sm shadow-sm ring-offset-background placeholder:text-muted-foreground focus:outline-none focus:ring-1 focus:ring-ring disabled:cursor-not-allowed disabled:opacity-50 [&>span]:line-clamp-1',
 			className,

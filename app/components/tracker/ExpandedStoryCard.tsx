@@ -276,10 +276,6 @@ export function ExpandedStoryDetails({ story, blocked, allLabels, onClose }: Exp
 							>
 								<SelectTrigger
 									aria-label='State'
-									// While the list is shut a letter picks at once; one stray key must not close a story
-									onKeyDown={e => {
-										if (e.key.toLowerCase() === 'c' && !e.ctrlKey && !e.metaKey) e.preventDefault()
-									}}
 									className={cn(
 										'h-9 w-32 text-xs border',
 										storyStateConfig[shownState].bgClass,

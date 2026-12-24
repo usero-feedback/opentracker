@@ -588,7 +588,10 @@ export const action = async ({ params, request, context }: ActionFunctionArgs) =
 				break
 			}
 			case 'delete': {
-				await trackerDb.deleteStory(actionData.storyId)
+				const { storyId } = actionData
+				// Already gone is what was asked for; still there, the board would hide a story that lives on
+				if (!(await trackerDb.deleteStory(storyId)) && (await trackerDb.getStoryState(storyId)))
+					return data({ error: 'The story was not deleted. Try again.' }, { status: 500 })
 				break
 			}
 			case 'update': {
@@ -915,6 +918,8 @@ export default function Tracker() {
 	// Not read from the router's fetchers: a finished save leaves those before its reloaded board is drawn
 	const [sentStories, setSentStories] = useState<Story[]>([])
 	const pendingDeletes = usePendingDeletes()
+	// Deleted for good: a save leaves the fetchers a moment before the board without the story is drawn
+	const [deletedIds, setDeletedIds] = useState<ReadonlySet<string>>(new Set())
 	const pendingTransitions = usePendingTransitions()
 
 	const pendingReorders = useMemo(() => [...pendingReordersMap.values()], [pendingReordersMap])
@@ -983,7 +988,7 @@ export default function Tracker() {
 		const byId = new Map(allStories.map(s => [s.id, s]))
 
 		// Remove pending deletes, and what was just closed
-		for (const deletedId of [...pendingDeletes, ...justClosed.keys()]) {
+		for (const deletedId of [...pendingDeletes, ...deletedIds, ...justClosed.keys()]) {
 			byId.delete(deletedId)
 		}
 
@@ -1029,6 +1034,7 @@ export default function Tracker() {
 		sentStories,
 		pendingReorders,
 		pendingDeletes,
+		deletedIds,
 		justClosed,
 		pendingTransitions,
 		project.calendar,
@@ -1337,6 +1343,7 @@ export default function Tracker() {
 				),
 			})
 		},
+		delete: storyId => setDeletedIds(prev => new Set(prev).add(storyId)),
 		reopen: storyId => {
 			setJustClosed(prev => new Map([...prev].filter(([id]) => id !== storyId)))
 			setReopened({ id: storyId, before: currentStories })

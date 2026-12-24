@@ -381,6 +381,39 @@ test.describe('Tracker board', () => {
 			await expect(line.getByRole('button', { name: /^Revert/ })).toHaveCount(0)
 		})
 
+		test('a stray key on a shut list changes nothing, and letters still find a choice once it is open', async ({ page }) => {
+			const title = `Keys ${Date.now()}`
+			await addStory(page, title)
+			const card = await expandStory(page, title)
+			for (const [name, keys] of [
+				['State', 'adrcAC'],
+				['Points', '24'],
+				['Story type', 'bc'],
+			] as const) {
+				const list = card.getByRole('combobox', { name, exact: true })
+				const before = (await list.textContent()) ?? ''
+				await list.focus()
+				for (const key of keys) {
+					await page.keyboard.press(key)
+					await expect(list).toHaveText(before)
+				}
+			}
+
+			const state = card.getByRole('combobox', { name: 'State', exact: true })
+			await state.focus()
+			await page.keyboard.press('Enter')
+			await expect(page.getByRole('option', { name: 'Icebox' })).toBeFocused()
+			await page.keyboard.press('d')
+			await expect(page.getByRole('option', { name: 'Delivered' })).toBeFocused()
+			await page.keyboard.press('Escape')
+			await expect(state).toHaveText('Icebox')
+			await expect(state).toHaveAttribute('aria-expanded', 'false')
+			// The focus is back on the list, and the board's own shortcuts still work from there
+			await expect(state).toBeFocused()
+			await page.keyboard.press('/')
+			await expect(page.getByRole('textbox', { name: 'Search stories' })).toBeFocused()
+		})
+
 		test('dragging across the title selects text instead of dragging the card', async ({ page }) => {
 			const title = `Selectable title ${Date.now()}`
 			await addStory(page, title)

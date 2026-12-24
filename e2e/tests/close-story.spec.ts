@@ -140,11 +140,7 @@ test.describe('Closing a story', () => {
 		await openBoard(page, projectId, '?story=1')
 		await boxIn(page, 'Dark mode').fill('Half a thought')
 
-		const state = card(page, 'Dark mode').getByLabel('State', { exact: true })
-		await state.focus()
-		// Shut, the list takes a letter as a choice; not this one
-		await page.keyboard.type('cC')
-		await expect(state).toHaveText('Planned')
+		await card(page, 'Dark mode').getByLabel('State', { exact: true }).focus()
 		await page.keyboard.press('Enter')
 		await expect(page.getByRole('option').last()).toHaveText('Closed')
 		await page.keyboard.press('End')
@@ -212,6 +208,23 @@ test.describe('Closing a story', () => {
 			await expect(card(page, 'Dark mode').getByLabel('State', { exact: true })).toHaveText('Icebox')
 		})
 	}
+
+	test('a deleted story stays gone too when opening the next card drops the reload', async ({ page }) => {
+		const { projectId, create } = await setup(page)
+		await create('Dark mode', { state: 'unstarted' })
+		await create('Light mode', { state: 'unstarted' })
+		await openBoard(page, projectId, '?story=1')
+		const reload = await holdReload(page)
+		page.once('dialog', dialog => dialog.accept())
+		await button(page, 'Dark mode', 'Delete story').click()
+		await reload.waiting
+		await card(page, 'Light mode').click()
+		await expect(button(page, 'Light mode', 'Close')).toBeVisible()
+		// Long enough for the board to have drawn it again
+		await page.waitForTimeout(300)
+		await expect(card(page, 'Dark mode')).toHaveCount(0, { timeout: 1 })
+		reload.release()
+	})
 
 	test('comes back when someone reopens it before the board has reloaded', async ({ page }) => {
 		const { projectId, create, update } = await setup(page)
