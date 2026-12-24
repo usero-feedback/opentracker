@@ -49,6 +49,8 @@ export interface TrackerLoaderData {
 		velocity: number
 		velocityOverride: number | null
 		computedVelocity: number
+		/** Whether an iteration before this one has accepts, so there is an average to report; missing from a server from before the bars moved */
+		measured?: boolean
 		velocityWindow: number
 		/** Days in future iterations */
 		iterationLength: number

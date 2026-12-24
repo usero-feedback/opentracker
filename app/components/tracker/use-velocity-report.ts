@@ -3,7 +3,8 @@ import { useParams } from 'react-router'
 import { z } from 'zod'
 
 const ReportResponse = z.object({
-	bars: z.array(z.object({ iteration: z.number().int(), points: z.number() })),
+	// Missing from a server from before they moved here
+	bars: z.array(z.object({ iteration: z.number().int(), points: z.number() })).optional(),
 	burnup: z.array(z.object({ iteration: z.number().int(), accepted: z.number(), scope: z.number() })),
 	release: z.object({ title: z.string(), points: z.number() }).nullable(),
 })
@@ -11,8 +12,8 @@ type ReportData = z.infer<typeof ReportResponse>
 
 export type VelocityReport = { status: 'loading' | 'error'; data: null } | { status: 'ready'; data: ReportData }
 
-/** The report's bars and burnup, loaded each time it opens and again when `version` changes. */
-export function useVelocityReport(open: boolean, version: string): [report: VelocityReport, retry: () => void] {
+/** The report's bars and burnup, loaded each time it opens and again whenever the board is. */
+export function useVelocityReport(open: boolean, board: unknown): [report: VelocityReport, retry: () => void] {
 	const { projectId } = useParams()
 	const [report, setReport] = useState<VelocityReport>({ status: 'loading', data: null })
 	const [attempt, setAttempt] = useState(0)
@@ -35,7 +36,7 @@ export function useVelocityReport(open: boolean, version: string): [report: Velo
 				if (!controller.signal.aborted) unlessDrawn('error')
 			})
 		return () => controller.abort()
-	}, [open, projectId, version, attempt])
+	}, [open, projectId, board, attempt])
 
 	return [report, () => setAttempt(a => a + 1)]
 }

@@ -294,6 +294,8 @@ describe('the numbers from every accepted story', () => {
 		])
 		for (const { data } of [board, done]) {
 			expect(data.project).toMatchObject({ velocity: old.velocity, computedVelocity: old.computed, calendar: old.calendar })
+			// What the report shows before its bars are here is what they will need
+			expect(data.project.measured).toBe(old.bars.length > 1)
 			expect(data.stats.doneCount).toBe(old.doneCount)
 			// The report's current iteration, before its bars are here
 			const now = acceptedThisIteration(data.doneStories ?? data.acceptedStories, old.calendar)

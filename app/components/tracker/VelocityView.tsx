@@ -18,8 +18,10 @@ const BAR_TONES: Record<BarTone, { fill: string; label: string }> = {
 }
 
 interface VelocityViewProps {
-	/** Every accepted story there is */
-	doneCount: number
+	/** The board as last loaded; a new one loads the report again */
+	board: unknown
+	/** Whether an iteration before the current one has accepts */
+	measured: boolean
 	/** Mean of the last velocityWindow completed iterations */
 	averageVelocity: number
 	velocityWindow: number
@@ -57,7 +59,8 @@ export function VelocityView({ open, onOpenChange, ...report }: VelocityViewProp
 }
 
 function Report({
-	doneCount,
+	board,
+	measured,
 	averageVelocity: average,
 	velocityWindow,
 	targetVelocity,
@@ -67,9 +70,9 @@ function Report({
 	open,
 }: Omit<VelocityViewProps, 'onOpenChange'>) {
 	const acceptedNow = sumPoints(acceptedStories)
-	// Loads again when a teammate's accept changes the board under it
-	const [report, retry] = useVelocityReport(open, `${doneCount}/${acceptedNow}/${average}`)
+	const [report, retry] = useVelocityReport(open, board)
 	const loaded = report.data?.bars
+	const failed = report.status !== 'loading' && !loaded
 	const data = loaded ?? []
 	const currentNumber = data.at(-1)?.iteration ?? iterationNumberAt(calendar, new Date())
 	const currentPoints = data.at(-1)?.points ?? acceptedNow
@@ -77,10 +80,6 @@ function Report({
 	// Calculate trend (comparing average to target)
 	const trend = average > targetVelocity ? 'up' : average < targetVelocity ? 'down' : 'stable'
 	const trendDiff = Math.abs(average - targetVelocity)
-
-	// The last bar is the iteration still running; until one before it exists, the average is the project's starting velocity.
-	// Before the bars are here, an accept from before this iteration says there will be one
-	const measured = loaded ? loaded.length > 1 : currentNumber > 1 && doneCount > acceptedStories.length
 
 	// Round the top up to a multiple of 4 so every tick is a whole number
 	const maxPoints = Math.max(4, Math.ceil((Math.max(...data.map(d => d.points), targetVelocity) * 1.1) / 4) * 4)
@@ -238,15 +237,17 @@ function Report({
 							)
 						})}
 					</svg>
-					{report.status === 'error' && (
-						<div className='absolute inset-0 flex items-center justify-center text-sm text-slate-500'>Velocity did not load</div>
+					{failed && (
+						<div className='absolute inset-0 flex flex-col items-center justify-center text-sm text-slate-500'>
+							Velocity did not load
+							<TryAgain onClick={retry} />
+						</div>
 					)}
 				</div>
-				{report.status === 'error' && <TryAgain onClick={retry} />}
 			</div>
 
-			{/* Legend: only the colours on screen */}
-			<div className='flex flex-wrap items-center justify-center gap-x-6 gap-y-2 text-xs pb-6 border-b border-slate-800'>
+			{/* Legend: only the colours on screen. Two lines tall on a phone from the start, so the bars push nothing down */}
+			<div className='flex min-h-[65px] flex-wrap items-center justify-center gap-x-6 gap-y-2 text-xs pb-6 border-b border-slate-800 sm:min-h-0'>
 				{BAR_TONE_ORDER.filter(tone => tonesShown.has(tone)).map(tone => (
 					<div key={tone} className='flex items-center gap-2'>
 						<div className='w-3 h-3 rounded' style={{ backgroundColor: BAR_TONES[tone].fill }}></div>

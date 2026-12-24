@@ -214,45 +214,36 @@ export const loader = async ({ params, request, context }: LoaderFunctionArgs) =
 		const labelsRead = trackerDb.getAllLabels()
 		const doneLimit = readBoardUrl(url.search).doneLimit
 		// Done waits for every accept date, to load only its newest iterations. No other view reads them all
-		const everyAccept = wantsDone ? trackerDb.getAcceptedPoints().then(counted) : null
+		const everyAccept = wantsDone ? trackerDb.getAcceptedPoints() : null
 		const windowRead = everyAccept?.then(rows => doneWindow(rows, { calendar, now, limit: doneLimit })) ?? null
 		// Each of these starts at once; a read added after them makes everyone wait for one more trip to the database
-		const [
-			board,
-			window,
-			blockers,
-			accepted,
-			doneCount,
-			{ computed: computedVelocity, velocity },
-			labels,
-			members,
-			viewersTeamSize,
-			epics,
-			epicAccepted,
-		] = await Promise.all([
-			windowRead
-				? windowRead.then(({ since, newest }) => trackerDb.getBoardStories(since, labelsRead, newest))
-				: trackerDb.getBoardStories(currentIterationStart, labelsRead),
-			windowRead,
-			projectBlockers(prisma, [projectId]),
-			everyAccept,
-			everyAccept?.then(rows => rows.length) ?? trackerDb.countAccepted(),
-			everyAccept?.then(rows => boardVelocity(project, rows, calendar, now)) ??
-				recentAccepts(prisma, [{ ...project, id: projectId }], now).then(([recent]) => recent),
-			labelsRead,
-			// The pickers' list: only people who can change owners get it
-			canEdit(access) ? listMembers(prisma, projectId) : [],
-			access === 'viewer' ? prisma.projectMember.count({ where: { projectId } }) : null,
-			listEpics(prisma, projectId, project, labelsRead),
-			openEpicId === null ? [] : trackerDb.getAcceptedInEpic(openEpicId),
-		])
+		const [board, window, blockers, acceptedRows, acceptedCount, recent, labels, members, viewersTeamSize, epics, epicAccepted] =
+			await Promise.all([
+				windowRead
+					? windowRead.then(({ since, newest }) => trackerDb.getBoardStories(since, labelsRead, newest))
+					: trackerDb.getBoardStories(currentIterationStart, labelsRead),
+				windowRead,
+				projectBlockers(prisma, [projectId]),
+				everyAccept,
+				everyAccept ? null : trackerDb.countAccepted(),
+				everyAccept ? null : recentAccepts(prisma, [{ ...project, id: projectId }], now).then(([recent]) => recent),
+				labelsRead,
+				// The pickers' list: only people who can change owners get it
+				canEdit(access) ? listMembers(prisma, projectId) : [],
+				access === 'viewer' ? prisma.projectMember.count({ where: { projectId } }) : null,
+				listEpics(prisma, projectId, project, labelsRead),
+				openEpicId === null ? [] : trackerDb.getAcceptedInEpic(openEpicId),
+			])
+		// Done has every row, so its velocity and count come from those
+		const accepted = counted(acceptedRows ?? [])
+		const { computed: computedVelocity, velocity, measured } = recent ?? boardVelocity(project, accepted, calendar, now)
 		const { current: currentStories, icebox: iceboxStories } = board
 		const doneStories = wantsDone ? board.accepted : null
 		const acceptedStories = wantsDone ? board.accepted.filter(isThisIteration) : board.accepted
 		const stats = {
 			currentCount: currentStories.length,
 			iceboxCount: iceboxStories.length,
-			doneCount,
+			doneCount: acceptedCount ?? accepted.length,
 		}
 
 		const loaded = [...currentStories, ...iceboxStories, ...(doneStories ?? acceptedStories), ...epicAccepted]
@@ -287,7 +278,7 @@ export const loader = async ({ params, request, context }: LoaderFunctionArgs) =
 				limit: doneLimit,
 				from: window.from,
 				hidden: Math.max(0, window.hidden - (linkedDone ? 1 : 0)),
-				points: pointsOfIterations(accepted ?? [], calendar, partial),
+				points: pointsOfIterations(accepted, calendar, partial),
 			},
 			labels,
 			epics,
@@ -298,6 +289,7 @@ export const loader = async ({ params, request, context }: LoaderFunctionArgs) =
 				velocity,
 				velocityOverride: project.velocityOverride,
 				computedVelocity,
+				measured,
 				velocityWindow: project.velocityWindow,
 				iterationLength: currentLength(calendar),
 				calendar,
@@ -2250,7 +2242,8 @@ export default function Tracker() {
 
 					{/* Velocity View Modal */}
 					<VelocityView
-						doneCount={stats.doneCount}
+						board={board}
+						measured={project.measured ?? false}
 						averageVelocity={project.computedVelocity}
 						velocityWindow={project.velocityWindow}
 						targetVelocity={velocity}

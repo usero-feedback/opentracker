@@ -37,20 +37,22 @@ export function boardVelocity(
 	accepted: ReadonlyArray<{ points: number | null; acceptedAt: Date }>,
 	calendar: IterationCalendar,
 	now: Date,
-): { computed: number; velocity: number } {
+): { computed: number; velocity: number; measured: boolean } {
 	const computed = computeVelocity(accepted, {
 		calendar,
 		now,
 		initialVelocity: project.velocity,
 		window: project.velocityWindow,
 	})
-	return { computed, velocity: project.velocityOverride ?? computed }
+	const current = iterationNumberAt(calendar, now)
+	// Whether the report has a finished iteration to show. Accepts from before the project started are not its own
+	const measured = accepted.some(s => isOwnAccept(s.acceptedAt, calendar) && iterationNumberAt(calendar, s.acceptedAt) < current)
+	return { computed, velocity: project.velocityOverride ?? computed, measured }
 }
 
 interface Plan {
 	project: VelocityProject
 	calendar: IterationCalendar
-	current: number
 	/** The first iteration velocity averages */
 	windowFrom: number
 	windowStart: Date
@@ -64,9 +66,8 @@ export async function recentAccepts(prisma: PrismaClient, projects: readonly Vel
 	if (projects.length === 0) return []
 	const plans = projects.map((project): Plan => {
 		const calendar = projectCalendar(project)
-		const current = iterationNumberAt(calendar, now)
-		const windowFrom = Math.max(1, current - project.velocityWindow)
-		return { project, calendar, current, windowFrom, windowStart: iterationStartDate(calendar, windowFrom) }
+		const windowFrom = Math.max(1, iterationNumberAt(calendar, now) - project.velocityWindow)
+		return { project, calendar, windowFrom, windowStart: iterationStartDate(calendar, windowFrom) }
 	})
 	const ids = projects.map(p => p.id)
 	const earliest = new Date(Math.min(...plans.map(p => p.windowStart.getTime())))
@@ -115,17 +116,15 @@ export function byProject<T extends { projectId: string }>(rows: readonly T[]): 
 	return groups
 }
 
-// Velocity averages fewer iterations while a project is young, so a quiet start to the window needs one more look back
+// Velocity averages fewer iterations while a project is young, so a window that starts quietly needs one more look back
 async function acceptedBeforeWindow(
 	prisma: PrismaClient,
 	plans: readonly Plan[],
 	acceptsBy: ReadonlyMap<string, ReadonlyArray<{ acceptedAt: Date }>>,
 ): Promise<ReadonlySet<string>> {
-	const unsure = plans.filter(({ project, calendar, current, windowFrom }) => {
-		const iterations = (acceptsBy.get(project.id) ?? [])
-			.filter(s => isOwnAccept(s.acceptedAt, calendar))
-			.map(s => iterationNumberAt(calendar, s.acceptedAt))
-		return windowFrom > 1 && iterations.some(n => n < current) && iterations.every(n => n > windowFrom)
+	const unsure = plans.filter(({ project, calendar, windowFrom }) => {
+		const own = (acceptsBy.get(project.id) ?? []).filter(s => isOwnAccept(s.acceptedAt, calendar))
+		return windowFrom > 1 && own.every(s => iterationNumberAt(calendar, s.acceptedAt) > windowFrom)
 	})
 	const rows = await readChunks(
 		unsure,
