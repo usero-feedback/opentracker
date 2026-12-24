@@ -22,6 +22,8 @@ interface UndoListOptions {
 export class UndoList {
 	private state: UndoState = { steps: [], pending: null, refused: null }
 	private readonly listeners = new Set<() => void>()
+	// Older than a change nobody knows the fate of: only undone by name, never as the newest
+	private aside: readonly UndoStep[] = []
 	private queue: Promise<void> = Promise.resolve()
 	// Raised when one fails, which drops the presses waiting behind it
 	private round = 0
@@ -39,6 +41,12 @@ export class UndoList {
 		this.set({ steps: [step, ...this.state.steps].slice(0, UNDO_MAX), refused: null })
 	}
 
+	/** A change was sent and may have landed unheard. It would be the newest, so nothing before it may pass for that. */
+	doubt(): void {
+		this.aside = [...this.state.steps, ...this.aside].slice(0, UNDO_MAX)
+		this.set({ steps: [] })
+	}
+
 	/** Undoes the newest change, or the one with this id if it is still in the list. */
 	undo(id?: string): Promise<void> {
 		const { round } = this
@@ -49,16 +57,19 @@ export class UndoList {
 	private async run(id: string | undefined): Promise<void> {
 		await this.options.settled()
 		const { steps } = this.state
-		const step = id === undefined ? steps.at(0) : steps.find(s => s.id === id)
+		const step = id === undefined ? steps.at(0) : [...steps, ...this.aside].find(s => s.id === id)
 		if (!step) return
 		this.set({ pending: step, refused: null })
 		const answer = await this.options.send(step).catch(() => undefined)
 		if (answer !== null) this.round++
-		const at = this.state.steps.findIndex(s => s.id === step.id)
+		const all = [...this.state.steps, ...this.aside]
+		const at = all.findIndex(s => s.id === step.id)
 		// Refused, the story has moved on, so what was done to it earlier can't be undone either
 		const isStuck = (s: UndoStep, i: number) => typeof answer === 'string' && s.storyId === step.storyId && i >= at
+		const left = new Set(all.filter((s, i) => !(answer === null && i === at) && !isStuck(s, i)))
+		this.aside = this.aside.filter(s => left.has(s))
 		this.set({
-			steps: this.state.steps.filter((s, i) => !(answer === null && i === at) && !isStuck(s, i)),
+			steps: this.state.steps.filter(s => left.has(s)),
 			pending: null,
 			refused: typeof answer === 'string' ? { step, reason: answer } : null,
 		})

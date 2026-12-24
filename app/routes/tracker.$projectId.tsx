@@ -578,8 +578,10 @@ export const action = async ({ params, request, context }: ActionFunctionArgs) =
 	// Someone closed or deleted it between the check and the write
 	const notLanded = async (storyId: string) =>
 		(await trackerDb.getStoryState(storyId))
-			? data({ error: REOPEN_FIRST }, { status: 409 })
+			? data({ error: REOPEN_FIRST, unsure: halfDone() }, { status: 409 })
 			: data({ error: 'Story not found' }, { status: 404 })
+	// Refused after a first write of it landed, which the tab's undo has to know
+	const halfDone = () => (trackerDb.undoStep() === null ? undefined : true)
 
 	try {
 		switch (actionData.type) {
@@ -719,7 +721,7 @@ export const action = async ({ params, request, context }: ActionFunctionArgs) =
 						below,
 						at,
 					})
-					if (!placed.ok) return data({ error: dropRefusal(placed.reason, column) }, { status: 409 })
+					if (!placed.ok) return data({ error: dropRefusal(placed.reason, column), unsure: halfDone() }, { status: 409 })
 				} else if (order !== undefined) {
 					const result = await placeAt(prisma, trackerDb, projectId, storyId, order, column)
 					if ('error' in result) return data({ error: result.error }, { status: result.status })
@@ -829,7 +831,7 @@ export const action = async ({ params, request, context }: ActionFunctionArgs) =
 
 		return data({ success: true, undo: trackerDb.undoStep() ?? undefined })
 	} catch (error) {
-		return data({ error: error instanceof Error ? error.message : 'An error occurred' }, { status: 500 })
+		return data({ error: error instanceof Error ? error.message : 'An error occurred', unsure: true }, { status: 500 })
 	}
 }
 
@@ -1398,6 +1400,7 @@ export default function Tracker() {
 	// Undone on the server; shown once the board has them back. Several quick ones can come with one load
 	const [undone, setUndone] = useState<{ steps: UndoStep[]; before: Story[] | null } | null>(null)
 	const undo = useUndo(projectId, {
+		onDoubt: () => dropUndoKey.current(),
 		onChange: step => {
 			dropUndoKey.current()
 			// Closing has its own message

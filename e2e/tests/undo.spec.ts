@@ -170,6 +170,45 @@ test.describe('Undo', () => {
 		await expect(button(page, 'One', 'Deliver story')).toBeVisible()
 	})
 
+	test('never undoes an older change of another story when a quick second State pick hid the first', async ({ page }) => {
+		const { projectId, create } = await setup(page)
+		await create('One', 'started')
+		await create('Two', 'unstarted')
+		await openBoard(page, projectId)
+		await button(page, 'One', 'Finish story').click()
+		await expect(button(page, 'One', 'Deliver story')).toBeEnabled()
+
+		// The first pick lands, but the second goes out before its answer is back, so the browser drops that answer
+		let landed = () => {}
+		const firstLanded = new Promise<void>(resolve => (landed = resolve))
+		await page.route('**/*', async route => {
+			const sent = new URLSearchParams(route.request().postData() ?? '').get('json') ?? ''
+			if (!sent.includes('"state":"started"')) return route.fallback()
+			await route.fetch()
+			landed()
+		})
+		let undos = 0
+		page.on('request', r => {
+			if ((r.postData() ?? '').includes('moveId')) undos++
+		})
+		await card(page, 'Two').click()
+		const pick = async (state: string) => {
+			await card(page, 'Two').getByLabel('State', { exact: true }).click()
+			await page.getByRole('option', { name: state }).click()
+		}
+		await pick('Started')
+		await firstLanded
+		const second = boardActionSaved(page, 'update', '"state":"finished"')
+		await pick('Finished')
+		await second
+		await page.keyboard.press(UNDO)
+		await expect(button(page, 'Two', 'Finish story')).toBeVisible()
+		await page.keyboard.press(UNDO)
+		await page.waitForTimeout(1000)
+		expect(undos).toBe(1)
+		await expect(button(page, 'One', 'Deliver story')).toBeVisible()
+	})
+
 	test('says so and changes nothing when an agent has changed the story since', async ({ page }) => {
 		const { projectId, create, update } = await setup(page)
 		const { id } = await create('One', 'started')

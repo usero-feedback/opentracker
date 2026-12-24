@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useSyncExternalStore } from 'react'
 import { useSubmit } from 'react-router'
 import { z } from 'zod'
-import { onBoardAnswer, savesSettled } from '~/utils/board-action'
+import { onBoardAnswer, onBoardDoubt, savesSettled } from '~/utils/board-action'
 import { jsonToFormData } from '~/utils/deserialise'
 import { UndoStepSchema, type UndoStep } from '~/utils/undo'
 import { UndoList, type UndoAnswer, type UndoState } from './undo-list'
@@ -9,8 +9,15 @@ import { UndoList, type UndoAnswer, type UndoState } from './undo-list'
 const Changed = z.object({ undo: UndoStepSchema })
 const Asked = z.object({ type: z.literal('undo'), moveId: z.string() })
 const Undone = z.object({ refused: z.string().nullable() })
+/** Every save that can change a story's state or place. */
+const Changing = z.union([
+	z.object({ type: z.enum(['transition', 'reorder', 'close', 'reopen', 'revert']) }),
+	z.object({ type: z.literal('update'), state: z.string() }),
+])
 
 interface UndoEvents {
+	/** A change may have landed without this tab hearing, so none before it is the newest any more */
+	onDoubt: () => void
 	/** This tab changed a story's state or place, and the server has it */
 	onChange: (step: UndoStep) => void
 	/** Undone on the server, before the board that shows it has loaded */
@@ -72,6 +79,15 @@ export function useUndo(projectId: string, events: UndoEvents): Undo {
 				latest.current.events.onChange(step)
 			}),
 		[list, projectId],
+	)
+	useEffect(
+		() =>
+			onBoardDoubt(json => {
+				if (!Changing.safeParse(json).success) return
+				list.doubt()
+				latest.current.events.onDoubt()
+			}),
+		[list],
 	)
 	const state = useSyncExternalStore(list.subscribe, list.read, list.read)
 	const undo = useCallback((id?: string) => void list.undo(id), [list])

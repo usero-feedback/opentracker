@@ -84,6 +84,23 @@ describe('UndoList', () => {
 		expect(list.read().refused).toBeNull()
 	})
 
+	it('never passes an older one off as the newest after a change that may have landed unheard', async () => {
+		const { list, sent, left } = setup()
+		for (const id of ['a', 'b']) list.add(step(id))
+		list.doubt()
+		await list.undo()
+		expect(sent()).toEqual([])
+		list.add(step('c'))
+		await list.undo()
+		await list.undo()
+		expect(sent()).toEqual(['c'])
+		expect(left()).toEqual([])
+		// Its own message still can, once
+		await list.undo('a')
+		await list.undo('a')
+		expect(sent()).toEqual(['c', 'a'])
+	})
+
 	it.each([
 		['never answered', async () => undefined],
 		['threw', () => Promise.reject(new Error('offline'))],

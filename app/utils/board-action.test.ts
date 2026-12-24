@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { toast } from '~/hooks/use-toast'
-import { holdSaves, onBoardAnswer, runBoardAction, savesSettled } from './board-action'
+import { holdSaves, onBoardAnswer, onBoardDoubt, runBoardAction, savesSettled } from './board-action'
 import { jsonToFormData } from './deserialise'
 
 vi.mock('~/hooks/use-toast', () => ({ toast: vi.fn() }))
@@ -73,6 +73,27 @@ describe('runBoardAction', () => {
 		const result = await runBoardAction(request('reorder'), offline)
 		expect(result).toMatchObject({ data: { error: 'Not saved', unsent: true }, init: { status: 503 } })
 		expect(shown()).toEqual(['Not saved'])
+	})
+
+	it('says which saves may have landed unheard: cancelled, unanswered or failed halfway, not refused ones', async () => {
+		const doubted = vi.fn()
+		const stop = onBoardDoubt(doubted)
+		const controller = new AbortController()
+		const cancelled = runBoardAction(
+			request('transition', controller.signal),
+			() =>
+				new Promise((_, reject) =>
+					controller.signal.addEventListener('abort', () => reject(new DOMException('Aborted', 'AbortError'))),
+				),
+		)
+		controller.abort()
+		await expect(cancelled).rejects.toThrow('Aborted')
+		await runBoardAction(request('reorder'), () => Promise.reject(new TypeError('Failed to fetch')))
+		await runBoardAction(request('close'), async () => ({ error: 'no database', unsure: true }))
+		await runBoardAction(request('reopen'), async () => ({ error: 'Story not found' }))
+		await runBoardAction(request('revert'), async () => ({ success: true }))
+		stop()
+		expect(doubted.mock.calls).toEqual([[{ type: 'transition' }], [{ type: 'reorder' }], [{ type: 'close' }]])
 	})
 
 	it('leaves redirects and cancelled requests to the router', async () => {
