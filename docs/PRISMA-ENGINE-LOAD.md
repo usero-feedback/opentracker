@@ -13,6 +13,7 @@ on that isolate failed until it was replaced. Usero had the same bug in November
   connect. No request owns the load. Prisma loads the engine before it connects, so the refusal means the load worked.
 - Every client gets `__internal.configOverride`, which gives Prisma that module in place of its own dynamic import.
 - Only compiled code is shared; each request still has its own client and database binding.
+- The dev server and tests get no static engine (`vite.config.ts`) and load it the ordinary way.
 - If the startup load fails, `[prisma-engine]` is logged once and queries load the engine themselves.
 
 **Upgrading Prisma.** `prismaEngine.server.test.ts` loads the real engine this way and fails if Prisma changes the option. Prisma 7 has the

@@ -9,9 +9,6 @@ vi.mock('react-router', async original => ({
 // Needs workerd
 vi.mock('~/live/BoardLive', () => ({ BoardLive: class {} }))
 vi.mock('../../app/live/BoardLive', () => ({ BoardLive: class {} }))
-// Node can't import a compiled engine, and nothing here queries
-vi.mock('.prisma/client/query_engine_bg.wasm', () => ({ default: {} }))
-vi.mock('../../app/utils/prismaEngine.server', () => ({ startPrismaEngine: () => {} }))
 
 beforeEach(() => app.handle.mockClear())
 

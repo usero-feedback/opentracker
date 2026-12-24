@@ -27,7 +27,7 @@ declare module 'react-router' {
 export { BoardLive } from '../app/live/BoardLive'
 
 // At startup, so no request owns Prisma's shared engine load: a cancelled one would break this isolate for good (docs/PRISMA-ENGINE-LOAD.md)
-startPrismaEngine(PrismaClient, prismaEngineModule)
+if (prismaEngineModule) startPrismaEngine(PrismaClient, prismaEngineModule)
 
 const requestHandler = createRequestHandler(() => import('virtual:react-router/server-build'), import.meta.env.MODE)
 
