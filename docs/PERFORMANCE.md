@@ -56,4 +56,4 @@ the board was 37 KB, 134 KB and 2.4 MB, and Done 153 KB, 386 KB and 2.7 MB. Now:
   showing the old text; `app/test/descriptions.test.ts` checks the ones there are.
 - The editor, ticks and drafts are drawn only once the text is there (`StoryDescription.tsx`), and `useAutosaveField` takes a description
   only from a story that has one. Never fill a missing description with `''` to please a type: it could be saved.
-- A tab left open over the deploy that brought this in shows "…" for a description until it is reloaded.
+- A tab left open over the deploy that brought this in is told to reload in place of each description, and can't save over one.

@@ -118,8 +118,8 @@ describe('an opened story', () => {
 		const { store, asked } = slow()
 		for (const id of ['a', 'b']) store.want({ id, version: 1 })
 		await gathered()
-		const loaded = store.load([{ id: 'a', version: 1 }])
-		void store.load([{ id: 'a', version: 1 }])
+		const loaded = store.load({ id: 'a', version: 1 })
+		void store.load({ id: 'a', version: 1 })
 		expect(asked.map(a => a.ids)).toEqual([['a', 'b'], ['a']])
 		asked[1].answer([at('a', 1)])
 		expect(await loaded).toBe(true)
@@ -127,12 +127,12 @@ describe('an opened story', () => {
 
 	it('says when its load failed, keeps no text for it, and can be tried again', async () => {
 		const { store, asked } = slow()
-		const first = store.load([{ id: 'a', version: 1 }])
+		const first = store.load({ id: 'a', version: 1 })
 		asked[0].fail()
 		expect(await first).toBe(false)
 		expect(store.hasFailed('a')).toBe(true)
 		expect(store.get('a')).toBeUndefined()
-		const second = store.load([{ id: 'a', version: 1 }])
+		const second = store.load({ id: 'a', version: 1 })
 		expect(store.hasFailed('a')).toBe(false)
 		asked[1].answer([at('a', 1, '')])
 		expect(await second).toBe(true)
@@ -141,12 +141,10 @@ describe('an opened story', () => {
 
 	it('has failed when the answer leaves it out or is older than the board', async () => {
 		const { store, asked } = slow()
-		const loaded = store.load([
-			{ id: 'gone', version: 1 },
-			{ id: 'old', version: 2 },
-		])
-		asked[0].answer([at('old', 1)])
-		expect(await loaded).toBe(false)
+		const loaded = [store.load({ id: 'gone', version: 1 }), store.load({ id: 'old', version: 2 })]
+		asked[0].answer([])
+		asked[1].answer([at('old', 1)])
+		expect(await Promise.all(loaded)).toEqual([false, false])
 		expect([store.hasFailed('gone'), store.hasFailed('old')]).toEqual([true, true])
 		// The board's own copy, or a batch, mends it
 		store.keep(at('old', 2))
@@ -155,7 +153,7 @@ describe('an opened story', () => {
 
 	it('forgets the failure once its card has closed', async () => {
 		const { store, asked } = slow()
-		const loaded = store.load([{ id: 'a', version: 1 }])
+		const loaded = store.load({ id: 'a', version: 1 })
 		asked[0].fail()
 		await loaded
 		store.forgetFailure('a')
@@ -165,23 +163,59 @@ describe('an opened story', () => {
 
 	it('waits for the newest version when it changes on the way', async () => {
 		const { store, asked } = slow()
-		void store.load([{ id: 'a', version: 1 }])
-		const newest = store.load([{ id: 'a', version: 2 }])
+		void store.load({ id: 'a', version: 1 })
+		const newest = store.load({ id: 'a', version: 2 })
 		asked[0].answer([at('a', 1)])
 		await gathered()
 		expect(store.hasFailed('a')).toBe(false)
 		asked[1].answer([at('a', 2)])
 		expect(await newest).toBe(true)
 	})
+})
 
-	it('copies many in requests of at most 50, and asks for none it has', async () => {
+describe('stories copied', () => {
+	const wanted = (count: number) => ids(count).map(id => ({ id, version: 1 }))
+
+	it('come in requests of at most 50, two at a time, without those already here', async () => {
 		const { store, asked } = slow()
 		store.keep(at('s0', 1))
-		const loaded = store.load(ids(61).map(id => ({ id, version: 1 })))
-		expect(asked.map(a => a.ids.length)).toEqual([50, 10])
-		for (const { ids, answer } of asked) answer(ids.map(id => at(id, 1)))
+		const loaded = store.loadAll(wanted(2_001))
+		for (let done = 0; done < 40; done++) {
+			await gathered()
+			expect(asked).toHaveLength(Math.min(done + 2, 40))
+			expect(asked[done].ids).toHaveLength(DESCRIPTIONS_PER_REQUEST)
+			asked[done].answer(asked[done].ids.map(id => at(id, 1)))
+		}
 		expect(await loaded).toBe(true)
-		expect(await store.load([{ id: 's0', version: 1 }])).toBe(true)
+		expect(await store.loadAll(wanted(2_001))).toBe(true)
+		expect(asked).toHaveLength(40)
+	})
+
+	it('take turns with the cards on screen, and an opened story waits for neither', async () => {
+		const { store, asked } = slow()
+		void store.loadAll(wanted(150))
+		store.want({ id: 'seen', version: 1 })
+		await gathered()
 		expect(asked).toHaveLength(2)
+		void store.load({ id: 's149', version: 1 })
+		expect(asked[2].ids).toEqual(['s149'])
+		asked[0].answer([])
+		await gathered()
+		expect(asked[3].ids).toHaveLength(DESCRIPTIONS_PER_REQUEST)
+		asked[1].answer([])
+		await gathered()
+		expect(asked[4].ids).toEqual(['seen'])
+	})
+
+	it('give up at the first failure, and can be asked for again', async () => {
+		const { store, asked } = slow()
+		const loaded = store.loadAll(wanted(500))
+		asked[0].fail()
+		await gathered()
+		asked[1].answer(asked[1].ids.map(id => at(id, 1)))
+		expect(await loaded).toBe(false)
+		expect(asked).toHaveLength(2)
+		void store.loadAll(wanted(500))
+		expect(asked).toHaveLength(4)
 	})
 })

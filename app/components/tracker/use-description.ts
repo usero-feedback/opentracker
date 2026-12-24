@@ -92,10 +92,10 @@ export function useDescription(story: Story): LoadedDescription {
 	const loaded = opened?.id === id && opened.version >= version ? opened : kept
 	const isCurrent = loaded !== undefined && loaded.version >= version
 	useEffect(() => {
-		if (!isCurrent) void store.load([{ id, version }])
+		if (!isCurrent) void store.load({ id, version })
 	}, [store, isCurrent, id, version])
 	useEffect(() => () => store.forgetFailure(id), [store, id])
-	return { loaded, isCurrent, failed: failed && !isCurrent, retry: () => void store.load([{ id, version }]) }
+	return { loaded, isCurrent, failed: failed && !isCurrent, retry: () => void store.load({ id, version }) }
 }
 
 /** Reads what has loaded of these stories' descriptions, asking for the rest; null until one is here. */
