@@ -152,7 +152,7 @@ describe('trips to the database', () => {
 
 	it.each<[string, Record<string, unknown>, [number, number]]>([
 		['start a story', { type: 'transition', storyId: 'p1-s1', action: 'start' }, [8, 13]],
-		['comment', { type: 'addComment', storyId: 'p1-s7', content: 'Hello' }, [8, 15]],
+		['comment', { type: 'addComment', id: crypto.randomUUID(), storyId: 'p1-s7', content: 'Hello' }, [8, 15]],
 		['close with a comment', { type: 'close', storyId: 'p1-s2', content: 'No' }, [10, 16]],
 		['reopen', { type: 'reopen', storyId: 'p1-closed' }, [5, 7]],
 		['edit a title', { type: 'update', storyId: 'p1-s7', title: 'Renamed' }, [10, 20]],

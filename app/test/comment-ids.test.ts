@@ -2,10 +2,8 @@ import type { PrismaClient } from '@prisma/client'
 import type { AppLoadContext } from 'react-router'
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest'
 import { z } from 'zod'
-import { notifyWritesThrough } from '~/live/notify.server'
 import { action } from '~/routes/tracker.$projectId'
 import { jsonToFormData } from '~/utils/deserialise'
-import { queueWebhooksThrough, type QueuedEvent } from '~/webhooks/queue.server'
 import { sessionCookie, testContext } from './context'
 import { createTestDb } from './d1'
 
@@ -15,8 +13,6 @@ let test: Awaited<ReturnType<typeof createTestDb>>
 let prisma: PrismaClient
 let context: AppLoadContext
 const cookies: Record<string, string> = {}
-const events: QueuedEvent[] = []
-const changed = new Set<string>()
 
 beforeAll(async () => {
 	test = await createTestDb()
@@ -43,17 +39,21 @@ beforeAll(async () => {
 			data: { id, projectId, number: Number(id[1]), title: id, type: 'feature', state: 'unstarted', position: 1 },
 		})
 	}
-	queueWebhooksThrough(prisma, events)
-	notifyWritesThrough(prisma, changed)
 })
 afterAll(async () => {
 	await prisma.$disconnect()
 	await test.dispose()
 })
+// What the webhooks and the open boards would hear
+const told = () => ({ webhooks: context.webhookEvents.length, boards: [...context.liveChanges] })
+const forget = () => {
+	context.webhookEvents.length = 0
+	context.liveChanges.clear()
+}
+
 beforeEach(async () => {
 	await prisma.comment.deleteMany()
-	events.length = 0
-	changed.clear()
+	forget()
 })
 
 async function post(
@@ -87,7 +87,7 @@ describe('a comment with an id from the browser', () => {
 		expect(both.map(r => r.status)).toEqual([200, 200])
 		expect(await post({ id: ID })).toEqual({ status: 200, comments: [ID] })
 		expect(await saved()).toEqual([{ id: ID, storyId: 's1', content: 'Hello' }])
-		expect(events).toHaveLength(1)
+		expect(told()).toEqual({ webhooks: 1, boards: ['ours'] })
 	})
 
 	it.each<[string, Record<string, unknown>, { as?: string; projectId?: string }]>([
@@ -97,12 +97,10 @@ describe('a comment with an id from the browser', () => {
 		['from another project', { storyId: 't1' }, { as: 'bo', projectId: 'theirs' }],
 	])('can not touch the comment that has it, %s', async (_, body, who) => {
 		await post({ id: ID })
-		events.length = 0
-		changed.clear()
+		forget()
 		expect(await post({ id: ID, ...body }, who)).toEqual({ status: 409, comments: undefined })
 		expect(await saved()).toEqual([{ id: ID, storyId: 's1', content: 'Hello' }])
-		expect(events).toEqual([])
-		expect([...changed]).toEqual([])
+		expect(told()).toEqual({ webhooks: 0, boards: [] })
 	})
 
 	it('must be a real one, on a story of this project, by someone who can comment', async () => {

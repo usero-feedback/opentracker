@@ -23,7 +23,6 @@ async function setup(page: Page) {
 	await card(page).click()
 	await expect(page.getByText('No comments yet')).toBeVisible()
 	return {
-		projectId,
 		saved: async () => Saved.parse(await mcp(page, key, 'get_story', { projectId, storyId })).comments.map(c => c.content),
 		agentSays: (content: string) => mcp(page, key, 'add_comment', { projectId, storyId, content }),
 	}
@@ -199,13 +198,14 @@ test('that failed with its card closed is in the box, with the error, when the s
 })
 
 test('is saved after the board is left, those waiting behind it too', async ({ page }) => {
-	const { projectId, saved } = await setup(page)
+	const { saved } = await setup(page)
 	const posts = await holdPosts(page)
 	await post(page, 'One')
 	await post(page, 'Two')
 	// Inside the app, so the page itself stays
-	await page.locator('a[href^="/tracker"]:not([href*="story"])').filter({ visible: true }).first().click()
-	await expect(page).not.toHaveURL(new RegExp(`/tracker/${projectId}(\\?|$)`))
+	await page.locator('a[href="/tracker?list"]').filter({ visible: true }).first().click()
+	await expect(page).toHaveURL(/\/tracker\?list$/)
+	await expect(box(page)).toBeHidden()
 	await posts.end(0, 'save')
 	await posts.end(1, 'save')
 	await expect.poll(saved).toEqual(['One', 'Two'])

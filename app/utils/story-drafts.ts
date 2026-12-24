@@ -97,7 +97,8 @@ function readRaw(key: string): string | null {
 
 function storedKeys(): string[] {
 	try {
-		return [...new Set([...memory.keys(), ...Object.keys(localStorage)])]
+		const stored = Array.from({ length: localStorage.length }, (_, i) => localStorage.key(i) ?? '')
+		return [...new Set([...memory.keys(), ...stored])]
 	} catch {
 		return [...memory.keys()]
 	}
