@@ -155,13 +155,13 @@ describe('trips to the database', () => {
 	it.each<[string, Record<string, unknown>, [number, number]]>([
 		['start a story', { type: 'transition', storyId: 'p1-s1', action: 'start' }, [8, 13]],
 		['comment', { type: 'addComment', storyId: 'p1-s7', content: 'Hello' }, [8, 15]],
-		['close with a comment', { type: 'close', storyId: 'p1-s2', content: 'No' }, [10, 16]],
-		['reopen', { type: 'reopen', storyId: 'p1-closed' }, [5, 7]],
+		['close with a comment', { type: 'close', storyId: 'p1-s2', content: 'No' }, [9, 15]],
+		['reopen', { type: 'reopen', storyId: 'p1-closed' }, [4, 6]],
 		['edit a title', { type: 'update', storyId: 'p1-s7', title: 'Renamed' }, [10, 20]],
 		[
 			'drop a story',
 			{ type: 'reorder', storyId: 'p1-s8', column: 'icebox', from: 'icebox', above: ['p1-s14'], below: [], at: 14 },
-			[9, 12],
+			[8, 11],
 		],
 	])('%s', async (name, sent, limit) => {
 		expectWithin(
@@ -172,7 +172,7 @@ describe('trips to the database', () => {
 	})
 
 	it.each<[string, Record<string, unknown>, [number, number]]>([
-		['undo a change of state', { type: 'transition', storyId: 'p1-s19', action: 'start' }, [6, 9]],
+		['undo a change of state', { type: 'transition', storyId: 'p1-s19', action: 'start' }, [5, 7]],
 		[
 			'undo a move',
 			{ type: 'reorder', storyId: 'p1-s14', column: 'icebox', from: 'icebox', above: ['p1-s20'], below: [], at: 30 },

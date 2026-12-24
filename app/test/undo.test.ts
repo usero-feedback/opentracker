@@ -10,6 +10,7 @@ import { action, loader } from '~/routes/tracker.$projectId'
 import { jsonToFormData } from '~/utils/deserialise'
 import { moveStory } from '~/utils/move-story.server'
 import { userActor } from '~/utils/story-events.server'
+import { columnOfState, compareCurrentOrder, type BoardColumn } from '~/utils/story-position'
 import type { StoryState } from '~/utils/tracker-db.server'
 import { UNDO_MAX, UndoStepSchema, type UndoStep } from '~/utils/undo'
 import { buildPayloads, storySnapshots } from '~/webhooks/payload.server'
@@ -66,27 +67,25 @@ beforeEach(async () => {
 })
 
 /** A story as one in this state is stored, by number; numbers are their order. */
-async function add(number: number, state: StoryState, fields: Record<string, unknown> = {}): Promise<string> {
+function stored(number: number, state: StoryState) {
 	const isBegun = !['unscheduled', 'unstarted'].includes(state)
-	const { id } = await prisma.story.create({
-		data: {
-			projectId,
-			number,
-			title: `Story ${number}`,
-			type: 'feature',
-			state,
-			points: 3,
-			iteration: state === 'unscheduled' ? null : 1,
-			position: number + 0.123456789,
-			startedAt: isBegun ? daysAgo(9) : null,
-			startedByKeyId: isBegun ? agent.user.apiKey.id : null,
-			finishedAt: state === 'finished' || state === 'delivered' ? daysAgo(6) : null,
-			acceptedAt: state === 'accepted' ? daysAgo(2) : null,
-			...fields,
-		},
-	})
-	return id
+	return {
+		projectId,
+		number,
+		title: `Story ${number}`,
+		type: 'feature',
+		state,
+		points: 3,
+		iteration: state === 'unscheduled' ? null : 1,
+		position: number + 0.123456789,
+		startedAt: isBegun ? daysAgo(9) : null,
+		startedByKeyId: isBegun ? agent.user.apiKey.id : null,
+		finishedAt: state === 'finished' || state === 'delivered' ? daysAgo(6) : null,
+		acceptedAt: state === 'accepted' ? daysAgo(2) : null,
+	}
 }
+const add = async (number: number, state: StoryState, fields: Record<string, unknown> = {}): Promise<string> =>
+	(await prisma.story.create({ data: { ...stored(number, state), ...fields } })).id
 const row = (id: string) => prisma.story.findUniqueOrThrow({ where: { id } })
 const ownersOf = (storyId: string) => prisma.storyOwner.findMany({ where: { storyId }, orderBy: { createdAt: 'asc' } })
 const commentsOn = async (storyId: string) => (await prisma.comment.findMany({ where: { storyId } })).map(c => c.content)
@@ -103,8 +102,17 @@ const boardOf = async () =>
 		})
 	).data
 const order = async () => {
-	const { currentStories, iceboxStories } = await boardOf()
-	return { current: currentStories.map(s => s.number), icebox: iceboxStories.map(s => s.number) }
+	const rows = await prisma.story.findMany({
+		where: { projectId },
+		select: { id: true, number: true, position: true, state: true },
+	})
+	const inColumn = (column: BoardColumn) =>
+		rows
+			.map(r => ({ ...r, state: r.state as StoryState }))
+			.filter(s => columnOfState(s.state) === column)
+			.sort(compareCurrentOrder)
+			.map(s => s.number)
+	return { current: inColumn('current'), icebox: inColumn('icebox') }
 }
 
 const Answer = z.object({
@@ -151,7 +159,8 @@ async function expectUndone(storyId: string, body: Record<string, unknown>, { fr
 	expect(await order()).toEqual(before.order)
 }
 async function among(state: StoryState): Promise<string> {
-	for (const [i, other] of [...OPEN, ...OPEN].entries()) await add(i < OPEN.length ? i + 1 : i + 2, other)
+	// Half before it and half after, in one go: this runs for most tests here
+	await prisma.story.createMany({ data: [...OPEN, ...OPEN].map((other, i) => stored(i < OPEN.length ? i + 1 : i + 2, other)) })
 	return add(OPEN.length + 1, state)
 }
 

@@ -15,15 +15,16 @@ async function setup(page: Page) {
 	await signupFreshUser(page)
 	const projectId = await createProject(page, 'Undoing')
 	const key = await createApiKey(page)
+	// With points, as a card without them asks for some where Start would be
 	const create = async (title: string, state: string) =>
-		Created.parse(await mcp(page, key, 'create_story', { projectId, title, state }))
+		Created.parse(await mcp(page, key, 'create_story', { projectId, title, state, points: 2 }))
 	const update = (storyId: string, args: Record<string, unknown>) =>
 		mcp(page, key, 'update_story', { projectId, storyId, ...args })
 	return { projectId, create, update }
 }
 
 test.describe('Undo', () => {
-	test('from the message after Accept, and after Close, puts the story back in its place', async ({ page }) => {
+	test('from the message after Accept, Reject and Close puts the story back in its place', async ({ page }) => {
 		const { projectId, create } = await setup(page)
 		for (const title of ['One', 'Two', 'Three']) await create(title, 'delivered')
 		await openBoard(page, projectId)
@@ -31,6 +32,13 @@ test.describe('Undo', () => {
 
 		await button(page, 'Two', 'Accept story').click()
 		await message(page, 'Accepted TR-2').getByRole('button', { name: 'Undo' }).click()
+		await expect(button(page, 'Two', 'Accept story')).toBeVisible()
+		expect(await titles(page)).toEqual(before)
+
+		await button(page, 'Two', 'Reject story').click()
+		await page.getByLabel('Reason for rejecting').fill('Wrong total')
+		await page.keyboard.press('Enter')
+		await message(page, 'Rejected TR-2').getByRole('button', { name: 'Undo' }).click()
 		await expect(button(page, 'Two', 'Accept story')).toBeVisible()
 		expect(await titles(page)).toEqual(before)
 
