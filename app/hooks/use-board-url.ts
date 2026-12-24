@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
-import { useLocation, useNavigate, useNavigation } from 'react-router'
+import { useLocation, useNavigate, useNavigation, type Location } from 'react-router'
 import type { Story } from '~/components/tracker/types'
 import { readBoardUrl, viewForStory, withEpic, withQuery, withStory, withView, type BoardView } from '~/utils/board-url'
 
@@ -23,15 +23,20 @@ interface BoardLocation {
 
 const openedHere = (state: unknown): boolean => typeof state === 'object' && state !== null && 'openedHere' in state
 
-/** The step the browser is on. React's location trails it: an opened story is on screen before React hears it landed. */
-function browserStep(): { search: string; state: unknown; hasStory: boolean; hasQuery: boolean } {
-	const search = window.location.search
+/**
+ * The step the browser is on. React's location trails it: an opened story is on screen before React hears it landed.
+ * After Back to another page the browser is there already, while this board stays up until that page loads.
+ */
+function browserStep(location: Location): { search: string; state: unknown; hasStory: boolean; hasQuery: boolean } {
+	const isHere = window.location.pathname === location.pathname
+	const search = isHere ? window.location.search : location.search
 	const entry: unknown = window.history.state
 	const { story, query } = readBoardUrl(search)
+	// React Router keeps a location's own state under usr
+	const own = typeof entry === 'object' && entry !== null && 'usr' in entry ? entry.usr : null
 	return {
 		search,
-		// React Router keeps a location's own state under usr
-		state: typeof entry === 'object' && entry !== null && 'usr' in entry ? entry.usr : null,
+		state: isHere ? own : location.state,
 		hasStory: story !== null,
 		hasQuery: query !== '',
 	}
@@ -87,7 +92,7 @@ export function useBoardUrl({
 	const leave = (search: string) => {
 		if (closingFrom.current === shown.key) return
 		closingFrom.current = shown.key
-		if (openedHere(browserStep().state)) void navigate(-1)
+		if (openedHere(browserStep(location).state)) void navigate(-1)
 		else replaceWith(search)
 	}
 
@@ -99,7 +104,7 @@ export function useBoardUrl({
 		search: query => {
 			if (query === url.query) return
 			if (query === '') return leave(withQuery(location.search, ''))
-			const step = browserStep()
+			const step = browserStep(location)
 			setLanding(null)
 			void navigate(
 				{ search: withQuery(step.search, query) },
@@ -110,7 +115,7 @@ export function useBoardUrl({
 		openStory: (number, view) => {
 			landedOn.current = number
 			setLanding(null)
-			const step = browserStep()
+			const step = browserStep(location)
 			const from = view === undefined ? step.search : withView(step.search, view)
 			void navigate(
 				{ search: withStory(from, number) },

@@ -138,6 +138,31 @@ test.describe('Back', () => {
 		await expect(page).toHaveURL(/\/tracker\?list$/)
 	})
 
+	test('a story opened while Back is still loading the page before keeps its view', async ({ page }) => {
+		const { projectId, create } = await setup(page)
+		await create('Later')
+		await page.goto('/tracker?list')
+		await waitForHydration(page)
+		await page.locator(`a[href="/tracker/${projectId}"]`).first().click()
+		await page
+			.getByRole('link', { name: 'Icebox' })
+			.or(page.getByRole('button', { name: 'Icebox' }))
+			.first()
+			.click()
+		await expect(page).toHaveURL(/\?view=icebox$/)
+		let release = () => {}
+		const held = new Promise<void>(resolve => (release = resolve))
+		await page.route(/\/tracker(\/_)?\.data/, async route => {
+			await held
+			await route.continue().catch(() => {})
+		})
+		await page.goBack()
+		await expect(page).toHaveURL(/\/tracker\?list$/)
+		await story(page, 'Later').click()
+		release()
+		await expect(page).toHaveURL(new RegExp(`/tracker/${projectId}\\?view=icebox&story=1$`))
+	})
+
 	test('closing a story puts the focus back on its card, unless something else has it', async ({ page }) => {
 		const { projectId, create } = await setup(page)
 		await create('First')
