@@ -164,11 +164,12 @@ export const updateStory = defineTool({
 		if (requester) await db.setRequester(storyId, requester.member)
 
 		// After owners, so a start with owners given keeps them instead of claiming the story
+		let landed = true
 		if (state === 'closed') {
 			const closed = current.state === 'closed' ? 'ok' : await db.closeStory(storyId, closingComment)
 			if (closed !== 'ok') return { error: closeRefusalText(closed) }
-		} else if (state !== undefined) await applyStoryState(db, storyId, current, state)
-		const comment = state === 'rejected' ? rejectionComment(reason) : null
+		} else if (state !== undefined) landed = await applyStoryState(db, storyId, current, state)
+		const comment = state === 'rejected' && landed ? rejectionComment(reason) : null
 		if (comment) await db.addComment(storyId, comment)
 
 		const story = await db.getStoryById(storyId)

@@ -16,51 +16,36 @@ export type StateDb = Pick<
 >
 
 // The one state change path (board, edit form, MCP); keeps icebox = unscheduled = no iteration and repairs a story that broke it.
+// False when it didn't land: someone closed, moved or deleted the story since it was read
 export async function applyStoryState(
 	db: StateDb,
 	storyId: string,
 	from: { state: StoryState; iteration: number | null },
 	to: StoryState,
-): Promise<void> {
-	if (to === 'closed') {
-		await db.closeStory(storyId)
-		return
-	}
-	if (from.state === 'closed') {
-		if (to !== 'accepted') await db.reopenStory(storyId, to)
-		return
-	}
+): Promise<boolean> {
+	if (to === 'closed') return (await db.closeStory(storyId)) === 'ok'
+	if (from.state === 'closed') return to !== 'accepted' && db.reopenStory(storyId, to)
 	if (to === 'unscheduled') {
-		if (from.state !== 'unscheduled' || from.iteration !== null) await db.moveToIcebox(storyId)
-		return
+		return from.state === 'unscheduled' && from.iteration === null ? true : db.moveToIcebox(storyId)
 	}
 	if (from.state === 'unscheduled' || from.iteration === null) {
-		if (to === 'unstarted') {
-			await db.scheduleStory(storyId)
-			return
-		}
-		await db.updateStoryFields(storyId, { iteration: await db.currentIteration() })
+		if (to === 'unstarted') return db.scheduleStory(storyId)
+		if (!(await db.updateStoryFields(storyId, { iteration: await db.currentIteration() }))) return false
 	} else if (to === 'unstarted') {
-		if (from.state !== 'unstarted') await db.updateStoryFields(storyId, { state: 'unstarted' })
-		return
+		return from.state === 'unstarted' ? true : db.updateStoryFields(storyId, { state: 'unstarted' })
 	}
-	if (from.state === to) return
+	if (from.state === to) return true
 	switch (to) {
 		case 'started':
-			await db.startStory(storyId)
-			return
+			return db.startStory(storyId)
 		case 'finished':
-			await db.finishStory(storyId)
-			return
+			return db.finishStory(storyId)
 		case 'delivered':
-			await db.deliverStory(storyId)
-			return
+			return db.deliverStory(storyId)
 		case 'accepted':
-			await db.acceptStory(storyId)
-			return
+			return db.acceptStory(storyId)
 		case 'rejected':
-			await db.rejectStory(storyId)
-			return
+			return db.rejectStory(storyId)
 	}
 }
 

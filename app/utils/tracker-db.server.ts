@@ -1142,10 +1142,15 @@ export function createTrackerDb(
 						result = refusal(story) ?? 'busy'
 					}
 				}
-			} finally {
-				if (saved && result !== 'ok') await prisma.comment.deleteMany({ where: { id: saved.id } })
+			} catch (error) {
+				// The close may have landed with its answer lost. Unsure, keep the comment: a spare one is better than a lost one
+				const now = saved && (await this.getStoryState(id).catch(() => 'unknown' as const))
+				if (saved && (now === 'unknown' || now?.state === 'closed')) commentAdded(id, saved)
+				else if (saved) await prisma.comment.deleteMany({ where: { id: saved.id } })
+				throw error
 			}
 			if (saved && result === 'ok') commentAdded(id, saved)
+			else if (saved) await prisma.comment.deleteMany({ where: { id: saved.id } })
 			return result
 		},
 

@@ -104,14 +104,15 @@ export async function moveStory(
 						acceptedAt: placement.acceptedAt,
 					}
 
-	await createWithRetry(async () => {
+	const moved = await createWithRetry(async () => {
 		const [number, position] = await Promise.all([
 			reserveStoryNumber(prisma, toProjectId),
 			// A closed one keeps a place in the icebox, for when it is reopened
 			target.endOfColumn(fields.iteration === null ? 'icebox' : 'current', storyId),
 		])
-		await prisma.story.update({
-			where: { id: storyId },
+		// Only as it was read: a close or accept saved meanwhile must not be undone here
+		const { count } = await prisma.story.updateMany({
+			where: { id: storyId, projectId: fromProjectId, state: story.state },
 			data: {
 				state: fields.state,
 				iteration: fields.iteration,
@@ -121,13 +122,22 @@ export async function moveStory(
 				// The target may be past filling these in
 				pivotalId: story.pivotalId ?? importedPivotalId(story.description),
 				position,
+			},
+		})
+		if (count === 0) return false
+		await prisma.story.update({
+			where: { id: storyId },
+			data: {
 				labels: { deleteMany: {}, create: labelIds.map(id => ({ label: { connect: { id } } })) },
 				// A story only waits for others in its own project
 				blockedBy: { deleteMany: {} },
 				blocking: { deleteMany: {} },
 			},
 		})
+		return true
 	})
+	// Nothing of it has moved yet, so start again from what it is now
+	if (!moved) return moveStory(prisma, storyId, fromProjectId, toProjectId, actor)
 	// Owners who can't do work in the target project stop owning it there
 	const members = await listMembers(prisma, toProjectId)
 	const staying = story.owners.flatMap(o =>

@@ -22,6 +22,7 @@ import { loader as historyLoader } from '~/routes/tracker.$projectId_.history'
 import { loader as searchLoader } from '~/routes/tracker.$projectId_.search'
 import { notifyWritesThrough } from '~/live/notify.server'
 import { jsonToFormData } from '~/utils/deserialise'
+import { moveStory as moveStoryTo } from '~/utils/move-story.server'
 import { myWorkCards, projectStats, STATS_PROJECT_SELECT } from '~/utils/overview.server'
 import { exportPivotalCsv, loadExportStories } from '~/utils/pivotal-import/export.server'
 import { buildImportPlan } from '~/utils/pivotal-import/mapping'
@@ -35,7 +36,7 @@ import { createTrackerDb, type StoryState } from '~/utils/tracker-db.server'
 import { buildPayloads, storySnapshots } from '~/webhooks/payload.server'
 import { queueWebhooksThrough, type QueuedEvent } from '~/webhooks/queue.server'
 import { sessionCookie, testContext } from './context'
-import { createTestDb } from './d1'
+import { countingClient, createTestDb } from './d1'
 import { errorOf, mcpContext, okOf, runTool } from './mcp'
 
 let test: Awaited<ReturnType<typeof createTestDb>>
@@ -253,6 +254,30 @@ describe('closing with a comment', () => {
 		expect(events).toEqual([])
 	})
 
+	it('keeps the comment when the close landed but its answer was lost, or when nobody can tell', async () => {
+		const id = await add(1, 'started')
+		const lost = db()
+		const save = lost.updateStoryFields.bind(lost)
+		lost.updateStoryFields = async (...args) => {
+			await save(...args)
+			throw new Error('connection lost')
+		}
+		await expect(lost.closeStory(id, 'Why')).rejects.toThrow('connection lost')
+		expect((await row(id)).state).toBe('closed')
+		expect(await commentsOn(id)).toEqual(['Why'])
+
+		const other = await add(2, 'started')
+		const blind = db()
+		const read = blind.getStoryState.bind(blind)
+		blind.updateStoryFields = () => {
+			blind.getStoryState = () => Promise.reject(new Error('still no database'))
+			return Promise.reject(new Error('connection lost'))
+		}
+		await expect(blind.closeStory(other, 'Why')).rejects.toThrow('connection lost')
+		expect(await commentsOn(other)).toEqual(['Why'])
+		expect((await read(other))?.state).toBe('started')
+	})
+
 	it('records the state it really replaced when the story moves meanwhile', async () => {
 		const id = await add(1, 'started')
 		const late = db()
@@ -350,6 +375,55 @@ describe('a closed story stays closed', () => {
 		expect(await db().moveToIcebox(id)).toBe(false)
 		expect(await db().acceptStory(id)).toBe(false)
 		expect((await row(id)).state).toBe('closed')
+	})
+})
+
+describe('a close that lands during someone else’s save', () => {
+	/** A database where the story is closed just before the first statement like this. */
+	const closingBefore = (statement: RegExp, storyId: string) => {
+		let closed = false
+		return countingClient(test.db, async sql => {
+			if (closed || !statement.test(sql)) return
+			closed = true
+			expect(await db().closeStory(storyId, 'Not doing it')).toBe('ok')
+		})
+	}
+	const STORY_WRITE = /^UPDATE `main`.`Story`/
+
+	it.each([
+		{ type: 'transition', action: 'reject', reason: 'Redo it' },
+		{ type: 'transition', action: 'accept' },
+		{ type: 'update', state: 'accepted' },
+	])('refuses $type $action, and says nothing on the story', async sent => {
+		const id = await add(1, 'delivered')
+		const refused = closingBefore(sent.type === 'update' ? /^UPDATE `main`.`Story`.*`state` = / : STORY_WRITE, id)
+		const request = new Request(`http://localhost/tracker/${projectId}`, {
+			method: 'POST',
+			headers: { Cookie: cookie },
+			body: jsonToFormData({ ...sent, storyId: id }),
+		})
+		const result = await action({ request, params: { projectId }, context: testContext(refused.db) })
+		expect(result).toMatchObject({ init: { status: 409 }, data: { error: 'This story is closed. Reopen it first.' } })
+		expect((await row(id)).state).toBe('closed')
+		expect(await commentsOn(id)).toEqual(['Not doing it'])
+	})
+
+	it('refuses an agent’s reject, without its reason', async () => {
+		const id = await add(1, 'delivered')
+		const agent = { ...me, prisma: closingBefore(STORY_WRITE, id).client }
+		const answer = await runTool(updateStory, { projectId, storyId: id, state: 'rejected', reason: 'Redo it' }, agent)
+		expect(errorOf(answer)).toContain('This story is closed')
+		expect(await commentsOn(id)).toEqual(['Not doing it'])
+	})
+
+	it('stays closed in the project it is being moved to', async () => {
+		const id = await add(1, 'started')
+		const to = await newProject()
+		const { client } = closingBefore(/^UPDATE `main`.`Project`/, id)
+		const moved = await moveStoryTo(client, id, projectId, to, userActor(user))
+		expect(moved).toMatchObject({ state: 'closed', number: expect.any(Number) })
+		expect(await row(id)).toMatchObject({ state: 'closed', projectId: to, iteration: null })
+		expect(await commentsOn(id)).toEqual(['Not doing it'])
 	})
 })
 
