@@ -24,6 +24,16 @@ describe('matchesShortcut', () => {
 		expect(matchesShortcut(press('/', { metaKey: true }), '/')).toBe(false)
 	})
 
+	it('takes Cmd+Z and Ctrl+Z when asked to, and never the plain key, Shift, Alt or a held one', () => {
+		const undo = (mods: Parameters<typeof press>[1], shiftKey = false) =>
+			matchesShortcut({ ...press('z', mods), shiftKey }, 'z', { mod: true })
+		expect([undo({ metaKey: true }), undo({ ctrlKey: true })]).toEqual([true, true])
+		expect(undo({})).toBe(false)
+		expect(undo({ metaKey: true }, true)).toBe(false)
+		expect(undo({ metaKey: true, altKey: true })).toBe(false)
+		expect(undo({ metaKey: true, repeat: true })).toBe(false)
+	})
+
 	it('ignores Cmd+A, Ctrl+A, Alt+A and held keys', () => {
 		expect(matchesShortcut(press('a', { metaKey: true }), 'a')).toBe(false)
 		expect(matchesShortcut(press('a', { ctrlKey: true }), 'a')).toBe(false)

@@ -94,7 +94,8 @@ for until they are accepted or closed, `closed` with a `comment` when it won't b
 `next_story` (rejected stories first, with the reviewer's `rejectionReason`, then the top of the queue, skipping stories a
 teammate owns and those waiting for another story, started for it so two agents never take the same one), does the work, marks it
 `finished` and calls `next_story` again; `my_work` lists its own work across every project. Delivered, accepted and rejected are
-the review steps a human usually takes on the board; a reject can carry a one-line reason, saved as a comment. Every change to a
+the review steps a human usually takes on the board; a reject can carry a one-line reason, saved as a comment, and `finishedAt`
+says since when a story has waited for one. Every change to a
 story is kept in its history, which `get_story` returns and the open story shows, with a revert on changes to its fields, state
 and labels. Details, transport and the env var config in [docs/mcp.md](docs/mcp.md).
 

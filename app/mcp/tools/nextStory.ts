@@ -10,6 +10,7 @@ import { latestRejectionReason } from '~/utils/rejection'
 import { applyStoryState } from '~/utils/story-state'
 import { recordStoryEvents, type Actor } from '~/utils/story-events.server'
 import { createTrackerDb, startStamp, stateChanges, type StoryState, type StoryType } from '~/utils/tracker-db.server'
+import { sealedMoves } from '~/utils/undo'
 import { agentActor, projectIdArg, requireProjectAccess, serializeStory } from '../access'
 import type { McpContext } from '../types'
 import { defineTool } from '../types'
@@ -73,7 +74,14 @@ export async function claimStory(prisma: PrismaClient, projectId: string, candid
 			const now = new Date()
 			const result = await prisma.story.updateMany({
 				where: { id, projectId, state: candidate.state, ...notBlocked(projectId), ...takeableBy(projectId, actor.userId) },
-				data: { ...fields, acceptedAt: null, ...startStamp(fields.state, actor.keyId, now), updatedAt: now },
+				data: {
+					...fields,
+					acceptedAt: null,
+					finishedAt: null,
+					recentMoves: sealedMoves(),
+					...startStamp(fields.state, actor.keyId, now),
+					updatedAt: now,
+				},
 			})
 			claimed = result.count > 0
 			if (claimed) {
@@ -235,7 +243,8 @@ export const nextStory = defineTool({
 					story: {
 						...serializeStory(ctx, access.project, newestFirst, true),
 						// Still the review note once claiming has moved it to started
-						rejectionReason: candidate.state === 'rejected' ? latestRejectionReason(newestFirst.comments) : null,
+						rejectionReason:
+							candidate.state === 'rejected' ? latestRejectionReason(newestFirst.comments, story.rejectedAt) : null,
 					},
 					previousState: candidate.state,
 					started: args.start,

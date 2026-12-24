@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { toast } from '~/hooks/use-toast'
-import { onBoardAnswer, runBoardAction } from './board-action'
+import { holdSaves, onBoardAnswer, onBoardDoubt, runBoardAction, savesSettled } from './board-action'
 import { jsonToFormData } from './deserialise'
 
 vi.mock('~/hooks/use-toast', () => ({ toast: vi.fn() }))
@@ -30,6 +30,35 @@ describe('runBoardAction', () => {
 		expect(heard.mock.calls).toEqual([[{ type: 'close' }, result]])
 	})
 
+	it('says when nothing is on its way any more, after the listeners have heard, failures included', async () => {
+		const order: string[] = []
+		const stop = onBoardAnswer(() => order.push('heard'))
+		await savesSettled()
+		let answer = () => {}
+		const slow = runBoardAction(request('transition'), () => new Promise(resolve => (answer = () => resolve({}))))
+		const failing = runBoardAction(request('update'), () => Promise.reject(new TypeError('Failed to fetch')))
+		const settled = savesSettled().then(() => order.push('settled'))
+		await failing
+		expect(order).toEqual([])
+		answer()
+		await Promise.all([slow, settled])
+		stop()
+		expect(order).toEqual(['heard', 'settled'])
+	})
+
+	it('counts a save that waits its turn, until it is let go, once', async () => {
+		const settled = vi.fn()
+		const [release, releaseOther] = [holdSaves(), holdSaves()]
+		void savesSettled().then(settled)
+		await runBoardAction(request('reorder'), async () => ({ success: true }))
+		release()
+		release()
+		await new Promise(resolve => setTimeout(resolve))
+		expect(settled).not.toHaveBeenCalled()
+		releaseOther()
+		await vi.waitFor(() => expect(settled).toHaveBeenCalledOnce())
+	})
+
 	it('shows a refusal once and lets the board reload', async () => {
 		const refusal = { error: 'That task has changed. Showing the latest version.' }
 		const result = await runBoardAction(request('toggleTask'), async () => refusal)
@@ -44,6 +73,27 @@ describe('runBoardAction', () => {
 		const result = await runBoardAction(request('reorder'), offline)
 		expect(result).toMatchObject({ data: { error: 'Not saved', unsent: true }, init: { status: 503 } })
 		expect(shown()).toEqual(['Not saved'])
+	})
+
+	it('says which saves may have landed unheard: cancelled, unanswered or failed halfway, not refused ones', async () => {
+		const doubted = vi.fn()
+		const stop = onBoardDoubt(doubted)
+		const controller = new AbortController()
+		const cancelled = runBoardAction(
+			request('transition', controller.signal),
+			() =>
+				new Promise((_, reject) =>
+					controller.signal.addEventListener('abort', () => reject(new DOMException('Aborted', 'AbortError'))),
+				),
+		)
+		controller.abort()
+		await expect(cancelled).rejects.toThrow('Aborted')
+		await runBoardAction(request('reorder'), () => Promise.reject(new TypeError('Failed to fetch')))
+		await runBoardAction(request('close'), async () => ({ error: 'no database', unsure: true }))
+		await runBoardAction(request('reopen'), async () => ({ error: 'Story not found' }))
+		await runBoardAction(request('revert'), async () => ({ success: true }))
+		stop()
+		expect(doubted.mock.calls).toEqual([[{ type: 'transition' }], [{ type: 'reorder' }], [{ type: 'close' }]])
 	})
 
 	it('leaves redirects and cancelled requests to the router', async () => {

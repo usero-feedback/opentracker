@@ -156,7 +156,12 @@ describe('closing', () => {
 			await prisma.comment.create({ data: { storyId: id, content: 'Kept' } })
 			const before = await row(id)
 			expect(await act({ type: 'close', storyId: id })).toEqual({ status: 200, error: null })
-			expect(await row(id)).toEqual({ ...before, state: 'closed', updatedAt: expect.any(Date) })
+			expect(await row(id)).toEqual({
+				...before,
+				state: 'closed',
+				updatedAt: expect.any(Date),
+				recentMoves: expect.any(String),
+			})
 			expect(await commentsOn(id)).toEqual(['Kept'])
 			const { currentStories, iceboxStories, acceptedStories, stats } = await board()
 			expect([...currentStories, ...iceboxStories, ...acceptedStories]).toEqual([])

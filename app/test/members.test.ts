@@ -218,6 +218,7 @@ describe('board action by role', () => {
 			updateEpic: { type: 'updateEpic', epicId: epic.id, name: `r${number}`, rank: 1 },
 			deleteEpic: { type: 'deleteEpic', epicId: epic.id },
 			revert: { type: 'revert', eventId: event.id },
+			undo: { type: 'undo', storyId, moveId: 'any-move' },
 			transition: { type: 'transition', storyId, action: 'start' },
 			togglePriority: { type: 'togglePriority', storyId },
 			create: { type: 'create', title: 'New', storyType: 'feature' },

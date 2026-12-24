@@ -12,7 +12,14 @@ export const OWNERS_INCLUDE = {
 } as const
 
 /** Starting a story nobody on the project owns makes whoever started it the owner, as in Pivotal, in place of people who left. */
-export async function ownIfUnowned(prisma: PrismaClient, actor: Actor, projectId: string, storyId: string): Promise<boolean> {
+export async function ownIfUnowned(
+	prisma: PrismaClient,
+	actor: Actor,
+	projectId: string,
+	storyId: string,
+	/** When it was started, by which an undo knows this owner from one added by hand */
+	startedAt = new Date(),
+): Promise<boolean> {
 	if (actor.userId === null) return false
 	const [current, former, user] = await Promise.all([
 		prisma.storyOwner.count({ where: { storyId, ...currentOwner(projectId) } }),
@@ -27,7 +34,7 @@ export async function ownIfUnowned(prisma: PrismaClient, actor: Actor, projectId
 	)
 	await recordStoryEvents(prisma, actor, projectId, storyId, left)
 	try {
-		await prisma.storyOwner.create({ data: { storyId, userId: actor.userId } })
+		await prisma.storyOwner.create({ data: { storyId, userId: actor.userId, createdAt: startedAt } })
 	} catch (error) {
 		// A double start by the same person: the first one already made them owner
 		if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2002') return false

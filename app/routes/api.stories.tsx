@@ -3,6 +3,7 @@ import { z } from 'zod'
 import { requireApiUser } from '~/utils/api-auth.server'
 import { queryOf } from '~/utils/api-read.server'
 import { getPrisma } from '~/utils/db.server'
+import { isWaiting } from '~/utils/waiting'
 
 const MAX_IDS = 50
 
@@ -20,12 +21,13 @@ export async function loader({ request, context }: LoaderFunctionArgs) {
 		const { ids } = Query.parse(queryOf(request))
 		const found = await getPrisma({ context }).story.findMany({
 			where: { id: { in: ids }, project: { members: { some: { userId: user.id } } } },
-			select: { id: true, projectId: true, number: true, title: true, state: true, acceptedAt: true },
+			select: { id: true, projectId: true, number: true, title: true, state: true, acceptedAt: true, finishedAt: true },
 		})
 		const { origin } = new URL(request.url)
-		const stories = found.map(({ acceptedAt, ...story }) => ({
+		const stories = found.map(({ acceptedAt, finishedAt, ...story }) => ({
 			...story,
 			acceptedAt: story.state === 'accepted' ? (acceptedAt?.toISOString() ?? null) : null,
+			finishedAt: isWaiting(story.state) ? (finishedAt?.toISOString() ?? null) : null,
 			url: `${origin}/tracker/${story.projectId}?story=${story.number}`,
 		}))
 		return data({ stories })

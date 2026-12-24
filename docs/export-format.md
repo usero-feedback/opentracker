@@ -30,7 +30,7 @@ Validation lives in `app/utils/project-export/format.ts` (zod); this page and th
       "id", "number", "pivotalId", "type", "title", "description", "state", "points", "priority", "iteration", "position",
       "labels": ["label name"],
       "deadline", "blockedReason", "blockedBy": [number], "proofUrl", "requester", "owners": ["email"], "startedBy",
-      "createdAt", "updatedAt", "acceptedAt", "startedAt",
+      "createdAt", "updatedAt", "acceptedAt", "finishedAt", "startedAt",
       "comments": [{ "id", "author", "githubLogin", "body", "createdAt" }],
       "history": [{ "at", "actor", "actorType", "field", "from", "to" }]
     }
@@ -49,6 +49,8 @@ Validation lives in `app/utils/project-export/format.ts` (zod); this page and th
 - `blockedReason` is a typed note. `blockedBy` are the numbers of the stories it waits for, accepted and closed ones included; each blocks until
   its `state` is accepted or closed. A file made before this field has none.
 - `startedBy` is the API key name of the agent that started the story.
+- `finishedAt` is since when a finished or delivered story has waited for review, null in every other state and when nobody knows. A
+  file made before this field has none, and its stories then come in without one.
 - Stories are in number order, one per line. Comments and history are oldest first.
 
 ## Project settings
@@ -109,4 +111,4 @@ One row per change to one field. `from` and `to` are text, `null` meaning none.
   deleted. One story can carry up to 2,000 comments and 6,000 history rows. For a story with more, the export leaves out its
   oldest `position` rows first.
 - A file with a newer `version` than this server knows is refused. Unknown fields are ignored and the settings, `epics`, `owners`, `blockedBy`,
-  `pivotalId` and `githubLogin` have defaults, so adding a field keeps version 1; renaming, removing or changing the meaning of one bumps it.
+  `pivotalId`, `finishedAt` and `githubLogin` have defaults, so adding a field keeps version 1; renaming, removing or changing the meaning of one bumps it.

@@ -22,6 +22,8 @@ interface Save {
 }
 const UNSENT_MS = 1000
 
+const hasError = (data: unknown) => typeof data === 'object' && data !== null && 'error' in data
+
 /** What blocks a story, with changes still being saved. One per card, which hands it to the open story. */
 export function useBlocked(story: Pick<Story, 'id' | 'blockedReason' | 'blockers' | 'closedBlockers'>) {
 	const { open } = useBoardStories()
@@ -57,7 +59,12 @@ export function useBlocked(story: Pick<Story, 'id' | 'blockedReason' | 'blockers
 		// A second click on the same story waits, or the server could run the two out of order
 		if (!isSaving(blockerIdOf(op))) save(op)
 	}
-	const sentNote = sent.filter(change => change.type === 'setBlocked').at(-1)?.reason
+	// Refused, it is only a draft again: shown as the note until the board reloads, it would hide that draft from the picker
+	const isRefused = noteFetcher.state === 'loading' && hasError(noteFetcher.data)
+	useEffect(() => {
+		if (isRefused) setSaves(prev => prev.filter(s => s.change.type !== 'setBlocked'))
+	}, [isRefused])
+	const sentNote = isRefused ? story.blockedReason : sent.filter(change => change.type === 'setBlocked').at(-1)?.reason
 	const note = sentNote === undefined && noteFetcher.formData ? formDataToJson(noteFetcher.formData).reason : sentNote
 	return {
 		/** The note the board last heard, without one still being saved */

@@ -98,6 +98,25 @@ const back = await call('update_story', { projectId, storyId: started.id, state:
 check('back to icebox clears the iteration', back.state === 'unscheduled' && back.iteration === null, back)
 const finished = await call('update_story', { projectId, storyId: started.id, state: 'finished' })
 check('icebox to finished', finished.state === 'finished' && finished.iteration === 1, finished)
+check('finishing sets finishedAt', typeof finished.finishedAt === 'string' && back.finishedAt === null, finished)
+
+// Since when a story waits for review: kept to delivered, gone once accepted or sent back
+const reviewed = await call('create_story', { projectId, title: 'Waits for review', state: 'finished' })
+const [deliveredOn, sentBackOn, againOn, acceptedOn] = [
+	await call('update_story', { projectId, storyId: reviewed.id, state: 'delivered' }),
+	await call('update_story', { projectId, storyId: reviewed.id, state: 'rejected' }),
+	await call('update_story', { projectId, storyId: reviewed.id, state: 'delivered' }),
+	await call('update_story', { projectId, storyId: reviewed.id, state: 'accepted' }),
+].map(s => s.finishedAt)
+check(
+	'finishedAt keeps to delivered, clears on a reject, starts again after it and is null once accepted',
+	typeof reviewed.finishedAt === 'string' &&
+		deliveredOn === reviewed.finishedAt &&
+		sentBackOn === null &&
+		againOn > deliveredOn &&
+		acceptedOn === null,
+	{ filed: reviewed.finishedAt, deliveredOn, sentBackOn, againOn, acceptedOn },
+)
 
 const blocked = await call('update_story', { projectId, storyId: finished.id, blockedReason: 'Waiting on keys' })
 check('update_story sets blockedReason', blocked.blockedReason === 'Waiting on keys', blocked)
@@ -411,6 +430,7 @@ check(
 	'move_story keeps a finished story finished, with labels, comments and a new number',
 	moved.id === finished.id &&
 		moved.state === 'finished' &&
+		moved.finishedAt === finished.finishedAt &&
 		moved.number === 1 &&
 		moved.labels.includes(labelName) &&
 		moved.commentCount === 1 &&

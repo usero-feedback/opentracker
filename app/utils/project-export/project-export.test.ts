@@ -543,6 +543,7 @@ const story: ExportStory = {
 	createdAt: NOW.toISOString(),
 	updatedAt: NOW.toISOString(),
 	acceptedAt: null,
+	finishedAt: null,
 	startedAt: null,
 	comments: [],
 	history: [],
@@ -597,6 +598,31 @@ describe('readProjectExport', () => {
 		const iterationSchedule: unknown = JSON.parse(early ?? '')
 		expect(readProjectExport(withProject({ iterationSchedule })).project.iterationSchedule).toEqual(iterationSchedule)
 		expect(readProjectExport(withProject({ iterationSchedule: SCHEDULE })).project.iterationSchedule).toEqual(SCHEDULE)
+	})
+
+	it('reads a file made before finishedAt was exported', () => {
+		const { finishedAt: _, ...older } = story
+		expect(readProjectExport({ ...file, stories: [older] }).stories[0].finishedAt).toBeNull()
+	})
+
+	it('carries when a story was finished, only while it waits, and never later than the import', async () => {
+		const project = await prisma.project.create({
+			data: { name: 'Waiting', userId: owner.id, members: ownerMembership(owner.id), nextStoryNumber: 4 },
+		})
+		const finishedAt = new Date('2026-12-10T00:00:00Z')
+		const base = { projectId: project.id, title: 'S', type: 'feature' }
+		await prisma.story.createMany({
+			data: [
+				{ ...base, number: 1, state: 'delivered', finishedAt },
+				{ ...base, number: 2, state: 'accepted', finishedAt },
+				{ ...base, number: 3, state: 'finished', finishedAt: new Date('2027-01-01T00:00:00Z') },
+			],
+		})
+		const exported = await exportProject(project.id)
+		expect(exported.file.stories.map(s => s.finishedAt)).toEqual([finishedAt.toISOString(), null, '2027-01-01T00:00:00.000Z'])
+		const copy = await importFile(exported.file, owner)
+		const rows = await prisma.story.findMany({ where: { projectId: copy }, orderBy: { number: 'asc' } })
+		expect(rows.map(r => r.finishedAt)).toEqual([finishedAt, null, NOW])
 	})
 
 	it('reads a file made before owners and project settings were exported', () => {

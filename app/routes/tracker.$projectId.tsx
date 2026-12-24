@@ -11,7 +11,7 @@ import type {
 import { data, Link, redirect, useFetcher, useFetchers, useLoaderData, useNavigation, useParams, useSubmit } from 'react-router'
 import { useToast } from '~/hooks/use-toast'
 import { ImportResultBanner } from '~/components/ImportResultBanner'
-import { useKeyboardShortcut } from '~/hooks/use-keyboard-shortcut'
+import { isTypingTarget, useKeyboardShortcut } from '~/hooks/use-keyboard-shortcut'
 import {
 	DndContext,
 	DragOverlay,
@@ -29,7 +29,7 @@ import {
 import { Menu, Search } from 'lucide-react'
 import { z } from 'zod'
 import { Button } from '~/components/ui/button'
-import { placeAt, placeStory } from '~/utils/place-story.server'
+import { placeAt, placeStory, undoStoryMove } from '~/utils/place-story.server'
 import { createTrackerDb, type NewStory, type TextEdits } from '~/utils/tracker-db.server'
 import { BLOCKED_REASON_MAX } from '~/utils/blocked'
 import { sendClosedApart } from '~/utils/blockers'
@@ -45,6 +45,7 @@ import {
 	dropLanding,
 	dropSpot,
 	isCurrentColumnState,
+	isSettled,
 	sameColumnPlacement,
 	type BoardColumn,
 	type Drop,
@@ -70,7 +71,8 @@ import { asPerson, getLoginRedirectString } from '~/utils/session.server'
 import { storiesFor } from '~/utils/agent-presence'
 import { canEdit, canRunIntent } from '~/utils/board-access'
 import { copyLater } from '~/utils/copy-later'
-import { runBoardAction } from '~/utils/board-action'
+import { holdSaves, onBoardAnswer, runBoardAction } from '~/utils/board-action'
+import { didText, doingText, undoRefusalText, type UndoStep } from '~/utils/undo'
 import { deserialise, jsonToFormData, formDataToJson } from '~/utils/deserialise'
 import { epicDescriptionArg, epicNameArg, epicRankArg } from '~/utils/epics'
 import { createEpic, deleteEpic, listEpics, updateEpic } from '~/utils/epics.server'
@@ -119,7 +121,8 @@ import { MissingStory } from '~/components/tracker/MissingStory'
 import { ProjectsOpening } from '~/components/tracker/ProjectsFrame'
 import { ShowMore } from '~/components/tracker/ShowMore'
 import { useCloseAnswers } from '~/components/tracker/use-close-answers'
-import { ToastAction } from '~/components/ui/toast'
+import { useUndo } from '~/components/tracker/use-undo'
+import { StoryLine, UNDO_MESSAGE_MS, UndoButton, ViewButton } from '~/components/tracker/UndoMessage'
 import { LIST_WINDOW, windowIterations, windowList } from '~/utils/list-window'
 import { AddStoryRow } from '~/components/tracker/AddStoryRow'
 import { screenReaderInstructions, storyAnnouncements } from '~/components/tracker/dnd-announcements'
@@ -449,6 +452,12 @@ const ActionSchema = z.discriminatedUnion('type', [
 		storyId: z.string(),
 	}),
 	z.object({
+		// Undoes the sender's own change of a story's state or place, by the id its answer gave
+		type: z.literal('undo'),
+		storyId: z.string(),
+		moveId: z.string(),
+	}),
+	z.object({
 		type: z.literal('setPublic'),
 		isPublic: z.boolean(),
 	}),
@@ -570,8 +579,10 @@ export const action = async ({ params, request, context }: ActionFunctionArgs) =
 	// Someone closed or deleted it between the check and the write
 	const notLanded = async (storyId: string) =>
 		(await trackerDb.getStoryState(storyId))
-			? data({ error: REOPEN_FIRST }, { status: 409 })
+			? data({ error: REOPEN_FIRST, unsure: halfDone() }, { status: 409 })
 			: data({ error: 'Story not found' }, { status: 404 })
+	// Refused after a first write of it landed, which the tab's undo has to know
+	const halfDone = () => (trackerDb.undoStep() === null ? undefined : true)
 
 	try {
 		switch (actionData.type) {
@@ -711,7 +722,7 @@ export const action = async ({ params, request, context }: ActionFunctionArgs) =
 						below,
 						at,
 					})
-					if (!placed.ok) return data({ error: dropRefusal(placed.reason, column) }, { status: 409 })
+					if (!placed.ok) return data({ error: dropRefusal(placed.reason, column), unsure: halfDone() }, { status: 409 })
 				} else if (order !== undefined) {
 					const result = await placeAt(prisma, trackerDb, projectId, storyId, order, column)
 					if ('error' in result) return data({ error: result.error }, { status: result.status })
@@ -732,7 +743,13 @@ export const action = async ({ params, request, context }: ActionFunctionArgs) =
 				const result = await trackerDb.closeStory(storyId, content === '' ? undefined : content)
 				if (result !== 'ok') return data({ error: closeRefusalText(result) }, { status: result === 'notFound' ? 404 : 409 })
 				const closedAt = new Date()
-				return data({ success: true, closedAt, comments: await trackerDb.getStoryComments(storyId) })
+				const comments = await trackerDb.getStoryComments(storyId)
+				return data({ success: true, closedAt, comments, undo: trackerDb.undoStep() ?? undefined })
+			}
+			case 'undo': {
+				const refusal = await undoStoryMove(prisma, trackerDb, projectId, actionData.storyId, actionData.moveId)
+				// Not an error: the tab says it in its own words, and the board reloads to show what changed
+				return data({ success: true, refused: refusal && undoRefusalText(refusal) })
 			}
 			case 'reopen': {
 				const reopened = await trackerDb.reopenStory(actionData.storyId)
@@ -813,9 +830,9 @@ export const action = async ({ params, request, context }: ActionFunctionArgs) =
 			}
 		}
 
-		return data({ success: true })
+		return data({ success: true, undo: trackerDb.undoStep() ?? undefined })
 	} catch (error) {
-		return data({ error: error instanceof Error ? error.message : 'An error occurred' }, { status: 500 })
+		return data({ error: error instanceof Error ? error.message : 'An error occurred', unsure: true }, { status: 500 })
 	}
 }
 
@@ -868,6 +885,7 @@ function usePendingTransitions() {
 interface PendingReorder extends Drop {
 	storyId: string
 }
+const Reordered = z.object({ type: z.literal('reorder'), storyId: z.string() })
 
 // A card scrolled to stops below the sticky iteration header, not under it
 const UNDER_HEADER = 'scroll-mt-9'
@@ -966,6 +984,24 @@ export default function Tracker() {
 	// Sent and not yet reloaded; a fetcher shows up in the list only a render or more after it is sent
 	const sentReorders = useRef<Map<string, PendingReorder>>(new Map())
 	const [landedReorders, setLandedReorders] = useState<PendingReorder[]>([])
+	// Every drag without an answer, the queued ones too, so Cmd+Z waits for the newest instead of undoing the one before
+	const heldReorders = useRef<Map<PendingReorder, () => void>>(new Map())
+	const releaseReorder = (move: PendingReorder | undefined) => {
+		if (!move) return
+		heldReorders.current.get(move)?.()
+		heldReorders.current.delete(move)
+	}
+	useEffect(() => {
+		const held = heldReorders.current
+		const stop = onBoardAnswer(json => {
+			const sent = Reordered.safeParse(json).data
+			if (sent) releaseReorder(sentReorders.current.get(sent.storyId))
+		})
+		return () => {
+			stop()
+			for (const move of held.keys()) releaseReorder(move)
+		}
+	}, [])
 	const sendReorder = useCallback(
 		(move: PendingReorder) => {
 			sentReorders.current.set(move.storyId, move)
@@ -974,6 +1010,8 @@ export default function Tracker() {
 				navigate: false,
 				fetcherKey: reorderFetcherKey(move.storyId),
 			}).finally(() => {
+				// Refused or never sent: nobody heard an answer
+				releaseReorder(move)
 				// In a transition, as the router's own updates are, so it never renders before the board that has the move
 				startTransition(() => setLandedReorders(prev => [...prev.filter(m => sentReorders.current.get(m.storyId) === m), move]))
 			})
@@ -1338,8 +1376,113 @@ export default function Tracker() {
 
 	// With the lists it was reopened from, which don't show it yet
 	const [reopened, setReopened] = useState<{ id: string; before: Story[] } | null>(null)
+	// Cmd+Z undoes the newest change, so a message about an older one stops offering it
+	const dropUndoKey = useRef(() => {})
+	// Undo belongs to this board: its message goes when the board is left
+	const dismissUndoable = useRef(() => {})
+	useEffect(() => () => dismissUndoable.current(), [projectId])
+	const showUndoable = (
+		{ id, number, title }: { id: string | undefined; number: number; title: string },
+		done: string,
+		onView?: () => void,
+	) => {
+		const buttons = (isNewest: boolean) => (
+			<div className='flex shrink-0 gap-1'>
+				{onView && <ViewButton number={number} onView={onView} />}
+				{id !== undefined && <UndoButton number={number} isNewest={isNewest} onUndo={() => undo.undo(id)} />}
+			</div>
+		)
+		const message = toast({
+			title: done,
+			description: <StoryLine>{title}</StoryLine>,
+			action: buttons(true),
+			duration: UNDO_MESSAGE_MS,
+			low: true,
+		})
+		dropUndoKey.current = () => message.update({ action: buttons(false) })
+		dismissUndoable.current = message.dismiss
+	}
+	// Undone on the server; shown once the board has them back. Several quick ones can come with one load
+	const [undone, setUndone] = useState<{ steps: UndoStep[]; before: Story[] | null } | null>(null)
+	const undo = useUndo(projectId, {
+		onDoubt: () => dropUndoKey.current(),
+		onChange: step => {
+			dropUndoKey.current()
+			// Closing has its own message
+			if (step.to === 'accepted' || step.to === 'rejected') showUndoable(step, didText(step))
+		},
+		onUndone: step => {
+			// The board shows its own idea of these until it hears more
+			setJustClosed(prev => new Map([...prev].filter(([id]) => id !== step.storyId)))
+			setPendingReordersMap(prev => new Map([...prev].filter(([id]) => id !== step.storyId)))
+			setReopened(prev => (prev?.id === step.storyId ? null : prev))
+			setUndone(prev => ({ steps: [...(prev?.steps ?? []), step], before: currentStories }))
+		},
+		onRefused: (step, reason) =>
+			toast({ title: reason, description: <StoryLine>{`TR-${step.number} ${step.title}`}</StoryLine>, low: true }),
+	})
+	useEffect(() => {
+		if (!undone || undone.before === currentStories) return
+		const { steps, before } = undone
+		const last = steps[steps.length - 1]
+		if (last.projectId !== projectId) return setUndone(null)
+		// A load from before the undo can come in first, with the story still where it was
+		const shown = [...currentStories, ...iceboxStories].find(s => s.id === last.storyId)
+		if (before !== null && (shown?.state ?? 'gone') !== (isSettled(last.from) ? 'gone' : last.from)) return
+		// Someone who went on typing elsewhere stays there
+		const isTyping = isTypingTarget(document.activeElement)
+		if (before !== null) {
+			// Whatever could hide the card gives way first
+			const inIcebox = iceboxStories.some(s => s.id === last.storyId)
+			const iteration = iterations.find(it => it.stories.some(s => s.id === last.storyId))
+			if (iteration && !isTyping && collapsedIterations.has(iteration.index)) toggleIterationCollapse(iteration.index)
+			if (!isTyping && (inIcebox || iteration)) setMobileTab(inIcebox ? 'icebox' : 'current')
+			setAddedIds(prev => new Set([...prev, ...steps.map(s => s.storyId)]))
+			setUndone({ steps, before: null })
+			return
+		}
+		setUndone(null)
+		const cardOf = (step: UndoStep) =>
+			[...document.querySelectorAll<HTMLElement>(`[data-card="${step.number}"]`)].find(c => c.offsetParent !== null)
+		for (const step of steps) lightUp(cardOf(step)?.firstElementChild)
+		const card = isTyping ? undefined : cardOf(last)
+		if (card) {
+			const { top, bottom, height } = card.getBoundingClientRect()
+			const still = window.matchMedia('(prefers-reduced-motion: reduce)').matches
+			// Clear of the headers above and of the message below
+			if (top < 130 || bottom > window.innerHeight - 110)
+				card.scrollIntoView({ behavior: still ? 'auto' : 'smooth', block: height > window.innerHeight / 2 ? 'start' : 'center' })
+			const target = card.tabIndex === 0 ? card : card.querySelector('a')
+			if (!card.contains(document.activeElement)) target?.focus({ preventScroll: true })
+		}
+		toast({
+			title: steps.length === 1 ? `Undone: ${doingText(last)}` : `Undone: ${steps.length} changes`,
+			description: <StoryLine>{steps.length === 1 ? last.title : steps.map(doingText).join(', ')}</StoryLine>,
+			// From Done, My work or a search the story may be out of sight
+			action: card ? undefined : (
+				<ViewButton number={last.number} onView={() => latestOpenLinked.current({ number: last.number, state: last.from })} />
+			),
+			duration: card ? undefined : UNDO_MESSAGE_MS,
+			low: true,
+		})
+	}, [undone, projectId, currentStories, iceboxStories, iterations, collapsedIterations, toast])
+	// Changed again by someone in that moment, it never shows as undone
+	useEffect(() => {
+		if (!undone) return
+		const giveUp = setTimeout(() => setUndone(prev => (prev === undone ? null : prev)), UNDO_MESSAGE_MS)
+		return () => clearTimeout(giveUp)
+	}, [undone])
+	const isDragging = activeStory !== null || draggingEpic
+	const undoNewest = undo.undo
+	useKeyboardShortcut(
+		'z',
+		useCallback(() => {
+			if (!readOnly && !isDragging) undoNewest()
+		}, [readOnly, isDragging, undoNewest]),
+		{ mod: true },
+	)
 	useCloseAnswers({
-		close: (storyId, closedAt) => {
+		close: (storyId, closedAt, undoId) => {
 			setReopened(prev => (prev?.id === storyId ? null : prev))
 			const story = [...currentStories, ...iceboxStories].find(s => s.id === storyId)
 			if (!story) return
@@ -1358,23 +1501,12 @@ export default function Tracker() {
 				// Once the closed card is gone from above it
 				requestAnimationFrame(() => next.scrollIntoView({ block: 'nearest' }))
 			}
-			toast({
-				title: `Closed TR-${number}`,
-				description: <span className='line-clamp-2 wrap-anywhere'>{title}</span>,
-				action: (
-					<ToastAction
-						altText={`View TR-${number}`}
-						onClick={() => {
-							setJustClosed(prev => {
-								const closed = prev.get(storyId)
-								return closed ? new Map(prev).set(storyId, { ...closed, isViewed: true }) : prev
-							})
-							latestOpenLinked.current({ number, state: 'closed' })
-						}}
-					>
-						View
-					</ToastAction>
-				),
+			showUndoable({ id: undoId, number, title }, `Closed TR-${number}`, () => {
+				setJustClosed(prev => {
+					const closed = prev.get(storyId)
+					return closed ? new Map(prev).set(storyId, { ...closed, isViewed: true }) : prev
+				})
+				latestOpenLinked.current({ number, state: 'closed' })
 			})
 		},
 		delete: storyId => setDeletedIds(prev => new Set(prev).add(storyId)),
@@ -1601,7 +1733,9 @@ export default function Tracker() {
 			return next.set(move.storyId, move)
 		})
 		// One move per story on the wire, so a quick second move can't land before the first
+		heldReorders.current.set(move, holdSaves())
 		if (isUnanswered(move.storyId)) {
+			releaseReorder(queuedReorders.current.get(move.storyId))
 			queuedReorders.current.set(move.storyId, move)
 		} else {
 			sendReorder(move)

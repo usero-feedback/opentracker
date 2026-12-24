@@ -31,6 +31,7 @@ import {
 	CURRENT_COLUMN_STATES,
 	isCurrentColumnState,
 	isWorkInProgress,
+	isSettled,
 	spreadBelow,
 	transitionPosition,
 	WORK_IN_PROGRESS_STATES,
@@ -55,6 +56,18 @@ import type { StoryParam } from './story-link'
 import { keepTheirTicks, parseTasks, setTaskDone } from './tasks'
 import { storyOwner, type StoryOwner } from './owners'
 import { addOwner, OWNERS_INCLUDE, ownIfUnowned, removeOwner, replaceOwners, type OwnerAdd } from './owners.server'
+import {
+	readMoves,
+	sealedMoves,
+	storeMoves,
+	withMove,
+	type StoryMoveRecord,
+	type StoryNear,
+	type StoryPlaceValues,
+	type UndoRefusal,
+	type UndoStep,
+} from './undo'
+import { isWaiting } from './waiting'
 import { projectChanged } from '~/live/notify.server'
 import { storySnapshots } from '~/webhooks/payload.server'
 import { queueWebhook } from '~/webhooks/queue.server'
@@ -72,6 +85,71 @@ const FIELD_VALUES_SELECT = {
 	blockedReason: true,
 	proofUrl: true,
 } as const
+
+const STATE_SELECT = {
+	number: true,
+	title: true,
+	state: true,
+	priority: true,
+	position: true,
+	iteration: true,
+	acceptedAt: true,
+	startedAt: true,
+	startedByKeyId: true,
+	finishedAt: true,
+	rejectedAt: true,
+	recentMoves: true,
+	updatedAt: true,
+} as const
+
+/** Where a story stands, and all that a change of state or place replaces. */
+export interface StoredState extends StoryPlaceValues {
+	number: number
+	title: string
+	priority: boolean
+	recentMoves: string | null
+	updatedAt: Date
+}
+
+const placeValues = (story: StoredState): StoryPlaceValues => ({
+	state: story.state,
+	position: story.position,
+	iteration: story.iteration,
+	// Without a date it counts from its last change, which an undo moves
+	acceptedAt: story.state === 'accepted' ? (story.acceptedAt ?? story.updatedAt) : story.acceptedAt,
+	startedAt: story.startedAt,
+	startedByKeyId: story.startedByKeyId,
+	finishedAt: story.finishedAt,
+	rejectedAt: story.rejectedAt,
+})
+
+/** The story after a write, where undefined left a field alone. */
+function overwrite(story: StoredState, written: { [K in keyof StoredState]?: StoredState[K] | undefined }): StoredState {
+	const keep = <T>(next: T | undefined, now: T): T => (next === undefined ? now : next)
+	return {
+		...story,
+		state: keep(written.state, story.state),
+		priority: keep(written.priority, story.priority),
+		position: keep(written.position, story.position),
+		iteration: keep(written.iteration, story.iteration),
+		acceptedAt: keep(written.acceptedAt, story.acceptedAt),
+		startedAt: keep(written.startedAt, story.startedAt),
+		startedByKeyId: keep(written.startedByKeyId, story.startedByKeyId),
+		finishedAt: keep(written.finishedAt, story.finishedAt),
+		rejectedAt: keep(written.rejectedAt, story.rejectedAt),
+		recentMoves: keep(written.recentMoves, story.recentMoves),
+		updatedAt: keep(written.updatedAt, story.updatedAt),
+	}
+}
+
+// Each try reads the story again after someone else changed its state or place
+const STATE_ATTEMPTS = 5
+/** Others kept changing the story, so its state and place stay theirs. The message is for whoever asked. */
+export class StoryBusyError extends Error {
+	constructor() {
+		super('Someone else is changing this story. Try again.')
+	}
+}
 
 const EVENT_SELECT = {
 	id: true,
@@ -166,6 +244,10 @@ export interface Story {
 	position: number
 	deadline: string | null // ISO date string, only for release type
 	acceptedAt: Date | null
+	/** Since when it waits for review; null unless finished or delivered, and when nobody knows */
+	finishedAt: Date | null
+	/** When its last review ended in a reject, if that is known; pages aren't sent it */
+	rejectedAt?: Date | null
 	/** The typed note on why it is blocked; null when there is none. isBlocked says whether anything blocks it */
 	blockedReason: string | null
 	/** The stories it waits for, accepted ones too, by number; left out when there are none */
@@ -202,6 +284,24 @@ export function startStamp(
 	if (state === 'unstarted' || state === 'unscheduled') return { startedAt: null, startedByKeyId: null }
 	return { startedAt: undefined, startedByKeyId: undefined }
 }
+
+/** When it was finished: kept on to delivered and back out of accepted or closed, cleared once it is sent back. */
+export function finishStamp(
+	before: { state: string; finishedAt: Date | null },
+	to: StoryState | undefined,
+	now: Date,
+): Date | null | undefined {
+	if (to === undefined || isSettled(to)) return undefined
+	if (!isWaiting(to)) return null
+	if (isWaiting(before.state)) return undefined
+	return (isSettled(before.state) ? before.finishedAt : null) ?? now
+}
+
+/** When a review ended in a reject. Back to rejected from anywhere else, as by a revert, it is still the same reject. */
+const rejectStamp = (from: StoryState, to: StoryState | undefined, now: Date): Date | undefined =>
+	to === 'rejected' && (isWaiting(from) || from === 'accepted') ? now : undefined
+
+const waitingSince = ({ state, finishedAt }: Pick<StoryRow, 'state' | 'finishedAt'>) => (isWaiting(state) ? finishedAt : null)
 
 /** History rows for a state or priority write; the same value again is no change. */
 export function stateChanges(
@@ -286,6 +386,8 @@ function mapStory(record: Omit<ListRecord, 'projectId' | 'startedByKeyId'> & { c
 		position: record.position,
 		deadline: record.deadline,
 		acceptedAt: record.acceptedAt,
+		finishedAt: waitingSince(record),
+		rejectedAt: record.rejectedAt,
 		blockedReason: record.blockedReason,
 		labels: record.labels.map(sl => sl.label),
 		comments: record.comments.map(c => mapComment(c, team)),
@@ -313,6 +415,8 @@ export interface StoryRow {
 	position: number
 	deadline: string | null
 	acceptedAt: Date | null
+	finishedAt: Date | null
+	rejectedAt: Date | null
 	blockedReason: string | null
 	startedAt: Date | null
 	proofUrl: string | null
@@ -350,6 +454,8 @@ function mapStoryWithoutComments(record: ListRecord, commentCount: number, team:
 		position: record.position,
 		deadline: record.deadline,
 		acceptedAt: record.acceptedAt,
+		finishedAt: waitingSince(record),
+		rejectedAt: record.rejectedAt,
 		blockedReason: record.blockedReason,
 		labels: record.labels.map(sl => sl.label),
 		// comments is intentionally omitted - will be lazy-loaded when story is expanded
@@ -496,7 +602,9 @@ export async function listStoriesWithBlockers(prisma: PrismaClient, records: rea
 
 /** These stories by id, for a list; the caller has checked access to each. */
 export async function getListStories(prisma: PrismaClient, ids: readonly string[]): Promise<Map<string, Story>> {
-	const records = await readChunks(ids, chunk => prisma.story.findMany({ where: { id: { in: chunk } } }))
+	const records = await readChunks(ids, chunk =>
+		prisma.story.findMany({ where: { id: { in: chunk } }, omit: { recentMoves: true } }),
+	)
 	const stories = await listStoriesWithBlockers(prisma, records)
 	return new Map(stories.map(story => [story.id, story]))
 }
@@ -519,6 +627,20 @@ export function createTrackerDb(
 ) {
 	const actorKeyId = actor.keyId
 	const actorUserId = actor.userId
+	// Only a person can undo, and only on the board
+	const personId = record && actorKeyId === null ? actorUserId : null
+	// One request, one change to undo, however many writes it takes
+	const changeId = crypto.randomUUID()
+	let undoStep: UndoStep | null = null
+	// As last read or written here; a write over an outdated one doesn't land, and reads it again
+	const known = new Map<string, StoredState>()
+	const readState = async (id: string): Promise<StoredState | undefined> => {
+		const row = await prisma.story.findFirst({ where: { id, projectId }, select: STATE_SELECT })
+		if (!row) return undefined
+		const story = { ...row, state: row.state as StoryState }
+		known.set(id, story)
+		return story
+	}
 	// Every write below calls this once it lands, so open boards reload
 	const changed = () => projectChanged(prisma, projectId)
 	const recordChanges = (storyId: string, changes: StoryChange[]) =>
@@ -550,11 +672,13 @@ export function createTrackerDb(
 					where: { projectId, state: 'accepted', ...where },
 					orderBy: [{ acceptedAt: 'desc' }, { updatedAt: 'desc' }],
 					take: newest,
+					omit: { recentMoves: true },
 				})
 			const [open, ...accepted] = await Promise.all([
 				prisma.story.findMany({
 					where: { projectId, state: { in: [...CURRENT_COLUMN_STATES, 'unscheduled'] } },
 					orderBy: [{ position: 'asc' }, { number: 'asc' }],
+					omit: { recentMoves: true },
 				}),
 				// Two queries, not an OR, so each is an index range instead of a scan of every accepted story.
 				// A null acceptedAt falls back to updatedAt
@@ -643,18 +767,10 @@ export function createTrackerDb(
 		},
 
 		// Lightweight lookup for transition validation
-		async getStoryState(id: string): Promise<{ state: StoryState; priority: boolean; iteration: number | null } | undefined> {
-			const story = await prisma.story.findFirst({
-				where: { id, projectId },
-				select: { state: true, priority: true, iteration: true },
-			})
+		getStoryState: readState,
 
-			if (!story) {
-				return undefined
-			}
-
-			return { state: story.state as StoryState, priority: story.priority, iteration: story.iteration }
-		},
+		/** What this request changed of a story's state or place, for a person to undo; null for nothing. */
+		undoStep: () => undoStep,
 
 		/** The iteration in progress today, numbered from 1 at the project's start. */
 		async currentIteration(): Promise<number> {
@@ -783,6 +899,7 @@ export function createTrackerDb(
 						iteration: data.iteration,
 						position,
 						deadline: data.deadline,
+						finishedAt: isWaiting(data.state) ? new Date() : null,
 						requestedById: actorUserId,
 						labels: {
 							create: data.labels.map(label => ({ label: { connect: { id: label.id } } })),
@@ -979,41 +1096,88 @@ export function createTrackerDb(
 			},
 			/** Only while the story is still in this state; false when it isn't. A closed one is moved only by naming it here */
 			onlyFrom?: StoryState,
+			/** Where it stood, for a move */
+			near?: StoryNear,
 		): Promise<boolean> {
 			const isMove = fields.state !== undefined || fields.position !== undefined || fields.iteration !== undefined
 			// Leaving accepted clears the acceptance date so velocity stops counting it
 			const acceptedAt = fields.state !== undefined && fields.state !== 'accepted' ? null : fields.acceptedAt
-			const now = new Date()
-			// History needs the state or priority this replaces; position-only moves skip the read
-			const before =
-				fields.state !== undefined || fields.priority !== undefined
-					? await prisma.story.findFirst({ where: { id, projectId }, select: { state: true, priority: true } })
-					: null
-			const result = await prisma.story.updateMany({
-				where: {
-					id,
-					projectId,
-					state: {
-						equals: onlyFrom,
-						in: movesFrom ? [...movesFrom] : undefined,
-						not: isMove && onlyFrom === undefined ? 'closed' : undefined,
-					},
-				},
-				data: {
+			const isAllowed = (state: StoryState) =>
+				(onlyFrom === undefined ? !isMove || state !== 'closed' : state === onlyFrom) && (!movesFrom || movesFrom.includes(state))
+			for (let attempt = 0; attempt < STATE_ATTEMPTS; attempt++) {
+				const before = (isMove && attempt === 0 ? known.get(id) : undefined) ?? (await readState(id))
+				if (!before || !isAllowed(before.state)) return false
+				const now = new Date()
+				const to = fields.state ?? before.state
+				const moves =
+					personId === null
+						? null
+						: withMove(before.recentMoves, { id: changeId, by: personId, to, at: now, before: placeValues(before), near })
+				const written = {
 					...fields,
 					acceptedAt,
 					...startStamp(fields.state, actorKeyId, now),
-					updatedAt: now,
-				},
-			})
-			if (result.count === 0) return false
-			changed()
-			if (before) await recordChanges(id, stateChanges(before, fields))
-			// A move between projects re-places the story; only a real start takes ownership
-			if (record && fields.state === 'started' && before?.state !== 'started') {
-				await ownIfUnowned(prisma, actor, projectId, id)
+					finishedAt: finishStamp(before, fields.state, now),
+					rejectedAt: rejectStamp(before.state, fields.state, now),
+					recentMoves: !isMove ? undefined : moves === null ? sealedMoves() : storeMoves(moves),
+				}
+				const result = await prisma.story.updateMany({
+					// Only over what was just read, so history and an undo have what this really replaced
+					where: { id, projectId, state: before.state, recentMoves: isMove ? before.recentMoves : undefined },
+					data: { ...written, updatedAt: now },
+				})
+				if (result.count === 0) continue
+				changed()
+				known.set(id, overwrite(before, { ...written, updatedAt: now }))
+				if (isMove && moves) {
+					const { number, title } = before
+					undoStep = { id: changeId, projectId, storyId: id, number, title, from: moves[0].before.state, to }
+				}
+				await recordChanges(id, stateChanges(before, fields))
+				// A move between projects re-places the story; only a real start takes ownership
+				if (record && fields.state === 'started' && before.state !== 'started') {
+					await ownIfUnowned(prisma, actor, projectId, id, now)
+				}
+				return true
 			}
-			return true
+			throw new StoryBusyError()
+		},
+
+		/**
+		 * Puts back what this person's change of state or place replaced, while nothing has changed either since. Being undone, it
+		 * leaves the change before it as the last one, which can then be undone too. `isThere` says whether its old place still is.
+		 */
+		async undoMove(
+			id: string,
+			moveId: string,
+			isThere: (move: StoryMoveRecord) => Promise<boolean>,
+		): Promise<{ from: StoredState; to: StoryPlaceValues } | UndoRefusal> {
+			for (let attempt = 0; attempt < STATE_ATTEMPTS; attempt++) {
+				const story = await readState(id)
+				if (!story) return 'gone'
+				const [move, ...earlier] = readMoves(story.recentMoves)
+				if (!move || move.id !== moveId || move.by !== personId || move.to !== story.state) return 'changed'
+				if (!(await isThere(move))) return 'changed'
+				const { startedByKeyId } = move.before
+				// A key revoked since can't be named again
+				const hasKey = startedByKeyId !== null && (await prisma.apiKey.count({ where: { id: startedByKeyId } })) > 0
+				const to = { ...move.before, startedByKeyId: hasKey ? startedByKeyId : null }
+				const { count } = await prisma.story.updateMany({
+					where: { id, projectId, state: story.state, recentMoves: story.recentMoves },
+					data: { ...to, recentMoves: storeMoves(earlier), updatedAt: new Date() },
+				})
+				if (count === 0) continue
+				changed()
+				const changes = stateChanges(story, { state: to.state })
+				if (move.to === 'started') {
+					// The owner a start added has its time; one added by hand has another
+					const owner = await prisma.storyOwner.deleteMany({ where: { storyId: id, userId: move.by, createdAt: move.at } })
+					if (owner.count > 0) changes.push({ field: 'owner', oldValue: actor.label, newValue: null })
+				}
+				await recordChanges(id, changes)
+				return { from: story, to }
+			}
+			throw new StoryBusyError()
 		},
 
 		/** Sets the proof link unless the story has one. */
@@ -1217,6 +1381,7 @@ export function createTrackerDb(
 			id: string,
 			position: number,
 			column: 'current' | 'icebox',
+			near?: StoryNear,
 		): Promise<{ ok: true; from: StoryState } | { error: string; status: number }> {
 			for (let attempt = 0; attempt < 3; attempt++) {
 				const story = await this.getStoryState(id)
@@ -1233,7 +1398,7 @@ export function createTrackerDb(
 					fields.state = story.state === 'unscheduled' ? 'unstarted' : story.state
 				}
 				// Started or accepted since the read: look again rather than put it back
-				if (await this.updateStoryFields(id, fields, story.state)) return { ok: true, from: story.state }
+				if (await this.updateStoryFields(id, fields, story.state, near)) return { ok: true, from: story.state }
 			}
 			return { error: 'Someone else is changing this story. Try again.', status: 409 }
 		},
@@ -1241,7 +1406,7 @@ export function createTrackerDb(
 		/** A move within its list; one that changed the state is in history as that. */
 		recordMove: (move: StoryMove) => (record ? recordMove(prisma, actor, projectId, move) : Promise.resolve()),
 
-		/** Room for a story between two neighbours with none, moving only the crowded ones; `peers` is their list from `below` on, in order. */
+		/** Room for a story between two neighbours with none, moving only the crowded ones; `peers` is their list from `below` on, in order, the moving one included. */
 		async makeRoomBetween(
 			movingId: string,
 			above: { position: number },

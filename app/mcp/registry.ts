@@ -1,5 +1,6 @@
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js'
 import { z } from 'zod'
+import { StoryBusyError } from '~/utils/tracker-db.server'
 import { checkToolCallRateLimit, MCP_TOOL_CALLS_PER_MINUTE } from './rateLimit'
 import { addComment } from './tools/addComment'
 import { createEpic } from './tools/createEpic'
@@ -23,7 +24,7 @@ import type { McpContext, McpToolDefinition, McpToolResult } from './types'
 
 export const MCP_SERVER_NAME = 'tracker'
 /** Bump on every tool change and add a changelog row to docs/mcp.md. */
-export const MCP_SERVER_VERSION = '1.21.0'
+export const MCP_SERVER_VERSION = '1.22.0'
 
 /** Sent in the initialize result; Claude Code shows the model only tool names until it loads one, so this routes the workflow. */
 export const MCP_SERVER_INSTRUCTIONS = `Tracker is a lightweight story board (icebox, backlog, current iteration, done). Auth is an API key from https://tracker.usero.io/profile sent as "Authorization: Bearer lt_...". If a call returns 401, ask the user for a key; there is no signup flow here.
@@ -77,6 +78,7 @@ async function runTool(tool: McpToolDefinition, args: Record<string, unknown>, c
 	try {
 		return await tool.handler(args, ctx)
 	} catch (error) {
+		if (error instanceof StoryBusyError) return { error: error.message }
 		// Expected failures come back as { error }; anything here is a bug or outage.
 		console.error(`[mcp] ${tool.name} threw`, error)
 		return { error: `${tool.name} failed unexpectedly. Try again; if it keeps failing, report the time of the call.` }

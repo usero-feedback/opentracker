@@ -211,6 +211,7 @@ describe('groupStoriesIntoIterations', () => {
 		position: n,
 		deadline: null,
 		acceptedAt: null,
+		finishedAt: null,
 		blockedReason: null,
 		startedAt: null,
 		startedBy: null,

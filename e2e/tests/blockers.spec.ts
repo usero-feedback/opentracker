@@ -5,6 +5,7 @@ import {
 	createApiKey,
 	createProject,
 	errorToast,
+	isBoardLoad,
 	mcp,
 	openBoard,
 	signupFreshUser,
@@ -393,6 +394,30 @@ test.describe('Typing what blocks a story', () => {
 		await card.getByRole('group', { name: 'Note draft' }).getByRole('button', { name: 'Use this' }).click()
 		await expect(card.getByRole('button', { name: 'Theirs' })).toBeVisible()
 		expect(await drafts(page)).toEqual([])
+	})
+
+	test('a refused note is back in the picker at once, before the board has reloaded', async ({ page }) => {
+		const { card, mark, picker, change } = await open(page, {}, undefined, false)
+		await mark.click()
+		await picker.fill('Mine')
+		await change({ blockedReason: 'Theirs' })
+		const [asked, released] = [Promise.withResolvers<void>(), Promise.withResolvers<void>()]
+		await page.route(/\/tracker\/[^/]+\.data/, async route => {
+			if (isBoardLoad(route.request())) {
+				asked.resolve()
+				await released.promise
+			}
+			await route.fallback()
+		})
+		await picker.press('Enter')
+		await expect(errorToast(page, 'Yours is kept as a draft.')).toHaveCount(1)
+		await asked.promise
+		await page.waitForTimeout(300)
+		await card.getByRole('button', { name: /^(Mark blocked|Add blocker)$/ }).click()
+		await expect(picker).toHaveValue('Mine')
+		released.resolve()
+		await expect(card.getByRole('group', { name: 'Note draft' }).getByText('Theirs')).toBeVisible()
+		await expect(picker).toHaveValue('Mine')
 	})
 
 	test('a blocker shows while its save is slow, and goes again when it fails', async ({ page }) => {

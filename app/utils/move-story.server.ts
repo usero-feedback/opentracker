@@ -82,7 +82,10 @@ export async function moveStory(
 			select: { name: true, ...CALENDAR_SELECT },
 		}),
 		prisma.project.findUniqueOrThrow({ where: { id: fromProjectId }, select: { name: true } }),
-		prisma.story.findUniqueOrThrow({ where: { id: storyId }, select: { startedAt: true, startedByKeyId: true } }),
+		prisma.story.findUniqueOrThrow({
+			where: { id: storyId },
+			select: { startedAt: true, startedByKeyId: true, finishedAt: true, rejectedAt: true },
+		}),
 		storiesWaitingFor(prisma, fromProjectId, storyId),
 	])
 	const calendar = projectCalendar(project)
@@ -117,6 +120,8 @@ export async function moveStory(
 				state: fields.state,
 				iteration: fields.iteration,
 				acceptedAt: fields.acceptedAt,
+				// Its old places mean nothing in the other project
+				recentMoves: null,
 				projectId: toProjectId,
 				number,
 				// The target may be past filling these in
@@ -165,11 +170,8 @@ export async function moveStory(
 	// Same placement the board gives a story entering that state
 	if (placement.column === 'current') {
 		await applyStoryState(target, storyId, { state: 'unstarted', iteration: currentIteration }, placement.state)
-		// Entering started re-stamps it, but it never stopped: keep who started it and when
-		await prisma.story.update({
-			where: { id: storyId },
-			data: { startedAt: presence.startedAt, startedByKeyId: presence.startedByKeyId },
-		})
+		// Entering a state stamps it anew, but it never left that one: keep who started it, and when it was started and finished
+		await prisma.story.update({ where: { id: storyId }, data: presence })
 	}
 	// Last, so a failure here leaves the story itself complete
 	await leaveNeighboursBehind(prisma, storyId)

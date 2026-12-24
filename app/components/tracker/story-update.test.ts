@@ -19,6 +19,8 @@ const story: DescribedStory = {
 	position: 0,
 	deadline: null,
 	acceptedAt: null,
+	finishedAt: null,
+	waitedDays: null,
 	blockedReason: null,
 	startedAt: null,
 	startedBy: null,

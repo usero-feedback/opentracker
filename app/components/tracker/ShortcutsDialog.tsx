@@ -1,11 +1,13 @@
 import { Fragment } from 'react'
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from '~/components/ui/dialog'
+import { isApple } from '~/utils/shortcut-keys'
 import { useBoardViewer } from './BoardAccess'
 
 const shortcuts = (mod: string): ReadonlyArray<{ keys: string[]; label: string; changesBoard?: boolean }> => [
 	{ keys: ['a'], label: 'Add a story', changesBoard: true },
 	{ keys: ['/'], label: 'Search' },
 	{ keys: ['Space'], label: 'Pick up a story and move it with the arrows', changesBoard: true },
+	{ keys: [mod, 'Z'], label: 'Undo your last move or state change', changesBoard: true },
 	{ keys: ['Esc'], label: 'Collapse the open story, or leave the search' },
 	{ keys: [mod, 'Enter'], label: 'Save a new story or comment', changesBoard: true },
 	{ keys: ['?'], label: 'Show these shortcuts' },
@@ -30,7 +32,7 @@ export function ShortcutsDialog({
 }) {
 	const { readOnly } = useBoardViewer()
 	// Only rendered while open, so always in the browser
-	const mod = typeof navigator !== 'undefined' && /Mac|iPhone|iPad/.test(navigator.userAgent) ? '⌘' : 'Ctrl'
+	const mod = isApple() ? '⌘' : 'Ctrl'
 	const list = shortcuts(mod).filter(s => !readOnly || !s.changesBoard)
 	return (
 		<Dialog open={open} onOpenChange={onOpenChange}>

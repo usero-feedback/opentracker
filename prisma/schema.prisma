@@ -172,6 +172,12 @@ model Story {
   position       Float        @default(0)
   deadline       String?
   acceptedAt     DateTime?
+  // When it was finished and not sent back since. Counts while finished or delivered; accepting or closing keeps it, for an undo
+  finishedAt     DateTime?
+  // When its last review ended in a reject; an older "Rejected: " comment is not the reason for this one
+  rejectedAt     DateTime?
+  // Its last changes of state or place and what each replaced, newest first, as undo.ts stores them
+  recentMoves    String?
   blockedReason  String? // A typed note; null = none. The stories it waits for are in blockedBy
   labels         StoryLabel[]
   // Set on entering started, cleared back in the backlog or icebox; the key is the agent that started it

@@ -106,7 +106,7 @@ async function board(...seeds: Seed[]) {
 	const drag = async (title: string, above: string, below: string, who: keyof typeof cookies = 'owner') => {
 		const spot = { above: [...above].map(idOf), below: [...below].map(idOf), at: 0 }
 		const result = await act({ type: 'reorder', storyId: idOf(title), from: 'current', column: 'current', ...spot }, who)
-		expect(result.data).toEqual({ success: true })
+		expect(result.data).toMatchObject({ success: true })
 	}
 	const agentMove = async (title: string, place: Record<string, unknown>) =>
 		okOf(await runTool(reorderStory, { projectId, storyId: idOf(title), ...place }, agent))
@@ -293,9 +293,13 @@ describe('recording a move', () => {
 			await placeStory(client, db, projectId, idOf('s2'), { placement: 'before', storyId: idOf(`s${before}`) })
 			return sent()
 		}
+		const back = () => prisma.story.update({ where: { id: idOf('s2') }, data: { position: 2 } })
+		// Its first move reads `"recentMoves" IS NULL` where every later one has a value
+		await place(false, 1)
+		await back()
 		const bare = await place(false, 1)
 		await place(false, 0)
-		await prisma.story.update({ where: { id: idOf('s2') }, data: { position: 2 } })
+		await back()
 		const added = await place(true, 1)
 		const folded = await place(true, 0)
 		expect(added.slice(0, bare.length)).toEqual(bare)

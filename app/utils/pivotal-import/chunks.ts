@@ -15,8 +15,8 @@ export const OWNER_ROWS_PER_INSERT = Math.floor(BIND_LIMIT / 3)
 export const BLOCKER_ROWS_PER_INSERT = Math.floor(BIND_LIMIT / 4)
 export const DELIVERY_ROWS_PER_INSERT = Math.floor(BIND_LIMIT / 6)
 export const REPO_ROWS_PER_INSERT = Math.floor(BIND_LIMIT / 3)
-// A full export's story rows also carry startedAt and startedByKeyId, its comments their id, author and GitHub login
-export const EXPORT_STORY_ROWS_PER_INSERT = Math.floor(BIND_LIMIT / 21)
+// A full export's story rows also carry finishedAt, startedAt and startedByKeyId, its comments their id, author and GitHub login
+export const EXPORT_STORY_ROWS_PER_INSERT = Math.floor(BIND_LIMIT / 22)
 export const EXPORT_COMMENT_ROWS_PER_INSERT = Math.floor(BIND_LIMIT / 7)
 
 // A Worker invocation may run 1000 D1 queries; one request stays far below that

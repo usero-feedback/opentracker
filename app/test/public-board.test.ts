@@ -137,6 +137,7 @@ function payloads(): Record<string, Record<string, unknown>> {
 		addComment: { type: 'addComment', storyId, content: 'Spam' },
 		close: { type: 'close', storyId, content: 'Spam' },
 		reopen: { type: 'reopen', storyId },
+		undo: { type: 'undo', storyId, moveId: 'any-move' },
 		setPublic: { type: 'setPublic', isPublic: false },
 		setBlocked: { type: 'setBlocked', storyId, reason: 'Vandalised' },
 		addBlocker: { type: 'addBlocker', storyId, blocker: '1' },

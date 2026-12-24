@@ -7,11 +7,15 @@ export function rejectionComment(reason: string | undefined): string | null {
 	return text ? `${REJECTION_PREFIX}${text}` : null
 }
 
-/** The newest "Rejected: " comment's reason, comments in any order. */
-export function latestRejectionReason(comments: ReadonlyArray<{ content: string; createdAt: Date }>): string | null {
+/** The newest "Rejected: " comment's reason, comments in any order. One from before `rejectedAt` belongs to another reject. */
+export function latestRejectionReason(
+	comments: ReadonlyArray<{ content: string; createdAt: Date }>,
+	rejectedAt: Date | null = null,
+): string | null {
 	let latest: { content: string; createdAt: Date } | null = null
 	for (const comment of comments) {
 		if (!comment.content.startsWith(REJECTION_PREFIX)) continue
+		if (rejectedAt && comment.createdAt < rejectedAt) continue
 		if (!latest || comment.createdAt >= latest.createdAt) latest = comment
 	}
 	return latest ? latest.content.slice(REJECTION_PREFIX.length) : null

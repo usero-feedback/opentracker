@@ -108,7 +108,7 @@ describe('a drop on the board', () => {
 		)
 		await place('n', 'c')
 		expect(await order()).toBe('abncdex')
-		expect(await drop('x', 'dcba', 'en')).toEqual({ success: true })
+		expect(await drop('x', 'dcba', 'en')).toMatchObject({ success: true })
 		expect(await order()).toBe('abncdxe')
 	})
 
@@ -172,7 +172,7 @@ describe('a drop on the board', () => {
 	it('leaves work in progress as it is when the story was started meanwhile', async () => {
 		const { drop, order, set } = await board(['w', 'started'], ['v', 'started'], ['a'], ['b'], ['x'])
 		await set('x', { state: 'started', position: 0.5 })
-		expect(await drop('x', '', 'ab')).toEqual({ success: true })
+		expect(await drop('x', '', 'ab')).toMatchObject({ success: true })
 		expect(await order()).toBe('wxvab')
 	})
 
@@ -191,7 +191,7 @@ describe('a drop on the board', () => {
 
 	it('still takes a position, as a tab opened before this did', async () => {
 		const { post, order, idOf } = await board(['a'], ['b'], ['x'])
-		expect(await post({ storyId: idOf('x'), order: 0.5, column: 'current' })).toEqual({ success: true })
+		expect(await post({ storyId: idOf('x'), order: 0.5, column: 'current' })).toMatchObject({ success: true })
 		expect(await order()).toBe('axb')
 		expect(await post({ storyId: idOf('x'), column: 'current' })).toEqual({ error: 'Invalid action data' })
 	})
