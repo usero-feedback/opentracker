@@ -629,7 +629,10 @@ export const action = async ({ params, request, context }: ActionFunctionArgs) =
 				break
 			}
 			case 'delete': {
-				await trackerDb.deleteStory(actionData.storyId)
+				const { storyId } = actionData
+				// Already gone is what was asked for; still there, the board would hide a story that lives on
+				if (!(await trackerDb.deleteStory(storyId)) && (await trackerDb.getStoryState(storyId)))
+					return data({ error: 'The story was not deleted. Try again.' }, { status: 500 })
 				break
 			}
 			case 'update': {
