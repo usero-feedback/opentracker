@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { storyAnnouncements, type AnnouncedStory } from './dnd-announcements'
-import { groupDoneByIteration, iterationRangeLabel, windowDone } from './DoneView'
+import { groupDoneByIteration, iterationRangeLabel } from './DoneView'
 import type { Story } from './types'
 import { fixedCalendar } from '~/utils/iterations'
 
@@ -62,27 +62,6 @@ describe('groupDoneByIteration', () => {
 		const groups = groupDoneByIteration([accepted('old', '2025-02-20T10:00:00Z', 8)], fixedCalendar(start, 7))
 		expect(groups[0].iteration).toBe(-1)
 		expect(groups[0].start.toISOString()).toBe('2025-02-17T00:00:00.000Z')
-	})
-})
-
-describe('windowDone', () => {
-	const weekly = fixedCalendar(start, 7)
-	const stories = [
-		accepted('new-a', '2025-03-18T10:00:00Z', 1),
-		accepted('new-b', '2025-03-17T10:00:00Z', 2),
-		accepted('mid', '2025-03-11T10:00:00Z', 4),
-		accepted('old-a', '2025-03-04T10:00:00Z', 1),
-		accepted('old-b', '2025-03-05T10:00:00Z', 1),
-	]
-
-	it('shows the newest iterations whole, stopping once the limit is reached', () => {
-		expect(windowDone(stories, weekly, 1).map(s => s.id)).toEqual(['new-a', 'new-b'])
-		expect(windowDone(stories, weekly, 3).map(s => s.id)).toEqual(['new-a', 'new-b', 'mid'])
-		expect(windowDone(stories, weekly, 4).map(s => s.id)).toEqual(['new-a', 'new-b', 'mid', 'old-b', 'old-a'])
-	})
-
-	it('returns the list untouched when it fits', () => {
-		expect(windowDone(stories, weekly, 200)).toBe(stories)
 	})
 })
 

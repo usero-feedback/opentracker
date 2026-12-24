@@ -1,7 +1,16 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { useLocation, useNavigate, useNavigation } from 'react-router'
 import type { Story } from '~/components/tracker/types'
-import { readBoardUrl, viewForStory, withEpic, withQuery, withStory, withView, type BoardView } from '~/utils/board-url'
+import {
+	readBoardUrl,
+	viewForStory,
+	withDoneLimit,
+	withEpic,
+	withQuery,
+	withStory,
+	withView,
+	type BoardView,
+} from '~/utils/board-url'
 
 interface BoardLocation {
 	view: BoardView
@@ -19,6 +28,7 @@ interface BoardLocation {
 	closeStory: () => void
 	changeView: (view: BoardView) => void
 	openEpic: (epicId: string | null) => void
+	showDone: (limit: number) => void
 }
 
 const openedHere = (state: unknown): boolean => typeof state === 'object' && state !== null && 'openedHere' in state
@@ -117,5 +127,7 @@ export function useBoardUrl({
 				replaceWith(withView(location.search, view))
 		},
 		openEpic: epicId => replaceWith(withEpic(location.search, epicId)),
+		// Closing a story opened before this then stays here, instead of going back to the shorter list
+		showDone: limit => replaceWith(withDoneLimit(location.search, limit)),
 	}
 }

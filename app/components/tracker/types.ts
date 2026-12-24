@@ -18,8 +18,17 @@ export interface TrackerLoaderData {
 	iceboxStories: Story[]
 	/** Accepted in the current iteration */
 	acceptedStories: Story[]
-	/** Every accepted story, loaded only with ?view=done */
+	/** The newest accepted stories, loaded only with ?view=done */
 	doneStories: Story[] | null
+	/** Which those are */
+	doneWindow: {
+		limit: number
+		/** The oldest iteration sent; null when everything is */
+		from: number | null
+		hidden: number
+		/** Points of the iterations with stories left out */
+		points: Record<number, number>
+	} | null
 	labels: Label[]
 	/** In priority order */
 	epics: EpicSummary[]

@@ -8,7 +8,7 @@ import type {
 	MetaFunction,
 	ShouldRevalidateFunctionArgs,
 } from 'react-router'
-import { data, Link, redirect, useFetcher, useFetchers, useLoaderData, useSubmit } from 'react-router'
+import { data, Link, redirect, useFetcher, useFetchers, useLoaderData, useNavigation, useSubmit } from 'react-router'
 import { useToast } from '~/hooks/use-toast'
 import { ImportResultBanner } from '~/components/ImportResultBanner'
 import { useKeyboardShortcut } from '~/hooks/use-keyboard-shortcut'
@@ -65,7 +65,8 @@ import { deserialise, jsonToFormData, formDataToJson } from '~/utils/deserialise
 import { epicDescriptionArg, epicNameArg, epicRankArg } from '~/utils/epics'
 import { createEpic, deleteEpic, listEpics, updateEpic } from '~/utils/epics.server'
 import { namesStory, parseStoryParam, parseStoryRef } from '~/utils/story-link'
-import { needsBoardLoad } from '~/utils/board-url'
+import { needsBoardLoad, readBoardUrl } from '~/utils/board-url'
+import { DONE_LIMIT_MAX, doneWindow, pointsOfIterations } from '~/utils/done-window'
 import { fillPivotalIdsLater } from '~/utils/pivotal-id.server'
 import { visitorView } from '~/github/visitors.server'
 import { useBoardUrl } from '~/hooks/use-board-url'
@@ -95,7 +96,7 @@ import {
 	usePublicBoard,
 } from '~/components/tracker'
 import { Wordmark } from '~/components/Wordmark'
-import { DoneView, windowDone } from '~/components/tracker/DoneView'
+import { DoneView } from '~/components/tracker/DoneView'
 import { SearchBox, SearchResults, useBoardSearch } from '~/components/tracker/BoardSearch'
 import { SearchHelpDialog } from '~/components/tracker/SearchHelp'
 import { HoldTyping } from '~/components/tracker/HoldTyping'
@@ -114,6 +115,7 @@ import {
 	iterationNumberAt,
 	iterationStartDate,
 	reportedIterations,
+	unclampedIterationAt,
 } from '~/utils/iterations'
 import {
 	CALENDAR_SELECT,
@@ -199,11 +201,18 @@ export const loader = async ({ params, request, context }: LoaderFunctionArgs) =
 		const wantsDone = url.searchParams.get('view') === 'done'
 		const isThisIteration = (story: Story) => (story.acceptedAt ?? story.updatedAt) >= currentIterationStart
 		const labelsRead = trackerDb.getAllLabels()
+		const acceptedRead = trackerDb.getAcceptedPoints()
+		const doneLimit = readBoardUrl(url.search).doneLimit
+		// Done waits for the accept dates, to load only its newest iterations
+		const windowRead = wantsDone ? acceptedRead.then(rows => doneWindow(rows, { calendar, now, limit: doneLimit })) : null
 		// Each of these starts at once; a read added after them makes everyone wait for one more trip to the database
-		const [board, blockers, acceptedRows, labels, members, viewersTeamSize, epics, epicAccepted] = await Promise.all([
-			trackerDb.getBoardStories(wantsDone ? undefined : currentIterationStart, labelsRead),
+		const [board, window, blockers, acceptedRows, labels, members, viewersTeamSize, epics, epicAccepted] = await Promise.all([
+			windowRead
+				? windowRead.then(({ since, newest }) => trackerDb.getBoardStories(since, labelsRead, newest))
+				: trackerDb.getBoardStories(currentIterationStart, labelsRead),
+			windowRead,
 			projectBlockers(prisma, [projectId]),
-			trackerDb.getAcceptedPoints(),
+			acceptedRead,
 			labelsRead,
 			// The pickers' list: only people who can change owners get it
 			canEdit(access) ? listMembers(prisma, projectId) : [],
@@ -229,6 +238,13 @@ export const loader = async ({ params, request, context }: LoaderFunctionArgs) =
 		const accepted = counted(acceptedRows)
 		const { computed: computedVelocity, velocity } = boardVelocity(project, accepted, calendar, now)
 
+		// A linked story from before the window shows alone, so its iteration needs its points too
+		const linkedDone = window && unlisted?.state === 'accepted' ? unlisted : null
+		const partial = [
+			window?.newest === undefined ? null : window.from,
+			linkedDone && unclampedIterationAt(calendar, linkedDone.acceptedAt ?? linkedDone.updatedAt),
+		].filter(n => n !== null)
+
 		// One bar per iteration from the first accept to the current one, empty iterations included
 		const byIteration = acceptedPointsByIteration(accepted, calendar)
 		const firstIteration = Math.min(currentIteration, ...byIteration.keys())
@@ -253,6 +269,12 @@ export const loader = async ({ params, request, context }: LoaderFunctionArgs) =
 			iceboxStories: shown(iceboxStories),
 			acceptedStories: shown(acceptedStories),
 			doneStories: doneStories && shown(doneStories),
+			doneWindow: window && {
+				limit: doneLimit,
+				from: window.from,
+				hidden: Math.max(0, window.hidden - (linkedDone ? 1 : 0)),
+				points: pointsOfIterations(accepted, calendar, partial),
+			},
 			labels,
 			epics,
 			epicAccepted: openEpicId === null ? null : { epicId: openEpicId, stories: shown(epicAccepted) },
@@ -800,7 +822,8 @@ export default function Tracker() {
 		currentStories,
 		iceboxStories,
 		acceptedStories,
-		doneStories: allDoneStories,
+		doneStories: loadedDoneStories,
+		doneWindow,
 		labels,
 		epics,
 		epicAccepted,
@@ -818,10 +841,10 @@ export default function Tracker() {
 	} = board
 	const boardPeople = useMemo(() => ({ people, me }), [people, me])
 	const epicCount = readOnly && epics.length === 0 ? undefined : epics.length
-	// This iteration's accepts and a linked older one, or every accepted story once the Done view has loaded them
+	// This iteration's accepts, or the Done view's newest iterations once it has loaded them, and a linked older one
 	const doneStories = useMemo(
-		() => allDoneStories ?? (linkedStory ? [...acceptedStories, linkedStory] : acceptedStories),
-		[allDoneStories, acceptedStories, linkedStory],
+		() => [...(loadedDoneStories ?? acceptedStories), ...(linkedStory ? [linkedStory] : [])],
+		[loadedDoneStories, acceptedStories, linkedStory],
 	)
 	const viewer = useMemo(
 		() => ({
@@ -1049,7 +1072,7 @@ export default function Tracker() {
 
 	const [backlogLimit, setBacklogLimit] = useState(LIST_WINDOW)
 	const [iceboxLimit, setIceboxLimit] = useState(LIST_WINDOW)
-	const [doneLimit, setDoneLimit] = useState(LIST_WINDOW)
+	const navigation = useNavigation()
 	// Stories added here since the page loaded; they show even past a column's "Show more" cut
 	const [addedIds, setAddedIds] = useState<ReadonlySet<string>>(new Set())
 	const shownIterations = useMemo(
@@ -1201,9 +1224,9 @@ export default function Tracker() {
 		if (scrollToStory.focus) card.querySelector<HTMLElement>('[data-card]')?.focus({ preventScroll: true })
 		requestAnimationFrame(() => card.scrollIntoView({ behavior: still ? 'auto' : 'smooth', block: 'start' }))
 		// The rest of Done lands above it, so scroll again once that has loaded
-		if (activeView !== 'done' || allDoneStories !== null) setScrollToStory(null)
+		if (activeView !== 'done' || loadedDoneStories !== null) setScrollToStory(null)
 		// The limits, because a card past the cut is only drawn once its list has widened
-	}, [scrollToStory, expandedStoryNumber, activeView, allDoneStories, backlogLimit, iceboxLimit, doneLimit])
+	}, [scrollToStory, expandedStoryNumber, activeView, loadedDoneStories, backlogLimit, iceboxLimit])
 
 	// Closing a story takes the focused control with it, so the focus goes back to its card, wherever that is now
 	const lastExpanded = useRef(expandedStoryNumber)
@@ -1555,10 +1578,8 @@ export default function Tracker() {
 		<ShowMore key='show-more' hidden={iceboxWindow.hidden} onShowMore={() => setIceboxLimit(n => n + LIST_WINDOW)} />,
 		...iceboxWindow.kept.map(columnCard),
 	]
-	const shownDoneStories = useMemo(
-		() => windowDone(doneStories, project.calendar, doneLimit),
-		[doneStories, project.calendar, doneLimit],
-	)
+	// A linked story can be in any state
+	const shownDoneStories = useMemo(() => doneStories.filter(s => s.state === 'accepted'), [doneStories])
 	// A link to a story past the shown window (?story=) widens it before paint, so the card renders and the scroll finds it
 	useLayoutEffect(() => {
 		if (expandedStoryNumber === null) return
@@ -1568,9 +1589,7 @@ export default function Tracker() {
 		if (backlogIndex >= 0) setBacklogLimit(n => Math.max(n, backlogIndex + 1))
 		const iceboxIndex = optimisticIceboxStories.findIndex(s => isOpen(s) && !addedIds.has(s.id))
 		if (iceboxIndex >= 0) setIceboxLimit(n => Math.max(n, iceboxIndex + 1))
-		const doneIndex = doneStories.findIndex(isOpen)
-		if (doneIndex >= 0) setDoneLimit(n => Math.max(n, doneIndex + 1))
-	}, [expandedStoryNumber, iterations, optimisticIceboxStories, doneStories, addedIds])
+	}, [expandedStoryNumber, iterations, optimisticIceboxStories, addedIds])
 	const projectIsEmpty =
 		!readOnly && optimisticCurrentStories.length === 0 && optimisticIceboxStories.length === 0 && stats.doneCount === 0
 
@@ -1958,13 +1977,25 @@ export default function Tracker() {
 
 										{/* Pulses with this iteration's accepts until ?view=done brings the rest */}
 										<div
-											className={`flex-1 overflow-y-auto ${allDoneStories === null ? 'animate-pulse' : ''}`}
-											aria-busy={allDoneStories === null}
+											className={`flex-1 overflow-y-auto ${loadedDoneStories === null ? 'animate-pulse' : ''}`}
+											aria-busy={loadedDoneStories === null}
 										>
 											<DroppableColumn id='done-column' stories={shownDoneStories}>
 												<DoneView
 													stories={shownDoneStories}
 													calendar={project.calendar}
+													from={doneWindow?.from ?? null}
+													partialPoints={doneWindow?.points ?? {}}
+													showMore={
+														doneWindow &&
+														doneWindow.limit < DONE_LIMIT_MAX && (
+															<ShowMore
+																hidden={doneWindow.hidden}
+																loading={navigation.state === 'loading'}
+																onShowMore={() => boardUrl.showDone(doneWindow.limit + LIST_WINDOW)}
+															/>
+														)
+													}
 													renderStory={story => (
 														<div
 															key={story.id}
@@ -1983,11 +2014,7 @@ export default function Tracker() {
 														</div>
 													)}
 												/>
-												<ShowMore
-													hidden={doneStories.length - shownDoneStories.length}
-													onShowMore={() => setDoneLimit(n => n + LIST_WINDOW)}
-												/>
-												{allDoneStories !== null && allDoneStories.length === 0 && (
+												{loadedDoneStories !== null && loadedDoneStories.length === 0 && (
 													<div className='p-4 text-center text-sm text-slate-500'>No completed stories</div>
 												)}
 											</DroppableColumn>

@@ -1,4 +1,4 @@
-import type { ReactNode } from 'react'
+import { Fragment, type ReactNode } from 'react'
 import { formatIterationDate } from '~/utils/iteration-planning'
 import { iterationEndDate, iterationStartDate, unclampedIterationAt, type IterationCalendar } from '~/utils/iterations'
 import type { Story } from './types'
@@ -25,17 +25,6 @@ export function groupDoneByIteration(stories: Story[], calendar: IterationCalend
 		}))
 }
 
-/** The newest iterations holding at least `limit` stories, whole, so each shown iteration's points stay true. */
-export function windowDone(stories: Story[], calendar: IterationCalendar, limit: number): Story[] {
-	if (stories.length <= limit) return stories
-	const shown: Story[] = []
-	for (const group of groupDoneByIteration(stories, calendar)) {
-		if (shown.length >= limit) break
-		shown.push(...group.stories)
-	}
-	return shown
-}
-
 // "14 Dec to 20 Dec" this year, "17 Mar to 23 Mar 2025" for an earlier one
 export function iterationRangeLabel(start: Date, end: Date, now = new Date()): string {
 	const withYear = (date: Date) =>
@@ -48,24 +37,42 @@ export function iterationRangeLabel(start: Date, end: Date, now = new Date()): s
 export function DoneView({
 	stories,
 	calendar,
+	from,
+	partialPoints,
+	showMore,
 	renderStory,
 }: {
 	stories: Story[]
 	calendar: IterationCalendar
+	/** The oldest iteration loaded; a linked story from before it goes under `showMore` */
+	from: number | null
+	/** Points of iterations with stories left out */
+	partialPoints: Readonly<Record<number, number>>
+	showMore: ReactNode
 	renderStory: (story: Story) => ReactNode
 }) {
-	return groupDoneByIteration(stories, calendar).map(group => (
-		<section key={group.iteration} aria-label={`Iteration ${iterationRangeLabel(group.start, group.end)}`}>
-			<div className='sticky top-0 z-10 flex items-center gap-2 border-y border-slate-600/50 bg-slate-800/95 px-3 py-2 text-xs'>
-				<span className='font-semibold text-slate-300' suppressHydrationWarning>
-					{iterationRangeLabel(group.start, group.end)}
-				</span>
-				<div className='flex-1' />
-				<span className='tabular-nums text-slate-500'>
-					{group.points} {group.points === 1 ? 'point' : 'points'}
-				</span>
-			</div>
-			{group.stories.map(renderStory)}
-		</section>
-	))
+	const groups = groupDoneByIteration(stories, calendar)
+	const section = (group: DoneIteration) => {
+		const points = partialPoints[group.iteration] ?? group.points
+		return (
+			<section key={group.iteration} aria-label={`Iteration ${iterationRangeLabel(group.start, group.end)}`}>
+				<div className='sticky top-0 z-10 flex items-center gap-2 border-y border-slate-600/50 bg-slate-800/95 px-3 py-2 text-xs'>
+					<span className='font-semibold text-slate-300' suppressHydrationWarning>
+						{iterationRangeLabel(group.start, group.end)}
+					</span>
+					<div className='flex-1' />
+					<span className='tabular-nums text-slate-500'>
+						{points} {points === 1 ? 'point' : 'points'}
+					</span>
+				</div>
+				{group.stories.map(renderStory)}
+			</section>
+		)
+	}
+	// One flat keyed list, so an open linked story keeps its edits when Show more reaches it
+	return [
+		...groups.filter(g => from === null || g.iteration >= from).map(section),
+		<Fragment key='show-more'>{showMore}</Fragment>,
+		...groups.filter(g => from !== null && g.iteration < from).map(section),
+	]
 }

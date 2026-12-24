@@ -520,15 +520,20 @@ export function createTrackerDb(
 		actor,
 
 		// Stories - query methods
-		/** The board's columns: every open story, and those accepted since a date or, without one, ever. Read together, so what they share is read once. */
+		/**
+		 * The board's columns: every open story, and those accepted since a date or, without one, ever. Read together, so what they
+		 * share is read once. `newest` keeps only that many of the accepted ones.
+		 */
 		async getBoardStories(
 			since?: Date,
 			labelsRead?: Promise<Label[]>,
+			newest?: number,
 		): Promise<{ current: Story[]; icebox: Story[]; accepted: Story[] }> {
 			const readAccepted = (where: Prisma.StoryWhereInput) =>
 				prisma.story.findMany({
 					where: { projectId, state: 'accepted', ...where },
 					orderBy: [{ acceptedAt: 'desc' }, { updatedAt: 'desc' }],
+					take: newest,
 				})
 			const [open, ...accepted] = await Promise.all([
 				prisma.story.findMany({
@@ -541,7 +546,15 @@ export function createTrackerDb(
 					? [readAccepted({ acceptedAt: { gte: since } }), readAccepted({ acceptedAt: null, updatedAt: { gte: since } })]
 					: [readAccepted({})]),
 			])
-			const stories = await toListStories(prisma, [...open, ...accepted.flat()], labelsRead)
+			const acceptTime = (row: (typeof open)[number]) => (row.acceptedAt ?? row.updatedAt).getTime()
+			const acceptedRows =
+				newest === undefined
+					? accepted.flat()
+					: accepted
+							.flat()
+							.sort((a, b) => acceptTime(b) - acceptTime(a))
+							.slice(0, newest)
+			const stories = await toListStories(prisma, [...open, ...acceptedRows], labelsRead)
 			return {
 				current: stories.filter(s => isCurrentColumnState(s.state)),
 				icebox: stories.filter(s => s.state === 'unscheduled'),

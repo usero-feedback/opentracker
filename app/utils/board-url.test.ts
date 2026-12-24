@@ -1,10 +1,16 @@
 import { describe, expect, it } from 'vitest'
-import { needsBoardLoad, readBoardUrl, viewForStory, withEpic, withQuery, withStory, withView } from './board-url'
+import { needsBoardLoad, readBoardUrl, viewForStory, withDoneLimit, withEpic, withQuery, withStory, withView } from './board-url'
 
 describe('readBoardUrl', () => {
 	it('reads the view, epic and story, and falls back to the board', () => {
-		expect(readBoardUrl('')).toEqual({ view: 'current', epicId: null, story: null, query: '' })
-		expect(readBoardUrl('?view=done&story=7')).toEqual({ view: 'done', epicId: null, story: { number: 7 }, query: '' })
+		expect(readBoardUrl('')).toEqual({ view: 'current', epicId: null, story: null, query: '', doneLimit: 200 })
+		expect(readBoardUrl('?view=done&story=7&show=600')).toEqual({
+			view: 'done',
+			epicId: null,
+			story: { number: 7 },
+			query: '',
+			doneLimit: 600,
+		})
 		expect(readBoardUrl('?epic=e1')).toMatchObject({ view: 'epics', epicId: 'e1' })
 		expect(readBoardUrl('?view=nonsense').view).toBe('current')
 	})
@@ -41,6 +47,16 @@ describe('moving around', () => {
 		expect(withView('?view=done&story=7', 'current')).toBe('')
 		expect(withEpic('?view=epics&story=7', 'e1')).toBe('?epic=e1')
 		expect(withEpic('?epic=e1', null)).toBe('?view=epics')
+	})
+})
+
+describe('how much of Done shows', () => {
+	it('stays while a story or search is open, and goes with the view', () => {
+		expect(withDoneLimit('?view=done&story=7', 400)).toBe('?view=done&story=7&show=400')
+		expect(withStory('?view=done&show=400', 7)).toBe('?view=done&show=400&story=7')
+		expect(withView('?view=done&show=400&q=card', 'done')).toBe('?view=done&show=400')
+		expect(withView('?view=done&show=400', 'icebox')).toBe('?view=icebox')
+		expect(withEpic('?view=done&show=400', 'e1')).toBe('?epic=e1')
 	})
 })
 
@@ -81,5 +97,7 @@ describe('needsBoardLoad', () => {
 		expect(needs('', '?view=done')).toBe(true)
 		expect(needs('?epic=e1', '?epic=e2')).toBe(true)
 		expect(needs('', '?story=8')).toBe(true)
+		expect(needs('?view=done', '?view=done&show=400')).toBe(true)
+		expect(needs('?view=done&show=400', '?view=done')).toBe(false)
 	})
 })
