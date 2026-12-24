@@ -20,6 +20,7 @@ import { CloudflareWebAnalytics } from '~/components/CloudflareWebAnalytics'
 import { RootErrorBoundary } from '~/components/GeneralErrorBoundary'
 import { GoogleAnalytics } from '~/components/GoogleAnalytics'
 import { Toaster } from '~/components/ui/toaster'
+import { earlyBoards } from '~/live/early-boards'
 import { clearUserId, setUserId } from '~/utils/analytics'
 import { buildFrontendConfig } from '~/utils/frontendConfig'
 import { asPerson, getUser } from '~/utils/session.server'
@@ -115,6 +116,8 @@ export function Layout({ children }: { children: ReactNode }) {
 
 export default function App() {
 	const data = useLoaderData<typeof loader>()
+
+	useEffect(() => earlyBoards.signedInAs(data.user?.id ?? null), [data.user?.id])
 
 	// Set Google Analytics user ID when user is logged in
 	useEffect(() => {

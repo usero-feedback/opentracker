@@ -1,5 +1,6 @@
 import { Menu, Search } from 'lucide-react'
 import { useRef } from 'react'
+import { Link } from 'react-router'
 import { Wordmark } from '~/components/Wordmark'
 import { AddStoryRow } from './AddStoryRow'
 import { BoardViewerProvider } from './BoardAccess'
@@ -16,6 +17,9 @@ export interface OpeningProject {
 }
 
 const nothing = () => {}
+
+// The projects are still under the frame, scrolled as they were
+const BACK = { to: '/tracker?list', replace: true, preventScrollReset: true }
 
 // Rows the height of a story card, fading out: how many there will be isn't known yet
 function BlankStories() {
@@ -60,28 +64,33 @@ export function BoardFrame({ project }: { project: OpeningProject }) {
 						epicCount={readOnly ? undefined : null}
 					/>
 				</div>
-				<div inert className='flex-1 flex flex-col overflow-hidden'>
-					<div className='relative z-30 shrink-0'>
-						<div className='md:hidden flex items-center gap-3 px-3 py-2 border-b border-slate-700 bg-slate-900'>
-							<span className='p-1.5'>
-								<Menu className='h-5 w-5 text-slate-300' />
-							</span>
-							{readOnly && <Wordmark className='shrink-0 text-sm' />}
-							<span
-								className={
-									readOnly
-										? 'min-w-0 flex-1 truncate text-sm text-slate-400'
-										: 'min-w-0 flex-1 truncate text-sm font-semibold text-slate-100'
-								}
-							>
-								{name}
-							</span>
+				<div className='flex-1 flex flex-col overflow-hidden'>
+					{/* A phone has no sidebar, so its menu and name are the way back to the projects */}
+					<div className='md:hidden relative shrink-0'>
+						<div className='flex items-center gap-3 px-3 py-2 border-b border-slate-700 bg-slate-900'>
+							<Link {...BACK} className='-my-2 flex min-w-0 flex-1 items-center gap-3 self-stretch active:text-blue-400'>
+								<span className='p-1.5'>
+									<Menu aria-hidden className='h-5 w-5 text-slate-300' />
+								</span>
+								{readOnly && <Wordmark className='shrink-0 text-sm' />}
+								<span
+									className={
+										readOnly
+											? 'min-w-0 flex-1 truncate text-sm text-slate-400'
+											: 'min-w-0 flex-1 truncate text-sm font-semibold text-slate-100'
+									}
+								>
+									{name}
+								</span>
+							</Link>
 							{!isEmpty && (
 								<span className='-mr-1 p-2 text-slate-300'>
 									<Search className='h-4 w-4' />
 								</span>
 							)}
 						</div>
+					</div>
+					<div inert className='relative z-30 shrink-0 max-md:hidden'>
 						{!isEmpty && (
 							<SearchBox
 								search={{
@@ -107,7 +116,7 @@ export function BoardFrame({ project }: { project: OpeningProject }) {
 						<span className='flex-1 border-b-2 border-blue-500 px-2 py-2 text-slate-100'>Current / Backlog</span>
 						<span className='flex-1 px-2 py-2 text-slate-400'>Icebox</span>
 					</div>
-					<div className='flex-1 flex gap-2 overflow-hidden'>
+					<div inert className='flex-1 flex gap-2 overflow-hidden'>
 						<div className='flex-1 min-w-0 border-r-2 border-slate-700 flex flex-col bg-slate-900/50'>
 							<div className='flex h-11 shrink-0 items-center gap-2 px-3 border-b border-slate-700 bg-slate-900'>
 								<span className='hidden sm:inline text-sm font-semibold text-slate-200'>Current / Backlog</span>

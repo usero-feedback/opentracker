@@ -1,13 +1,11 @@
 import { useCallback, useContext, useEffect, useRef, type FocusEvent, type PointerEvent } from 'react'
 import { preloadModule } from 'react-dom'
 import { UNSAFE_FrameworkContext, useNavigation } from 'react-router'
-import { boardCache } from '~/live/board-cache'
+import { earlyBoards } from '~/live/early-boards'
 import { BOARD_ROUTE, fetchBoard } from '~/live/fetch-board'
 
 // Long enough that a pointer crossing the page starts nothing
 const HOVER_MS = 100
-// Long enough for a finger to turn out to be scrolling
-const TOUCH_MS = 50
 
 function savesData(): boolean {
 	const connection: unknown = 'connection' in navigator ? navigator.connection : null
@@ -18,19 +16,21 @@ interface BoardIntent {
 	onPointerEnter: (e: PointerEvent) => void
 	onPointerDown: (e: PointerEvent) => void
 	onPointerLeave: () => void
-	onPointerCancel: () => void
 	onFocus: (e: FocusEvent) => void
 	onBlur: () => void
 	onClick: () => void
 }
 
-/** Handlers for a link to a board, or what holds one: the board starts loading on hover, focus or press. */
-export function useBoardPrefetch(): (href: string) => BoardIntent {
+/**
+ * Handlers for a link into a board, or what holds one: the board starts loading on hover, focus or press.
+ * Not on touch, where a finger landing on a card is mostly scrolling.
+ */
+export function useBoardPrefetch(): (projectId: string) => BoardIntent {
 	const timer = useRef<ReturnType<typeof setTimeout>>(undefined)
 	const cancel = useCallback(() => clearTimeout(timer.current), [])
 	useEffect(() => cancel, [cancel])
 
-	// The same script opens every board, so it can be here before any of them is picked
+	// Not <PrefetchPageLinks>: it also runs the script, and reloads this page, again and again, if that fails
 	const manifest = useContext(UNSAFE_FrameworkContext)?.manifest
 	useEffect(() => {
 		const route = manifest?.routes[BOARD_ROUTE]
@@ -39,28 +39,28 @@ export function useBoardPrefetch(): (href: string) => BoardIntent {
 	}, [manifest])
 
 	const isOpening = useNavigation().state !== 'idle'
-	return href => {
-		const startIn = (ms: number) => {
+	return projectId => {
+		const path = `/tracker/${projectId}`
+		const start = () => {
 			cancel()
-			if (isOpening || savesData()) return
-			const start = () => boardCache.prefetch(href, signal => fetchBoard(href, signal))
-			if (ms === 0) start()
-			else timer.current = setTimeout(start, ms)
+			if (!isOpening && !savesData()) earlyBoards.prefetch(path, signal => fetchBoard(path, signal))
+		}
+		const startSoon = () => {
+			cancel()
+			timer.current = setTimeout(start, HOVER_MS)
 		}
 		return {
 			onPointerEnter: e => {
-				if (e.pointerType === 'mouse') startIn(HOVER_MS)
+				if (e.pointerType === 'mouse') startSoon()
 			},
 			onPointerDown: e => {
 				// Not for a click that opens a new tab or a menu
-				if (e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey) return
-				startIn(e.pointerType === 'touch' ? TOUCH_MS : 0)
+				if (e.pointerType === 'mouse' && e.button === 0 && !e.metaKey && !e.ctrlKey && !e.shiftKey) start()
 			},
 			onPointerLeave: cancel,
-			onPointerCancel: cancel,
 			// A press focuses the link too, and has already started
 			onFocus: e => {
-				if (e.target.matches(':focus-visible')) startIn(HOVER_MS)
+				if (e.target.matches(':focus-visible')) startSoon()
 			},
 			onBlur: cancel,
 			// The click loads it now, so a start still waiting would load it twice

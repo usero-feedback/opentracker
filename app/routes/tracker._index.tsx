@@ -157,7 +157,7 @@ export default function TrackerIndex() {
 						const { stats } = project
 						const href = `/tracker/${project.id}`
 						return (
-							<Link key={project.id} to={href} {...prefetchOn(href)} className='group block'>
+							<Link key={project.id} to={href} {...prefetchOn(project.id)} className='group block'>
 								<Card
 									className={cn(
 										'h-full cursor-pointer transition-colors duration-75',
@@ -253,7 +253,7 @@ export default function TrackerIndex() {
 																return (
 																	<div
 																		key={story.id}
-																		{...prefetchOn(href)}
+																		{...prefetchOn(project.id)}
 																		className={cn(PRESSED, openingHref === href && 'after:block')}
 																	>
 																		<StoryCard story={story} tasks={story.tasks} to={href} />
@@ -265,7 +265,7 @@ export default function TrackerIndex() {
 													{hidden > 0 && (
 														<Link
 															to={`/tracker/${project.id}`}
-															{...prefetchOn(`/tracker/${project.id}`)}
+															{...prefetchOn(project.id)}
 															className='block px-3 py-2 text-xs text-slate-400 hover:bg-slate-800/60 hover:text-slate-200 active:text-blue-400 transition-colors'
 														>
 															{hidden} more on the board

@@ -147,6 +147,8 @@ export function Sidebar({
 				) : (
 					<Link
 						to='/tracker?list'
+						replace={opening}
+						preventScrollReset={opening}
 						className='flex items-center gap-2 text-sm text-slate-400 hover:text-slate-200 active:text-blue-400 transition-colors group'
 					>
 						<FolderOpen className='h-4 w-4' />

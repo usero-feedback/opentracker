@@ -9,7 +9,7 @@ Shipped something people will notice? Add a line under today's date, newest date
 
 ## 2026-12-24
 
-- Boards open in under half a second instead of about 1.6, and show at once that they're opening.
+- Boards open more than twice as fast, and show at once that they're opening.
 
 ## 2026-12-23
 

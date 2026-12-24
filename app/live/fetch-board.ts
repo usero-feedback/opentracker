@@ -1,10 +1,22 @@
 import { UNSAFE_decodeViaTurboStream as decode } from 'react-router'
 import type { TrackerLoaderData } from '~/components/tracker/types'
+import { namesStory, parseStoryParam } from '~/utils/story-link'
 
 export const BOARD_ROUTE = 'routes/tracker.$projectId'
 
 const isBoard = (data: unknown): data is TrackerLoaderData =>
 	typeof data === 'object' && data !== null && 'currentStories' in data
+
+/** A plain board as a link into it asks for it, or null when only the server can tell. */
+export function boardAt(board: TrackerLoaderData, search: string): TrackerLoaderData | null {
+	const params = new URLSearchParams(search)
+	const story = parseStoryParam(params.get('story'))
+	params.delete('story')
+	if (params.size > 0) return null
+	if (story === null) return board
+	const linked = [...board.currentStories, ...board.iceboxStories, ...board.acceptedStories].find(namesStory(story))
+	return linked ? { ...board, linkedNumber: linked.number } : null
+}
 
 /**
  * The board's own data, as the router would ask for it. Not a fetcher: those follow redirects and show errors.
