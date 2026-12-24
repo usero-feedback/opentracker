@@ -3,8 +3,24 @@ import { LIST_WINDOW } from '~/utils/list-window'
 // Fixed locale so server and client render the same separator
 const count = new Intl.NumberFormat('en-US')
 
-export function ShowMore({ hidden, onShowMore, loading = false }: { hidden: number; onShowMore: () => void; loading?: boolean }) {
+export function ShowMore({
+	hidden,
+	onShowMore,
+	loading = false,
+}: {
+	hidden: number
+	/** null: the list is as long as it gets, and the rest is in search */
+	onShowMore: (() => void) | null
+	loading?: boolean
+}) {
 	if (hidden <= 0) return null
+	if (onShowMore === null) {
+		return (
+			<p className='border-t border-slate-700/50 px-3 py-2 text-xs text-slate-400'>
+				{count.format(hidden)} older {hidden === 1 ? 'story is' : 'stories are'} in search
+			</p>
+		)
+	}
 	const next = Math.min(hidden, LIST_WINDOW)
 	return (
 		<button

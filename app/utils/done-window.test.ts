@@ -49,6 +49,23 @@ describe('doneWindow', () => {
 		expect(windowOf({ 41: 10, 20: 5000, 19: 30 }, 400)).toMatchObject({ from: 20, newest: 400, hidden: 4640 })
 	})
 
+	it('adds at least 200 stories, or all that are left, each time it is asked for 200 past what is loaded', () => {
+		const boards: Array<Record<number, number>> = [
+			{ 41: 900, 40: 300, 39: 500 },
+			{ 40: 199, 39: 200, 38: 300, 37: 50 },
+			{ 41: 10, 20: 5000, 19: 30 },
+		]
+		for (const sizes of boards) {
+			const total = Object.values(sizes).reduce((sum, size) => sum + size, 0)
+			let loaded = total - windowOf(sizes).hidden
+			while (loaded < total) {
+				const next = total - windowOf(sizes, parseDoneLimit(String(loaded + 200))).hidden
+				expect(next - loaded).toBeGreaterThanOrEqual(Math.min(200, total - loaded))
+				loaded = next
+			}
+		}
+	})
+
 	it('shows more for every larger limit', () => {
 		const boards: Array<Record<number, number>> = [{ 40: 199, 39: 201, 38: 300 }, { 40: 199, 39: 200, 38: 300 }, { 40: 5000 }]
 		for (const sizes of boards) {

@@ -1987,12 +1987,16 @@ export default function Tracker() {
 													from={doneWindow?.from ?? null}
 													partialPoints={doneWindow?.points ?? {}}
 													showMore={
-														doneWindow &&
-														doneWindow.limit < DONE_LIMIT_MAX && (
+														doneWindow && (
 															<ShowMore
 																hidden={doneWindow.hidden}
 																loading={navigation.state === 'loading'}
-																onShowMore={() => boardUrl.showDone(doneWindow.limit + LIST_WINDOW)}
+																// From what is loaded: whole iterations often hold more than the limit asked for
+																onShowMore={
+																	doneWindow.limit < DONE_LIMIT_MAX
+																		? () => boardUrl.showDone((loadedDoneStories?.length ?? 0) + LIST_WINDOW)
+																		: null
+																}
 															/>
 														)
 													}
