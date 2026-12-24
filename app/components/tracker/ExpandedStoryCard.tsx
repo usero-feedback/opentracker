@@ -22,6 +22,7 @@ import { StoryLabels } from './StoryLabels'
 import { DraftNote } from './DraftNote'
 import { forgetStory, useKeptFocus, wasFocused } from './open-fields'
 import { fieldFetcherKey, useAutosaveField } from './use-autosave-field'
+import { useCommentFetcher } from './use-comment-fetcher'
 import { PivotalId } from './PivotalId'
 import { OwnersField, RequesterField } from './StoryPeople'
 import type { Story, StoryType, StoryState, Label } from './types'
@@ -73,6 +74,7 @@ export function ExpandedStoryDetails({ story, blocked, allLabels, onClose }: Exp
 	const description = useAutosaveField(story, 'description')
 	const storyType = useAutosaveField(story, 'storyType')
 	const state = useAutosaveField(story, 'state')
+	const { isClosing, isBusy, close } = useCommentFetcher(story.id)
 	const points = useAutosaveField(story, 'points')
 	const { pointValues, estimateBugsAndChores } = useBoardViewer()
 	const deadline = useAutosaveField(story, 'deadline')
@@ -102,7 +104,9 @@ export function ExpandedStoryDetails({ story, blocked, allLabels, onClose }: Exp
 	}, [blockedShown])
 
 	const type = asStoryType(storyType.value)
-	const shownState = asStoryState(state.value)
+	const shownState = isClosing ? 'closed' : asStoryState(state.value)
+	// An accepted story can't be closed
+	const pickableStates = STORY_STATES.filter(s => s !== 'closed' || (story.state !== 'accepted' && shownState !== 'accepted'))
 	const config = storyTypeConfig[type]
 	const Icon = config.icon
 
@@ -230,8 +234,8 @@ export function ExpandedStoryDetails({ story, blocked, allLabels, onClose }: Exp
 						type='button'
 						onClick={onClose}
 						className='h-8 w-8 inline-flex items-center justify-center text-slate-400 hover:text-slate-100 hover:bg-slate-700 rounded transition-colors focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-slate-400'
-						aria-label='Close story'
-						title='Close (Esc)'
+						aria-label='Collapse story'
+						title='Collapse (Esc)'
 					>
 						<X className='h-4 w-4' />
 					</button>
@@ -318,39 +322,48 @@ export function ExpandedStoryDetails({ story, blocked, allLabels, onClose }: Exp
 
 					<div className={rowClass}>
 						<span className={rowLabel}>State</span>
-						<Select
-							value={shownState}
-							onValueChange={v => {
-								if (v === 'accepted' && !confirmAcceptBlocked(blocked)) return
-								state.commit(v)
-							}}
-						>
-							<SelectTrigger
-								aria-label='State'
-								className={cn(
-									'h-9 w-32 text-xs border',
-									storyStateConfig[shownState].bgClass,
-									storyStateConfig[shownState].textClass,
-									'border-current/60',
-								)}
+						{story.state === 'closed' ? (
+							<span className='text-xs text-slate-300'>{storyStateConfig.closed.label}</span>
+						) : (
+							<Select
+								value={shownState}
+								onValueChange={v => {
+									if (isClosing) return
+									// Without what is typed in the comment box, which stays there
+									if (v === 'closed') return close('')
+									if (v === 'accepted' && !confirmAcceptBlocked(blocked)) return
+									state.commit(v)
+								}}
 							>
-								<SelectValue />
-							</SelectTrigger>
-							<SelectContent>
-								{STORY_STATES.map(stateKey => {
-									const stateConfig = storyStateConfig[stateKey]
-									return (
-										<SelectItem key={stateKey} value={stateKey}>
-											<div className='flex items-center gap-2'>
-												<span className={cn('w-2 h-2 rounded-full', stateConfig.dotClass)} />
-												{stateConfig.label}
-											</div>
-										</SelectItem>
-									)
-								})}
-							</SelectContent>
-						</Select>
-						<SaveMark status={state.status} error={state.error} field='State' />
+								<SelectTrigger
+									aria-label='State'
+									className={cn(
+										'h-9 w-32 text-xs border',
+										storyStateConfig[shownState].bgClass,
+										storyStateConfig[shownState].textClass,
+										'border-current/60',
+									)}
+								>
+									<SelectValue />
+								</SelectTrigger>
+								<SelectContent>
+									{pickableStates.map(stateKey => {
+										const stateConfig = storyStateConfig[stateKey]
+										// Not while another state saves, which the close would then refuse
+										const isOff = stateKey === 'closed' && (isBusy || state.status === 'saving')
+										return (
+											<SelectItem key={stateKey} value={stateKey} disabled={isOff}>
+												<div className='flex items-center gap-2'>
+													<span className={cn('w-2 h-2 rounded-full', stateConfig.dotClass)} />
+													{stateConfig.label}
+												</div>
+											</SelectItem>
+										)
+									})}
+								</SelectContent>
+							</Select>
+						)}
+						<SaveMark status={isClosing ? 'saving' : state.status} error={state.error} field='State' />
 					</div>
 
 					{type !== 'release' && (
@@ -413,7 +426,7 @@ export function ExpandedStoryDetails({ story, blocked, allLabels, onClose }: Exp
 
 					<RequesterField story={story} />
 					<OwnersField story={story} />
-					{shownState !== 'accepted' && <BlocksField storyId={story.id} />}
+					{shownState !== 'accepted' && story.state !== 'closed' && <BlocksField storyId={story.id} />}
 					{story.pivotalId !== null && (
 						<div className='flex items-center gap-2 border-t border-slate-700 px-3 py-2'>
 							<span className={rowLabel}>Pivotal id</span>
@@ -514,7 +527,7 @@ export function ExpandedStoryDetails({ story, blocked, allLabels, onClose }: Exp
 				</div>
 
 				{/* Comments - lazy-loaded when story is expanded */}
-				<CommentSection storyId={story.id} comments={story.comments} commentCount={story.commentCount} />
+				<CommentSection storyId={story.id} state={story.state} comments={story.comments} commentCount={story.commentCount} />
 
 				<StoryHistory storyId={story.id} />
 			</div>

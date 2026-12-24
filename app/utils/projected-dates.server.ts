@@ -2,7 +2,7 @@ import type { PrismaClient } from '@prisma/client'
 import { epicProjections, planIterations, projectedDates, type EpicProjection } from './iteration-planning'
 import { computeVelocity, type IterationCalendar } from './iterations'
 import { CALENDAR_SELECT, countedPoints, projectCalendar } from './project-settings'
-import { CURRENT_COLUMN_STATES } from './story-position'
+import { CURRENT_COLUMN_STATES, SETTLED_STATES } from './story-position'
 import { createTrackerDb, type StoryState, type StoryType } from './tracker-db.server'
 
 /** The velocity the board plans with: set by hand, else computed from the points accepted. */
@@ -65,7 +65,7 @@ export async function loadEpicProjections(prisma: PrismaClient, projectId: strin
 	const [{ stories, accepted, options }, links] = await Promise.all([
 		loadPlan(prisma, projectId),
 		prisma.storyLabel.findMany({
-			where: { label: { projectId, epic: { isNot: null } }, story: { state: { not: 'accepted' } } },
+			where: { label: { projectId, epic: { isNot: null } }, story: { state: { notIn: [...SETTLED_STATES] } } },
 			select: { storyId: true, labelId: true },
 		}),
 	])
@@ -76,7 +76,7 @@ export async function loadEpicProjections(prisma: PrismaClient, projectId: strin
 		else labelsByStory.set(storyId, [{ id: labelId }])
 	}
 	const planned = stories.map(story => ({ ...story, labels: labelsByStory.get(story.id) ?? [] }))
-	// What isn't planned or accepted is in the icebox
+	// What isn't planned, accepted or closed is in the icebox
 	for (const { id } of stories) labelsByStory.delete(id)
 	const icebox = [...labelsByStory.values()].map(labels => ({ labels }))
 	return epicProjections(planIterations(planned, accepted, options), icebox)

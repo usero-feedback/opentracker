@@ -70,6 +70,13 @@ export const storyStateConfig: Record<
 		borderClass: 'border-red-500/30',
 		dotClass: 'bg-red-600',
 	},
+	closed: {
+		label: 'Closed',
+		bgClass: 'bg-slate-700',
+		textClass: 'text-slate-300',
+		borderClass: 'border-slate-600',
+		dotClass: 'bg-slate-700',
+	},
 }
 
 /** How a state looks. One a newer version saved is shown by its own name, since a card that throws takes the whole board with it. */
@@ -88,6 +95,7 @@ export const stateTransitions: Record<StoryState, string[]> = {
 	delivered: ['accept', 'reject'],
 	rejected: ['restart'],
 	accepted: [],
+	closed: [],
 }
 
 // Check if a transition is valid
@@ -113,6 +121,7 @@ export function getStateButton(
 		case 'rejected':
 			return { label: 'Restart', action: 'restart', variant: 'restart' }
 		case 'accepted':
+		case 'closed':
 			return null
 	}
 }

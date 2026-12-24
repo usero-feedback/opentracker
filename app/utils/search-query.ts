@@ -23,6 +23,8 @@ export interface SearchQuery {
 	root: SearchNode | null
 	/** Accepted stories count too: includedone:true or state:accepted */
 	includeDone: boolean
+	/** Closed stories count too: only state:closed asks for them, since they aren't done */
+	includeClosed: boolean
 	/** The whole query is one id, as in "#187000109", with or without includedone */
 	id: string | null
 }
@@ -72,6 +74,7 @@ const STATES: Record<string, StoryState> = {
 	delivered: 'delivered',
 	accepted: 'accepted',
 	rejected: 'rejected',
+	closed: 'closed',
 }
 
 const TYPES: Record<string, StoryType> = { feature: 'feature', bug: 'bug', chore: 'chore', release: 'release' }
@@ -99,6 +102,7 @@ const withoutStars = (value: string) => value.replace(/^\*+|\*+$/g, '')
 class Parser {
 	private at = 0
 	includeDone = false
+	includeClosed = false
 
 	constructor(private readonly input: string) {}
 
@@ -167,6 +171,7 @@ class Parser {
 			case 'state': {
 				const states = listOf(value, item => lookUp(STATES, item.toLowerCase()))
 				if (states?.includes('accepted') && !negated) this.includeDone = true
+				if (states?.includes('closed') && !negated) this.includeClosed = true
 				return states && { kind: 'state', states }
 			}
 			case 'type': {
@@ -238,7 +243,13 @@ export function parseSearch(input: string): SearchQuery {
 	const parser = new Parser(cleaned)
 	const root = parser.group(false, false)
 	const alone = cleaned.replace(/(?<!\S)includedone:(?:true|false)(?!\S)/gi, '')
-	return { root, includeDone: parser.includeDone, id: idInSearch(alone) }
+	return { root, includeDone: parser.includeDone, includeClosed: parser.includeClosed, id: idInSearch(alone) }
+}
+
+/** The same search among closed stories. At the end, where it narrows an OR as a whole; a quote left open would swallow it. */
+export function amongClosed(input: string): string {
+	const isQuoteOpen = (input.match(/["“”„]/g) ?? []).length % 2 === 1
+	return `${input}${isQuoteOpen ? '"' : ''} state:closed`
 }
 
 /** Whether there is anything to look for yet. */

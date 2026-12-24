@@ -21,6 +21,7 @@ const ALL: readonly Example[] = [
 	{ type: 'no:owner', finds: 'Without an owner. Also label, epic or comment' },
 	{ type: 'id:12,187000109', finds: 'Numbers here or old Pivotal ids' },
 	{ type: 'includedone:true', finds: 'Accepted stories too' },
+	{ type: 'state:closed', finds: 'Closed stories' },
 ]
 
 /** label:billing, or label:"past due" when the name needs quotes. */

@@ -432,6 +432,8 @@ interface EpicsViewProps {
 	renderStory: (story: Story) => ReactNode
 	/** Live reloads wait while an epic is being dragged */
 	onDragging: (dragging: boolean) => void
+	/** The open story, once someone has closed it */
+	closedStory: ReactNode
 }
 
 export function EpicsView({
@@ -445,6 +447,7 @@ export function EpicsView({
 	acceptedLoaded,
 	renderStory,
 	onDragging,
+	closedStory,
 }: EpicsViewProps) {
 	const { readOnly } = useBoardViewer()
 	const orderFetcher = useFetcher({ key: 'epic-order' })
@@ -513,6 +516,7 @@ export function EpicsView({
 				<span className='text-xs text-slate-500'>{epics.length}</span>
 			</div>
 			<div className='flex-1 overflow-y-auto'>
+				{closedStory}
 				<DndContext
 					id='epics-dnd'
 					sensors={sensors}

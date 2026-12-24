@@ -16,9 +16,9 @@ export const loader = async ({ params, request, context }: LoaderFunctionArgs) =
 	)
 	if (!project) return new Response('Project not found', { status: 404 })
 
-	// Estimated stories outside the icebox, plus releases for the release line
+	// Estimated stories outside the icebox and not closed, plus releases for the release line
 	const rows = await prisma.story.findMany({
-		where: { projectId, state: { not: 'unscheduled' }, OR: [{ points: { not: null } }, { type: 'release' }] },
+		where: { projectId, state: { notIn: ['unscheduled', 'closed'] }, OR: [{ points: { not: null } }, { type: 'release' }] },
 		select: {
 			title: true,
 			type: true,

@@ -5,6 +5,7 @@ import { iterationEndDate, iterationStartDate, type IterationCalendar } from '..
 import { listMembers } from '../members.server'
 import { OWNERS_INCLUDE } from '../owners.server'
 import { storyLink } from '../story-link'
+import { isSettled } from '../story-position'
 import { escapeFormula } from './csv'
 
 export interface ExportStory {
@@ -49,9 +50,11 @@ export function toCsv(rows: string[][]): string {
 
 const day = (date: Date) => date.toISOString().slice(0, 10)
 
-/** Board order: Current, then the icebox, then Done oldest accept first; the importer rebuilds positions from this order. */
+const COLUMNS: Record<string, number | undefined> = { unscheduled: 1, accepted: 2, closed: 3 }
+
+/** Board order: Current, the icebox, Done oldest accept first, then closed; the importer rebuilds positions from this order. */
 function boardOrder(stories: ExportStory[]): ExportStory[] {
-	const column = (s: ExportStory) => (s.state === 'unscheduled' ? 1 : s.state === 'accepted' ? 2 : 0)
+	const column = (s: ExportStory) => COLUMNS[s.state] ?? 0
 	const acceptedTime = (s: ExportStory) => s.acceptedAt?.getTime() ?? 0
 	return [...stories].sort(
 		(a, b) =>
@@ -66,7 +69,7 @@ function blockersOf(story: ExportStory): Array<[blocker: string, status: string]
 	const note: Array<[string, string]> = story.blockedReason === null ? [] : [[story.blockedReason, 'unresolved']]
 	const waiting = (story.blockers ?? []).map((b): [string, string] => [
 		`#${b.number}`,
-		b.state === 'accepted' ? 'resolved' : 'unresolved',
+		isSettled(b.state) ? 'resolved' : 'unresolved',
 	])
 	return [...note, ...waiting]
 }
@@ -118,6 +121,7 @@ export function exportPivotalCsv(project: ExportProject, stories: ExportStory[])
 			story.type,
 			story.points === null ? '' : String(story.points),
 			story.priority ? 'p1 - High' : '',
+			// Pivotal had no closed; ours says so plainly, and reads it back
 			story.state,
 			story.createdAt.toISOString(),
 			story.acceptedAt?.toISOString() ?? '',

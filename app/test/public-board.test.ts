@@ -135,6 +135,8 @@ function payloads(): Record<string, Record<string, unknown>> {
 		reorder: { type: 'reorder', storyId, order: 5, column: 'icebox' },
 		setVelocity: { type: 'setVelocity', velocity: 3 },
 		addComment: { type: 'addComment', storyId, content: 'Spam' },
+		close: { type: 'close', storyId, content: 'Spam' },
+		reopen: { type: 'reopen', storyId },
 		setPublic: { type: 'setPublic', isPublic: false },
 		setBlocked: { type: 'setBlocked', storyId, reason: 'Vandalised' },
 		addBlocker: { type: 'addBlocker', storyId, blocker: '1' },

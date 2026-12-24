@@ -11,10 +11,12 @@ import {
 	groupIn,
 	isWorkInProgress,
 	MIN_GAP,
+	SETTLED_STATES,
 	type BoardColumn,
 	type Drop,
 	type DropPlacement,
 } from './story-position'
+import { REOPEN_FIRST } from './story-state'
 import type { createTrackerDb, StoryState } from './tracker-db.server'
 
 type TrackerDb = Pick<ReturnType<typeof createTrackerDb>, 'getStoryState' | 'reorderStory' | 'makeRoomBetween' | 'recordMove'>
@@ -41,14 +43,14 @@ export type PlacedStory =
 			/** Whether that is where it was asked to go */
 			exact: boolean
 	  }
-	| { ok: false; error: string; reason: 'missing' | 'accepted' | 'elsewhere' | 'busy' }
+	| { ok: false; error: string; reason: 'missing' | 'accepted' | 'closed' | 'elsewhere' | 'busy' }
 
 // Each pass reads the board again, after making room or after someone else got in the way
 const ATTEMPTS = 12
 
 async function openStories(prisma: PrismaClient, projectId: string): Promise<OpenStory[]> {
 	const rows = await prisma.story.findMany({
-		where: { projectId, state: { not: 'accepted' } },
+		where: { projectId, state: { notIn: [...SETTLED_STATES] } },
 		select: { id: true, number: true, position: true, state: true },
 	})
 	return rows.map(row => ({ ...row, state: row.state as StoryState })).sort(compareCurrentOrder)
@@ -93,9 +95,12 @@ async function findPlace(
 	const notOpen = async (storyId: string): Promise<PlacedStory> => {
 		const found = await db.getStoryState(storyId)
 		if (!found) return { ok: false, reason: 'missing', error: `Story ${storyId} not found in project ${projectId}.` }
-		if (storyId === id) return { ok: false, reason: 'accepted', error: 'Accepted stories cannot be moved.' }
-		const error = `Story ${storyId} is accepted, so it is not in the backlog or icebox. Pick another one.`
-		return { ok: false, reason: 'accepted', error }
+		const reason = found.state === 'closed' ? 'closed' : 'accepted'
+		if (storyId === id) {
+			return { ok: false, reason, error: reason === 'closed' ? REOPEN_FIRST : 'Accepted stories cannot be moved.' }
+		}
+		const error = `Story ${storyId} is ${reason}, so it is not in the backlog or icebox. Pick another one.`
+		return { ok: false, reason, error }
 	}
 	for (let attempt = 0; attempt < ATTEMPTS; attempt++) {
 		const open = await openStories(prisma, projectId)
@@ -134,8 +139,9 @@ async function findPlace(
 			}
 			const moved = await db.reorderStory(id, position, column)
 			if ('error' in moved) {
-				const reason = moved.status === 404 ? 'missing' : moved.status === 400 ? 'accepted' : 'busy'
-				return { ok: false, reason, error: moved.error }
+				// Accepted or closed since the read: the next pass finds it gone and says which
+				if (moved.status === 400) continue
+				return { ok: false, reason: moved.status === 404 ? 'missing' : 'busy', error: moved.error }
 			}
 			if (own !== -1 && columnOfState(moved.from) === column) {
 				saved.move ??= {

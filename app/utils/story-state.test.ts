@@ -24,6 +24,11 @@ function fakeDb() {
 		deliverStory: record('deliverStory'),
 		acceptStory: record('acceptStory'),
 		rejectStory: record('rejectStory'),
+		closeStory: async (...args) => {
+			await record('closeStory')(...args)
+			return 'ok'
+		},
+		reopenStory: record('reopenStory'),
 	}
 	return { db, calls }
 }
@@ -58,6 +63,14 @@ describe('applyStoryState', () => {
 		expect(await run(current('delivered'), 'rejected')).toEqual([['rejectStory']])
 		expect(await run(current('rejected'), 'started')).toEqual([['startStory']])
 		expect(await run(current('started'), 'unstarted')).toEqual([['updateStoryFields', { state: 'unstarted' }]])
+	})
+
+	it('closes from anywhere, and leaves closed only by reopening, never straight to accepted', async () => {
+		expect(await run(icebox, 'closed')).toEqual([['closeStory']])
+		expect(await run(current('started'), 'closed')).toEqual([['closeStory']])
+		expect(await run(current('closed'), 'unscheduled')).toEqual([['reopenStory', 'unscheduled']])
+		expect(await run(current('closed'), 'unstarted')).toEqual([['reopenStory', 'unstarted']])
+		expect(await run(current('closed'), 'accepted')).toEqual([])
 	})
 
 	it('is a no-op for the same state, and repairs a story that broke the invariant', async () => {

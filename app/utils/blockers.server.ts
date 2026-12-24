@@ -3,11 +3,12 @@ import { MAX_BLOCKERS, storyName, waitChain, waitsOf, type StoryBlocker, type Wa
 import { readChunks } from './id-chunks'
 import type { StoryChange } from './story-events.server'
 import type { StoryParam } from './story-link'
+import { SETTLED_STATES } from './story-position'
 import type { StoryState } from './tracker-db.server'
 
 /** A blocker still in the way. The project is checked on both, as a move by an older version leaves its rows behind. */
 export function openBlocker(projectId: string): Prisma.StoryBlockerWhereInput {
-	return { projectId, blocker: { projectId, state: { not: 'accepted' } } }
+	return { projectId, blocker: { projectId, state: { notIn: [...SETTLED_STATES] } } }
 }
 
 /** Stories nothing blocks: no note, and no open blocker. */
@@ -129,7 +130,7 @@ async function loopRefusal(
 
 /**
  * Checks a change to what a story waits for, writing nothing: every id must be a story in this project, never the story itself,
- * and never one that already waits for it. Accepted blockers count for loops too, since leaving accepted opens them again.
+ * and never one that already waits for it. Accepted and closed blockers count for loops too, since undoing either opens them again.
  */
 export async function planBlockers(
 	prisma: PrismaClient,

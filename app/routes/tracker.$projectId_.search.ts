@@ -37,7 +37,10 @@ export const loader = async ({ params, request, context }: LoaderFunctionArgs): 
 	const limit = checkRateLimit(`search:${user?.id ?? clientIp(request)}`, SEARCHES_PER_MINUTE)
 	if (!limit.allowed) return { query, error: `Too many searches. Try again in ${limit.retryAfterSeconds}s.` }
 
-	const { ok, ...answer } = await searchStories(prisma, projectId, query, { access, userId: user?.id ?? null }, { limit: ROWS })
+	// A tab opened before stories could close doesn't ask for them, and would break drawing one
+	const filter = new URL(request.url).searchParams.has('closed') ? {} : { state: { not: 'closed' } }
+	const who = { access, userId: user?.id ?? null }
+	const { ok, ...answer } = await searchStories(prisma, projectId, query, who, { filter, limit: ROWS })
 	return { query, ...answer }
 }
 

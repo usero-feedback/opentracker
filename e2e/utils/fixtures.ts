@@ -24,6 +24,9 @@ const isPageLoad = (r: Request): boolean => r.method() === 'GET' && r.url().incl
 // The same, leaving out a reload of just the session
 export const isBoardLoad = (r: Request): boolean => isPageLoad(r) && new URL(r.url()).searchParams.get('_routes') !== 'root'
 
+// Where to click a card to open it: the middle of an unestimated icebox card is its buttons
+export const ON_TITLE = { position: { x: 70, y: 16 } }
+
 // Resolves once a board action of this type, with this in its JSON, has been saved and the loader has revalidated
 export function boardActionSaved(page: Page, type: string, having = ''): Promise<void> {
 	const isAction = (method: string, body: string | null) => {

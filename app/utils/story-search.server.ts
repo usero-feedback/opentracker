@@ -9,7 +9,7 @@ import { emailName } from './person-name'
 import { loadTeam } from './team-names.server'
 import { storyIdsForEach } from './pivotal-id.server'
 import { parseSearch, searchTerms, type SearchNode, type SearchQuery, type SearchTerm } from './search-query'
-import { compareCurrentOrder, comparePosition, CURRENT_COLUMN_STATES } from './story-position'
+import { compareCurrentOrder, comparePosition, CURRENT_COLUMN_STATES, type SETTLED_STATES } from './story-position'
 import type { StoryState } from './tracker-db.server'
 
 type Where = Prisma.StoryWhereInput
@@ -22,13 +22,15 @@ export interface SearchRow {
 }
 
 export interface SearchPage {
-	/** In board order: Current, Backlog, Icebox, then Done newest first */
+	/** In board order: Current, Backlog, Icebox, then Done newest first, then closed ones, last changed first */
 	rows: SearchRow[]
 	total: number
 	/** Stories the whole query names by id; they come first */
 	named: string[]
 	/** Accepted stories that match too, but were not asked for */
 	acceptedToo: number
+	/** The same for closed ones */
+	closedToo: number
 }
 
 export type SearchAnswer = ({ ok: true } & SearchPage) | { ok: false; error: string }
@@ -379,11 +381,18 @@ function wordScans(node: SearchNode | null, alone = false): number {
 	return alone && node.kind === 'text' ? 1 : 0
 }
 
-/** Every term must match and one of them rules accepted stories out, so there are none to count. */
-const onlyOpen = (root: SearchNode | null): boolean =>
+type Settled = (typeof SETTLED_STATES)[number]
+
+/** Every term must match and one of them rules this state out, so there are none to count. */
+const rulesOut = (root: SearchNode | null, state: Settled): boolean =>
 	(root?.kind === 'and' ? root.nodes : [root]).some(
-		term => term?.kind === 'mywork' || (term?.kind === 'state' && !term.states.includes('accepted')),
+		term => term?.kind === 'mywork' || (term?.kind === 'state' && !term.states.includes(state)),
 	)
+
+const NEWEST_FIRST: Record<Settled, Prisma.StoryOrderByWithRelationInput[]> = {
+	accepted: [{ acceptedAt: 'desc' }, { number: 'desc' }],
+	closed: [{ updatedAt: 'desc' }, { number: 'desc' }],
+}
 
 /** One page of the stories in a project that match a search, for the board, MCP and REST; the caller has checked access. */
 export async function searchStories(
@@ -394,7 +403,7 @@ export async function searchStories(
 	{ filter = {}, state, limit, offset = 0 }: { filter?: Where; state?: StoryState; limit: number; offset?: number },
 ): Promise<SearchAnswer> {
 	const query = parseSearch(text)
-	if (query.root === null && !query.includeDone) return { ok: true, rows: [], total: 0, named: [], acceptedToo: 0 }
+	if (query.root === null && !query.includeDone) return { ok: true, rows: [], total: 0, named: [], acceptedToo: 0, closedToo: 0 }
 	if (idsIn(query).length > MAX_IDS || wordScans(query.root) > MAX_WORD_SCANS) return { ok: false, error: TOO_MUCH }
 	const names = await lookUpNames(prisma, projectId, who, query)
 
@@ -405,31 +414,38 @@ export async function searchStories(
 		{ id: { notIn: lead } },
 		query.root === null ? {} : whereNode(query.root, term => whereTerm(term, names, projectId, who.access)),
 	]
-	// An id finds its story accepted or not; other accepted stories only when asked for
-	const includeDone = query.includeDone || state === 'accepted'
+	// An id finds its story accepted, closed or not; others in those states only when asked for
+	const asked: Record<Settled, boolean> = {
+		accepted: query.includeDone || state === 'accepted',
+		closed: query.includeClosed || state === 'closed',
+	}
 	const byId = searchTerms(query.root).flatMap(({ term, negated }) =>
 		term.kind === 'id' && !negated ? term.ids.flatMap(id => names.stories.get(id) ?? []) : [],
 	)
-	const accepted: Where = { state: 'accepted' }
 	// The largest statement below names the ids a second time
-	if (isTooMuch([...matches, accepted, { id: { in: byId } }])) return { ok: false, error: TOO_MUCH }
+	if (isTooMuch([...matches, { state: 'accepted' }, { id: { in: byId } }])) return { ok: false, error: TOO_MUCH }
 
-	const shownDone: Where | null = includeDone
-		? { AND: [...matches, accepted] }
-		: byId.length > 0
-			? { AND: [...matches, accepted, { id: { in: byId } }] }
-			: null
-	const countsDone = !includeDone && state === undefined && !onlyOpen(query.root)
-
-	const count = (where: Where) => prisma.story.count({ where })
-	const [leadRows, open, doneTotal, acceptedToo] = await Promise.all([
+	const shownWhere = (settled: Settled): Where | null =>
+		asked[settled]
+			? { AND: [...matches, { state: settled }] }
+			: byId.length > 0
+				? { AND: [...matches, { state: settled }, { id: { in: byId } }] }
+				: null
+	const count = (where: Where | null) => (where ? prisma.story.count({ where }) : 0)
+	const countUnasked = (settled: Settled) =>
+		asked[settled] || state !== undefined || rulesOut(query.root, settled)
+			? 0
+			: count({ AND: [...matches, { state: settled }, { id: { notIn: byId } }] })
+	const [leadRows, open, acceptedTotal, closedTotal, acceptedToo, closedToo] = await Promise.all([
 		lead.length === 0 ? [] : prisma.story.findMany({ where: { AND: [...base, { id: { in: lead } }] }, select: ROW }),
 		prisma.story.findMany({
 			where: { AND: [...matches, { state: { in: [...CURRENT_COLUMN_STATES, 'unscheduled'] } }] },
 			select: ROW,
 		}),
-		shownDone ? count(shownDone) : 0,
-		countsDone ? count({ AND: [...matches, accepted, { id: { notIn: byId } }] }) : 0,
+		count(shownWhere('accepted')),
+		count(shownWhere('closed')),
+		countUnasked('accepted'),
+		countUnasked('closed'),
 	])
 	const rowsOf = (stories: typeof open) => stories.map(s => ({ ...s, state: s.state as StoryState }))
 	const openRows = rowsOf(open)
@@ -438,22 +454,24 @@ export async function searchStories(
 		...openRows.filter(s => s.state !== 'unscheduled').sort(compareCurrentOrder),
 		...openRows.filter(s => s.state === 'unscheduled').sort(comparePosition),
 	]
-	const page = head.slice(offset, offset + limit)
-	const donePage =
-		shownDone && doneTotal > 0 && page.length < limit
-			? await prisma.story.findMany({
-					where: shownDone,
-					select: ROW,
-					orderBy: [{ acceptedAt: 'desc' }, { number: 'desc' }],
-					skip: Math.max(0, offset - head.length),
-					take: limit - page.length,
-				})
-			: []
+	// Where each kind starts is known from the counts, so their pages are read together
+	const pageOf = (settled: Settled, before: number, total: number) => {
+		const where = shownWhere(settled)
+		const skip = Math.max(0, offset - before)
+		const take = Math.min(offset + limit - before, total) - skip
+		return where && take > 0 ? prisma.story.findMany({ where, select: ROW, orderBy: NEWEST_FIRST[settled], skip, take }) : []
+	}
+	const [accepted, closed] = await Promise.all([
+		pageOf('accepted', head.length, acceptedTotal),
+		pageOf('closed', head.length + acceptedTotal, closedTotal),
+	])
+	const page = [...head.slice(offset, offset + limit), ...rowsOf(accepted), ...rowsOf(closed)]
 	return {
 		ok: true,
-		rows: [...page, ...rowsOf(donePage)].map(({ id, number, title, state }) => ({ id, number, title, state })),
-		total: head.length + doneTotal,
+		rows: page.map(({ id, number, title, state }) => ({ id, number, title, state })),
+		total: head.length + acceptedTotal + closedTotal,
 		named: leadRows.map(s => s.id),
 		acceptedToo,
+		closedToo,
 	}
 }

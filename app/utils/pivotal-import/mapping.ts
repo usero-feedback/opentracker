@@ -5,6 +5,7 @@ import { importedPivotalId, pivotalIdArg } from '../pivotal-id'
 import { matchesMember, MAX_OWNERS } from '../owners'
 import { isProofUrl } from '../proof-url'
 import { DEFAULT_POINT_SCALE, isOnScale, scaleValues, type PointScale } from '../project-settings'
+import { columnOfState, isCurrentColumnState, isSettled } from '../story-position'
 import type { StoryState, StoryType } from '../tracker-db.server'
 import { rewriteStoryLinks } from './links'
 import type { PivotalStory } from './pivotal'
@@ -155,7 +156,7 @@ type PivotalBlocker = PivotalStory['blockers'][number]
 function splitBlockers(
 	number: number,
 	blockers: readonly PivotalBlocker[],
-	storyOf: (fileId: string) => { number: number; isAccepted: boolean } | undefined,
+	storyOf: (fileId: string) => { number: number; isSettled: boolean } | undefined,
 	waits: Map<number, number[]>,
 ): { blockedBy: number[]; rest: PivotalBlocker[] } {
 	const blockedBy: number[] = []
@@ -164,8 +165,8 @@ function splitBlockers(
 	for (const blocker of blockers) {
 		const id = STORY_BLOCKER.exec(blocker.text.trim())?.[1]
 		const story = id === undefined ? undefined : storyOf(id)
-		// Marked resolved by hand before that story was accepted: here it would block again
-		if (!story || (blocker.resolved && !story.isAccepted)) rest.push(blocker)
+		// Marked resolved by hand before that story was accepted or closed: here it would block again
+		if (!story || (blocker.resolved && !story.isSettled)) rest.push(blocker)
 		else if (blockedBy.includes(story.number)) continue
 		// Also when it is the story itself
 		else if (blockedBy.length >= MAX_BLOCKERS || waitChain(waits, story.number, number)) rest.push(blocker)
@@ -251,7 +252,7 @@ export function pivotalVelocity(
 ): number | null {
 	const accepted = stories.filter(s => s.state === 'accepted' && s.iteration !== null)
 	if (accepted.length === 0) return null
-	const inProgress = stories.filter(s => s.state !== 'accepted' && s.state !== 'unscheduled' && s.iteration !== null)
+	const inProgress = stories.filter(s => isCurrentColumnState(s.state) && s.iteration !== null)
 	const current = Math.min(...inProgress.map(s => s.iteration ?? Infinity))
 	const lastAccepted = Math.max(...accepted.map(s => s.iteration ?? 0))
 	const firstAccepted = Math.min(...accepted.map(s => s.iteration ?? 0))
@@ -308,12 +309,12 @@ export function buildImportPlan(pivotal: PivotalStory[], now = new Date(), membe
 		if (!numberByFileId.has(story.id)) numberByFileId.set(story.id, i + 1)
 	})
 	const refs = storyRefs(numberByFileId)
-	const acceptedNumbers = new Set(
-		storyRows.flatMap(({ story, fileIndex }) => (story.state === 'accepted' ? (numberByRow.get(fileIndex) ?? []) : [])),
+	const settledNumbers = new Set(
+		storyRows.flatMap(({ story, fileIndex }) => (isSettled(story.state) ? (numberByRow.get(fileIndex) ?? []) : [])),
 	)
 	const storyOf = (fileId: string) => {
 		const number = numberByFileId.get(fileId)
-		return number === undefined ? undefined : { number, isAccepted: acceptedNumbers.has(number) }
+		return number === undefined ? undefined : { number, isSettled: settledNumbers.has(number) }
 	}
 	const waits = new Map<number, number[]>()
 
@@ -375,7 +376,7 @@ export function buildImportPlan(pivotal: PivotalStory[], now = new Date(), membe
 	})
 
 	// Board order: the icebox and Current keep the export's order (Current sorted by Pivotal iteration first), Done by accept date
-	const column = (state: StoryState) => (state === 'unscheduled' ? 'icebox' : state === 'accepted' ? 'done' : 'current')
+	const column = (state: StoryState) => columnOfState(state) ?? (state === 'accepted' ? 'done' : 'closed')
 	const byColumn = (name: string) => mapped.filter(m => column(m.importStory.state) === name)
 	const current = byColumn('current').sort(
 		(a, b) => (a.story.iteration ?? Infinity) - (b.story.iteration ?? Infinity) || a.fileIndex - b.fileIndex,
@@ -383,7 +384,9 @@ export function buildImportPlan(pivotal: PivotalStory[], now = new Date(), membe
 	const done = byColumn('done').sort(
 		(a, b) => (a.importStory.acceptedAt ?? '').localeCompare(b.importStory.acceptedAt ?? '') || a.fileIndex - b.fileIndex,
 	)
-	for (const list of [byColumn('icebox'), current, done]) list.forEach((m, i) => (m.importStory.position = i))
+	// Closed ones after the icebox, where one that is reopened goes back to
+	for (const list of [[...byColumn('icebox'), ...byColumn('closed')], current, done])
+		list.forEach((m, i) => (m.importStory.position = i))
 
 	const calendar = pivotalCalendar(pivotal, now)
 	const velocity = pivotalVelocity(

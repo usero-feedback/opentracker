@@ -1,5 +1,4 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
-import { useFetcher } from 'react-router'
 import { Loader2, MessageSquare } from 'lucide-react'
 import { Textarea } from '~/components/ui/textarea'
 import { Button } from '~/components/ui/button'
@@ -11,17 +10,17 @@ import { afterSending, clearDraft, readDraft, writeDraft } from '~/utils/story-d
 import { useBoardPeople, useBoardViewer } from './BoardAccess'
 import { HoldTyping } from './HoldTyping'
 import { useKeptFocus } from './open-fields'
+import { useCommentFetcher } from './use-comment-fetcher'
 import { useComments } from './use-comments'
 import { UserAvatar, useCurrentUserName } from './UserAvatar'
-import type { Comment } from './types'
+import type { Comment, StoryState } from './types'
 
 interface CommentSectionProps {
 	storyId: string
+	state: StoryState
 	comments?: Comment[] // Optional - if undefined, comments will be lazy-loaded
 	commentCount: number // Always provided from the story's commentCount
 }
-
-type CommentsResponse = { success: true; comments: Comment[] } | { error: string }
 
 function formatRelativeTime(date: Date): string {
 	const now = new Date()
@@ -38,17 +37,20 @@ function formatRelativeTime(date: Date): string {
 	return new Date(date).toLocaleDateString('en-GB', { day: 'numeric', month: 'short' })
 }
 
-export function CommentSection({ storyId, comments: initialComments, commentCount }: CommentSectionProps) {
+export function CommentSection({ storyId, state: storyState, comments: initialComments, commentCount }: CommentSectionProps) {
 	const { readOnly } = useBoardViewer()
-	// Keyed, so a card that moves while a comment posts still hears the answer
-	const fetcher = useFetcher<CommentsResponse>({ key: `comment-${storyId}` })
+	const { fetcher, isClosing, isBusy, close } = useCommentFetcher(storyId)
 	const userId = useBoardPeople().me?.userId ?? null
 	const [newComment, setNewComment] = useState('')
-	const [error, setError] = useState<string | null>(null)
+	// A refusal that moves the card, as when someone accepted the story, still shows in its new place
+	const [error, setError] = useState<string | null>(() => (fetcher.data && 'error' in fetcher.data ? fetcher.data.error : null))
 	const [isCollapsed, setIsCollapsed] = useState(false)
 	const currentName = useCurrentUserName()
 	const box = useRef<HTMLTextAreaElement>(null)
 	useKeptFocus(`comment-${storyId}`, box, !isCollapsed)
+	useEffect(() => {
+		if (error !== null && document.activeElement === document.body) box.current?.focus()
+	}, [])
 
 	const write = (text: string) => {
 		setNewComment(text)
@@ -68,6 +70,8 @@ export function CommentSection({ storyId, comments: initialComments, commentCoun
 		if (state === 'submitting') {
 			const content = formData ? formDataToJson(formData).content : undefined
 			if (typeof content === 'string') posting.current = content
+			// The State picker closes too, and what an earlier try said is over
+			setError(null)
 			return
 		}
 		const sent = posting.current
@@ -92,10 +96,17 @@ export function CommentSection({ storyId, comments: initialComments, commentCoun
 
 	const handleSubmit = (e?: React.FormEvent) => {
 		e?.preventDefault()
-		if (!newComment.trim() || isSubmitting) return
+		if (!newComment.trim() || isBusy) return
 		setError(null)
 		posting.current = newComment.trim()
 		void fetcher.submit(jsonToFormData({ type: 'addComment', storyId, content: posting.current }), { method: 'POST' })
+	}
+
+	const handleClose = () => {
+		if (isBusy) return
+		setError(null)
+		posting.current = newComment.trim()
+		close(posting.current)
 	}
 
 	const handleKeyDown = (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
@@ -162,10 +173,11 @@ export function CommentSection({ storyId, comments: initialComments, commentCoun
 						<form onSubmit={handleSubmit} className='flex gap-3'>
 							<UserAvatar name={currentName} className='mt-1' />
 
-							<div className='flex-1'>
+							<div className='min-w-0 flex-1'>
 								<Textarea
 									ref={box}
 									value={newComment}
+									readOnly={isClosing}
 									onChange={e => {
 										write(e.target.value)
 										setError(null)
@@ -176,21 +188,32 @@ export function CommentSection({ storyId, comments: initialComments, commentCoun
 									rows={2}
 									aria-label='New comment'
 								/>
-								<div className='flex items-center justify-between mt-2'>
-									{error === null ? (
-										<span className='text-[10px] text-slate-500'>Cmd+Enter to submit</span>
-									) : (
-										<span role='alert' className='text-[11px] text-red-300'>
-											{error}
-										</span>
+								{error !== null && (
+									<p role='alert' className='mt-1.5 text-xs text-red-300'>
+										{error}
+									</p>
+								)}
+								{/* Apart from Comment, and at the left so its longer label moves nothing */}
+								<div className='mt-2 flex items-center gap-3'>
+									{storyState !== 'accepted' && storyState !== 'closed' && (
+										<button
+											type='button'
+											// Not disabled, which would drop the focus while it waits
+											aria-disabled={isBusy}
+											onClick={handleClose}
+											className='h-8 shrink-0 rounded-md border border-slate-600 px-3 text-xs font-medium text-slate-300 transition-colors hover:border-slate-400 hover:bg-slate-700 hover:text-slate-100 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-slate-300 aria-disabled:pointer-events-none aria-disabled:opacity-50 pointer-coarse:h-10'
+										>
+											{isClosing ? 'Closing...' : newComment.trim() ? 'Close with comment' : 'Close'}
+										</button>
 									)}
+									<span className='ml-auto hidden text-[10px] text-slate-500 @md:inline'>Cmd+Enter to comment</span>
 									<Button
 										type='submit'
 										size='sm'
-										disabled={!newComment.trim() || isSubmitting}
-										className='bg-blue-600 text-white hover:bg-blue-500 h-7 px-3 text-xs'
+										disabled={!newComment.trim() || isBusy}
+										className='h-8 bg-blue-600 px-3 text-xs text-white hover:bg-blue-500 pointer-coarse:h-10 @max-md:ml-auto'
 									>
-										{isSubmitting ? 'Posting...' : 'Comment'}
+										{isSubmitting && !isClosing ? 'Posting...' : 'Comment'}
 									</Button>
 								</div>
 							</div>

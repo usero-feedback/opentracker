@@ -329,7 +329,7 @@ describe('reorder_story under pressure', () => {
 			},
 		}
 		const result = await placeStory(prisma, racing, projectId, id, { placement: 'top', column: 'icebox' })
-		expect(result).toEqual({ ok: false, reason: 'accepted', error: 'Accepted stories cannot be moved' })
+		expect(result).toEqual({ ok: false, reason: 'accepted', error: 'Accepted stories cannot be moved.' })
 		expect(await prisma.story.findUniqueOrThrow({ where: { id } })).toMatchObject({ state: 'accepted', iteration: 1 })
 	})
 })

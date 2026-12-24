@@ -253,7 +253,7 @@ test.describe('Tracker board', () => {
 					.last()
 					.click()
 			const card = story(page, title)
-			await expect(card.getByRole('button', { name: 'Plan story' })).toBeVisible()
+			await expect(card.getByRole('button', { name: 'To backlog' })).toBeVisible()
 			const fits = () => card.evaluate(el => el.scrollWidth <= el.clientWidth)
 			expect(await fits(), `closed at ${width}`).toBe(true)
 			const text = await card.getByText(title, { exact: true }).evaluate(el => el.scrollWidth <= el.clientWidth)

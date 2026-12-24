@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { isSearch, parseSearch, SEARCH_MAX, searchTerms, type SearchNode } from './search-query'
+import { amongClosed, isSearch, parseSearch, SEARCH_MAX, searchTerms, type SearchNode } from './search-query'
 
 /** A query's tree in one line: and(...), or(...), !term. */
 function show(node: SearchNode | null): string {
@@ -39,6 +39,26 @@ describe('words and phrases', () => {
 		['*234* need*', 'and([234] [need])'],
 		['请求 платёж', 'and([请求] [платёж])'],
 	])('%s', (query, tree) => expect(read(query)).toBe(tree))
+})
+
+describe('closed stories', () => {
+	it('count only when a search names their state', () => {
+		const asks = (query: string) => {
+			const { includeDone, includeClosed } = parseSearch(query)
+			return { includeDone, includeClosed }
+		}
+		expect(asks('state:closed')).toEqual({ includeDone: false, includeClosed: true })
+		expect(asks('state:accepted,Closed')).toEqual({ includeDone: true, includeClosed: true })
+		expect(asks('includedone:true')).toEqual({ includeDone: true, includeClosed: false })
+		expect(asks('-state:closed')).toEqual({ includeDone: false, includeClosed: false })
+	})
+
+	it.each([
+		['card', 'and([card] state=closed)'],
+		['card OR cash', 'and(or([card] [cash]) state=closed)'],
+		['"past due', 'and([past due] state=closed)'],
+		['“past due', 'and([past due] state=closed)'],
+	])('%s, among closed ones', (query, tree) => expect(read(amongClosed(query))).toBe(tree))
 })
 
 describe('keywords, in every spelling Pivotal had', () => {

@@ -89,7 +89,7 @@ test.describe('Epics', () => {
 
 		// Work the story from inside the epic; accepting it fills the bar
 		const inEpic = billing.getByRole('button', { name: 'Story: Charge tax' })
-		await act(page, 'reorder', () => inEpic.getByRole('button', { name: 'Plan story' }).click())
+		await act(page, 'reorder', () => inEpic.getByRole('button', { name: 'To backlog' }).click())
 		await expect(
 			billing.getByRole('region', { name: 'Current / Backlog' }).getByRole('button', { name: 'Story: Charge tax' }),
 		).toBeFocused()

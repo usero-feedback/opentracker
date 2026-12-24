@@ -96,7 +96,7 @@ test.describe('An edit undone while its save is on the way', () => {
 		await description(page).blur()
 		await save.sent
 		await description(page).fill('Agreed text')
-		await page.getByRole('button', { name: 'Close story' }).click()
+		await page.getByRole('button', { name: 'Collapse story' }).click()
 		await expect(description(page)).toBeHidden()
 		const undone = boardActionSaved(page, 'update', '"description":"Agreed text"')
 		save.release()
@@ -119,7 +119,7 @@ test.describe('An edit undone while its save is on the way', () => {
 		await pick(/^2\b/)
 		await save.sent
 		await pick(/^1\b/)
-		await page.getByRole('button', { name: 'Close story' }).click()
+		await page.getByRole('button', { name: 'Collapse story' }).click()
 		await expect(points).toBeHidden()
 		const undone = boardActionSaved(page, 'update', '"points":"1"')
 		save.release()
@@ -141,7 +141,7 @@ test.describe('An edit undone while its save is on the way', () => {
 		await pick(/^2\b/)
 		await save.landed
 		await pick(/^1\b/)
-		await page.getByRole('button', { name: 'Close story' }).click()
+		await page.getByRole('button', { name: 'Collapse story' }).click()
 		await expect(points).toBeHidden()
 		await story(page, 'Checkout').click()
 		await expect.soft(points).toHaveText('1')
@@ -162,7 +162,7 @@ test.describe('An edit undone while its save is on the way', () => {
 		await title.blur()
 		await save.sent
 		await title.fill('Checkout')
-		await page.getByRole('button', { name: 'Close story' }).click()
+		await page.getByRole('button', { name: 'Collapse story' }).click()
 		await expect(title).toBeHidden()
 		await story(page, 'Checkout').click()
 		await expect.soft(title).toHaveValue('Checkout')
@@ -199,7 +199,7 @@ test.describe('Typing is never lost', () => {
 		await typeDescription(page, 'Typed, then reloaded')
 		await page.reload()
 		await waitForHydration(page)
-		if (!(await page.getByRole('button', { name: 'Close story' }).isVisible())) await story(page, 'Checkout').click()
+		if (!(await page.getByRole('button', { name: 'Collapse story' }).isVisible())) await story(page, 'Checkout').click()
 		await expect(page.getByText('Typed, then reloaded')).toBeVisible()
 		await expect.poll(async () => (await saved()).description).toBe('Typed, then reloaded')
 	})
@@ -212,7 +212,7 @@ test.describe('Typing is never lost', () => {
 		await page.route(/\/tracker\/[^/]+\.data/, route => (route.request().method() === 'POST' ? route.abort() : route.fallback()))
 		await typeDescription(page, 'Typed offline')
 		await comment(page).fill('Half a thought')
-		await page.getByRole('button', { name: 'Close story' }).click()
+		await page.getByRole('button', { name: 'Collapse story' }).click()
 		await expect(comment(page)).toBeHidden()
 		expect((await saved()).description).toBe('')
 
@@ -242,7 +242,7 @@ test.describe('Typing is never lost', () => {
 		await waitForHydration(page)
 		await story(page, 'Checkout').click()
 		await comment(page).fill('I think we should')
-		await page.getByRole('button', { name: 'Close story' }).click()
+		await page.getByRole('button', { name: 'Collapse story' }).click()
 		await story(page, 'Checkout').click()
 		await expect(comment(page)).toHaveValue('I think we should')
 		await page.goto('/tracker?list')
@@ -293,7 +293,7 @@ test.describe('Typing is never lost', () => {
 
 		// Leaving the field, the card or the page saves nothing over theirs
 		await description(page).blur()
-		await page.getByRole('button', { name: 'Close story' }).click()
+		await page.getByRole('button', { name: 'Collapse story' }).click()
 		await page.reload()
 		await waitForHydration(page)
 		await story(page, 'Checkout').click()
@@ -345,7 +345,7 @@ test.describe('Typing is never lost', () => {
 		await expect(description(page)).toHaveValue('Agreed text, and mine')
 		await description(page).click()
 		await description(page).blur()
-		await page.getByRole('button', { name: 'Close story' }).click()
+		await page.getByRole('button', { name: 'Collapse story' }).click()
 		await page.waitForTimeout(1_000)
 		expect((await saved()).description).toBe('Agreed text')
 
@@ -361,7 +361,7 @@ test.describe('Typing is never lost', () => {
 		await story(page, 'Checkout').click()
 		await page.route(/\/tracker\/[^/]+\.data/, route => (route.request().method() === 'POST' ? route.abort() : route.fallback()))
 		await typeDescription(page, ', and mine')
-		await page.getByRole('button', { name: 'Close story' }).click()
+		await page.getByRole('button', { name: 'Collapse story' }).click()
 		await page.goto('/tracker?list')
 		await page.unrouteAll()
 		await change({ state: 'started' })

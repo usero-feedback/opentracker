@@ -1,6 +1,6 @@
 import path from 'node:path'
 import { expect, test, type Locator, type Page } from '@playwright/test'
-import { boardActionSaved, PROJECT_URL, signupFreshUser, waitForHydration } from '../utils/fixtures'
+import { boardActionSaved, ON_TITLE, PROJECT_URL, signupFreshUser, waitForHydration } from '../utils/fixtures'
 
 const EXPORT = path.resolve('e2e/fixtures/acme_web_20250320_0915.csv')
 
@@ -71,7 +71,7 @@ test.describe('Pivotal Tracker import', () => {
 		// A card opens only once the server has numbered it
 		await expect(page.locator('[data-story-number="206"]')).toContainText('Just added')
 		// Opening it shows its details without unfolding the rest
-		await story(page, 'Just added').click()
+		await story(page, 'Just added').click(ON_TITLE)
 		await expect(story(page, 'Just added').getByLabel('Story title')).toHaveValue('Just added')
 		await expect(page.getByRole('button', { name: 'Show 5 more' })).toBeVisible()
 

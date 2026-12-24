@@ -1,5 +1,5 @@
 import type { PrismaClient } from '@prisma/client'
-import { isBlocked } from './blockers'
+import { isBlocked, sendClosedApart } from './blockers'
 import { projectBlockers } from './blockers.server'
 import type { MemberRole } from './board-access'
 import { readChunks } from './id-chunks'
@@ -35,7 +35,7 @@ export interface StatsProject {
 }
 
 export interface ProjectStats {
-	/** Every story, accepted and icebox included */
+	/** Every story but the closed, accepted and icebox included */
 	stories: number
 	/** The board's velocity: set by hand, else the average */
 	velocity: number
@@ -111,7 +111,11 @@ export async function projectStats(
 		recentAccepts(prisma, projects, now),
 		// Not a _count on the project, which counts every project's stories in the database
 		readChunks(ids, chunk =>
-			prisma.story.groupBy({ by: ['projectId'], where: { projectId: { in: chunk } }, _count: { id: true } }),
+			prisma.story.groupBy({
+				by: ['projectId'],
+				where: { projectId: { in: chunk }, state: { not: 'closed' } },
+				_count: { id: true },
+			}),
 		),
 		readChunks(ids, chunk =>
 			prisma.story.findMany({
@@ -210,7 +214,7 @@ export async function myWorkCards(prisma: PrismaClient, userId: string, projects
 			shown: group.shown.flatMap(({ id, points }) => {
 				const story = stories.get(id)
 				// The card shows a description only as its tasks
-				return story ? [{ ...story, points, description: '', tasks: taskProgress(story.description) }] : []
+				return story ? [{ ...sendClosedApart(story), points, description: '', tasks: taskProgress(story.description) }] : []
 			}),
 		})),
 	}))

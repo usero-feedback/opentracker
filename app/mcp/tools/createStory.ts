@@ -23,7 +23,7 @@ import { defineTool } from '../types'
 export const createStory = defineTool({
 	name: 'create_story',
 	description:
-		'Create a story. By default it lands in the icebox (state "unscheduled"), same as the REST API; pass state to file it straight into the current iteration as unstarted, started, finished or any later state, placed as update_story would place it; started shows this API key\'s name on the card and, without owners, makes this key\'s user the owner. owners and requester take emails or "me"; the requester defaults to this key\'s user. Releases cannot carry points. Returns the story with its URL. Calls in parallel are safe.',
+		'Create a story. By default it lands in the icebox (state "unscheduled"), same as the REST API; pass state to file it straight into the current iteration as unstarted, started, finished or any later state but closed, placed as update_story would place it; started shows this API key\'s name on the card and, without owners, makes this key\'s user the owner. owners and requester take emails or "me"; the requester defaults to this key\'s user. Releases cannot carry points. Returns the story with its URL. Calls in parallel are safe.',
 	inputSchema: {
 		projectId: projectIdArg,
 		title: z.string().trim().min(1).max(500),
@@ -33,6 +33,7 @@ export const createStory = defineTool({
 		labels: labelNamesArg.default([]),
 		deadline: deadlineArg.optional().describe('YYYY-MM-DD, releases only.'),
 		state: storyStateArg
+			.exclude(['closed'])
 			.default('unscheduled')
 			.describe('Starting state. unscheduled = icebox; anything else goes into the current iteration.'),
 		owners: ownersArg.optional(),

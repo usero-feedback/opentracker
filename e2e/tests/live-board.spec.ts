@@ -6,6 +6,7 @@ import {
 	errorToast,
 	isBoardLoad,
 	isCommentsLoad,
+	ON_TITLE,
 	signupFreshUser,
 	waitForHydration,
 } from '../utils/fixtures'
@@ -263,7 +264,7 @@ test.describe('Live board', () => {
 			await route.continue()
 		})
 		const opening = page.waitForRequest(isCommentsLoad)
-		await story(page, 'Opened card').click()
+		await story(page, 'Opened card').click(ON_TITLE)
 		await opening
 		const reloading = page.waitForRequest(isBoardLoad, { timeout: 10_000 })
 		await mcp(page, key, 'create_story', { projectId, title: 'Filed while opening' })
@@ -304,7 +305,7 @@ test.describe('Live board', () => {
 		const reloading = page.waitForRequest(r => r.method() === 'GET' && r.url().includes('.data'))
 		await story(page, 'Saved card').getByRole('button', { name: 'Start story' }).click()
 		await reloading
-		await story(page, 'Opened card').click()
+		await story(page, 'Opened card').click(ON_TITLE)
 		await expect(page.getByText('No comments yet')).toBeVisible()
 		// With the socket muted, only the save's own reload can bring the new state
 		await expect(story(page, 'Saved card').getByRole('button', { name: 'Finish story' })).toBeVisible()
@@ -321,7 +322,7 @@ test.describe('Live board', () => {
 		await muteLiveSocket(page)
 		await page.goto(`/tracker/${projectId}`)
 		await waitForHydration(page)
-		await story(page, 'Tasks').click()
+		await story(page, 'Tasks').click(ON_TITLE)
 		await expect(page.getByText('No comments yet')).toBeVisible()
 
 		// The muted board never hears of this, so its tick is for a line that is gone
@@ -359,9 +360,9 @@ test.describe('Live board', () => {
 		await mcp(page, key, 'create_story', { projectId, title: 'Opened offline' })
 		await openBoard(page, projectId)
 		await page.route(/\/comments\.data/, route => route.abort())
-		await story(page, 'Opened offline').click()
+		await story(page, 'Opened offline').click(ON_TITLE)
 		await expect(errorToast(page, 'Something went wrong')).toHaveCount(1)
-		await expect(page.getByRole('button', { name: 'Close story' })).toBeVisible()
+		await expect(page.getByRole('button', { name: 'Collapse story' })).toBeVisible()
 		await expectNotReloaded(page)
 	})
 
@@ -373,7 +374,7 @@ test.describe('Live board', () => {
 		for (let i = 1; i <= 6; i++) await mcp(page, key, 'create_story', { projectId, title: `Below ${i}` })
 		const storyId = await mcp(page, key, 'create_story', { projectId, title: 'Discussed', state: 'started' })
 		await openBoard(page, projectId)
-		await story(page, 'Discussed').click()
+		await story(page, 'Discussed').click(ON_TITLE)
 		await expect(page.getByText('No comments yet')).toBeVisible()
 		const top = async (field: Locator) => Math.round((await field.boundingBox())?.y ?? NaN)
 
@@ -414,7 +415,7 @@ test.describe('Live board', () => {
 		const key = await createApiKey(page)
 		const storyId = await mcp(page, key, 'create_story', { projectId, title: 'Discussed', state: 'started' })
 		await openBoard(page, projectId)
-		await story(page, 'Discussed').click()
+		await story(page, 'Discussed').click(ON_TITLE)
 		await expect(page.getByText('No comments yet')).toBeVisible()
 
 		let tries = 0
@@ -441,11 +442,11 @@ test.describe('Live board', () => {
 		await setHidden(false)
 		const whenShown = tries
 		await expect.poll(() => tries, { timeout: 10_000 }).toBeGreaterThan(whenShown)
-		await page.getByRole('button', { name: 'Close story' }).click()
+		await page.getByRole('button', { name: 'Collapse story' }).click()
 		await quiet()
 
 		await page.unrouteAll()
-		await story(page, 'Discussed').click()
+		await story(page, 'Discussed').click(ON_TITLE)
 		await expect(page.getByText('Worth the wait')).toBeVisible()
 	})
 

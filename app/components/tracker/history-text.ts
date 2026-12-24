@@ -11,6 +11,7 @@ const STATE_VERBS: Record<string, string> = {
 	accepted: 'accepted this',
 	rejected: 'rejected this',
 	unscheduled: 'moved this to the icebox',
+	closed: 'closed this',
 }
 
 const quote = (value: string) => `“${value.length > 80 ? `${value.slice(0, 79)}…` : value}”`
@@ -21,6 +22,7 @@ function formatDate(iso: string): string {
 }
 
 function stateText(from: string | null, to: string | null): string {
+	if (from === 'closed') return 'reopened this'
 	if (to === 'unstarted') return from === 'unscheduled' ? 'planned this' : 'moved this back to planned'
 	if (to === 'started' && from === 'rejected') return 'restarted this'
 	const verb: string | undefined = to === null ? undefined : STATE_VERBS[to]

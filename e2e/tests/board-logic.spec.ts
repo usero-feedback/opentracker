@@ -1,6 +1,14 @@
 import { test, expect, type Locator, type Page, type Request, type Route } from '@playwright/test'
 import { z } from 'zod'
-import { boardActionSaved as saved, createProject, isBoardLoad, mcp, signupFreshUser, waitForHydration } from '../utils/fixtures'
+import {
+	boardActionSaved as saved,
+	createProject,
+	isBoardLoad,
+	mcp,
+	ON_TITLE,
+	signupFreshUser,
+	waitForHydration,
+} from '../utils/fixtures'
 
 type Column = 'current-column' | 'icebox-column'
 
@@ -120,10 +128,10 @@ test.describe('Board logic', () => {
 		await waitForHydration(page)
 	})
 
-	test('Plan moves icebox stories to the top of the backlog, by keyboard and on a phone', async ({ page }) => {
+	test('To backlog moves icebox stories to the top of the backlog, by keyboard and on a phone', async ({ page }) => {
 		for (const title of ['A', 'B', 'C', 'D']) await addStory(page, title)
 		await transition(page, 'D', 'Start')
-		const plan = (title: string) => story(page, title).getByRole('button', { name: 'Plan story' })
+		const plan = (title: string) => story(page, title).getByRole('button', { name: 'To backlog' })
 
 		// Focus goes on to the next card, so Enter plans one after another
 		await plan('A').focus()
@@ -255,7 +263,7 @@ test.describe('Board logic', () => {
 		await expect(said(page)).toHaveText('Next to A in Icebox.')
 		await drop('Enter')
 		await expectColumn(page, 'icebox-column', ['A', 'C', 'B'])
-		await expect(page.getByRole('button', { name: 'Close story' })).toHaveCount(0)
+		await expect(page.getByRole('button', { name: 'Collapse story' })).toHaveCount(0)
 
 		// Across to the empty column, then above and below the card there
 		await pickUp(page, 'C')
@@ -280,13 +288,13 @@ test.describe('Board logic', () => {
 		// Esc puts it back, and leaves an open story open
 		await story(page, 'C').focus()
 		await page.keyboard.press('Enter')
-		await expect(page.getByRole('button', { name: 'Close story' })).toBeVisible()
+		await expect(page.getByRole('button', { name: 'Collapse story' })).toBeVisible()
 		await pickUp(page, 'A')
 		await page.keyboard.press('ArrowDown')
 		await expect(said(page)).toHaveText('Next to C in Current / Backlog.')
 		await page.keyboard.press('Escape')
 		await expect(said(page)).toHaveText('Moving A was cancelled.')
-		await expect(page.getByRole('button', { name: 'Close story' })).toBeVisible()
+		await expect(page.getByRole('button', { name: 'Collapse story' })).toBeVisible()
 		await expect(story(page, 'A')).toBeFocused()
 
 		await reload(page)
@@ -300,17 +308,17 @@ test.describe('Board logic', () => {
 		page.on('request', r => {
 			if (r.method() === 'POST' && (r.postData() ?? '').includes('reorder')) reorders++
 		})
-		const closeButton = page.getByRole('button', { name: 'Close story' })
+		const closeButton = page.getByRole('button', { name: 'Collapse story' })
 		const search = page.getByRole('textbox', { name: 'Search stories' })
 
 		// Closed with the mouse, a Space is meant to scroll
-		await story(page, 'A').click()
+		await story(page, 'A').click(ON_TITLE)
 		await closeButton.click()
 		await expect(closeButton).toHaveCount(0)
 		await page.keyboard.press('Space')
 		await page.waitForTimeout(200)
 		await expect(said(page)).toHaveText('')
-		await story(page, 'B').click()
+		await story(page, 'B').click(ON_TITLE)
 		await expect(story(page, 'B').getByLabel('Story title')).toBeVisible()
 		await page.keyboard.press('Space')
 		await page.waitForTimeout(200)
@@ -324,7 +332,7 @@ test.describe('Board logic', () => {
 		await page.waitForTimeout(50)
 		await page.keyboard.press('ArrowDown')
 		await expect(said(page)).toHaveText('Next to C in Icebox.')
-		await story(page, 'A').click()
+		await story(page, 'A').click(ON_TITLE)
 		await expect(said(page)).toHaveText('Moving B was cancelled.')
 		await expect(story(page, 'A').getByLabel('Story title')).toBeVisible()
 		await closeButton.click()
@@ -428,7 +436,7 @@ test.describe('Board logic', () => {
 				await answer
 			}
 			for (const title of ['A', 'B', 'C']) await add(title)
-			await expect(story(page, 'C').getByRole('button', { name: 'Plan story' })).toBeEnabled()
+			await expect(story(page, 'C').getByRole('button', { name: 'To backlog' })).toBeEnabled()
 			await expectColumn(page, 'icebox-column', ['A', 'B', 'C'])
 			expect(await cardsThatLeft(page)).toEqual([])
 
@@ -444,8 +452,8 @@ test.describe('Board logic', () => {
 
 			// It opens as soon as it has its number
 			await add('Deleted')
-			await expect(story(page, 'Deleted').getByRole('button', { name: 'Plan story' })).toBeEnabled()
-			await story(page, 'Deleted').click()
+			await expect(story(page, 'Deleted').getByRole('button', { name: 'To backlog' })).toBeEnabled()
+			await story(page, 'Deleted').click(ON_TITLE)
 			page.once('dialog', dialog => dialog.accept())
 			const deleted = saved(page, 'delete')
 			await story(page, 'Deleted').getByRole('button', { name: 'Delete story' }).click()
@@ -587,7 +595,7 @@ test.describe('Board logic', () => {
 		await expect(card).not.toHaveAttribute('aria-roledescription')
 		await card.focus()
 		await page.keyboard.press('Space')
-		await expect(card.getByRole('button', { name: 'Close story' })).toBeVisible()
+		await expect(card.getByRole('button', { name: 'Collapse story' })).toBeVisible()
 	})
 
 	test("a release's date moves when a story is dragged above it, and with velocity", async ({ page }) => {

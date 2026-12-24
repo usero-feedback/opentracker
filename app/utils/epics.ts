@@ -58,6 +58,8 @@ export function epicProgress(
 		unestimated: 0,
 	}
 	for (const story of stories) {
+		// Nobody is doing it, so it is no part of the epic's size
+		if (story.state === 'closed') continue
 		const bucket = bucketOf(story.state)
 		progress.stories[bucket]++
 		progress.points[bucket] += countedPoints(story, rules) ?? 0

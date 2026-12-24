@@ -284,7 +284,7 @@ test.describe('opening a board', () => {
 		const held = await holdData(page, `/tracker/${shopId}`)
 		await work.getByRole('link', { name: 'Refund an order' }).click()
 		await expect(page).toHaveURL(`/tracker/${shopId}?story=2`)
-		await expect(page.getByRole('button', { name: 'Close story' })).toBeVisible()
+		await expect(page.getByRole('button', { name: 'Collapse story' })).toBeVisible()
 		held.release()
 	})
 

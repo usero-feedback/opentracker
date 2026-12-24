@@ -62,7 +62,7 @@ export function ReadOnlyStoryDetails({ story, onClose }: { story: Story; onClose
 					type='button'
 					onClick={onClose}
 					className='h-8 w-8 inline-flex items-center justify-center text-slate-400 hover:text-slate-100 hover:bg-slate-700 rounded transition-colors focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-slate-400'
-					aria-label='Close story'
+					aria-label='Collapse story'
 				>
 					<X className='h-4 w-4' />
 				</button>
@@ -183,7 +183,7 @@ export function ReadOnlyStoryDetails({ story, onClose }: { story: Story; onClose
 				</div>
 			)}
 
-			<CommentSection storyId={story.id} comments={story.comments} commentCount={story.commentCount} />
+			<CommentSection storyId={story.id} state={story.state} comments={story.comments} commentCount={story.commentCount} />
 
 			<StoryHistory storyId={story.id} />
 		</div>

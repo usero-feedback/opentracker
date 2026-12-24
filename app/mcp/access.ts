@@ -29,6 +29,7 @@ export const STORY_STATES = [
 	'delivered',
 	'accepted',
 	'rejected',
+	'closed',
 ] as const satisfies readonly StoryState[]
 
 export const projectIdArg = z.string().min(1).describe('The project id. Get it from list_projects.')

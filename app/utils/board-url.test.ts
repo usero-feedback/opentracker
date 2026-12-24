@@ -61,7 +61,7 @@ describe('how much of Done shows', () => {
 })
 
 describe('viewForStory', () => {
-	const on = (search: string, state: 'accepted' | 'started' | 'unscheduled', inEpic = false) =>
+	const on = (search: string, state: 'accepted' | 'started' | 'unscheduled' | 'closed', inEpic = false) =>
 		viewForStory(readBoardUrl(search), { state }, inEpic)
 
 	it('sends a link to where its story is now', () => {
@@ -71,6 +71,9 @@ describe('viewForStory', () => {
 		expect(on('?view=done', 'started')).toBe('current')
 		expect(on('?view=icebox', 'started')).toBe('current')
 		expect(on('?view=mine', 'started')).toBe('current')
+		// In no list, not even its epic's
+		expect(on('?view=done', 'closed')).toBe('current')
+		expect(on('?epic=e1', 'closed', true)).toBe('current')
 	})
 
 	it('keeps the link’s own view when the story is in it', () => {

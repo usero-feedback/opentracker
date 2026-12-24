@@ -79,5 +79,5 @@ test('the projects page shows what matters in each project and my work across th
 	// The whole row opens the story on its own board
 	await shopWork.getByRole('link', { name: 'Refund an order' }).click()
 	await expect(page).toHaveURL(`/tracker/${shopId}?story=2`)
-	await expect(page.getByRole('button', { name: 'Close story' })).toBeVisible()
+	await expect(page.getByRole('button', { name: 'Collapse story' })).toBeVisible()
 })

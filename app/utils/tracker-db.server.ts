@@ -86,7 +86,10 @@ const EVENT_SELECT = {
 export type TaskToggleResult = { status: 'ok'; description: string } | { status: 'conflict' } | { status: 'notFound' }
 
 export type StoryType = 'feature' | 'bug' | 'chore' | 'release'
-export type StoryState = 'unscheduled' | 'unstarted' | 'started' | 'finished' | 'delivered' | 'accepted' | 'rejected'
+export type StoryState = 'unscheduled' | 'unstarted' | 'started' | 'finished' | 'delivered' | 'accepted' | 'rejected' | 'closed'
+
+/** Why a story wasn't closed; nothing was saved. */
+export type CloseRefusal = 'notFound' | 'accepted' | 'closed' | 'busy'
 
 export interface Label {
 	id: string
@@ -165,6 +168,8 @@ export interface Story {
 	blockedReason: string | null
 	/** The stories it waits for, accepted ones too, by number; left out when there are none */
 	blockers?: StoryBlocker[]
+	/** The closed ones, which a page gets apart: see sendClosedApart */
+	closedBlockers?: StoryBlocker[]
 	startedAt: Date | null
 	/** Display name of the API key that started it; null for a person on the board */
 	startedBy: string | null
@@ -516,6 +521,15 @@ export function createTrackerDb(
 	const changed = () => projectChanged(prisma, projectId)
 	const recordChanges = (storyId: string, changes: StoryChange[]) =>
 		record ? recordStoryEvents(prisma, actor, projectId, storyId, changes) : Promise.resolve()
+	const saveComment = (storyId: string, content: string) =>
+		prisma.comment.create({
+			data: { storyId, content, authorId: actorUserId, apiKeyId: actorKeyId, githubLogin: githubLoginOf(actor) },
+			include: COMMENTS_INCLUDE.include,
+		})
+	const commentAdded = (storyId: string, { id, content }: { id: string; content: string }) => {
+		changed()
+		queueWebhook(prisma, projectId, actor, { kind: 'comment', storyId, comment: { id, content } })
+	}
 	return {
 		actor,
 
@@ -939,9 +953,10 @@ export function createTrackerDb(
 				priority?: boolean
 				acceptedAt?: Date | null
 			},
-			/** Only while the story is still in this state; false when it isn't */
+			/** Only while the story is still in this state; false when it isn't. A closed one is moved only by naming it here */
 			onlyFrom?: StoryState,
 		): Promise<boolean> {
+			const isMove = fields.state !== undefined || fields.position !== undefined || fields.iteration !== undefined
 			// Leaving accepted clears the acceptance date so velocity stops counting it
 			const acceptedAt = fields.state !== undefined && fields.state !== 'accepted' ? null : fields.acceptedAt
 			const now = new Date()
@@ -951,7 +966,15 @@ export function createTrackerDb(
 					? await prisma.story.findFirst({ where: { id, projectId }, select: { state: true, priority: true } })
 					: null
 			const result = await prisma.story.updateMany({
-				where: { id, projectId, state: { equals: onlyFrom, in: movesFrom ? [...movesFrom] : undefined } },
+				where: {
+					id,
+					projectId,
+					state: {
+						equals: onlyFrom,
+						in: movesFrom ? [...movesFrom] : undefined,
+						not: isMove && onlyFrom === undefined ? 'closed' : undefined,
+					},
+				},
 				data: {
 					...fields,
 					acceptedAt,
@@ -1111,6 +1134,54 @@ export function createTrackerDb(
 			return this.updateStoryFields(id, { state: 'unscheduled', iteration: null, position })
 		},
 
+		/**
+		 * "We're not doing this", with a comment when given: both are saved or neither. D1 has no transactions, so the comment goes in
+		 * first and comes out again if the close doesn't land. Its place and iteration stay, for an undo.
+		 */
+		async closeStory(id: string, comment?: string): Promise<'ok' | CloseRefusal> {
+			const refusal = (story: { state: StoryState } | undefined): CloseRefusal | null =>
+				!story ? 'notFound' : story.state === 'accepted' || story.state === 'closed' ? story.state : null
+			let story = await this.getStoryState(id)
+			const refused = refusal(story)
+			if (refused) return refused
+			const saved = comment === undefined ? null : await saveComment(id, comment)
+			let result: 'ok' | CloseRefusal = 'busy'
+			try {
+				// Someone may move it meanwhile, and history needs the state this really replaced
+				for (let attempt = 0; attempt < 3 && story && result === 'busy'; attempt++) {
+					if (await this.updateStoryFields(id, { state: 'closed' }, story.state)) result = 'ok'
+					else {
+						story = await this.getStoryState(id)
+						result = refusal(story) ?? 'busy'
+					}
+				}
+			} catch (error) {
+				// The close may have landed with its answer lost. Unsure, keep the comment: a spare one is better than a lost one
+				const now = saved && (await this.getStoryState(id).catch(() => 'unknown' as const))
+				if (saved && (now === 'unknown' || now?.state === 'closed')) commentAdded(id, saved)
+				else if (saved) await prisma.comment.deleteMany({ where: { id: saved.id } })
+				throw error
+			}
+			if (saved && result === 'ok') commentAdded(id, saved)
+			else if (saved) await prisma.comment.deleteMany({ where: { id: saved.id } })
+			return result
+		},
+
+		/** Back into the icebox, or to the state an undo names. One closed from there gets its old place back. */
+		async reopenStory(id: string, to: Exclude<StoryState, 'accepted' | 'closed'> = 'unscheduled'): Promise<boolean> {
+			const story = await this.getStoryState(id)
+			if (story?.state !== 'closed') return false
+			const fields: { state: StoryState; iteration?: number | null; position?: number } = { state: to }
+			if (to === 'unscheduled' && story.iteration !== null) {
+				fields.iteration = null
+				fields.position = await this.endOfColumn('icebox', id)
+			} else if (to !== 'unscheduled' && story.iteration === null) {
+				fields.iteration = await this.currentIteration()
+				fields.position = await this.positionAfterTransition(id, to)
+			}
+			return this.updateStoryFields(id, fields, 'closed')
+		},
+
 		/** Out of the icebox to the bottom of the backlog, as unstarted. */
 		async scheduleStory(id: string): Promise<boolean> {
 			const [position, iteration] = await Promise.all([this.endOfColumn('current', id), this.currentIteration()])
@@ -1127,6 +1198,7 @@ export function createTrackerDb(
 				const story = await this.getStoryState(id)
 				if (!story) return { error: 'Story not found', status: 404 }
 				if (story.state === 'accepted') return { error: 'Accepted stories cannot be moved', status: 400 }
+				if (story.state === 'closed') return { error: 'This story is closed. Reopen it first.', status: 400 }
 
 				const fields: Parameters<typeof this.updateStoryFields>[1] = { position }
 				if (column === 'icebox') {
@@ -1263,12 +1335,8 @@ export function createTrackerDb(
 
 		// Comments
 		async addComment(storyId: string, content: string): Promise<Comment> {
-			const comment = await prisma.comment.create({
-				data: { storyId, content, authorId: actorUserId, apiKeyId: actorKeyId, githubLogin: githubLoginOf(actor) },
-				include: COMMENTS_INCLUDE.include,
-			})
-			changed()
-			queueWebhook(prisma, projectId, actor, { kind: 'comment', storyId, comment: { id: comment.id, content } })
+			const comment = await saveComment(storyId, content)
+			commentAdded(storyId, comment)
 			return mapComment(comment, await loadTeam(prisma, projectId))
 		},
 
