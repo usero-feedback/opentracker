@@ -67,7 +67,8 @@ test('Show more loads older iterations once, in place, and reload and Back keep 
 	const after = await page.locator(`[data-story-number="${lastNumber}"]`).boundingBox()
 	expect(Math.abs((after?.y ?? 0) - (before?.y ?? 0))).toBeLessThan(2)
 
-	await expect(page).toHaveURL(/show=400/)
+	// 200 past what was loaded, which depends on where the weeks fall
+	await expect(page).toHaveURL(new RegExp(`show=${first + 200}$`))
 	await reloadInPlace(page)
 	await expect(cards(page)).toHaveCount(second)
 	await page.goto('/tracker?list')
@@ -82,7 +83,7 @@ test('Show more loads older iterations once, in place, and reload and Back keep 
 	await expect(cards(page)).toHaveCount(600)
 	await expect(more(page)).toHaveCount(0)
 	await page.keyboard.press('Escape')
-	await expect(page).toHaveURL(/\?view=done&show=600$/)
+	await expect(page).toHaveURL(new RegExp(`\\?view=done&show=${second + 200}$`))
 	await expect(cards(page)).toHaveCount(600)
 })
 
