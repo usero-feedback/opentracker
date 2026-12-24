@@ -7,6 +7,17 @@ export function errorToString(error: unknown): string {
 	return String(error)
 }
 
+/** All there is to say about an error: its name and message, where it was thrown, and what caused it. */
+export function describeError(error: unknown, depth = 0): string {
+	if (!(error instanceof Error)) return errorToString(error)
+	const title = `${error.name}: ${error.message}`
+	const stack = error.stack ?? ''
+	// Cloudflare logs the stack alone, and some stacks don't start with the message
+	const text = error.message !== '' && stack.includes(error.message) ? stack : [title, stack].filter(Boolean).join('\n')
+	if (error.cause === undefined || error.cause === null || depth === 3) return text
+	return `${text}\nCaused by: ${describeError(error.cause, depth + 1)}`
+}
+
 export function is404(error: unknown): boolean {
 	if (typeof error === 'object' && error !== null && 'status' in error && typeof error.status === 'number') {
 		return error.status === 404
