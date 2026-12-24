@@ -55,6 +55,9 @@ jobs:
       - name: Run Unit Tests
         run: npm test
 
+      - name: Measure
+        run: for n in 125 1000 20000; do STORIES=$n npx vitest run app/test/scale.measure.test.ts --disable-console-intercept; done
+
   browser_tests:
     name: Browser Tests (${{ matrix.shard }})
     # The newest Ubuntu this Playwright has browsers for
