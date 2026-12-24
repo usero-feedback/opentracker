@@ -67,6 +67,7 @@ import { getPrisma } from '~/utils/db.server'
 import { openBoard } from '~/utils/open-board.server'
 import { asPerson, getLoginRedirectString } from '~/utils/session.server'
 import { canEdit, canRunIntent } from '~/utils/board-access'
+import { copyLater } from '~/utils/copy-later'
 import { runBoardAction } from '~/utils/board-action'
 import { deserialise, jsonToFormData, formDataToJson } from '~/utils/deserialise'
 import { epicDescriptionArg, epicNameArg, epicRankArg } from '~/utils/epics'
@@ -592,9 +593,10 @@ export const action = async ({ params, request, context }: ActionFunctionArgs) =
 				const edits: TextEdits = {}
 				if (title && baseTitle !== undefined) edits.title = { text: title, versions: [baseTitle, ...sent] }
 				else if (title) updates.title = title
-				if (description !== undefined && baseDescription !== undefined) {
-					edits.description = { text: description, versions: [baseDescription, ...sent] }
-				} else if (description !== undefined) updates.description = description
+				if (description !== undefined) {
+					// A tab too old to say what it replaces may not have been sent that text, so it can't save over one
+					edits.description = { text: description, versions: baseDescription === undefined ? [] : [baseDescription, ...sent] }
+				}
 				if (actionData.storyType) updates.type = actionData.storyType
 				const rules = await loadEstimateRules(prisma, projectId)
 				// A type that takes no points (releases, and bugs and chores unless estimated) drops them
@@ -1452,17 +1454,15 @@ export default function Tracker() {
 		if (isCopying.current) return
 		isCopying.current = true
 		setCopyButtonText('Copying...')
-		const isLoaded = await descriptions.store.load(selectedStoryObjects.map(wantedOf))
-		isCopying.current = false
-		if (!isLoaded) {
-			setCopyButtonText('Copy for LLM')
-			toast({ title: 'Failed to copy', description: 'The descriptions did not load. Please try again.', variant: 'destructive' })
-			return
-		}
-		const markdown = formatStoriesForLLM(selectedStoryObjects, story => descriptions.store.get(story.id)?.text ?? '')
+		let isMissing = false
+		const markdown = descriptions.store.loadAll(selectedStoryObjects.map(wantedOf)).then(isLoaded => {
+			isMissing = !isLoaded
+			if (isMissing) throw new Error('The descriptions did not load')
+			return formatStoriesForLLM(selectedStoryObjects, story => descriptions.store.get(story.id)?.text ?? '')
+		})
 
 		try {
-			await navigator.clipboard.writeText(markdown)
+			await copyLater(markdown)
 			setCopyButtonText('Copied!')
 			toast({
 				title: 'Copied to clipboard',
@@ -1477,9 +1477,13 @@ export default function Tracker() {
 			setCopyButtonText('Copy for LLM')
 			toast({
 				title: 'Failed to copy',
-				description: 'Could not access clipboard. Please try again.',
+				description: isMissing
+					? 'The descriptions did not load. Please try again.'
+					: 'Could not access clipboard. Please try again.',
 				variant: 'destructive',
 			})
+		} finally {
+			isCopying.current = false
 		}
 	}
 

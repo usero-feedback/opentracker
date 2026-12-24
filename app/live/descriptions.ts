@@ -13,7 +13,7 @@ const Answer = z.object({ descriptions: z.array(StoryDescription) })
 
 // Long enough to gather a screen of cards, or what a scroll went past
 const GATHER_MS = 100
-const BATCHES_AT_ONCE = 2
+const REQUESTS_AT_ONCE = 2
 const GIVE_UP_MS = 20_000
 
 type Ask = (ids: readonly string[]) => Promise<StoryDescription[]>
@@ -31,9 +31,11 @@ export class Descriptions {
 	/** For cards on screen: gathered for the next request, and asked for */
 	private gathered = new Map<string, Wanted>()
 	private asked = new Map<string, Wanted>()
-	private batches = 0
+	/** Requests on their way, and those to copy stories, which take turns with the cards */
+	private sending = 0
+	private copies: Array<() => Promise<void>> = []
 	private timer: ReturnType<typeof setTimeout> | undefined
-	/** For opened stories, which wait for no batch */
+	/** For opened stories, which wait for no turn */
 	private loading = new Map<string, { version: number; done: Promise<void> }>()
 	private failed = new Set<string>()
 	private listeners = new Set<() => void>()
@@ -80,15 +82,30 @@ export class Descriptions {
 		this.sendSoon()
 	}
 
-	/** Loads these now. Whether every one of them is here afterwards. */
-	async load(stories: readonly Wanted[]): Promise<boolean> {
+	/** Loads an opened story's now, ahead of all others. Whether it is here afterwards. */
+	async load(story: Wanted): Promise<boolean> {
+		if (this.isCurrent(story)) return true
+		const { id, version } = story
+		if ((this.loading.get(id)?.version ?? -Infinity) < version) this.loading.set(id, { version, done: this.loadNow(story) })
+		await this.loading.get(id)?.done
+		return this.isCurrent(story)
+	}
+
+	/** Loads these to copy them, giving up at the first request that fails. Whether every one of them is here afterwards. */
+	async loadAll(stories: readonly Wanted[]): Promise<boolean> {
+		let hasFailed = false
 		const missing = stories.filter(story => !this.isCurrent(story))
-		const unasked = missing.filter(({ id, version }) => (this.loading.get(id)?.version ?? -Infinity) < version)
-		for (const chunk of idChunks(unasked, DESCRIPTIONS_PER_REQUEST)) {
-			const done = this.loadChunk(chunk)
-			for (const { id, version } of chunk) this.loading.set(id, { version, done })
-		}
-		await Promise.all(missing.map(({ id }) => this.loading.get(id)?.done))
+		const turns = idChunks(missing, DESCRIPTIONS_PER_REQUEST).map(
+			chunk =>
+				new Promise<void>(done => {
+					this.copies.push(async () => {
+						if (!hasFailed) hasFailed = !(await this.fetch(chunk))
+						done()
+					})
+				}),
+		)
+		this.send()
+		await Promise.all(turns)
 		return stories.every(story => this.isCurrent(story))
 	}
 
@@ -109,17 +126,25 @@ export class Descriptions {
 		for (const listener of this.listeners) listener()
 	}
 
-	private async loadChunk(chunk: readonly Wanted[]): Promise<void> {
-		const wasFailed = chunk.filter(({ id }) => this.failed.delete(id)).length > 0
-		if (wasFailed) this.changed()
-		const answered = await this.ask(chunk.map(s => s.id)).catch(() => [])
-		this.keep(...answered)
-		for (const story of chunk) {
-			// A later change may have asked again meanwhile
-			if (this.loading.get(story.id)?.version !== story.version) continue
-			this.loading.delete(story.id)
-			if (!this.isCurrent(story)) this.failed.add(story.id)
+	/** Whether it was answered at all. */
+	private async fetch(stories: readonly Wanted[]): Promise<boolean> {
+		try {
+			this.keep(...(await this.ask(stories.map(s => s.id))))
+			return true
+		} catch {
+			return false
 		}
+	}
+
+	private async loadNow(story: Wanted): Promise<void> {
+		const { id, version } = story
+		if (this.failed.delete(id)) this.changed()
+		await this.fetch([story])
+		// A later change may have asked again meanwhile
+		if (this.loading.get(id)?.version !== version) return
+		this.loading.delete(id)
+		if (this.isCurrent(story)) return
+		this.failed.add(id)
 		this.changed()
 	}
 
@@ -131,22 +156,28 @@ export class Descriptions {
 	}
 
 	private send(): void {
-		while (this.batches < BATCHES_AT_ONCE && this.gathered.size > 0) {
-			// The last ones seen are the likeliest still on screen
-			const batch = [...this.gathered.values()].slice(-DESCRIPTIONS_PER_REQUEST)
-			for (const story of batch) {
-				this.gathered.delete(story.id)
-				this.asked.set(story.id, story)
-			}
-			this.batches++
-			void this.ask(batch.map(s => s.id))
-				.then(answered => this.keep(...answered))
-				.catch(() => {})
-				.finally(() => {
-					this.batches--
-					for (const story of batch) if (this.asked.get(story.id) === story) this.asked.delete(story.id)
-					this.send()
-				})
+		while (this.sending < REQUESTS_AT_ONCE) {
+			const next = this.copies.shift() ?? this.nextBatch()
+			if (!next) return
+			this.sending++
+			void next().finally(() => {
+				this.sending--
+				this.send()
+			})
+		}
+	}
+
+	private nextBatch(): (() => Promise<void>) | null {
+		// The last ones seen are the likeliest still on screen
+		const batch = [...this.gathered.values()].slice(-DESCRIPTIONS_PER_REQUEST)
+		if (batch.length === 0) return null
+		for (const story of batch) {
+			this.gathered.delete(story.id)
+			this.asked.set(story.id, story)
+		}
+		return async () => {
+			await this.fetch(batch)
+			for (const story of batch) if (this.asked.get(story.id) === story) this.asked.delete(story.id)
 		}
 	}
 }

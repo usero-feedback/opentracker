@@ -186,14 +186,18 @@ describe('the descriptions route', () => {
 })
 
 describe('a save from a tab opened before boards came without descriptions', () => {
-	it.each(['…', ''])('is refused when it began from %j, which is not the text', async baseDescription => {
-		const storyId = 'private-unstarted'
-		for (const description of ['', 'Typed over it']) {
-			const answer = await act('private', { type: 'update', storyId, description, baseDescription, sent: [] })
-			expect(answer.init?.status).toBe(409)
-		}
-		expect((await prisma.story.findUniqueOrThrow({ where: { id: storyId } })).description).toBe(text(storyId))
-	})
+	it.each(['Reload this page to see this description.', '', undefined])(
+		'is refused when it began from %j',
+		async baseDescription => {
+			const storyId = 'private-unstarted'
+			for (const description of ['', 'Typed over it']) {
+				const base = baseDescription === undefined ? {} : { baseDescription, sent: [] }
+				const answer = await act('private', { type: 'update', storyId, description, ...base })
+				expect(answer.init?.status).toBe(409)
+			}
+			expect((await prisma.story.findUniqueOrThrow({ where: { id: storyId } })).description).toBe(text(storyId))
+		},
+	)
 })
 
 describe("a story's version", () => {
@@ -206,11 +210,10 @@ describe("a story's version", () => {
 				'an edit',
 				() => act('private', { type: 'update', storyId, description: 'Mine', baseDescription: text(storyId), sent: [] }),
 			],
-			['an edit that names no base', () => act('private', { type: 'update', storyId, description: 'Theirs' })],
 			[
 				'a revert',
 				async () => {
-					const event = await prisma.storyEvent.findFirstOrThrow({ where: { storyId, field: 'description', newValue: 'Theirs' } })
+					const event = await prisma.storyEvent.findFirstOrThrow({ where: { storyId, field: 'description', newValue: 'Mine' } })
 					return act('private', { type: 'revert', eventId: event.id })
 				},
 			],
