@@ -2,7 +2,7 @@ import { OctagonX } from 'lucide-react'
 import { useState, useMemo } from 'react'
 import type { LoaderFunctionArgs, MetaFunction } from 'react-router'
 import { data, Link, redirect, useLoaderData } from 'react-router'
-import { BoardPeopleProvider, LoadedAtProvider } from '~/components/tracker/BoardAccess'
+import { BoardPeopleProvider } from '~/components/tracker/BoardAccess'
 import { BoardFrame } from '~/components/tracker/BoardFrame'
 import { MyWorkSection } from '~/components/tracker/MyWorkView'
 import { Opening } from '~/components/tracker/Opening'
@@ -79,7 +79,6 @@ export const loader = async ({ request, context }: LoaderFunctionArgs) => {
 
 	const [stats, myWork] = await Promise.all([projectStats(prisma, projects), myWorkCards(prisma, user.id, projects)])
 	return data({
-		loadedAt: new Date(),
 		projects: projects.flatMap(({ id, name, role, updatedAt, isPublic, iterationLength }) => {
 			const projectStats = stats.get(id)
 			return projectStats ? [{ id, name, role, updatedAt, isPublic, iterationLength, stats: projectStats }] : []
@@ -121,7 +120,7 @@ function groupProjectsByRecency(projects: Array<{ updatedAt: Date }>): Map<Proje
 }
 
 export default function TrackerIndex() {
-	const { projects, myWork, me, loadedAt } = useLoaderData<typeof loader>()
+	const { projects, myWork, me } = useLoaderData<typeof loader>()
 	const [searchTerm, setSearchTerm] = useState('')
 	const prefetchOn = useBoardPrefetch()
 	const { to, late } = useOpening()
@@ -257,9 +256,7 @@ export default function TrackerIndex() {
 																		{...prefetchOn(project.id)}
 																		className={cn(PRESSED, openingHref === href && 'after:block')}
 																	>
-																		<LoadedAtProvider value={loadedAt}>
-																			<StoryCard story={story} to={href} />
-																		</LoadedAtProvider>
+																		<StoryCard story={story} to={href} />
 																	</div>
 																)
 															})}

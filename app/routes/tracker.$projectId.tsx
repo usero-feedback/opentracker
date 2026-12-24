@@ -272,7 +272,6 @@ export const loader = async ({ params, request, context }: LoaderFunctionArgs) =
 			return forVisitor ? visible.map(forVisitor) : visible
 		}
 		return data<TrackerLoaderData>({
-			loadedAt: now,
 			currentStories: shown(currentStories),
 			iceboxStories: shown(iceboxStories),
 			acceptedStories: shown(acceptedStories),
@@ -1361,9 +1360,9 @@ export default function Tracker() {
 	const undo = useUndo(projectId, {
 		onChange: step => {
 			// Closing has its own message
-			if (step.to !== 'accepted') return
+			if (step.to !== 'accepted' && step.to !== 'rejected') return
 			toast({
-				title: `Accepted TR-${step.number}`,
+				title: `${undoStepText(step)} TR-${step.number}`,
 				description: <span className='line-clamp-2 wrap-anywhere'>{step.title}</span>,
 				action: undoButton(step),
 			})
@@ -1828,12 +1827,7 @@ export default function Tracker() {
 
 	return (
 		<BoardViewerProvider value={viewer}>
-			<BoardDataProvider
-				people={boardPeople}
-				stories={boardStories}
-				descriptions={descriptions}
-				loadedAt={board.loadedAt ?? null}
-			>
+			<BoardDataProvider people={boardPeople} stories={boardStories} descriptions={descriptions}>
 				<DndContext
 					id='tracker-dnd'
 					sensors={readOnly ? noSensors : sensors}

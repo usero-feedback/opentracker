@@ -38,6 +38,7 @@ export function sentStory(form: NewStoryForm): Story {
 		deadline: form.storyType === 'release' && form.deadline ? form.deadline : null,
 		acceptedAt: null,
 		finishedAt: null,
+		waitedDays: null,
 		blockedReason: null,
 		startedAt: null,
 		startedBy: null,

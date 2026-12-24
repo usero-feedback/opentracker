@@ -7,9 +7,11 @@ export function isWaiting(state: string): boolean {
 	return (WAITING_STATES as readonly string[]).includes(state)
 }
 
-/** "6 days", counted in whole 24 hours so every time zone agrees; null before the first. */
-export function waitedText(finishedAt: Date, now: Date): string | null {
+/** Whole 24 hours since it was finished; null before the first. The server counts them, so a page and its browser always agree. */
+export function daysWaited(finishedAt: Date | null, now: Date): number | null {
+	if (finishedAt === null) return null
 	const days = Math.floor((now.getTime() - finishedAt.getTime()) / DAY_MS)
-	if (days < 1) return null
-	return days === 1 ? '1 day' : `${days} days`
+	return days < 1 ? null : days
 }
+
+export const waitedText = (days: number): string => (days === 1 ? '1 day' : `${days} days`)

@@ -21,6 +21,7 @@ function accepted(id: string, acceptedAt: string, points: number | null): Story 
 		position: 0,
 		deadline: null,
 		finishedAt: null,
+		waitedDays: null,
 		blockedReason: null,
 		startedAt: null,
 		startedBy: null,

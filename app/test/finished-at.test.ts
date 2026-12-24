@@ -15,6 +15,7 @@ import type { McpContext } from '~/mcp/types'
 import { action, loader } from '~/routes/tracker.$projectId'
 import { jsonToFormData } from '~/utils/deserialise'
 import { finishStamp, type StoryState } from '~/utils/tracker-db.server'
+import { readMoves } from '~/utils/undo'
 import { sessionCookie, testContext } from './context'
 import { applyMigrations, createEmptyDb, createTestDb, MIGRATION_FILES } from './d1'
 import { pushPayload } from './github-payloads'
@@ -79,10 +80,10 @@ async function act(body: Record<string, unknown>) {
 	const result = await action({ request, params: { projectId }, context })
 	expect(result.init?.status ?? 200).toBe(200)
 }
-const board = async () =>
+const board = async (as: string | null = cookie) =>
 	(
 		await loader({
-			request: new Request(`http://localhost/tracker/${projectId}`, { headers: { Cookie: cookie } }),
+			request: new Request(`http://localhost/tracker/${projectId}`, { headers: as ? { Cookie: as } : {} }),
 			params: { projectId },
 			context,
 		})
@@ -231,11 +232,23 @@ describe('who is told', () => {
 		const key = agent.user.apiKey.id
 		await prisma.story.update({ where: { id }, data: { startedByKeyId: key } })
 		await act({ type: 'transition', storyId: id, action: 'deliver' })
-		const sent = [await board(), okOf(await runTool(getStory, { projectId, storyId: id }, agent))].map(s => JSON.stringify(s))
-		for (const text of sent) {
-			expect(text).not.toContain('recentMoves')
-			expect(text).not.toContain(key)
-		}
+		const { recentMoves } = await prisma.story.findUniqueOrThrow({ where: { id } })
+		const [move] = readMoves(recentMoves)
+		expect(move).toMatchObject({ by: user.id, before: { startedByKeyId: key } })
+		await prisma.project.update({ where: { id: projectId }, data: { isPublic: true } })
+		const sent = [await board(), await board(null), okOf(await runTool(getStory, { projectId, storyId: id }, agent))]
+		for (const text of sent.map(s => JSON.stringify(s)))
+			for (const secret of ['recentMoves', move.id, key]) expect(text).not.toContain(secret)
+	})
+
+	it('a visitor to a public board, who learns since when it waits and nothing of who did what', async () => {
+		await add('delivered', SIX_DAYS_AGO)
+		await prisma.project.update({ where: { id: projectId }, data: { isPublic: true } })
+		const [seen] = (await board(null)).currentStories
+		expect(seen).toMatchObject({ finishedAt: SIX_DAYS_AGO, waitedDays: 6 })
+		const [mine] = (await board()).currentStories
+		expect(Object.keys(seen).sort()).toEqual(Object.keys(mine).sort())
+		expect(JSON.stringify(seen)).not.toContain(user.id)
 	})
 })
 

@@ -55,21 +55,17 @@ export function BoardDataProvider({
 	people,
 	stories,
 	descriptions,
-	loadedAt,
 	children,
 }: {
 	people: BoardPeople
 	stories: BoardStories
 	descriptions: BoardDescriptions
-	loadedAt: Date | null
 	children: ReactNode
 }) {
 	return (
 		<BoardPeopleProvider value={people}>
 			<BoardStoriesContext.Provider value={stories}>
-				<LoadedAtProvider value={loadedAt}>
-					<DescriptionsProvider value={descriptions}>{children}</DescriptionsProvider>
-				</LoadedAtProvider>
+				<DescriptionsProvider value={descriptions}>{children}</DescriptionsProvider>
 			</BoardStoriesContext.Provider>
 		</BoardPeopleProvider>
 	)
@@ -77,15 +73,6 @@ export function BoardDataProvider({
 
 export function useBoardStories(): BoardStories {
 	return useContext(BoardStoriesContext)
-}
-
-/** When the server loaded the page, so ages on cards read the same there and in the browser; null where none are shown. */
-const LoadedAtContext = createContext<Date | null>(null)
-
-export const LoadedAtProvider = LoadedAtContext.Provider
-
-export function useLoadedAt(): Date | null {
-	return useContext(LoadedAtContext)
 }
 
 /** Esc inside a dialog closes the dialog, not the story open behind it. */

@@ -12,14 +12,14 @@ export type { StoryType, StoryState, Label, Comment, BoardPerson, StoryOwner }
 export interface Story extends Omit<StoredStory, 'description'> {
 	/** What its card shows of the description; null when it has no tasks */
 	tasks: TaskProgress | null
+	/** Days a finished or delivered story had waited when the page loaded; null before the first */
+	waitedDays: number | null
 }
 
 /** A story whose description has loaded, so it can be edited. */
 export type DescribedStory = Story & { description: string }
 
 export interface TrackerLoaderData {
-	/** The server's time; missing from a server older than this tab */
-	loadedAt?: Date
 	currentStories: Story[]
 	iceboxStories: Story[]
 	/** Accepted in the current iteration */

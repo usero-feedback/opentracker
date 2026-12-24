@@ -9,7 +9,7 @@ import { blockedBy, blockedText } from '~/utils/blockers'
 import { labelChip } from '~/utils/label-colors'
 import { isSettled } from '~/utils/story-position'
 import { isWaiting, waitedText } from '~/utils/waiting'
-import { useBoardPeople, useBoardViewer, useLoadedAt } from './BoardAccess'
+import { useBoardPeople, useBoardViewer } from './BoardAccess'
 import { OwnerStack, useShownOwners } from './OwnerStack'
 import { BlockedMark, confirmAcceptBlocked, useBlocked } from './Blocked'
 import { EpicMark } from './EpicMark'
@@ -209,8 +209,7 @@ export function StoryCard({
 
 	const [rejecting, setRejecting] = useState(false)
 	const proofUrl = isWaiting(story.state) ? story.proofUrl : null
-	const loadedAt = useLoadedAt()
-	const waited = loadedAt && story.finishedAt && isWaiting(story.state) ? waitedText(story.finishedAt, loadedAt) : null
+	const waited = story.waitedDays && isWaiting(story.state) ? waitedText(story.waitedDays) : null
 
 	const handleStateTransition = (action: string, reason = '') => {
 		// A double click lands both clicks before the disabled state renders
