@@ -91,6 +91,11 @@ function differences(patched: TrackerLoaderData, fresh: TrackerLoaderData): stri
 	return said
 }
 
+function expectSame(board: TrackerLoaderData, fresh: TrackerLoaderData, at: string): void {
+	expect(differences(board, fresh), at).toEqual([])
+	expect(comparable(board, board), at).toEqual(comparable(fresh, board))
+}
+
 const messageFor = (told: Array<{ projectId: string; message: LiveMessage }>, projectId: string) =>
 	told.filter(t => t.projectId === projectId).map(t => t.message)
 
@@ -99,7 +104,14 @@ describe(`random changes, SEED=${SEED}`, () => {
 		const { prisma, db } = openDb()
 		const world = await createWorld(prisma, db, random)
 		const boards = await Promise.all(
-			READERS.map(async ([projectId, who]) => ({ projectId, who, search: '', shown: await world.load(projectId, who, '') })),
+			READERS.map(async ([projectId, who]) => ({
+				projectId,
+				who,
+				search: '',
+				/** Its address changed since what it shows was loaded */
+				hasMoved: false,
+				shown: await world.load(projectId, who, ''),
+			})),
 		)
 		const landed = new Set<string>()
 		const patched = new Set<string>()
@@ -119,19 +131,21 @@ describe(`random changes, SEED=${SEED}`, () => {
 					const messages = messageFor(told, projectId)
 					const names = messages.map(m => (m.n === undefined ? undefined : m.stories))
 					const fresh = await world.load(projectId, who, board.search)
-					board.shown = fresh
-					if (before === null || fresh === null || names.includes(undefined)) {
-						if (messages.length === 0) expect(before === null, `${at} came or went, and nobody was told`).toBe(fresh === null)
+					if (messages.length === 0 && !board.hasMoved) {
+						expect(before === null, `${at} came or went, and nobody was told`).toBe(fresh === null)
+						if (before && fresh) expectSame(before, fresh, `${at}, and nobody was told`)
 						return
 					}
+					board.shown = fresh
+					board.hasMoved = false
+					if (before === null || fresh === null || names.includes(undefined)) return
 					const ids = [...new Set(names.flatMap(stories => stories ?? []))]
 					const changes = await world.ask(projectId, who, board.search, ids)
 					const merged = mergeBoard(before, changes, board.search)
 					if (merged === null) return
 					if (messages.length > 0) patched.add(kind)
 
-					expect(differences(merged, fresh), `${at} names ${ids.join(', ') || 'no story'}`).toEqual([])
-					expect(comparable(merged, merged), at).toEqual(comparable(fresh, merged))
+					expectSame(merged, fresh, `${at} names ${ids.join(', ') || 'no story'}`)
 					// The page tells by the objects what changed
 					const { linkedStory = null, closedStory = null } = changes.linked ?? {}
 					const answered = new Set(cardsOf({ ...merged, ...changes, linkedStory, closedStory }).map(s => s.id))
@@ -151,7 +165,8 @@ describe(`random changes, SEED=${SEED}`, () => {
 				const isOpening = story !== null && world.chance(0.6)
 				board.search = isOpening ? `?story=${world.chance(0.5) ? story.number : story.id}` : world.pick(SEARCHES)
 				if (world.chance(0.3)) board.search = `?story=${1 + Math.floor(random() * 27)}`
-				if (world.chance(0.5)) board.shown = await world.load(board.projectId, board.who, board.search)
+				board.hasMoved = world.chance(0.5)
+				if (!board.hasMoved) board.shown = await world.load(board.projectId, board.who, board.search)
 			}
 		}
 
@@ -205,9 +220,7 @@ describe(`random changes, SEED=${SEED}`, () => {
 					messageFor(last.told, 'main').forEach(message => tab.receive(message))
 					await tab.catchUp()
 					const fresh = await loaded(world, tab.who, tab.search)
-					const at = `SEED=${SEED} change ${i}, ${kind}: ${tab.search} for ${tab.who ?? 'a visitor'}`
-					expect(differences(tab.shown, fresh), at).toEqual([])
-					expect(comparable(tab.shown, tab.shown), at).toEqual(comparable(fresh, tab.shown))
+					expectSame(tab.shown, fresh, `SEED=${SEED} change ${i}, ${kind}: ${tab.search} for ${tab.who ?? 'a visitor'}`)
 				}
 			}
 			logged.mockRestore()

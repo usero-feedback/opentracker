@@ -7,7 +7,7 @@ import { openBoard } from '~/utils/open-board.server'
 import { parseStoryParam } from '~/utils/story-link'
 
 // The stories a live message named (?id=), for a board that has the rest; ?story= is the one it has open, as in its own address.
-// No id asks for the labels alone. No board uses this yet: docs/pm/tasks/performance/BIG-BOARDS-DESIGN.md, step 3
+// No id asks for the labels alone. No board uses this yet: docs/PERFORMANCE.md, "Live updates"
 export const loader = async ({ params, request, context }: LoaderFunctionArgs) => {
 	const projectId = params.projectId
 	const search = new URL(request.url).searchParams

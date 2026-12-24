@@ -9,7 +9,7 @@ interface Numbered {
 
 /**
  * What a tab has heard about its project. Each board says itself, in lastChange, which change it is up to; this says what it lacks.
- * Anything out of the ordinary is owed as everything, so a full load. No page uses it yet: BIG-BOARDS-DESIGN.md, step 3.
+ * Anything out of the ordinary is owed as everything, so a full load. No page uses it yet: docs/PERFORMANCE.md, "Live updates".
  */
 export class HeardChanges {
 	private heard = new Map<number, readonly string[]>()

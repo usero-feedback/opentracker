@@ -139,7 +139,7 @@ describe('the answer', () => {
 		const answer = await ask('open', who, everyId('open'))
 		const whole = await board('open', who)
 		// In any order: the merge sorts them into the board
-		const inOrder = (stories: Story[]) => stories.toSorted((a, b) => a.number - b.number)
+		const inOrder = (stories: Story[]) => [...stories].sort((a, b) => a.number - b.number)
 		for (const list of ['currentStories', 'iceboxStories', 'acceptedStories'] as const)
 			expect(inOrder(answer[list]), list).toEqual(inOrder(whole[list]))
 		expect(answer.labels).toEqual(whole.labels)

@@ -10,6 +10,28 @@ A page is slow when it asks the database one thing, waits, then asks the next. T
 - A Worker has six connections, so past six queries at once the rest queue.
 - Fewer trips never justify a table scan. `some` on a relation reads every row of the outer table unless something else narrows it.
 
+## Live updates
+
+An open board hears of a change over its socket, then loads. Today it loads everything again. What follows is there so it can load only
+the stories that changed; no page uses `/changed` yet.
+
+- **Every write names its stories.** Call `projectChanged(prisma, projectId, stories)` before the write: the ids of the stories whose own
+  cards change, `'everything'` for more than that (settings, members, epics, velocity, a story leaving accepted), or `[]` when only a
+  label was added. A story waiting for the one that changed is found by `/changed`; name it yourself only when the write ends the
+  waiting, as a delete does.
+- **Every change has a number.** After the response `flushProjectChanges` raises the project's `BoardChange.last`, then sends the
+  number and the ids. A board loads with `lastChange`, read before its stories, so it has every change up to that one. A gap means it
+  missed something. No number, or no ids, means load everything, which is also what tabs from before the numbers do.
+- **`/tracker/:id/changed?id=…&id=…&story=…`** answers with those stories, and the ones waiting for them, made by the same code as the
+  board (`app/utils/board-data.server.ts`). Anything a visitor must not see is left out there, once for both.
+- `mergeBoard` (`app/live/merge-board.ts`) puts the answer into the board, or returns null when only a full load will do. `HeardChanges`
+  (`app/live/heard-changes.ts`) works out what a board still has to ask for.
+
+`app/test/board-changes.test.ts` makes 300 random changes through the board, MCP, REST, GitHub, imports, members and settings, and holds
+each merged board to a fresh load, for an owner, a viewer and a visitor. A write that names too little fails there, with the change and the
+card that is wrong. It prints its seed: `SEED=123 npx vitest run app/test/board-changes.test.ts` repeats a run, `CHANGES=2000` makes a
+longer one. A new board action or MCP tool that writes needs an entry in `app/test/board-world.ts`.
+
 ## The check
 
 `app/test/page-trips.test.ts` runs in CI with the unit tests. It counts the trips and queries of each page, board save and MCP tool, and fails over a limit,
