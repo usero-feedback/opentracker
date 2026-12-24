@@ -62,11 +62,14 @@ test.describe('Undo', () => {
 		await button(page, 'Two', 'Finish story').click()
 		await expect(button(page, 'Two', 'Deliver story')).toBeEnabled()
 
+		let undos = 0
+		page.on('request', r => {
+			if ((r.postData() ?? '').includes('moveId')) undos++
+		})
+		// Nothing typed: the browser's own undo would bring it back, and with it a search over the board
 		const search = page.getByRole('textbox', { name: 'Search stories' })
 		await search.focus()
 		await page.keyboard.press(UNDO)
-		await page.keyboard.press('?')
-		await search.fill('')
 		await search.blur()
 		await page.keyboard.press('?')
 		const shortcuts = page.getByRole('dialog', { name: 'Keyboard shortcuts' })
@@ -80,6 +83,7 @@ test.describe('Undo', () => {
 		await page.keyboard.press(UNDO)
 		await expect(button(page, 'Two', 'Finish story')).toBeVisible()
 		await expect(button(page, 'One', 'Start story')).toBeVisible()
+		expect(undos).toBe(2)
 	})
 
 	test('pressed while the accept is still being saved undoes that accept, not the change before it', async ({ page }) => {

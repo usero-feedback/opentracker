@@ -171,8 +171,8 @@ accepted, closed or neither, then stories with it in their text. The other filte
 `blockedReason` is a typed note, `blockedBy` the stories it waits for, accepted and closed ones included. `blocked` is true while
 there is a note or a story in `blockedBy` whose `state` isn't `accepted` or `closed`. `query=is:blocked` finds them.
 
-`finishedAt` says since when a `finished` or `delivered` story has waited for review: when it was finished and not sent back since.
-It is null in every other state, and on a story whose history doesn't say.
+`finishedAt` says since when a `finished` or `delivered` story has waited for review: when it was finished and not sent back
+since. It is null in every other state, and on a story whose history doesn't say.
 
 `requestedByName` and `ownerNames` (in the order of `owners`) are the names people chose on their profile, or the part of the
 email before the `@` for someone without one and for anyone who isn't on the project now. Two people can have the same name.
@@ -255,8 +255,8 @@ curl "https://tracker.usero.io/api/stories?ids=0b6f3c1e-7d0a-4c55-9b39-2f6f0f4f9
 }
 ```
 
-`acceptedAt` is when it was accepted, null on a story that isn't, and `finishedAt` is as in the list of stories above. They come in
-no particular order. A story that was deleted, or is in a project the key's user isn't on, is left out.
+`acceptedAt` is when it was accepted, null on a story that isn't, and `finishedAt` is as in the list of stories above. They come
+in no particular order. A story that was deleted, or is in a project the key's user isn't on, is left out.
 
 ### GET /api/projects/:projectId/activity
 
