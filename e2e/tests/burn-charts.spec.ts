@@ -1,5 +1,6 @@
 import { test, expect, type Locator, type Page } from '@playwright/test'
-import { boardActionSaved as saved, createProject, signupFreshUser, waitForHydration } from '../utils/fixtures'
+import { contrastBoard } from '../utils/contrastBoard'
+import { boardActionSaved as saved, createProject, PROJECT_URL, signupFreshUser, waitForHydration } from '../utils/fixtures'
 
 const story = (page: Page, title: string): Locator => page.getByRole('button', { name: `Story: ${title}` })
 
@@ -47,5 +48,31 @@ test.describe('Burn charts', () => {
 		await expect(burnup).toContainText('of 2 points done')
 		await expect(burnup.getByRole('group', { name: /Burnup/ })).toBeVisible()
 		await expect(burnup.locator('svg path').first()).toBeVisible()
+	})
+
+	test('a project in its third iteration shows a bar for each, or offers to try again', async ({ page }) => {
+		const { email } = await signupFreshUser(page)
+		await waitForHydration(page)
+		await page.getByLabel('Start from a Pivotal Tracker export').setInputFiles({
+			name: 'three_weeks.json',
+			mimeType: 'application/json',
+			buffer: Buffer.from(JSON.stringify(contrastBoard(email))),
+		})
+		await page.getByRole('button', { name: /^Import \d+ stories/ }).click()
+		await page.waitForURL(PROJECT_URL, { timeout: 30_000 })
+		await waitForHydration(page)
+
+		await page.route('**/burnup', route => route.abort())
+		const dialog = await openVelocity(page)
+		await expect(dialog).toContainText('Velocity did not load')
+		await expect(dialog).toContainText('Average velocity1Last 3 iterations')
+		await expect(dialog).toContainText('Current Iteration2')
+		await page.unroute('**/burnup')
+		await dialog.getByRole('button', { name: 'Try again' }).first().click()
+		await expect(dialog.locator('rect')).toHaveCount(3)
+		await expect(dialog).not.toContainText('did not load')
+		await expect(dialog).toContainText('Average velocity1Last 3 iterations')
+		await expect(dialog).toContainText('Current Iteration2')
+		await expect(dialog.getByText('In progress', { exact: true })).toBeVisible()
 	})
 })

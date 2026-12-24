@@ -115,8 +115,10 @@ describe('board loader queries', () => {
 		expect((await db.getBoardStories()).accepted).toHaveLength(3)
 	})
 
-	it('gives velocity points and accept dates for every accepted story', async () => {
-		const points = await createTrackerDb(prisma, projectId).getAcceptedPoints()
+	it('gives Done the points and accept date of every accepted story, and other views their number', async () => {
+		const db = createTrackerDb(prisma, projectId)
+		expect(await db.countAccepted()).toBe(3)
+		const points = await db.getAcceptedPoints()
 		expect(points.map(p => [p.points, p.acceptedAt.toISOString()]).sort()).toEqual([
 			[1, '2026-12-16T00:00:00.000Z'],
 			[2, '2026-12-15T00:00:00.000Z'],

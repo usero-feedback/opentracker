@@ -133,9 +133,9 @@ describe('trips to the database', () => {
 	const member = () => ({ headers: { Cookie: cookie } })
 
 	it.each<[string, unknown[], string, boolean, [number, number]]>([
-		['board', [boardLoader, rootLoader], '/tracker/p1', true, [4, 23]],
-		['public board', [boardLoader, rootLoader], '/tracker/p1', false, [5, 24]],
-		['board with an epic open', [boardLoader], '/tracker/p1?epic=p1-epic0', true, [5, 32]],
+		['board', [boardLoader, rootLoader], '/tracker/p1', true, [4, 25]],
+		['public board', [boardLoader, rootLoader], '/tracker/p1', false, [5, 26]],
+		['board with an epic open', [boardLoader], '/tracker/p1?epic=p1-epic0', true, [5, 34]],
 		['board on Done', [boardLoader], '/tracker/p1?view=done', true, [5, 22]],
 		['projects', [projectsLoader, rootLoader], '/tracker', true, [6, 21]],
 		['comments', [commentsLoader], '/tracker/p1/comments?story=p1-s1', true, [3, 9]],
@@ -174,8 +174,8 @@ describe('trips to the database', () => {
 		['list_stories', { projectId: 'p1' }, [10, 24]],
 		['get_story', { projectId: 'p1', storyId: 'p1-s1' }, [7, 27]],
 		['my_work', {}, [9, 17]],
-		['get_plan', { projectId: 'p1' }, [8, 15]],
-		['list_epics', { projectId: 'p1' }, [8, 14]],
+		['get_plan', { projectId: 'p1' }, [9, 16]],
+		['list_epics', { projectId: 'p1' }, [9, 15]],
 		['add_comment', { projectId: 'p1', storyId: 'p1-s1', content: 'Done' }, [13, 24]],
 		['update_story', { projectId: 'p1', storyId: 'p1-s13', state: 'started' }, [18, 38]],
 	])('MCP %s', async (name, args, limit) => {
