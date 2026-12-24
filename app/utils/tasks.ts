@@ -22,8 +22,13 @@ export function parseTasks(description: string): Task[] {
 	return tasks
 }
 
+export interface TaskProgress {
+	done: number
+	total: number
+}
+
 /** "2/5" data for the collapsed card; null when the story has no tasks. */
-export function taskProgress(description: string): { done: number; total: number } | null {
+export function taskProgress(description: string): TaskProgress | null {
 	const tasks = parseTasks(description)
 	if (tasks.length === 0) return null
 	return { done: tasks.filter(t => t.done).length, total: tasks.length }

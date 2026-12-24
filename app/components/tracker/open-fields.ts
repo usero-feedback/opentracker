@@ -1,4 +1,4 @@
-import { useLayoutEffect, type RefObject } from 'react'
+import { useLayoutEffect, type KeyboardEvent, type RefObject } from 'react'
 
 // Fields on screen, by key. A live update can move a card to another list, which remounts it
 const open = new Map<string, number>()
@@ -52,4 +52,14 @@ export function useKeptFocus(key: string, ref: RefObject<HTMLTextAreaElement | H
 			setTimeout(() => focused.delete(key))
 		}
 	}, [key, ref, shown])
+}
+
+/** Esc in a field undoes that field's edit; it never reaches the card, which would close. */
+export function escapeReverts(e: KeyboardEvent<HTMLElement>, revert: () => void) {
+	if (e.key !== 'Escape') return false
+	e.preventDefault()
+	e.stopPropagation()
+	revert()
+	e.currentTarget.blur()
+	return true
 }

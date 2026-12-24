@@ -1,13 +1,14 @@
 import { describe, expect, it } from 'vitest'
 import { fieldUpdate, parsePoints, savedValue, type EditableField } from './story-update'
-import type { Story } from './types'
+import type { DescribedStory } from './types'
 
-const story: Story = {
+const story: DescribedStory = {
 	id: 's1',
 	number: 1,
 	pivotalId: null,
 	title: 'Old title',
 	description: 'Old description',
+	tasks: null,
 	type: 'feature',
 	state: 'unstarted',
 	points: 2,

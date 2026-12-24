@@ -12,7 +12,7 @@ function accepted(id: string, acceptedAt: string, points: number | null): Story 
 		number: 1,
 		pivotalId: null,
 		title: id,
-		description: '',
+		tasks: null,
 		type: 'feature',
 		state: 'accepted',
 		points,

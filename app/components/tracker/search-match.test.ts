@@ -19,6 +19,12 @@ describe('foundIn', () => {
 		expect(where('vault', 'Apple Pay', 'By card', 'checkout')).toBe('a comment')
 	})
 
+	it('says only that it was elsewhere until the description has loaded', () => {
+		const { root } = parseSearch('card')
+		expect(foundIn(root, { title: 'Apple Pay', description: null, labels: [{ name: 'card' }] })).toBe('elsewhere')
+		expect(foundIn(root, { title: 'Gift cards', description: null, labels: [] })).toBeNull()
+	})
+
 	it('says nothing about a search without words, or one an excluded word or a keyword met', () => {
 		for (const search of ['label:checkout', 'state:started', '-card', 'label:checkout OR card', '187000109 OR is:blocked'])
 			expect(where(search, 'Dark mode')).toBeNull()

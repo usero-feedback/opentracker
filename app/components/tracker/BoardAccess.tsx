@@ -1,6 +1,7 @@
 import { createContext, useContext, type ReactNode } from 'react'
 import type { BoardPerson, StoryOwner } from '~/utils/owners'
 import { POINT_SCALES } from '~/utils/project-settings'
+import { DescriptionsProvider, type BoardDescriptions } from './use-description'
 import type { Story } from './types'
 
 export interface BoardViewer {
@@ -49,19 +50,23 @@ export interface BoardStories {
 
 const BoardStoriesContext = createContext<BoardStories>({ open: [], openStory: null })
 
-/** The people and stories a card's pickers choose from. */
+/** The people and stories a card's pickers choose from, and the descriptions loaded so far. */
 export function BoardDataProvider({
 	people,
 	stories,
+	descriptions,
 	children,
 }: {
 	people: BoardPeople
 	stories: BoardStories
+	descriptions: BoardDescriptions
 	children: ReactNode
 }) {
 	return (
 		<BoardPeopleProvider value={people}>
-			<BoardStoriesContext.Provider value={stories}>{children}</BoardStoriesContext.Provider>
+			<BoardStoriesContext.Provider value={stories}>
+				<DescriptionsProvider value={descriptions}>{children}</DescriptionsProvider>
+			</BoardStoriesContext.Provider>
 		</BoardPeopleProvider>
 	)
 }

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState, type RefObject } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState, type RefObject } from 'react'
 import { useFetcher, useParams } from 'react-router'
 import { Search, X } from 'lucide-react'
 import type { FoundStories } from '~/routes/tracker.$projectId_.search'
@@ -9,6 +9,7 @@ import type { SearchRow } from '~/utils/story-search.server'
 import { stateLook } from './constants'
 import { SearchExamples } from './SearchHelp'
 import { foundIn, titleShows } from './search-match'
+import { useDescriptionsOf } from './use-description'
 import type { Label, Story } from './types'
 
 const TYPING_MS = 250
@@ -265,11 +266,19 @@ export function SearchResults({
 	// Said only when the title doesn't show it
 	const whyFound = (row: SearchRow, live: Story | undefined): string | null => {
 		if (!live) return titleShows(root, row.title) ? null : 'found outside its title'
-		const place = foundIn(root, live)
-		return place && `found in ${place}`
+		const place = foundIn(root, { ...live, description: descriptionOf(live) })
+		return place && (place === 'elsewhere' ? 'found outside its title' : `found in ${place}`)
 	}
 	const found = answer && 'rows' in answer ? answer : null
 	const shown = found ?? (answer === null && previous && 'rows' in previous ? previous : null)
+	const foundElsewhere = useMemo(() => {
+		const { root } = parseSearch(query)
+		return (found?.rows ?? []).flatMap(row => {
+			const live = loaded.get(row.id)
+			return live && !titleShows(root, live.title) ? [live] : []
+		})
+	}, [found, loaded, query])
+	const descriptionOf = useDescriptionsOf(foundElsewhere)
 	const acceptedToo = found?.acceptedToo ?? 0
 	// A server from before stories could close sends none
 	const closedToo = found?.closedToo ?? 0

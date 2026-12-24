@@ -1,3 +1,4 @@
+import { taskProgress } from '~/utils/tasks'
 import { parsePoints } from './story-update'
 import type { Story, StoryType } from './types'
 
@@ -24,7 +25,7 @@ export function sentStory(form: NewStoryForm): Story {
 		number: 0,
 		pivotalId: null,
 		title: form.title,
-		description: form.description ?? '',
+		tasks: taskProgress(form.description ?? ''),
 		type: form.storyType,
 		points: parsePoints(form.points),
 		iteration: null,

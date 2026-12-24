@@ -8,7 +8,7 @@ import type {
 	MetaFunction,
 	ShouldRevalidateFunctionArgs,
 } from 'react-router'
-import { data, Link, redirect, useFetcher, useFetchers, useLoaderData, useNavigation, useSubmit } from 'react-router'
+import { data, Link, redirect, useFetcher, useFetchers, useLoaderData, useNavigation, useParams, useSubmit } from 'react-router'
 import { useToast } from '~/hooks/use-toast'
 import { ImportResultBanner } from '~/components/ImportResultBanner'
 import { useKeyboardShortcut } from '~/hooks/use-keyboard-shortcut'
@@ -33,6 +33,7 @@ import { placeAt, placeStory } from '~/utils/place-story.server'
 import { createTrackerDb, type NewStory, type TextEdits } from '~/utils/tracker-db.server'
 import { BLOCKED_REASON_MAX } from '~/utils/blocked'
 import { sendClosedApart } from '~/utils/blockers'
+import { boardStory, descriptionOf } from '~/utils/board-story'
 import { projectBlockers, withBlockers } from '~/utils/blockers.server'
 import { deadlineArg } from '~/utils/deadline'
 import { normaliseLabelName } from '~/utils/label-colors'
@@ -111,6 +112,7 @@ import { DoneView } from '~/components/tracker/DoneView'
 import { SearchBox, SearchResults, useBoardSearch } from '~/components/tracker/BoardSearch'
 import { SearchHelpDialog } from '~/components/tracker/SearchHelp'
 import { HoldTyping } from '~/components/tracker/HoldTyping'
+import { useBoardDescriptions, wantedOf } from '~/components/tracker/use-description'
 import { MissingStory } from '~/components/tracker/MissingStory'
 import { ProjectsOpening } from '~/components/tracker/ProjectsFrame'
 import { ShowMore } from '~/components/tracker/ShowMore'
@@ -213,7 +215,8 @@ export const loader = async ({ params, request, context }: LoaderFunctionArgs) =
 			stories.map(story => ({ ...story, points: countedPoints(story, project) }))
 		const openEpicId = url.searchParams.get('epic')
 		const wantsDone = url.searchParams.get('view') === 'done'
-		const isThisIteration = (story: Story) => (story.acceptedAt ?? story.updatedAt) >= currentIterationStart
+		const isThisIteration = (story: Pick<Story, 'acceptedAt' | 'updatedAt'>) =>
+			(story.acceptedAt ?? story.updatedAt) >= currentIterationStart
 		const labelsRead = trackerDb.getAllLabels()
 		const acceptedRead = trackerDb.getAcceptedPoints()
 		const doneLimit = readBoardUrl(url.search).doneLimit
@@ -275,7 +278,9 @@ export const loader = async ({ params, request, context }: LoaderFunctionArgs) =
 		const listedAndLinked = unlisted ? [...loaded, unlisted] : loaded
 		const forVisitor = access === 'public' ? await visitorView(prisma, projectId, listedAndLinked) : null
 		const shown = (stories: typeof loaded) => {
-			const visible = withBlockers(storiesFor(access, counted(stories)), blockers).map(sendClosedApart)
+			const visible = withBlockers(storiesFor(access, counted(stories)), blockers).map(story =>
+				sendClosedApart(boardStory(story)),
+			)
 			return forVisitor ? visible.map(forVisitor) : visible
 		}
 		return data<TrackerLoaderData>({
@@ -310,6 +315,7 @@ export const loader = async ({ params, request, context }: LoaderFunctionArgs) =
 			},
 			velocityData,
 			linkedNumber: linked?.number ?? null,
+			openDescription: linked ? descriptionOf(linked) : null,
 			linkedStory: unlisted && unlisted.state !== 'closed' ? (shown([unlisted])[0] ?? null) : null,
 			closedStory: unlisted?.state === 'closed' ? (shown([unlisted])[0] ?? null) : null,
 			missingStory:
@@ -893,6 +899,7 @@ export default function Tracker() {
 		project,
 		velocityData,
 		linkedNumber,
+		openDescription,
 		linkedStory,
 		closedStory,
 		missingStory,
@@ -903,6 +910,8 @@ export default function Tracker() {
 		signedIn,
 	} = board
 	const boardPeople = useMemo(() => ({ people, me }), [people, me])
+	const { projectId = '' } = useParams()
+	const descriptions = useBoardDescriptions(projectId, openDescription ?? null)
 	const epicCount = readOnly && epics.length === 0 ? undefined : epics.length
 	// This iteration's accepts, or the Done view's newest iterations once it has loaded them, and a linked older one
 	const doneStories = useMemo(
@@ -1422,7 +1431,7 @@ export default function Tracker() {
 	const deselectAll = () => setSelectedStories(new Set())
 
 	// Format stories as markdown for LLM export
-	const formatStoriesForLLM = (stories: Story[]): string => {
+	const formatStoriesForLLM = (stories: Story[], textOf: (story: Story) => string): string => {
 		// Sort by story number for predictable output
 		const sortedStories = [...stories].sort((a, b) => a.number - b.number)
 
@@ -1454,9 +1463,10 @@ export default function Tracker() {
 			}
 
 			// Description - only if non-empty
-			if (story.description.trim()) {
+			const description = textOf(story).trim()
+			if (description) {
 				lines.push('')
-				lines.push(story.description.trim())
+				lines.push(description)
 			}
 
 			lines.push('')
@@ -1473,6 +1483,7 @@ export default function Tracker() {
 	}
 
 	// Copy selected stories to clipboard for LLM
+	const isCopying = useRef(false)
 	const handleCopyForLLM = async () => {
 		// Gather all stories from all sources
 		const loaded = [...currentStories, ...iceboxStories, ...doneStories, ...epicDone]
@@ -1488,7 +1499,17 @@ export default function Tracker() {
 			return
 		}
 
-		const markdown = formatStoriesForLLM(selectedStoryObjects)
+		if (isCopying.current) return
+		isCopying.current = true
+		setCopyButtonText('Copying...')
+		const isLoaded = await descriptions.store.load(selectedStoryObjects.map(wantedOf))
+		isCopying.current = false
+		if (!isLoaded) {
+			setCopyButtonText('Copy for LLM')
+			toast({ title: 'Failed to copy', description: 'The descriptions did not load. Please try again.', variant: 'destructive' })
+			return
+		}
+		const markdown = formatStoriesForLLM(selectedStoryObjects, story => descriptions.store.get(story.id)?.text ?? '')
 
 		try {
 			await navigator.clipboard.writeText(markdown)
@@ -1503,6 +1524,7 @@ export default function Tracker() {
 				setCopyButtonText('Copy for LLM')
 			}, 2000)
 		} catch (error) {
+			setCopyButtonText('Copy for LLM')
 			toast({
 				title: 'Failed to copy',
 				description: 'Could not access clipboard. Please try again.',
@@ -1757,7 +1779,7 @@ export default function Tracker() {
 
 	return (
 		<BoardViewerProvider value={viewer}>
-			<BoardDataProvider people={boardPeople} stories={boardStories}>
+			<BoardDataProvider people={boardPeople} stories={boardStories} descriptions={descriptions}>
 				<DndContext
 					id='tracker-dnd'
 					sensors={readOnly ? noSensors : sensors}

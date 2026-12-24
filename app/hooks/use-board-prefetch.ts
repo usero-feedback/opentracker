@@ -3,14 +3,10 @@ import { preloadModule } from 'react-dom'
 import { UNSAFE_FrameworkContext, useNavigation } from 'react-router'
 import { earlyBoards } from '~/live/early-boards'
 import { BOARD_ROUTE, fetchBoard } from '~/live/fetch-board'
+import { savesData } from '~/utils/saves-data'
 
 // Long enough that a pointer crossing the page starts nothing
 const HOVER_MS = 100
-
-function savesData(): boolean {
-	const connection: unknown = 'connection' in navigator ? navigator.connection : null
-	return typeof connection === 'object' && connection !== null && 'saveData' in connection && connection.saveData === true
-}
 
 interface BoardIntent {
 	onPointerEnter: (e: PointerEvent) => void

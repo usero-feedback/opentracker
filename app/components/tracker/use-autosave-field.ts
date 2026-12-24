@@ -5,7 +5,7 @@ import { clearDraft, isMoot, isOvertaken, markSent, onReopen, readDraft, writeDr
 import { useBoardPeople } from './BoardAccess'
 import { isOpen, trackOpen, wasFocused } from './open-fields'
 import { fieldUpdate, savedValue, type EditableField } from './story-update'
-import type { Story } from './types'
+import type { DescribedStory, Story } from './types'
 
 // By field, as a card can close and open again while its save is on the way
 const saves = new Map<string, Promise<void>>()
@@ -46,7 +46,9 @@ function actionError(data: unknown): string | null {
 const draftField = (field: EditableField) => (field === 'title' || field === 'description' ? field : null)
 
 /** One field of the open story that saves on its own fetcher, so fields never wait on or overwrite each other. */
-export function useAutosaveField(story: Story, field: EditableField): AutosaveField {
+export function useAutosaveField(story: DescribedStory, field: 'description'): AutosaveField
+export function useAutosaveField(story: Story, field: Exclude<EditableField, 'description'>): AutosaveField
+export function useAutosaveField(story: Story | DescribedStory, field: EditableField): AutosaveField {
 	const key = fieldFetcherKey(story.id, field)
 	const fetcher = useFetcher({ key })
 	const submit = useSubmit()

@@ -2,9 +2,10 @@ import { ChevronDown, ChevronRight } from 'lucide-react'
 import { cn } from '~/lib/utils'
 import { formatIterationDate } from '~/utils/iteration-planning'
 import type { IterationGroup } from '~/utils/iteration-planning'
+import type { Story } from './types'
 
 interface IterationHeaderProps {
-	iteration: IterationGroup
+	iteration: IterationGroup<Story>
 	isCollapsed?: boolean
 	onToggleCollapse?: () => void
 }

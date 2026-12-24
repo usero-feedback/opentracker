@@ -1,6 +1,6 @@
 import { searchTerms, type SearchNode } from '~/utils/search-query'
 
-export type FoundIn = 'its description' | 'a label' | 'its description and a label' | 'a comment'
+export type FoundIn = 'elsewhere' | 'its description' | 'a label' | 'its description and a label' | 'a comment'
 
 const contains = (within: string, text: string) => within.toLowerCase().includes(text.toLowerCase())
 
@@ -18,12 +18,13 @@ export function titleShows(root: SearchNode | null, title: string): boolean {
 	return root === null || hasWords(root, loosely)
 }
 
-/** Where else a search found it; null when its title shows it, or when the board can't tell. */
+/** Where else a search found it; null when its title shows it, or when the board can't tell. 'elsewhere' until its description has loaded. */
 export function foundIn(
 	root: SearchNode | null,
-	{ title, description, labels }: { title: string; description: string; labels: readonly { name: string }[] },
+	{ title, description, labels }: { title: string; description: string | null; labels: readonly { name: string }[] },
 ): FoundIn | null {
 	if (root === null || titleShows(root, title)) return null
+	if (description === null) return 'elsewhere'
 	const inLabel = (text: string) => labels.some(l => contains(l.name, text))
 	const met = (inDescription: boolean, orLabel: boolean) =>
 		hasWords(

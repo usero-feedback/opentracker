@@ -6,7 +6,9 @@ import { keyDisplayName } from './agent-presence'
 import { loadTeam, loadTeams, type Team } from './team-names.server'
 import { githubLoginOf, githubName } from '~/github/actor'
 import { visitorComments } from '~/github/visitors.server'
+import type { StoryDescription } from '~/live/descriptions'
 import type { StoryBlocker } from './blockers'
+import { descriptionOf } from './board-story'
 import {
 	applyBlockers,
 	blockerRemoved,
@@ -616,6 +618,17 @@ export function createTrackerDb(
 			const where = 'number' in link ? { projectId, number: link.number } : { projectId, id: link.id }
 			const story = await prisma.story.findFirst({ where })
 			return story ? (await listStoriesWithBlockers(prisma, [story]))[0] : undefined
+		},
+
+		/** The descriptions of those of these stories that are in this project. */
+		async getDescriptions(ids: readonly string[]): Promise<StoryDescription[]> {
+			const rows = await readChunks(ids, chunk =>
+				prisma.story.findMany({
+					where: { projectId, id: { in: chunk } },
+					select: { id: true, updatedAt: true, description: true },
+				}),
+			)
+			return rows.map(descriptionOf)
 		},
 
 		// Lightweight lookup for transition validation

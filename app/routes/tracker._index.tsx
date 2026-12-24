@@ -256,7 +256,7 @@ export default function TrackerIndex() {
 																		{...prefetchOn(project.id)}
 																		className={cn(PRESSED, openingHref === href && 'after:block')}
 																	>
-																		<StoryCard story={story} tasks={story.tasks} to={href} />
+																		<StoryCard story={story} to={href} />
 																	</div>
 																)
 															})}

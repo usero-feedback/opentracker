@@ -1,10 +1,21 @@
-import type { Story, StoryType, StoryState, Label, Comment } from '~/utils/tracker-db.server'
+import type { StoryDescription } from '~/live/descriptions'
+import type { Story as StoredStory, StoryType, StoryState, Label, Comment } from '~/utils/tracker-db.server'
 import type { BoardAccess } from '~/utils/board-access'
 import type { EpicSummary } from '~/utils/epics'
 import type { BoardPerson, StoryOwner } from '~/utils/owners'
 import type { IterationCalendar } from '~/utils/iterations'
+import type { TaskProgress } from '~/utils/tasks'
 
-export type { Story, StoryType, StoryState, Label, Comment, BoardPerson, StoryOwner }
+export type { StoryType, StoryState, Label, Comment, BoardPerson, StoryOwner }
+
+/** A story as pages get it. Its description loads apart: see useDescription */
+export interface Story extends Omit<StoredStory, 'description'> {
+	/** What its card shows of the description; null when it has no tasks */
+	tasks: TaskProgress | null
+}
+
+/** A story whose description has loaded, so it can be edited. */
+export type DescribedStory = Story & { description: string }
 
 export interface VelocityDataPoint {
 	iteration: number
@@ -64,6 +75,8 @@ export interface TrackerLoaderData {
 	linkedStory: Story | null
 	/** That story when it is closed, so in no list. Apart from linkedStory, as a tab opened before stories could close can't draw it; missing from a server that old */
 	closedStory?: Story | null
+	/** The description of the story named in ?story=; missing from a server from before boards came without them */
+	openDescription?: StoryDescription | null
 	/** ?story= names a story this project doesn't have; existed once, or never did */
 	missingStory: { number: number | null; existed: boolean } | null
 	/** Everyone on the project for the owner and requester pickers; empty for viewers and the public */

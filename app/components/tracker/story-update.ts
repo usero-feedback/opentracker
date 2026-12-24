@@ -1,5 +1,5 @@
 import type { Draft } from '~/utils/story-drafts'
-import type { Story } from './types'
+import type { DescribedStory, Story } from './types'
 
 /** The open story's fields that save on their own, by the name the board's update action takes. */
 export type EditableField = 'title' | 'description' | 'storyType' | 'state' | 'points' | 'deadline' | 'proofUrl'
@@ -8,11 +8,13 @@ export type EditableField = 'title' | 'description' | 'storyType' | 'state' | 'p
 export type StoryUpdate = Partial<Record<EditableField | 'baseTitle' | 'baseDescription', string>> & { sent?: string[] }
 
 /** The field's saved value as its control shows it. */
-export function savedValue(field: EditableField, story: Story): string {
+export function savedValue(field: EditableField, story: Story | DescribedStory): string {
 	switch (field) {
 		case 'title':
 			return story.title
 		case 'description':
+			// Never a stand-in for one that has not loaded: an edit of that would replace a text nobody saw
+			if (!('description' in story)) throw new Error('This description has not loaded')
 			return story.description
 		case 'storyType':
 			return story.type

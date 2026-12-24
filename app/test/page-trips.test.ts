@@ -9,6 +9,7 @@ import { action as mcpAction } from '~/routes/mcp'
 import { action as boardAction, loader as boardLoader } from '~/routes/tracker.$projectId'
 import { loader as burnupLoader } from '~/routes/tracker.$projectId_.burnup'
 import { loader as commentsLoader } from '~/routes/tracker.$projectId_.comments'
+import { loader as descriptionsLoader } from '~/routes/tracker.$projectId_.descriptions'
 import { loader as historyLoader } from '~/routes/tracker.$projectId_.history'
 import { loader as membersLoader } from '~/routes/tracker.$projectId_.members'
 import { loader as searchLoader } from '~/routes/tracker.$projectId_.search'
@@ -138,6 +139,7 @@ describe('trips to the database', () => {
 		['board on Done', [boardLoader], '/tracker/p1?view=done', true, [5, 22]],
 		['projects', [projectsLoader, rootLoader], '/tracker', true, [6, 21]],
 		['comments', [commentsLoader], '/tracker/p1/comments?story=p1-s1', true, [3, 9]],
+		['descriptions', [descriptionsLoader], '/tracker/p1/descriptions?story=p1-s1&story=p1-s2', true, [2, 4]],
 		['history', [historyLoader], '/tracker/p1/history?story=p1-s1&moves=1&blockers=1', true, [4, 24]],
 		['search', [searchLoader], '/tracker/p1/search?q=Story&closed=1', true, [3, 7]],
 		['search of accepted and closed', [searchLoader], '/tracker/p1/search?q=state:accepted,closed&closed=1', true, [3, 8]],

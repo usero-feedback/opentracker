@@ -8,7 +8,6 @@ import { jsonToFormData } from '~/utils/deserialise'
 import { blockedBy, blockedText } from '~/utils/blockers'
 import { labelChip } from '~/utils/label-colors'
 import { isSettled } from '~/utils/story-position'
-import { taskProgress } from '~/utils/tasks'
 import { useBoardPeople, useBoardViewer } from './BoardAccess'
 import { OwnerStack, useShownOwners } from './OwnerStack'
 import { BlockedMark, confirmAcceptBlocked, useBlocked } from './Blocked'
@@ -24,6 +23,7 @@ import { SaveMark } from './SaveMark'
 import { DraftNote } from './DraftNote'
 import { usedPointerLast } from './keyboard-drag'
 import { useKeptFocus } from './open-fields'
+import { useDescriptionInView } from './use-description'
 import { fieldFetcherKey, useAutosaveField } from './use-autosave-field'
 import { StartedBy } from './StartedBy'
 import type { Label, Story, StoryState } from './types'
@@ -141,8 +141,6 @@ interface StoryCardProps {
 	onPlan?: (story: Story) => void
 	/** Away from the board: the card only links to its story there */
 	to?: string
-	/** For a story sent without its description; null for no tasks */
-	tasks?: ReturnType<typeof taskProgress>
 }
 
 export function StoryCard({
@@ -159,7 +157,6 @@ export function StoryCard({
 	draggable = true,
 	onPlan,
 	to,
-	tasks: countedTasks,
 }: StoryCardProps) {
 	const viewer = useBoardViewer()
 	const { estimateBugsAndChores } = viewer
@@ -176,7 +173,6 @@ export function StoryCard({
 	const config = storyTypeConfig[story.type]
 	const Icon = config.icon
 	const stateButton = getStateButton(story)
-	const tasks = countedTasks === undefined ? taskProgress(story.description) : countedTasks
 	const navigate = useNavigate()
 	const blocking = useBlocked(story)
 	const blocked = blockedText(blocking)
@@ -198,13 +194,17 @@ export function StoryCard({
 	// The pointer drags by the handle; the keyboard picks up the card, which is what has the focus
 	const { onKeyDown: pickUp, ...pointerListeners } = (isDragOverlay ? undefined : listeners) ?? {}
 
+	const cardRef = useRef<HTMLDivElement>(null)
 	const setCardRef = useCallback(
 		(card: HTMLDivElement | null) => {
+			cardRef.current = card
 			setNodeRef(card)
 			setActivatorNodeRef(card)
 		},
 		[setNodeRef, setActivatorNodeRef],
 	)
+
+	const loadDescription = useDescriptionInView(story, cardRef)
 
 	const [rejecting, setRejecting] = useState(false)
 	const proofUrl = story.state === 'finished' || story.state === 'delivered' ? story.proofUrl : null
@@ -277,6 +277,8 @@ export function StoryCard({
 			aria-pressed={dragAttributes?.['aria-pressed']}
 			onClick={to === undefined ? handleCardClick : followLink}
 			onKeyDown={to === undefined ? handleKeyDown : undefined}
+			onPointerEnter={loadDescription}
+			onFocus={loadDescription}
 			tabIndex={to === undefined ? 0 : undefined}
 			role={to === undefined ? 'button' : undefined}
 			aria-label={to === undefined ? `Story: ${story.title}` : undefined}
@@ -331,7 +333,7 @@ export function StoryCard({
 						</div>
 					)}
 					{isRelease && <ReleaseDates projected={projectedDate} deadline={story.deadline} />}
-					{(story.labels.length > 0 || story.commentCount > 0 || tasks || blocked !== null) && (
+					{(story.labels.length > 0 || story.commentCount > 0 || story.tasks || blocked !== null) && (
 						<div className='flex flex-wrap items-center gap-1 mt-1'>
 							{blocked !== null && (
 								<BlockedMark id={blockedId} text={blocked} by={blockedBy(blocking).join(', ')} isOpen={isExpanded} />
@@ -352,16 +354,16 @@ export function StoryCard({
 									{story.commentCount}
 								</span>
 							)}
-							{tasks && (
+							{story.tasks && (
 								<span
 									className={cn(
 										'inline-flex items-center gap-0.5 text-[10px] ml-1 tabular-nums',
-										tasks.done === tasks.total ? 'text-emerald-500' : 'text-slate-500',
+										story.tasks.done === story.tasks.total ? 'text-emerald-500' : 'text-slate-500',
 									)}
-									aria-label={`${tasks.done} of ${tasks.total} tasks done`}
+									aria-label={`${story.tasks.done} of ${story.tasks.total} tasks done`}
 								>
 									<ListChecks className='h-3 w-3' />
-									{tasks.done}/{tasks.total}
+									{story.tasks.done}/{story.tasks.total}
 								</span>
 							)}
 						</div>

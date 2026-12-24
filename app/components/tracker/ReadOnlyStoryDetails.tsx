@@ -15,7 +15,9 @@ import { BlockedPanel } from './Blocked'
 import { CommentSection } from './CommentSection'
 import { EpicMark } from './EpicMark'
 import { PivotalId } from './PivotalId'
+import { DescriptionPending } from './StoryDescription'
 import { StoryHistory } from './StoryHistory'
+import { useDescription } from './use-description'
 import type { Story } from './types'
 
 const rowLabel = 'w-32 shrink-0 text-xs text-slate-400 uppercase tracking-wide'
@@ -24,6 +26,7 @@ const rowLabel = 'w-32 shrink-0 text-xs text-slate-400 uppercase tracking-wide'
 export function ReadOnlyStoryDetails({ story, onClose }: { story: Story; onClose: () => void }) {
 	const [copied, setCopied] = useState(false)
 	const { me } = useBoardPeople()
+	const description = useDescription(story)
 	const type = storyTypeConfig[story.type]
 	const state = stateLook(story.state)
 	const Icon = type.icon
@@ -160,9 +163,11 @@ export function ReadOnlyStoryDetails({ story, onClose }: { story: Story; onClose
 
 			<div className='px-3 py-3 border-b border-slate-700'>
 				<span className='block mb-2 text-xs text-slate-400 uppercase tracking-wide'>Description</span>
-				{story.description.trim() ? (
+				{!description.isCurrent ? (
+					<DescriptionPending failed={description.failed} retry={description.retry} />
+				) : description.loaded?.text.trim() ? (
 					<div className='p-3 bg-slate-700/40 rounded-md border border-slate-700'>
-						<Markdown gfm>{story.description}</Markdown>
+						<Markdown gfm>{description.loaded.text}</Markdown>
 					</div>
 				) : (
 					<p className='text-xs text-slate-500'>No description</p>
@@ -185,7 +190,7 @@ export function ReadOnlyStoryDetails({ story, onClose }: { story: Story; onClose
 
 			<CommentSection storyId={story.id} state={story.state} comments={story.comments} commentCount={story.commentCount} />
 
-			<StoryHistory storyId={story.id} />
+			<StoryHistory storyId={story.id} hasDescription={description.isCurrent} />
 		</div>
 	)
 }

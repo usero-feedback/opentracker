@@ -1,5 +1,6 @@
 import type { PrismaClient } from '@prisma/client'
 import { isBlocked, sendClosedApart } from './blockers'
+import { boardStory } from './board-story'
 import { projectBlockers } from './blockers.server'
 import type { MemberRole } from './board-access'
 import { readChunks } from './id-chunks'
@@ -10,7 +11,6 @@ import { canOwnStories } from './owners'
 import { CALENDAR_SELECT, countedPoints, projectCalendar } from './project-settings'
 import { boardVelocity } from './projected-dates.server'
 import { CURRENT_COLUMN_STATES } from './story-position'
-import { taskProgress } from './tasks'
 import { getListStories, type StoryState } from './tracker-db.server'
 
 /** Select for everything projectStats needs from a project. */
@@ -213,8 +213,7 @@ export async function myWorkCards(prisma: PrismaClient, userId: string, projects
 			points: sumPoints(group.stories),
 			shown: group.shown.flatMap(({ id, points }) => {
 				const story = stories.get(id)
-				// The card shows a description only as its tasks
-				return story ? [{ ...sendClosedApart(story), points, description: '', tasks: taskProgress(story.description) }] : []
+				return story ? [{ ...sendClosedApart(boardStory(story)), points }] : []
 			}),
 		})),
 	}))

@@ -1,16 +1,12 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
-import { useFetcher, useFetchers, useSubmit } from 'react-router'
-import { z } from 'zod'
-import { X, Link2, Copy, Check, Trash2, Calendar, Pencil, Eye, OctagonX } from 'lucide-react'
+import { useFetcher } from 'react-router'
+import { X, Link2, Copy, Check, Trash2, Calendar, OctagonX } from 'lucide-react'
 import { cn } from '~/lib/utils'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '~/components/ui/select'
-import { Textarea } from '~/components/ui/textarea'
 import { Input } from '~/components/ui/input'
-import { Markdown } from '~/components/ui/markdown'
-import { formDataToJson, jsonToFormData } from '~/utils/deserialise'
+import { jsonToFormData } from '~/utils/deserialise'
 import { isProofUrl } from '~/utils/proof-url'
 import { storyLink } from '~/utils/story-link'
-import { parseTasks, setTaskDone } from '~/utils/tasks'
 import { storyTypeConfig, storyStateConfig } from './constants'
 import { inDialog, pickerPoints, useBoardViewer } from './BoardAccess'
 import { isEstimable } from '~/utils/project-settings'
@@ -19,16 +15,14 @@ import { CommentSection } from './CommentSection'
 import { SaveMark } from './SaveMark'
 import { StoryHistory } from './StoryHistory'
 import { StoryLabels } from './StoryLabels'
-import { DraftNote } from './DraftNote'
-import { forgetStory, useKeptFocus, wasFocused } from './open-fields'
-import { fieldFetcherKey, useAutosaveField } from './use-autosave-field'
+import { DescriptionSection } from './StoryDescription'
+import { escapeReverts, forgetStory } from './open-fields'
+import { useAutosaveField } from './use-autosave-field'
 import { useCommentFetcher } from './use-comment-fetcher'
+import { useDescription } from './use-description'
 import { PivotalId } from './PivotalId'
 import { OwnersField, RequesterField } from './StoryPeople'
 import type { Story, StoryType, StoryState, Label } from './types'
-
-const TaskTick = z.object({ type: z.literal('toggleTask'), storyId: z.string(), line: z.number(), done: z.boolean() })
-const taskFetcherKey = (storyId: string, line: number) => `task-${storyId}-${line}`
 
 const STORY_TYPES = ['feature', 'bug', 'chore', 'release'] as const satisfies readonly StoryType[]
 const STORY_STATES = Object.keys(storyStateConfig) as StoryState[]
@@ -37,28 +31,6 @@ const asStoryState = (value: string): StoryState => STORY_STATES.find(s => s ===
 
 const rowClass = 'flex items-center gap-2 px-3 py-2 border-b border-slate-700'
 const rowLabel = 'w-32 shrink-0 text-xs text-slate-400 uppercase tracking-wide'
-
-// Each line ticks on its own fetcher; the server applies it to the saved description, the card overlays it until then
-function useTaskTicks(storyId: string) {
-	const fetchers = useFetchers().filter(f => f.key.startsWith(`task-${storyId}-`))
-	const pending = new Map<number, boolean>()
-	for (const f of fetchers) {
-		if (f.state === 'idle' || !f.formData) continue
-		const tick = TaskTick.safeParse(formDataToJson(f.formData))
-		if (tick.success && tick.data.storyId === storyId) pending.set(tick.data.line, tick.data.done)
-	}
-	return pending
-}
-
-/** Esc in a field undoes that field's edit; it never reaches the card, which would close. */
-function escapeReverts(e: React.KeyboardEvent<HTMLElement>, revert: () => void) {
-	if (e.key !== 'Escape') return false
-	e.preventDefault()
-	e.stopPropagation()
-	revert()
-	e.currentTarget.blur()
-	return true
-}
 
 interface ExpandedStoryDetailsProps {
 	story: Story
@@ -69,9 +41,7 @@ interface ExpandedStoryDetailsProps {
 
 export function ExpandedStoryDetails({ story, blocked, allLabels, onClose }: ExpandedStoryDetailsProps) {
 	const deleteFetcher = useFetcher()
-	const submit = useSubmit()
-	const pendingTicks = useTaskTicks(story.id)
-	const description = useAutosaveField(story, 'description')
+	const description = useDescription(story)
 	const storyType = useAutosaveField(story, 'storyType')
 	const state = useAutosaveField(story, 'state')
 	const { isClosing, isBusy, close } = useCommentFetcher(story.id)
@@ -80,15 +50,6 @@ export function ExpandedStoryDetails({ story, blocked, allLabels, onClose }: Exp
 	const deadline = useAutosaveField(story, 'deadline')
 	const proofUrl = useAutosaveField(story, 'proofUrl')
 	const [proofUrlInvalid, setProofUrlInvalid] = useState(false)
-	// 'asked' takes the focus; 'draft' opened itself to show text that is not saved
-	const [editor, setEditor] = useState<'closed' | 'asked' | 'draft'>('closed')
-	const isEditingDescription = editor !== 'closed'
-	const editorRef = useRef<HTMLTextAreaElement>(null)
-	const descriptionKey = fieldFetcherKey(story.id, 'description')
-	useLayoutEffect(() => {
-		if (description.editing || wasFocused(descriptionKey)) setEditor(open => (open === 'closed' ? 'draft' : open))
-	}, [description.editing, descriptionKey])
-	useKeptFocus(descriptionKey, editorRef, isEditingDescription)
 	const [copied, setCopied] = useState<'id' | 'link' | null>(null)
 	const [picking, setPicking] = useState<BlockedPicking>(null)
 	useLayoutEffect(() => setPicking(open => open ?? keptPicking(story.id)), [story.id])
@@ -148,28 +109,6 @@ export function ExpandedStoryDetails({ story, blocked, allLabels, onClose }: Exp
 		}
 		setProofUrlInvalid(false)
 		proofUrl.commit(value)
-	}
-
-	// The edit in progress as typed; otherwise the saved text with in-flight ticks applied
-	const shownDescription = description.editing
-		? description.value
-		: [...pendingTicks].reduce((text, [line, done]) => setTaskDone(text, line, done), description.value)
-
-	const toggleTask = (line: number, done: boolean) => {
-		// An unsaved edit (one that failed to save) takes the tick with it
-		if (description.editing) {
-			description.commit(setTaskDone(description.value, line, done))
-			return
-		}
-		const task = parseTasks(story.description).find(t => t.line === line)
-		if (!task || pendingTicks.has(line)) return
-		submit(jsonToFormData({ type: 'toggleTask', storyId: story.id, line, text: task.text, done }), {
-			method: 'POST',
-			navigate: false,
-			fetcherKey: taskFetcherKey(story.id, line),
-			// Render the tick in this event, so the controlled checkbox doesn't flick back
-			flushSync: true,
-		})
 	}
 
 	return (
@@ -439,88 +378,7 @@ export function ExpandedStoryDetails({ story, blocked, allLabels, onClose }: Exp
 					)}
 				</div>
 
-				{/* Description */}
-				<div className='px-3 py-3 border-b border-slate-700'>
-					<div className='flex items-center gap-2 mb-2'>
-						<span className='text-xs text-slate-400 uppercase tracking-wide'>Description</span>
-						<SaveMark status={description.status} error={description.error} field='Description' draft={description.overtaken} />
-						<div className='flex-1' />
-						<button
-							type='button'
-							// Keep focus in the textarea, so its blur doesn't race this click
-							onMouseDown={e => e.preventDefault()}
-							onClick={() => {
-								if (isEditingDescription) description.commit()
-								setEditor(isEditingDescription ? 'closed' : 'asked')
-							}}
-							className='p-1 hover:bg-slate-700 rounded transition-colors'
-							title={isEditingDescription ? 'Preview' : 'Edit'}
-							aria-label={isEditingDescription ? 'Preview description' : 'Edit description'}
-						>
-							{isEditingDescription ? (
-								<Eye className='h-3.5 w-3.5 text-slate-400' />
-							) : (
-								<Pencil className='h-3.5 w-3.5 text-slate-400' />
-							)}
-						</button>
-					</div>
-					{isEditingDescription ? (
-						<Textarea
-							ref={editorRef}
-							autoFocus={editor === 'asked'}
-							value={description.value}
-							onChange={e => description.change(e.target.value)}
-							// Saves but stays open: collapsing on blur would move whatever was just clicked
-							onBlur={() => description.commit()}
-							onKeyDown={e => {
-								if (
-									escapeReverts(e, () => {
-										description.revert()
-										setEditor('closed')
-									})
-								)
-									return
-								if ((e.metaKey || e.ctrlKey) && e.key === 'Enter') {
-									e.preventDefault()
-									description.commit()
-									setEditor('closed')
-								}
-							}}
-							placeholder='Add a description... (Markdown supported)'
-							aria-label='Description'
-							className='min-h-[200px] text-sm bg-slate-700 border-field focus:border-blue-400'
-							rows={8}
-						/>
-					) : shownDescription ? (
-						<div
-							className='min-h-[80px] p-3 bg-slate-700/50 rounded-md border border-slate-700 cursor-pointer hover:border-slate-600 transition-colors'
-							onClick={() => setEditor('asked')}
-						>
-							<Markdown gfm onToggleTask={toggleTask}>
-								{shownDescription}
-							</Markdown>
-						</div>
-					) : (
-						<div
-							className='min-h-[80px] p-3 bg-slate-700/50 rounded-md border border-slate-700 border-dashed cursor-pointer hover:border-slate-600 transition-colors flex items-center justify-center'
-							onClick={() => setEditor('asked')}
-						>
-							<span className='text-sm text-slate-500'>Click to add a description...</span>
-						</div>
-					)}
-					{description.overtaken && (
-						<DraftNote
-							field='Description'
-							onSaveDraft={description.saveDraft}
-							onUseSaved={() => {
-								description.revert()
-								setEditor('closed')
-							}}
-						>
-							{description.saved ? <Markdown gfm>{description.saved}</Markdown> : <span className='text-slate-500'>Empty</span>}
-						</DraftNote>
-					)}
-				</div>
+				<DescriptionSection story={story} description={description} />
 
 				{/* Labels */}
 				<div className='px-3 py-3'>
@@ -533,7 +391,7 @@ export function ExpandedStoryDetails({ story, blocked, allLabels, onClose }: Exp
 				{/* Comments - lazy-loaded when story is expanded */}
 				<CommentSection storyId={story.id} state={story.state} comments={story.comments} commentCount={story.commentCount} />
 
-				<StoryHistory storyId={story.id} />
+				<StoryHistory storyId={story.id} hasDescription={description.isCurrent} />
 			</div>
 		</div>
 	)

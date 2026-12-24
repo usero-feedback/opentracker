@@ -20,7 +20,7 @@ const dayDate = (date: Date) =>
 interface BurnChartsProps {
 	open: boolean
 	/** The board's current iteration group, as planned by velocity */
-	currentIteration: IterationGroup | undefined
+	currentIteration: IterationGroup<Story> | undefined
 	/** Accepted in the current iteration */
 	acceptedStories: Story[]
 	calendar: IterationCalendar

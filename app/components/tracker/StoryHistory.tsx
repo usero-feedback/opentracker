@@ -96,18 +96,19 @@ function Detail({ kind, entry }: { kind: Exclude<ChangeDetail, null>; entry: His
 	)
 }
 
-function RevertButton({ entry }: { entry: HistoryEntry }) {
+function RevertButton({ entry, isOff }: { entry: HistoryEntry; isOff: boolean }) {
 	const fetcher = useFetcher<{ error?: string }>({ key: `revert-${entry.id}` })
 	const busy = fetcher.state !== 'idle'
 	const failed = fetcher.state === 'idle' && typeof fetcher.data?.error === 'string'
 	return (
 		<button
 			type='button'
-			disabled={busy}
+			disabled={busy || isOff}
 			onClick={() => fetcher.submit(jsonToFormData({ type: 'revert', eventId: entry.id }), { method: 'POST' })}
 			className={cn(
 				'inline-flex h-6 shrink-0 items-center gap-1 rounded px-1.5 text-[11px] transition-colors',
 				'focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-slate-400',
+				isOff && 'opacity-50',
 				failed ? 'text-red-300' : 'text-slate-500 hover:bg-slate-700 hover:text-slate-100 group-hover:text-slate-300',
 			)}
 			title='Set this back to how it was before this change'
@@ -119,7 +120,7 @@ function RevertButton({ entry }: { entry: HistoryEntry }) {
 	)
 }
 
-function HistoryRow({ entry, now }: { entry: HistoryEntry; now: Date }) {
+function HistoryRow({ entry, now, hasDescription }: { entry: HistoryEntry; now: Date; hasDescription: boolean }) {
 	const [open, setOpen] = useState(false)
 	const { text, detail } = describeChange(entry)
 	const at = new Date(entry.at)
@@ -180,7 +181,7 @@ function HistoryRow({ entry, now }: { entry: HistoryEntry; now: Date }) {
 				) : (
 					<p className='min-w-0 flex-1 text-xs leading-5'>{line}</p>
 				)}
-				{entry.revertible && <RevertButton entry={entry} />}
+				{entry.revertible && <RevertButton entry={entry} isOff={entry.field === 'description' && !hasDescription} />}
 			</div>
 			{detail && open && (
 				<div className='pb-2 pr-1'>
@@ -192,7 +193,13 @@ function HistoryRow({ entry, now }: { entry: HistoryEntry; now: Date }) {
 }
 
 /** Every change to the story, newest first; collapsed until asked for, then kept fresh by the board's live reloads. */
-export function StoryHistory({ storyId }: { storyId: string }) {
+export function StoryHistory({
+	storyId,
+	hasDescription,
+}: {
+	storyId: string
+	/** Until it is here, no change to it can be reverted */ hasDescription: boolean
+}) {
 	const { projectId } = useParams()
 	const [open, setOpen] = useState(false)
 	const [limit, setLimit] = useState(PAGE)
@@ -250,7 +257,7 @@ export function StoryHistory({ storyId }: { storyId: string }) {
 						<>
 							<ol className='relative before:absolute before:left-[6px] before:top-3 before:bottom-3 before:w-px before:bg-slate-700'>
 								{history.entries.map(entry => (
-									<HistoryRow key={entry.id} entry={entry} now={now} />
+									<HistoryRow key={entry.id} entry={entry} now={now} hasDescription={hasDescription} />
 								))}
 							</ol>
 							{history.hasMore && (

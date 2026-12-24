@@ -21,7 +21,7 @@ interface VelocityViewProps {
 	averageVelocity: number
 	velocityWindow: number
 	targetVelocity: number
-	currentIteration: IterationGroup | undefined
+	currentIteration: IterationGroup<Story> | undefined
 	acceptedStories: Story[]
 	calendar: IterationCalendar
 	open: boolean
