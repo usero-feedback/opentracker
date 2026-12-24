@@ -7,7 +7,7 @@ import { Markdown } from '~/components/ui/markdown'
 import { startedByNames } from '~/utils/agent-presence'
 import { formDataToJson, jsonToFormData } from '~/utils/deserialise'
 import { nameTooltip } from '~/utils/person-name'
-import { afterSending, clearDraft, readDraft, readPosts, withoutPost, writeDraft } from '~/utils/story-drafts'
+import { afterSending, clearDraft, commentsIn, readDraft, readPosts, withoutPost, writeDraft } from '~/utils/story-drafts'
 import { useBoardPeople, useBoardViewer } from './BoardAccess'
 import { HoldTyping } from './HoldTyping'
 import { useKeptFocus } from './open-fields'
@@ -19,10 +19,13 @@ import type { Comment, StoryState } from './types'
 
 interface CommentSectionProps {
 	storyId: string
+	storyNumber: number
 	state: StoryState
 	comments?: Comment[] // Optional - if undefined, comments will be lazy-loaded
 	commentCount: number // Always provided from the story's commentCount
 }
+
+const LOOK_AGAIN_MS = 3000
 
 const draftOf = (text: string, held = false) => ({ text, base: '', sent: [], since: '', held })
 
@@ -41,10 +44,16 @@ function formatRelativeTime(date: Date): string {
 	return new Date(date).toLocaleDateString('en-GB', { day: 'numeric', month: 'short' })
 }
 
-export function CommentSection({ storyId, state: storyState, comments: initialComments, commentCount }: CommentSectionProps) {
+export function CommentSection({
+	storyId,
+	storyNumber,
+	state: storyState,
+	comments: initialComments,
+	commentCount,
+}: CommentSectionProps) {
 	const { readOnly } = useBoardViewer()
 	const { fetcher, isClosing, isBusy, close } = useCommentFetcher(storyId)
-	const { projectId } = useParams()
+	const { projectId = '' } = useParams()
 	const submit = useSubmit()
 	const { me } = useBoardPeople()
 	const userId = me?.userId ?? null
@@ -72,10 +81,8 @@ export function CommentSection({ storyId, state: storyState, comments: initialCo
 	const heldPosts = () => readPosts(storyId, userId).filter(post => post.held)
 	const forgetHeld = () => heldPosts().forEach(post => clearDraft(storyId, `post:${post.id}`, userId))
 	useLayoutEffect(() => {
-		const draft = readDraft(storyId, 'comment', userId)
-		if (!draft) return
-		typed.current = draft.text
-		setNewComment(draft.text)
+		typed.current = readDraft(storyId, 'comment', userId)?.text ?? ''
+		setNewComment(typed.current)
 	}, [storyId, userId])
 
 	// Closing keeps the box's text until the server has it
@@ -98,7 +105,7 @@ export function CommentSection({ storyId, state: storyState, comments: initialCo
 	}, [state, answer, formData])
 
 	const sent = useSentComments(storyId, userId)
-	const { comments, add, failed, retry } = useComments({
+	const { comments, add, failed, retry, refresh } = useComments({
 		storyId,
 		initial: initialComments,
 		sent,
@@ -113,8 +120,9 @@ export function CommentSection({ storyId, state: storyState, comments: initialCo
 	// A comment that wasn't saved goes back in the box, above what was typed since. One whose answer was lost, or whose page went
 	// first, may be saved after all: the list says, and its text leaves the box
 	const cursor = useRef<{ start: number; end: number } | null>(null)
+	const lookAgain = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
+	useEffect(() => () => clearTimeout(lookAgain.current), [])
 	useLayoutEffect(() => {
-		if (readOnly) return
 		const refused = sent.filter(c => c.state === 'failed')
 		let text = typed.current
 		const back: { id: string; text: string }[] = []
@@ -122,7 +130,7 @@ export function CommentSection({ storyId, state: storyState, comments: initialCo
 		// The browser may have dropped what was stored
 		const unstored = refused.filter(c => !posts.some(post => post.id === c.comment.id))
 		for (const post of [...posts, ...unstored.map(c => ({ id: c.comment.id, text: c.comment.content, held: false }))]) {
-			if (sent.some(c => c.comment.id === post.id && c.state === 'sending')) continue
+			if (sent.some(c => c.comment.id === post.id && (c.state === 'sending' || c.state === 'lost'))) continue
 			if (comments?.some(c => c.id === post.id)) {
 				if (post.held) text = withoutPost(text, post.text)
 				clearDraft(storyId, `post:${post.id}`, userId)
@@ -133,7 +141,7 @@ export function CommentSection({ storyId, state: storyState, comments: initialCo
 			const field = box.current
 			const shift = text.length - typed.current.length
 			if (field && typed.current && document.activeElement === field) {
-				cursor.current = { start: field.selectionStart + shift, end: field.selectionEnd + shift }
+				cursor.current = { start: Math.max(0, field.selectionStart + shift), end: Math.max(0, field.selectionEnd + shift) }
 			}
 			write(text)
 			setError(null)
@@ -143,7 +151,12 @@ export function CommentSection({ storyId, state: storyState, comments: initialCo
 		const refusal = refused.find(c => back.some(post => post.id === c.comment.id))
 		if (refusal) setError(refusal.error)
 		sentComments.forget(refused.map(c => c.comment.id))
-	}, [sent, comments, failed, storyId, userId, readOnly])
+		// It may have been saved with only its answer lost, or be landing still from the page before
+		if (back.length === 0 || comments === null) return
+		refresh()
+		clearTimeout(lookAgain.current)
+		lookAgain.current = setTimeout(refresh, LOOK_AGAIN_MS)
+	}, [sent, comments, failed, storyId, userId])
 	useLayoutEffect(() => {
 		if (cursor.current) box.current?.setSelectionRange(cursor.current.start, cursor.current.end)
 		cursor.current = null
@@ -152,30 +165,24 @@ export function CommentSection({ storyId, state: storyState, comments: initialCo
 	const count = useCommentCount(storyId, commentCount)
 	const handleSubmit = (e?: React.FormEvent) => {
 		e?.preventDefault()
-		const content = newComment.trim()
-		if (!content || isClosing) return
+		const comments = commentsIn(newComment, heldPosts())
+		if (comments.length === 0 || isClosing || readOnly) return
 		setError(null)
-		// The same text again keeps its id, so if the first try was saved after all this one changes nothing
-		const id = heldPosts().find(post => post.text === content)?.id ?? crypto.randomUUID()
-		// Clears the held ones, so before this one is stored
+		// Lets go of those that came back, so before they are stored as sent again
 		write('')
-		const comment = {
-			id,
-			content,
-			author: me?.name ?? currentName,
-			authorEmail: me?.email ?? null,
-			agent: null,
-			createdAt: new Date(),
+		for (const [i, { id, content }] of comments.entries()) {
+			const author = { author: me?.name ?? currentName, authorEmail: me?.email ?? null, agent: null }
+			const comment = { id, content, ...author, createdAt: new Date() }
+			sentComments.post({ projectId, storyId, storyNumber, userId, comment, count: count + i + 1 }, json =>
+				submit(jsonToFormData(json), {
+					method: 'POST',
+					// Its own address, since the board may have been left by the time this one's turn comes
+					action: `/tracker/${projectId}`,
+					navigate: false,
+					fetcherKey: `post-${id}`,
+				}),
+			)
 		}
-		sentComments.post({ storyId, userId, comment, count: count + 1 }, () =>
-			submit(jsonToFormData({ type: 'addComment', id, storyId, content }), {
-				method: 'POST',
-				// Its own address, since the board may have been left by the time this one's turn comes
-				action: `/tracker/${projectId}`,
-				navigate: false,
-				fetcherKey: `post-${id}`,
-			}),
-		)
 		// The button is off now that the box is empty
 		box.current?.focus()
 	}
@@ -184,7 +191,10 @@ export function CommentSection({ storyId, state: storyState, comments: initialCo
 		if (isBusy) return
 		setError(null)
 		posting.current = newComment.trim()
-		close(posting.current)
+		const comments = commentsIn(newComment, heldPosts())
+		// Under these ids from now on, so if only the answer is lost nothing saves them twice
+		for (const { id, content } of comments) writeDraft(storyId, `post:${id}`, userId, draftOf(content, true))
+		close(posting.current, comments)
 	}
 
 	const handleKeyDown = (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
@@ -247,8 +257,8 @@ export function CommentSection({ storyId, state: storyState, comments: initialCo
 						</div>
 					)}
 
-					{/* Comment Input */}
-					{!readOnly && (
+					{/* Comment Input. Someone made a viewer meanwhile keeps what they had typed, to copy */}
+					{(!readOnly || newComment.trim()) && (
 						<form onSubmit={handleSubmit} className='flex gap-3'>
 							<UserAvatar name={currentName} className='mt-1' />
 
@@ -272,29 +282,31 @@ export function CommentSection({ storyId, state: storyState, comments: initialCo
 										{error}
 									</p>
 								)}
-								{/* Apart from Comment, and at the left so its longer label moves nothing */}
-								<div className='mt-2 flex items-center gap-3'>
-									{storyState !== 'accepted' && storyState !== 'closed' && (
-										<button
-											type='button'
-											// Not disabled, which would drop the focus while it waits
-											aria-disabled={isBusy}
-											onClick={handleClose}
-											className='h-8 shrink-0 rounded-md border border-slate-600 px-3 text-xs font-medium text-slate-300 transition-colors hover:border-slate-400 hover:bg-slate-700 hover:text-slate-100 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-slate-300 aria-disabled:pointer-events-none aria-disabled:opacity-50 pointer-coarse:h-10'
+								{!readOnly && (
+									<div className='mt-2 flex items-center gap-3'>
+										{/* Apart from Comment, and at the left so its longer label moves nothing */}
+										{storyState !== 'accepted' && storyState !== 'closed' && (
+											<button
+												type='button'
+												// Not disabled, which would drop the focus while it waits
+												aria-disabled={isBusy}
+												onClick={handleClose}
+												className='h-8 shrink-0 rounded-md border border-slate-600 px-3 text-xs font-medium text-slate-300 transition-colors hover:border-slate-400 hover:bg-slate-700 hover:text-slate-100 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-slate-300 aria-disabled:pointer-events-none aria-disabled:opacity-50 pointer-coarse:h-10'
+											>
+												{isClosing ? 'Closing...' : newComment.trim() ? 'Close with comment' : 'Close'}
+											</button>
+										)}
+										<span className='ml-auto hidden text-[10px] text-slate-500 @md:inline'>Cmd+Enter to comment</span>
+										<Button
+											type='submit'
+											size='sm'
+											disabled={!newComment.trim() || isClosing}
+											className='h-8 bg-blue-600 px-3 text-xs text-white hover:bg-blue-500 pointer-coarse:h-10 @max-md:ml-auto'
 										>
-											{isClosing ? 'Closing...' : newComment.trim() ? 'Close with comment' : 'Close'}
-										</button>
-									)}
-									<span className='ml-auto hidden text-[10px] text-slate-500 @md:inline'>Cmd+Enter to comment</span>
-									<Button
-										type='submit'
-										size='sm'
-										disabled={!newComment.trim() || isClosing}
-										className='h-8 bg-blue-600 px-3 text-xs text-white hover:bg-blue-500 pointer-coarse:h-10 @max-md:ml-auto'
-									>
-										Comment
-									</Button>
-								</div>
+											Comment
+										</Button>
+									</div>
+								)}
 							</div>
 						</form>
 					)}

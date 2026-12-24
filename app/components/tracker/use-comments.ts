@@ -92,5 +92,7 @@ export function useComments({
 		add,
 		failed: failed && state === 'idle' && comments === null,
 		retry: () => void load.current(url),
+		/** Asks again what was saved */
+		refresh: () => void load.current(`${url}&refresh`),
 	}
 }

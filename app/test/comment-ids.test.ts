@@ -13,6 +13,7 @@ let test: Awaited<ReturnType<typeof createTestDb>>
 let prisma: PrismaClient
 let context: AppLoadContext
 const cookies: Record<string, string> = {}
+const ids: Record<string, string> = {}
 
 beforeAll(async () => {
 	test = await createTestDb()
@@ -21,7 +22,10 @@ beforeAll(async () => {
 	const [ann, bo, vic] = await Promise.all(
 		['ann', 'bo', 'vic'].map(name => prisma.user.create({ data: { email: `${name}@example.com`, password: 'x' } })),
 	)
-	for (const [name, user] of Object.entries({ ann, bo, vic })) cookies[name] = await sessionCookie(context, user)
+	for (const [name, user] of Object.entries({ ann, bo, vic })) {
+		cookies[name] = await sessionCookie(context, user)
+		ids[name] = user.id
+	}
 	const project = (id: string, members: { userId: string; role: string }[]) =>
 		prisma.project.create({ data: { id, name: id, userId: ann.id, isPublic: true, members: { create: members } } })
 	await project('ours', [
@@ -53,6 +57,7 @@ const forget = () => {
 
 beforeEach(async () => {
 	await prisma.comment.deleteMany()
+	await prisma.story.updateMany({ data: { state: 'unstarted' } })
 	forget()
 })
 
@@ -110,5 +115,80 @@ describe('a comment with an id from the browser', () => {
 		expect((await post({ id: ID }, { as: 'vic' })).status).toBe(403)
 		expect((await post({ id: ID }, { as: null })).status).toBe(403)
 		expect(await saved()).toEqual([])
+	})
+})
+
+const SECOND = 'b81bc81b-dead-4e5d-abff-90865d1e13b2'
+const THIRD = 'c81bc81b-dead-4e5d-abff-90865d1e13b3'
+const contents = async () => (await saved()).map(c => c.content)
+const stateOf = async (id: string) => (await prisma.story.findUniqueOrThrow({ where: { id } })).state
+
+describe('several comments at once, from a page that closed', () => {
+	const before = [
+		{ id: ID, content: 'One' },
+		{ id: SECOND, content: 'Two' },
+	]
+
+	it('are saved in order, without those that had landed already', async () => {
+		await post({ id: ID, content: 'One' })
+		forget()
+		expect((await post({ id: THIRD, content: 'Three', before })).comments).toEqual([ID, SECOND, THIRD])
+		expect(await contents()).toEqual(['One', 'Two', 'Three'])
+		expect(told()).toEqual({ webhooks: 2, boards: ['ours'] })
+	})
+})
+
+describe('a comment that says who wrote it', () => {
+	it('is saved for them and refused for anyone else now logged in', async () => {
+		expect((await post({ id: ID, author: ids.ann })).status).toBe(200)
+		expect((await post({ id: SECOND, author: ids.ann }, { as: 'bo' })).status).toBe(403)
+		expect((await post({ type: 'close', content: 'Hi', comments: [], author: ids.ann }, { as: 'bo' })).status).toBe(403)
+		expect((await post({ id: SECOND, author: ids.ann }, { as: null })).status).toBe(403)
+		expect(await contents()).toEqual(['Hello'])
+		expect(await stateOf('s1')).toBe('unstarted')
+	})
+})
+
+describe('closing with comments that have ids', () => {
+	const close = (comments: { id: string; content: string }[], who = {}) =>
+		post({ type: 'close', content: comments.map(c => c.content).join('\n\n'), comments, author: ids.ann }, who)
+
+	it('saves each once, whichever of them an earlier try had saved', async () => {
+		await post({ id: ID, content: 'One' })
+		forget()
+		const both = [
+			{ id: ID, content: 'One' },
+			{ id: SECOND, content: 'Two' },
+		]
+		expect(await close(both)).toEqual({ status: 200, comments: [ID, SECOND] })
+		expect(await contents()).toEqual(['One', 'Two'])
+		expect(await stateOf('s1')).toBe('closed')
+		// Sent again after its answer was lost
+		expect((await close(both)).status).toBe(409)
+		expect(await contents()).toEqual(['One', 'Two'])
+	})
+
+	it('saves none of them when the story can not be closed', async () => {
+		await prisma.story.update({ where: { id: 's1' }, data: { state: 'accepted' } })
+		expect((await close([{ id: ID, content: 'One' }])).status).toBe(409)
+		expect(await contents()).toEqual([])
+	})
+
+	it('neither closes nor saves when an id is some other comment, which stays', async () => {
+		await post({ id: SECOND, storyId: 's2', content: 'Elsewhere' })
+		forget()
+		const refused = await close([
+			{ id: ID, content: 'One' },
+			{ id: SECOND, content: 'Two' },
+		])
+		expect(refused.status).toBe(500)
+		expect(await contents()).toEqual(['Elsewhere'])
+		expect(await stateOf('s1')).toBe('unstarted')
+		expect(told().webhooks).toBe(0)
+	})
+
+	it('takes just the text from an older tab', async () => {
+		expect((await post({ type: 'close', content: 'Plain' })).status).toBe(200)
+		expect(await contents()).toEqual(['Plain'])
 	})
 })

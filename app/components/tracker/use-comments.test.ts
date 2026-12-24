@@ -26,7 +26,9 @@ describe('mergeComments', () => {
 
 describe('withSent', () => {
 	const sent = (state: SentComment['state'], c: Comment): SentComment => ({
+		projectId: 'p',
 		storyId: 's',
+		storyNumber: 1,
 		userId: 'me',
 		comment: c,
 		count: 1,

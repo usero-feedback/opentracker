@@ -57,10 +57,12 @@ export function stateRefusal(from: StoryState, to: StoryState): string | null {
 	return from === 'accepted' && to === 'closed' ? closeRefusalText('accepted') : null
 }
 
+export const STORY_GONE = 'Story not found'
+
 export function closeRefusalText(refusal: CloseRefusal): string {
 	switch (refusal) {
 		case 'notFound':
-			return 'Story not found'
+			return STORY_GONE
 		case 'accepted':
 			return "This story is accepted, so it can't be closed."
 		case 'closed':

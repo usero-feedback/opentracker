@@ -385,7 +385,13 @@ export function ExpandedStoryDetails({ story, blocked, allLabels, onClose }: Exp
 				</div>
 
 				{/* Comments - lazy-loaded when story is expanded */}
-				<CommentSection storyId={story.id} state={story.state} comments={story.comments} commentCount={story.commentCount} />
+				<CommentSection
+					storyId={story.id}
+					storyNumber={story.number}
+					state={story.state}
+					comments={story.comments}
+					commentCount={story.commentCount}
+				/>
 
 				<StoryHistory storyId={story.id} hasDescription={description.isCurrent} />
 			</div>

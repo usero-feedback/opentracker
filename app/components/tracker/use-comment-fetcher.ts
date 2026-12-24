@@ -1,5 +1,6 @@
 import { useFetcher } from 'react-router'
 import { formDataToJson, jsonToFormData } from '~/utils/deserialise'
+import { useBoardPeople } from './BoardAccess'
 import { useIsPosting } from './sent-comments'
 import type { Comment } from './types'
 
@@ -11,6 +12,7 @@ export function useCommentFetcher(storyId: string) {
 	const fetcher = useFetcher<CommentsResponse>({ key: `comment-${storyId}` })
 	const { state, data, formData } = fetcher
 	const isPosting = useIsPosting(storyId)
+	const author = useBoardPeople().me?.userId ?? undefined
 	const isRefused = state === 'loading' && data !== undefined && 'error' in data
 	// Until the board has it, not only until the server has
 	const isClosing = state !== 'idle' && !isRefused && formData !== undefined && formDataToJson(formData).type === 'close'
@@ -19,7 +21,8 @@ export function useCommentFetcher(storyId: string) {
 		isClosing,
 		/** Closing waits for a comment still on its way, so the close comes after it */
 		isBusy: state === 'submitting' || isClosing || isPosting,
-		/** With a comment, or '' for none */
-		close: (content: string) => void fetcher.submit(jsonToFormData({ type: 'close', storyId, content }), { method: 'POST' }),
+		/** With what is in the comment box, as text and as the comments it is, or '' for nothing */
+		close: (content: string, comments: { id: string; content: string }[] = []) =>
+			void fetcher.submit(jsonToFormData({ type: 'close', storyId, content, comments, author }), { method: 'POST' }),
 	}
 }

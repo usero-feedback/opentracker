@@ -1,77 +1,8 @@
-import { expect, test, type Locator, type Page, type Request } from '@playwright/test'
-import { z } from 'zod'
-import { createApiKey, createProject, mcp, openBoard, reloadInPlace, signupFreshUser, waitForHydration } from '../utils/fixtures'
+import { expect, test } from '@playwright/test'
+import { box, card, cardCount, holdPosts, Id, post, rows, Saved, setup, storedDrafts } from '../utils/comments'
+import { createApiKey, createProject, errorToast, mcp, reloadInPlace, signupFreshUser, waitForHydration } from '../utils/fixtures'
 
 // A comment shows the moment it is posted, with its saving behind it
-
-const card = (page: Page, title = 'Checkout'): Locator => page.getByRole('button', { name: `Story: ${title}`, exact: true })
-const box = (page: Page): Locator => page.getByRole('textbox', { name: 'New comment' })
-const list = (page: Page): Locator => page.getByLabel('Comments', { exact: true })
-const rows = (page: Page): Locator => list(page).locator(':scope > div')
-const Id = z.object({ id: z.string() })
-const Saved = z.object({ comments: z.array(z.object({ content: z.string() })) })
-
-async function setup(page: Page) {
-	await signupFreshUser(page)
-	const projectId = await createProject(page, `Comments ${Date.now()}`)
-	const key = await createApiKey(page)
-	const create = async (title: string) =>
-		Id.parse(await mcp(page, key, 'create_story', { projectId, title, state: 'unstarted' })).id
-	const storyId = await create('Checkout')
-	await create('Refunds')
-	await openBoard(page, projectId)
-	await card(page).click()
-	await expect(page.getByText('No comments yet')).toBeVisible()
-	return {
-		saved: async () => Saved.parse(await mcp(page, key, 'get_story', { projectId, storyId })).comments.map(c => c.content),
-		agentSays: (content: string) => mcp(page, key, 'add_comment', { projectId, storyId, content }),
-	}
-}
-
-const isPost = (r: Request) =>
-	r.method() === 'POST' && (new URLSearchParams(r.postData() ?? '').get('json') ?? '').includes('"type":"addComment"')
-
-type End = 'save' | 'refuse' | 'drop' | 'lose the answer'
-
-/** Keeps each comment from the server, or with 'answer' only its answer from the page, until told how it ends. */
-async function holdPosts(page: Page, hold: 'save' | 'answer' = 'save') {
-	const ends: Array<(end: End) => void> = []
-	await page.route(/\/tracker\/[^/]+\.data/, async route => {
-		if (!isPost(route.request())) return route.fallback()
-		const early = hold === 'answer' ? await route.fetch() : null
-		const end = await new Promise<End>(resolve => ends.push(resolve))
-		// The page may have gone meanwhile
-		const finish = async () => {
-			if (end === 'drop') return route.abort()
-			// As if the story were gone
-			if (end === 'refuse') {
-				const json = JSON.stringify({ type: 'addComment', storyId: 'gone', content: 'x' })
-				return route.fulfill({ response: await route.fetch({ postData: new URLSearchParams({ json }).toString() }) })
-			}
-			const response = early ?? (await route.fetch())
-			return end === 'lose the answer' ? route.abort() : route.fulfill({ response })
-		}
-		await finish().catch(() => {})
-	})
-	return {
-		/** How many are waiting or were let go */
-		count: () => ends.length,
-		end: async (nth: number, end: End) => {
-			await expect.poll(() => ends.length).toBeGreaterThan(nth)
-			ends[nth](end)
-		},
-	}
-}
-
-async function post(page: Page, text: string): Promise<void> {
-	await box(page).fill(text)
-	await box(page).press('ControlOrMeta+Enter')
-}
-
-const storedDrafts = (page: Page): Promise<string[]> =>
-	page.evaluate(() => Object.keys(localStorage).filter(key => key.startsWith('draft:')))
-
-const cardCount = (page: Page, title = 'Checkout'): Locator => card(page, title).locator('span:has(> svg.lucide-message-square)')
 
 test('shows at once as it will be saved, with the box empty and focused, and once when it is', async ({ page }) => {
 	const { saved } = await setup(page)
@@ -106,7 +37,7 @@ test('shows at once as it will be saved, with the box empty and focused, and onc
 })
 
 for (const [end, error] of [
-	['refuse', 'Story not found'],
+	['refuse', 'Invalid action data'],
 	['drop', 'Not saved'],
 ] as const) {
 	test(`goes back in the box, above what was typed since, after a save that ends in "${end}"`, async ({ page }) => {
@@ -128,10 +59,12 @@ for (const [end, error] of [
 		await expect(box(page)).toHaveValue('First thought\n\nSecond on!e')
 
 		await box(page).press('ControlOrMeta+Enter')
+		// The two were written apart, so they are saved apart
 		await posts.end(1, 'save')
-		await expect.poll(saved).toEqual(['First thought\n\nSecond on!e'])
+		await posts.end(2, 'save')
+		await expect.poll(saved).toEqual(['First thought', 'Second on!e'])
 		await expect.poll(() => storedDrafts(page)).toEqual([])
-		await expect(rows(page)).toHaveCount(1)
+		await expect(rows(page)).toContainText(['First thought', 'Second on!e'])
 	})
 }
 
@@ -190,8 +123,12 @@ test('that failed with its card closed is in the box, with the error, when the s
 	await page.getByRole('button', { name: 'Collapse story' }).click()
 	await expect(box(page)).toBeHidden()
 	await posts.end(0, 'drop')
-	await expect(page.locator('li[data-state="open"]').filter({ hasText: 'Not saved' })).toBeVisible()
+	await expect(errorToast(page, 'Your comment on TR-1 was not saved.')).toBeVisible()
+	const mark = card(page).getByRole('status').filter({ hasText: 'Comment Not saved' })
+	await expect(mark).toBeVisible()
+	await expect(cardCount(page)).toHaveCount(0)
 	await card(page).click()
+	await expect(mark).toHaveCount(0)
 	await expect(box(page)).toHaveValue('Keep me\n\nAnd me')
 	await expect(page.getByRole('alert').filter({ hasText: 'Not saved' })).toBeVisible()
 	await expect(page.getByText('No comments yet')).toBeVisible()

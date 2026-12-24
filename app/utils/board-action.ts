@@ -27,10 +27,10 @@ export function onBoardAnswer(listener: AnswerListener): () => void {
 	return () => void listeners.delete(listener)
 }
 
-type RefusalListener = (sent: unknown, error: string) => void
+type RefusalListener = (sent: unknown, error: string) => boolean
 const refusalListeners = new Set<RefusalListener>()
 
-/** Hears every save that failed, refused or never answered. */
+/** Hears every save that failed, refused or never answered, and says whether it tells the person itself. */
 export function onBoardRefusal(listener: RefusalListener): () => void {
 	refusalListeners.add(listener)
 	return () => void refusalListeners.delete(listener)
@@ -40,10 +40,12 @@ export function onBoardRefusal(listener: RefusalListener): () => void {
 export async function runBoardAction(request: Request, serverAction: () => Promise<unknown>) {
 	const sent = request.clone()
 	const failed = async (error: string) => {
-		showError(error)
-		if (refusalListeners.size === 0 || sent.bodyUsed) return
-		const json = formDataToJson(await sent.formData())
-		for (const listener of refusalListeners) listener(json, error)
+		let isTold = false
+		if (refusalListeners.size > 0 && !sent.bodyUsed) {
+			const json = formDataToJson(await sent.formData())
+			for (const listener of refusalListeners) isTold = listener(json, error) || isTold
+		}
+		if (!isTold) showError(error)
 	}
 	try {
 		const result = await serverAction()
