@@ -164,8 +164,10 @@ describe('SentComments when the person or the page goes', () => {
 		post(comment('b'), 2)
 		post(comment('c'), 3)
 		expect(asks()).toBe(true)
-		page.dispatchEvent(new Event('pagehide'))
+		// WebKit can close a tab without a pagehide, and a phone never asks
 		expect(posted).toEqual([{ ...rest('c', ['a', 'b']), keepalive: true }])
+		page.dispatchEvent(new Event('pagehide'))
+		expect(posted).toEqual([posted[0], posted[0]])
 		// Not known to be saved, so still there for the next page to check
 		expect(stored().sort()).toEqual(['a', 'b', 'c'])
 	})

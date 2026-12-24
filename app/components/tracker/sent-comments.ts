@@ -189,7 +189,11 @@ export class SentComments {
 
 	// The router's requests die with the page, and those still waiting were never sent
 	private readonly onPageHide = () => void this.sendRest(true)
-	private readonly onBeforeUnload = (event: BeforeUnloadEvent) => event.preventDefault()
+	// Sent while they are asked too: WebKit can close a tab without a pagehide
+	private readonly onBeforeUnload = (event: BeforeUnloadEvent) => {
+		event.preventDefault()
+		void this.sendRest(true)
+	}
 
 	private guard(): void {
 		const isUnsaved = this.all.some(c => c.state === 'sending')

@@ -22,7 +22,7 @@ export function LostComments({ projectId }: { projectId: string }) {
 			className='flex items-start gap-2.5 border-b border-slate-700 bg-slate-800 px-3 py-2 text-sm text-slate-300 md:px-4'
 		>
 			<div className='min-w-0 flex-1'>
-				<p>{`TR-${storyNumber} was deleted or moved to another project. Your comment was not saved.`}</p>
+				<p>{`Your comment on TR-${storyNumber} was not saved, as the story is gone.`}</p>
 				<p className='mt-1 max-h-40 overflow-y-auto whitespace-pre-wrap text-slate-100 select-text wrap-anywhere'>{content}</p>
 			</div>
 			<button type='button' onClick={() => void copy(id, content)} aria-label='Copy comment' className={iconButton}>
