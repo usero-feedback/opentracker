@@ -1,8 +1,11 @@
+import { PrismaClient } from '@prisma/client'
 import { createRequestHandler } from 'react-router'
+import prismaEngineModule from '.prisma/client/query_engine_bg.wasm'
 import { flushProjectChanges } from '../app/live/notify.server'
 import { handleLiveSocket, liveSocketProjectId } from '../app/live/socket.server'
 import { refuseCrossSitePost } from '../app/utils/crossSite.server'
 import { safeEnv } from '../app/utils/localEnv.server'
+import { startPrismaEngine } from '../app/utils/prismaEngine.server'
 import { getUser } from '../app/utils/session.server'
 import { withSignedInHint } from '../app/utils/signedInHint'
 import { flushWebhooks } from '../app/webhooks/deliver.server'
@@ -22,6 +25,9 @@ declare module 'react-router' {
 }
 
 export { BoardLive } from '../app/live/BoardLive'
+
+// At startup, so no request owns Prisma's shared engine load: a cancelled one would break this isolate for good (docs/PRISMA-ENGINE-LOAD.md)
+startPrismaEngine(PrismaClient, prismaEngineModule)
 
 const requestHandler = createRequestHandler(() => import('virtual:react-router/server-build'), import.meta.env.MODE)
 

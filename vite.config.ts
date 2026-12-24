@@ -42,6 +42,8 @@ export default defineConfig(({ command, isSsrBuild, isPreview }) => {
 							'cloudflare:workers',
 							'cloudflare:sockets',
 							/^cloudflare:.*/, // Pattern to match all cloudflare runtime modules
+							// Prisma's engine; wrangler bundles a .wasm import as a compiled module (docs/PRISMA-ENGINE-LOAD.md)
+							'.prisma/client/query_engine_bg.wasm',
 						],
 					}
 				: undefined,

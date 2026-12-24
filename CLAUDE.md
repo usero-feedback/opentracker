@@ -44,6 +44,7 @@ Pivotal Tracker style story board with an MCP server for coding agents. React Ro
 
 # Database
 
+- Before upgrading Prisma or touching how `workers/app.ts` loads it, read `docs/PRISMA-ENGINE-LOAD.md`.
 - Schema is `prisma/schema.prisma`. Any change needs a migration; the steps are in README.md under Migrations. The generated SQL
   file is untracked until you `git add` it, so check `git status migrations/` before committing.
 - No raw SQL; use the Prisma query builder.
