@@ -433,10 +433,9 @@ describe('what it counts toward', () => {
 		await add(2, 'started', { points: 1 })
 		await add(3, 'closed', { points: 8 })
 		await add(4, 'closed', { points: null, type: 'release', deadline: '2026-01-01' })
-		const { velocityData, currentStories, epics, stats } = await board()
+		const { currentStories, epics, stats } = await board()
 		expect(stats).toEqual({ currentCount: 1, iceboxCount: 0, doneCount: 1 })
 		expect((await board('?view=done')).doneStories?.map(s => s.number)).toEqual([1])
-		expect(velocityData.map(v => v.points)).toEqual([3])
 		expect(currentStories.map(s => s.number)).toEqual([2])
 		expect(epics).toEqual([])
 		const plan = z
@@ -449,8 +448,12 @@ describe('what it counts toward', () => {
 			params: { projectId },
 			context,
 		})
-		const burnup: unknown = await response.json()
-		expect(burnup).toMatchObject({ burnup: expect.arrayContaining([expect.objectContaining({ scope: 4 })]), release: null })
+		const report: unknown = await response.json()
+		expect(report).toMatchObject({
+			bars: [{ points: 3 }],
+			burnup: expect.arrayContaining([expect.objectContaining({ scope: 4 })]),
+			release: null,
+		})
 		const project = await prisma.project.findUniqueOrThrow({ where: { id: projectId }, select: STATS_PROJECT_SELECT })
 		expect((await projectStats(prisma, [project])).get(projectId)).toMatchObject({
 			stories: 2,

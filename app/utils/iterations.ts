@@ -130,6 +130,21 @@ export function reportedIterations(first: number, current: number): number[] {
 	return Array.from({ length: Math.max(0, current - from + 1) }, (_, i) => from + i)
 }
 
+/** The velocity report's bars: one per iteration from the first accept to the current one, empty iterations included. */
+export function velocityBars(
+	accepted: ReadonlyArray<{ points: number | null; acceptedAt: Date }>,
+	calendar: IterationCalendar,
+	now: Date,
+): Array<{ iteration: number; points: number }> {
+	if (accepted.length === 0) return []
+	const current = iterationNumberAt(calendar, now)
+	const byIteration = acceptedPointsByIteration(accepted, calendar)
+	return reportedIterations(Math.min(current, ...byIteration.keys()), current).map(iteration => ({
+		iteration,
+		points: byIteration.get(iteration) ?? 0,
+	}))
+}
+
 export const DEFAULT_VELOCITY_WINDOW = 3
 
 // Mean points accepted over the last `window` completed iterations; the initial velocity before any, or when those had no accepts.

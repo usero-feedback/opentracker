@@ -1,5 +1,6 @@
 import { test, expect, type Locator, type Page } from '@playwright/test'
-import { boardActionSaved as saved, createProject, signupFreshUser, waitForHydration } from '../utils/fixtures'
+import { contrastBoard } from '../utils/contrastBoard'
+import { boardActionSaved as saved, createProject, PROJECT_URL, signupFreshUser, waitForHydration } from '../utils/fixtures'
 
 const story = (page: Page, title: string): Locator => page.getByRole('button', { name: `Story: ${title}` })
 
@@ -47,5 +48,58 @@ test.describe('Burn charts', () => {
 		await expect(burnup).toContainText('of 2 points done')
 		await expect(burnup.getByRole('group', { name: /Burnup/ })).toBeVisible()
 		await expect(burnup.locator('svg path').first()).toBeVisible()
+	})
+
+	test('a project in its third iteration shows a bar for each, or offers to try again', async ({ page }) => {
+		const { email } = await signupFreshUser(page)
+		await waitForHydration(page)
+		await page.getByLabel('Start from a Pivotal Tracker export').setInputFiles({
+			name: 'three_weeks.json',
+			mimeType: 'application/json',
+			buffer: Buffer.from(JSON.stringify(contrastBoard(email))),
+		})
+		await page.getByRole('button', { name: /^Import \d+ stories/ }).click()
+		await page.waitForURL(PROJECT_URL, { timeout: 30_000 })
+		await waitForHydration(page)
+
+		await page.route('**/burnup', route => route.abort())
+		const dialog = await openVelocity(page)
+		await expect(dialog).toContainText('Velocity did not load')
+		await expect(dialog).toContainText('Average velocity1Last 3 iterations')
+		await expect(dialog).toContainText('Current Iteration2')
+		// What is under the bars stays put. offsetTop, as the dialog may still be opening or have scrolled to the button
+		const top = () => dialog.getByTestId('burndown-chart').evaluate(el => (el instanceof HTMLElement ? el.offsetTop : null))
+		const before = await top()
+		await page.unroute('**/burnup')
+		await dialog.getByRole('button', { name: 'Try again' }).first().click()
+		await expect(dialog.locator('rect')).toHaveCount(3)
+		expect(await top()).toBe(before)
+		await expect(dialog).not.toContainText('did not load')
+		await expect(dialog).toContainText('Average velocity1Last 3 iterations')
+		await expect(dialog).toContainText('Current Iteration2')
+		await expect(dialog.getByText('In progress', { exact: true })).toBeVisible()
+	})
+
+	test('accepts from before the project started give no average to show, even when the report fails to load', async ({
+		page,
+	}) => {
+		const { email } = await signupFreshUser(page)
+		await waitForHydration(page)
+		const file = contrastBoard(email)
+		const day = (ago: number) => new Date(Date.now() - ago * 24 * 60 * 60 * 1000).toISOString()
+		file.project.createdAt = day(9)
+		for (const story of file.stories) if (story.state === 'accepted') story.acceptedAt = day(18)
+		await page.getByLabel('Start from a Pivotal Tracker export').setInputFiles({
+			name: 'second_week.json',
+			mimeType: 'application/json',
+			buffer: Buffer.from(JSON.stringify(file)),
+		})
+		await page.getByRole('button', { name: /^Import \d+ stories/ }).click()
+		await page.waitForURL(PROJECT_URL, { timeout: 30_000 })
+		await waitForHydration(page)
+		await page.route('**/burnup', route => route.abort())
+		const dialog = await openVelocity(page)
+		await expect(dialog).toContainText('Burnup did not load')
+		await expect(dialog).not.toContainText('Average velocity')
 	})
 })

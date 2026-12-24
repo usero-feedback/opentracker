@@ -2,7 +2,7 @@ import type { LoaderFunctionArgs } from 'react-router'
 import { PROJECT_SELECT, serializeProject } from '~/mcp/access'
 import { storiesByState } from '~/mcp/tools/listProjects'
 import { apiProjectRead } from '~/utils/api-read.server'
-import { projectVelocities } from '~/utils/overview.server'
+import { projectVelocities } from '~/utils/velocity.server'
 
 export const loader = (args: LoaderFunctionArgs) =>
 	apiProjectRead(args, 404, async (ctx, { project: { id }, role }) => {

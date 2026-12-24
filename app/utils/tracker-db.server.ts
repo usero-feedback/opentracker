@@ -590,7 +590,17 @@ export function createTrackerDb(
 			return toListStories(prisma, stories)
 		},
 
-		// Just what velocity needs from every accepted story
+		/** Grouped, as count() goes through each story's row where this reads only the index. */
+		async countAccepted(): Promise<number> {
+			const [group] = await prisma.story.groupBy({
+				by: ['state'],
+				where: { projectId, state: 'accepted' },
+				_count: { _all: true },
+			})
+			return group?._count._all ?? 0
+		},
+
+		/** Every accepted story there is, up to tens of thousands: only for Done. Velocity has recentAccepts */
 		async getAcceptedPoints(): Promise<Array<{ type: string; points: number | null; acceptedAt: Date }>> {
 			const rows = await prisma.story.findMany({
 				where: { projectId, state: 'accepted' },

@@ -185,6 +185,7 @@ for (const { name: size, ...viewport } of SIZES) {
 				await page.getByRole('dialog').waitFor()
 				await check(page, `${size} new story dialog`, faint)
 				await openFromMenu(page, board, /^Velocity$/)
+				await page.getByRole('dialog').getByText('In progress', { exact: true }).waitFor()
 				await check(page, `${size} velocity`, faint)
 			})
 
