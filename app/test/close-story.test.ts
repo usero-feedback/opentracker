@@ -670,3 +670,29 @@ describe('files', () => {
 		expect(placement({ state: 'closed', acceptedAt: null }, calendar, new Date())).toEqual({ iteration: null, acceptedAt: null })
 	})
 })
+
+describe('deleting', () => {
+	it('says so when the story is still there, and is fine with one that is already gone', async () => {
+		const id = await add(1)
+		const failing = countingClient(test.db, async sql => {
+			if (/^DELETE FROM .*`Story` /.test(sql)) throw new Error('no database')
+		})
+		const send = async (where: AppLoadContext) => {
+			const request = new Request(`http://localhost/tracker/${projectId}`, {
+				method: 'POST',
+				headers: { Cookie: cookie },
+				body: jsonToFormData({ type: 'delete', storyId: id }),
+			})
+			return action({ request, params: { projectId }, context: where })
+		}
+		expect(await send(testContext(failing.db))).toMatchObject({
+			init: { status: 500 },
+			data: { error: 'The story was not deleted. Try again.' },
+		})
+		expect(failing.sent().some(sql => sql.startsWith('DELETE'))).toBe(true)
+		expect((await row(id)).state).toBe('unstarted')
+
+		for (let i = 0; i < 2; i++) expect((await send(context)).data).not.toHaveProperty('error')
+		expect(await prisma.story.count({ where: { id } })).toBe(0)
+	})
+})

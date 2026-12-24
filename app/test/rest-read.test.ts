@@ -16,6 +16,7 @@ import { loader as project } from '~/routes/api.projects.$projectId'
 import { loader as activity } from '~/routes/api.projects.$projectId.activity'
 import { loader as stories } from '~/routes/api.projects.$projectId.stories'
 import { loader as story } from '~/routes/api.projects.$projectId.stories.$storyId'
+import { loader as storiesById } from '~/routes/api.stories'
 import { apiKeyStorageFields } from '~/utils/api-auth.server'
 import { testContext } from './context'
 import { createTestDb } from './d1'
@@ -221,5 +222,52 @@ describe('REST reads', () => {
 		}
 		expect(seen).toHaveLength(230)
 		expect(new Set(seen).size).toBe(230)
+	})
+})
+
+describe('stories by id', () => {
+	const ask = (who: Who | null, ...ids: string[]) => get(storiesById, { who, query: `?ids=${ids.join(',')}` })
+
+	it('tell anyone on the project where a story stands, and a stranger nothing, on a public board too', async () => {
+		const open = await newProject('Open', true)
+		const id = await file({ projectId: open, title: 'Charge tax', state: 'started', description: 'From ana@example.com' })
+		const found = {
+			stories: [
+				{
+					id,
+					projectId: open,
+					number: 1,
+					title: 'Charge tax',
+					state: 'started',
+					url: `http://localhost/tracker/${open}?story=1`,
+				},
+			],
+		}
+		for (const who of ROLES) expect(await ask(who, id), who).toEqual({ status: 200, body: found })
+		expect(await ask('stranger', id)).toEqual({ status: 200, body: { stories: [] } })
+		expect((await ask(null, id)).status).toBe(401)
+	})
+
+	it('follow a story to another project under the same id', async () => {
+		const id = await file({ title: 'On the move' })
+		const toProjectId = await newProject('New home')
+		await file({ projectId: toProjectId, title: 'Here first' })
+		okOf(await runTool(moveStory, { projectId, storyId: id, toProjectId }, agent))
+		expect((await ask('viewer', id)).body).toMatchObject({ stories: [{ id, projectId: toProjectId, number: 2 }] })
+	})
+
+	it('leave out what is missing, and take 1 to 50 ids and nothing else', async () => {
+		const [one, closed] = [await file({ title: 'One' }), await file({ title: 'Closed' })]
+		okOf(await runTool(updateStory, { projectId, storyId: closed, state: 'closed' }, agent))
+		const { stories: found } = z
+			.object({ stories: z.array(z.object({ id: z.string(), state: z.string() })) })
+			.parse((await ask('member', one, closed, 'nope', one)).body)
+		expect(found.map(s => `${s.id} ${s.state}`).sort()).toEqual([`${one} unscheduled`, `${closed} closed`].sort())
+
+		const many = Array.from({ length: 51 }, (_, i) => `id-${i}`)
+		expect((await ask('member', ...many.slice(1))).status).toBe(200)
+		expect((await ask('member', ...many)).status).toBe(400)
+		for (const query of ['', '?ids=', '?ids=,', `?ids=${one}&state=accepted`])
+			expect((await get(storiesById, { who: 'member', query })).status, query).toBe(400)
 	})
 })

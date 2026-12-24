@@ -94,25 +94,25 @@ curl "https://tracker.usero.io/api/projects/clxyz123abc/stories?state=started&la
   -H "Authorization: Bearer YOUR_API_KEY"
 ```
 
-| Parameter | Default | Description                                                                                       |
-| --------- | ------- | ------------------------------------------------------------------------------------------------- |
-| `query`   | -       | A whole search, as on the board: `label:billing state:started` ([docs/search.md](docs/search.md)) |
+| Parameter | Default | Description                                                                                        |
+| --------- | ------- | -------------------------------------------------------------------------------------------------- |
+| `query`   | -       | A whole search, as on the board: `label:billing state:started` ([docs/search.md](docs/search.md))  |
 | `state`   | -       | `unscheduled`, `unstarted`, `started`, `finished`, `delivered`, `accepted`, `rejected` or `closed` |
-| `type`    | -       | `feature`, `bug`, `chore` or `release`                                                            |
-| `label`   | -       | Exact label name                                                                                  |
-| `search`  | -       | Text in the title or description, any case, or an id (below); `query` looks in comments too       |
-| `owner`   | -       | Email of someone on the project, or `me` for the key's user                                       |
-| `limit`   | `50`    | 1 to 200                                                                                          |
-| `offset`  | `0`     | Stories to skip                                                                                   |
+| `type`    | -       | `feature`, `bug`, `chore` or `release`                                                             |
+| `label`   | -       | Exact label name                                                                                   |
+| `search`  | -       | Text in the title or description, any case, or an id (below); `query` looks in comments too        |
+| `owner`   | -       | Email of someone on the project, or `me` for the key's user                                        |
+| `limit`   | `50`    | 1 to 200                                                                                           |
+| `offset`  | `0`     | Stories to skip                                                                                    |
 
 Accepted stories are left out unless you ask for `state=accepted`, and closed ones, which won't be done, unless you ask for
 `state=closed`. Stories are closed and reopened on the board or with the MCP `update_story` tool.
 
 `query` takes the board's search syntax, up to 500 characters, and the other parameters narrow it further. Accepted stories it
 asks for (`includedone:true`, `state:accepted` or an id) come last, newest first; otherwise the answer has `acceptedNotShown`, how
-many more match. `state:closed` or an id asks for closed ones, which come after those; `closedNotShown` counts the rest. A query for too much at once is a 400. Its words are looked for in comments too, with what GitHub commits and
-pull requests said, so `query=round_tax` finds the stories whose commits name it. In `query` and `search`, `%` and `_` are
-themselves.
+many more match. `state:closed` or an id asks for closed ones, which come after those; `closedNotShown` counts the rest. A query
+for too much at once is a 400. Its words are looked for in comments too, with what GitHub commits and pull requests said, so
+`query=round_tax` finds the stories whose commits name it. In `query` and `search`, `%` and `_` are themselves.
 
 ```bash
 curl -G https://tracker.usero.io/api/projects/clxyz123abc/stories \
@@ -167,8 +167,8 @@ accepted, closed or neither, then stories with it in their text. The other filte
 }
 ```
 
-`blockedReason` is a typed note, `blockedBy` the stories it waits for, accepted and closed ones included. `blocked` is true while there is
-a note or a story in `blockedBy` whose `state` isn't `accepted` or `closed`. `query=is:blocked` finds them.
+`blockedReason` is a typed note, `blockedBy` the stories it waits for, accepted and closed ones included. `blocked` is true while
+there is a note or a story in `blockedBy` whose `state` isn't `accepted` or `closed`. `query=is:blocked` finds them.
 
 `requestedByName` and `ownerNames` (in the order of `owners`) are the names people chose on their profile, or the part of the
 email before the `@` for someone without one and for anyone who isn't on the project now. Two people can have the same name.
@@ -176,8 +176,8 @@ email before the `@` for someone without one and for anyone who isn't on the pro
 
 While `hasMore` is true, ask again with `offset` set to `nextOffset`.
 
-On a release that isn't accepted, closed or in the icebox, `projectedDate` (`YYYY-MM-DD`) is the last day of the iteration it lands in at
-the current velocity.
+On a release that isn't accepted, closed or in the icebox, `projectedDate` (`YYYY-MM-DD`) is the last day of the iteration it
+lands in at the current velocity.
 
 ### GET /api/projects/:projectId/stories/:storyId
 
@@ -222,6 +222,34 @@ The response is the story, plus:
 
 A comment's `authorName` is its author's name, by the same rule as `requestedByName`, and `agent` the API key that wrote it for
 them: null when they wrote it themselves, when the key was revoked, and on comments from before 23 December 2026.
+
+### GET /api/stories
+
+Where stories stand now, by their `id`s: 1 to 50, separated by commas. For an app that keeps the ids of stories it created and
+wants to know what became of them. A story keeps its `id` when it moves to another project, and has a new `number` and `url`
+there.
+
+```bash
+curl "https://tracker.usero.io/api/stories?ids=0b6f3c1e-7d0a-4c55-9b39-2f6f0f4f9a11" \
+  -H "Authorization: Bearer YOUR_API_KEY"
+```
+
+```json
+{
+	"stories": [
+		{
+			"id": "0b6f3c1e-7d0a-4c55-9b39-2f6f0f4f9a11",
+			"projectId": "clxyz123abc",
+			"number": 12,
+			"title": "Charge tax on invoices",
+			"state": "accepted",
+			"url": "https://tracker.usero.io/tracker/clxyz123abc?story=12"
+		}
+	]
+}
+```
+
+They come in no particular order. A story that was deleted, or is in a project the key's user isn't on, is left out.
 
 ### GET /api/projects/:projectId/activity
 
