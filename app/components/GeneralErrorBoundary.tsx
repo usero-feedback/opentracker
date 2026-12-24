@@ -14,8 +14,8 @@ function ErrorView({ withHeader }: { withHeader: boolean }) {
 	// Someone on the project, so it says what they can't do and leads back to the board
 	const refusal = isRouteErrorResponse(error) && status === 403 && typeof error.data === 'string' ? error.data : null
 	const stack = import.meta.env.DEV && error instanceof Error ? error.stack : undefined
-	// On the server handleError has already reported everything but a thrown Response
-	const isReported = import.meta.env.SSR && !isRouteErrorResponse(error)
+	// On the server handleError has already reported everything but a thrown Response; the router's own, a 405 say, hold an error
+	const isReported = import.meta.env.SSR && (!isRouteErrorResponse(error) || ('error' in error && Boolean(error.error)))
 	if (!notFound && refusal === null && !isReported) console.error('ErrorBoundary:', errorToString(error))
 
 	// The same whether the id is wrong or the story is in a project that isn't theirs

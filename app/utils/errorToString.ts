@@ -1,6 +1,6 @@
 export function errorToString(error: unknown): string {
 	if (typeof error === 'string') return error
-	if (error instanceof Error) return error.message
+	if (error instanceof Error) return messageIn(error)
 	const message = messageOf(error)
 	if (message !== undefined) return message
 	if (typeof error === 'object') return asJson(error)
@@ -16,11 +16,28 @@ function asJson(value: object | null): string {
 	}
 }
 
+// A query Prisma refuses is quoted whole, emails and all, before the last paragraph says what was wrong with it
+const quotesQuery = (error: Error) => error.name === 'PrismaClientValidationError'
+
+const messageIn = (error: Error): string =>
+	quotesQuery(error)
+		? (error.message
+				.trim()
+				.split(/\n\s*\n/)
+				.at(-1) ?? '')
+		: error.message
+
 /** All there is to say about an error: its name and message, where it was thrown, and what caused it. */
 export function describeError(error: unknown, depth = 0): string {
 	if (!(error instanceof Error)) return errorToString(error)
-	const title = `${error.name}: ${error.message}`
-	const stack = typeof error.stack === 'string' ? error.stack : ''
+	const title = `${error.name}: ${messageIn(error)}`
+	const thrownAt = typeof error.stack === 'string' ? error.stack : ''
+	const stack = quotesQuery(error)
+		? thrownAt
+				.split('\n')
+				.filter(line => /^\s+at /.test(line))
+				.join('\n')
+		: thrownAt
 	// Cloudflare logs the stack alone, and some stacks don't start with the message
 	const text = error.message !== '' && stack.includes(error.message) ? stack : [title, stack].filter(Boolean).join('\n')
 	if (error.cause === undefined || error.cause === null || depth === 3) return text
