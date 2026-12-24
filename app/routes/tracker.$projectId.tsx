@@ -123,20 +123,8 @@ import { screenReaderInstructions, storyAnnouncements } from '~/components/track
 import { boardKeyboardCodes, refocusMoved, useKeyboardDrag, useKeyboardDragCancel } from '~/components/tracker/keyboard-drag'
 import type { AddStoryDestination, Story, StoryState, TrackerLoaderData } from '~/components/tracker'
 import { acceptedThisIteration, epicProjections, planIterations, projectedDates } from '~/utils/iteration-planning'
-import {
-	currentLength,
-	iterationNumberAt,
-	iterationStartDate,
-	unclampedIterationAt,
-} from '~/utils/iterations'
-import {
-	isEstimable,
-	isStoryType,
-	pointScaleOf,
-	pointsRefusal,
-	projectCalendar,
-	scaleValues,
-} from '~/utils/project-settings'
+import { currentLength, iterationNumberAt, iterationStartDate, unclampedIterationAt } from '~/utils/iterations'
+import { isEstimable, isStoryType, pointScaleOf, pointsRefusal, projectCalendar, scaleValues } from '~/utils/project-settings'
 import { checkPoints, loadEstimateRules } from '~/utils/project-settings.server'
 
 export const meta: MetaFunction<typeof loader> = ({ data }) => {

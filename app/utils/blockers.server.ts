@@ -211,7 +211,11 @@ export async function applyBlockers(
 }
 
 /** The stories waiting for any of these: their cards show its title and state, and lose it when it goes. */
-export async function storiesWaitingFor(prisma: PrismaClient, projectId: string, blockerIds: readonly string[]): Promise<string[]> {
+export async function storiesWaitingFor(
+	prisma: PrismaClient,
+	projectId: string,
+	blockerIds: readonly string[],
+): Promise<string[]> {
 	const rows = await readChunks(blockerIds, chunk =>
 		// By id alone: with the project here too, SQLite may read all the project's blockers instead
 		prisma.storyBlocker.findMany({ where: { blockerId: { in: chunk } }, select: { storyId: true, projectId: true } }),
