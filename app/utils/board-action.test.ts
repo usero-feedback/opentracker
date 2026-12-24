@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { toast } from '~/hooks/use-toast'
-import { onBoardAnswer, runBoardAction } from './board-action'
+import { onBoardAnswer, onBoardRefusal, runBoardAction } from './board-action'
 import { jsonToFormData } from './deserialise'
 
 vi.mock('~/hooks/use-toast', () => ({ toast: vi.fn() }))
@@ -28,6 +28,20 @@ describe('runBoardAction', () => {
 		stop()
 		await runBoardAction(request('close'), async () => result)
 		expect(heard.mock.calls).toEqual([[{ type: 'close' }, result]])
+	})
+
+	it('tells the others about each save it refused or never got, with what the toast says', async () => {
+		const heard = vi.fn()
+		const stop = onBoardRefusal(heard)
+		await runBoardAction(request('close'), async () => ({ success: true }))
+		await runBoardAction(request('close'), async () => ({ error: 'Accepted meanwhile' }))
+		await runBoardAction(request('reopen'), () => Promise.reject(new TypeError('Failed to fetch')))
+		stop()
+		await runBoardAction(request('close'), async () => ({ error: 'Accepted meanwhile' }))
+		expect(heard.mock.calls).toEqual([
+			[{ type: 'close' }, 'Accepted meanwhile'],
+			[{ type: 'reopen' }, 'Not saved'],
+		])
 	})
 
 	it('shows a refusal once and lets the board reload', async () => {

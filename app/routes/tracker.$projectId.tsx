@@ -449,6 +449,8 @@ const ActionSchema = z.discriminatedUnion('type', [
 	}),
 	z.object({
 		type: z.literal('addComment'),
+		// From the tab, which shows the comment under it before it is saved; an older tab sends none
+		id: z.uuid().optional(),
 		storyId: z.string(),
 		content: z.string().min(1),
 	}),
@@ -738,9 +740,13 @@ export const action = async ({ params, request, context }: ActionFunctionArgs) =
 				if (!storyState) {
 					return data({ error: 'Story not found' }, { status: 404 })
 				}
-				await trackerDb.addComment(actionData.storyId, actionData.content)
-				// The open card renders this list, so the new comment shows without a reopen
-				return data({ success: true, comments: await trackerDb.getStoryComments(actionData.storyId) })
+				const { id, storyId, content } = actionData
+				if (id === undefined) await trackerDb.addComment(storyId, content)
+				else if (!(await trackerDb.addCommentOnce(storyId, id, content))) {
+					return data({ error: 'Invalid action data' }, { status: 409 })
+				}
+				// With it and any others the open card lacks
+				return data({ success: true, comments: await trackerDb.getStoryComments(storyId) })
 			}
 			case 'close': {
 				const { storyId, content } = actionData

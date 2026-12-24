@@ -2,7 +2,8 @@ import { z } from 'zod'
 import { keepTheirTicks } from './tasks'
 
 // 'note' is a blocked note being changed, 'blocker' what is typed to add one or to find a story
-export type DraftField = 'title' | 'description' | 'comment' | 'note' | 'blocker'
+// 'post:' and an id is a comment on its way; held once its text is back in the comment box
+export type DraftField = 'title' | 'description' | 'comment' | 'note' | 'blocker' | `post:${string}`
 
 // Text typed into a story that the server has not confirmed yet
 const DraftSchema = z.object({
@@ -71,6 +72,14 @@ export function afterSending(box: string, sent: string): string {
 	return rest.startsWith(sent) ? rest.slice(sent.length).trimStart() : box
 }
 
+/** The comment box without a comment that was saved after all; text run on from it is no longer that comment. */
+export function withoutPost(box: string, post: string): string {
+	const rest = box.trimStart()
+	if (!rest.startsWith(post)) return box
+	const after = rest.slice(post.length)
+	return /^\s*(\n|$)/.test(after) ? after.trimStart() : box
+}
+
 const draftKey = (storyId: string, field: DraftField, userId: string | null) => `draft:${userId ?? ''}:${storyId}:${field}`
 
 // Holds drafts when the browser refuses to store them, so a card that moves still keeps its text
@@ -83,6 +92,14 @@ function readRaw(key: string): string | null {
 		return localStorage.getItem(key)
 	} catch {
 		return null
+	}
+}
+
+function storedKeys(): string[] {
+	try {
+		return [...new Set([...memory.keys(), ...Object.keys(localStorage)])]
+	} catch {
+		return [...memory.keys()]
 	}
 }
 
@@ -175,10 +192,23 @@ export function clearDraft(storyId: string, field: DraftField, userId: string | 
 	clearKey(draftKey(storyId, field, userId))
 }
 
+/** Comments sent from here that the server never confirmed, oldest first. */
+export function readPosts(storyId: string, userId: string | null): { id: string; text: string; held: boolean }[] {
+	const prefix = draftKey(storyId, 'post:', userId)
+	return storedKeys()
+		.filter(key => key.startsWith(prefix))
+		.flatMap(key => {
+			const stored = readStored(key)
+			if (!stored) return []
+			written.add(key)
+			return [{ id: key.slice(prefix.length), text: stored.text, held: stored.held, at: stored.at }]
+		})
+		.sort((a, b) => a.at - b.at)
+}
+
 const DraftSave = z.union([
 	z.object({ type: z.literal('update'), storyId: z.string(), title: z.string() }),
 	z.object({ type: z.literal('update'), storyId: z.string(), description: z.string() }),
-	z.object({ type: z.literal('addComment'), storyId: z.string(), content: z.string() }),
 	z.object({ type: z.literal('close'), storyId: z.string(), content: z.string() }),
 	z.object({ type: z.literal('setBlocked'), storyId: z.string(), reason: z.string().nullable() }),
 ])

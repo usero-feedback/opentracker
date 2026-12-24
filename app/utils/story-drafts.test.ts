@@ -8,8 +8,10 @@ import {
 	markSent,
 	onReopen,
 	readDraft,
+	readPosts,
 	releaseDrafts,
 	savedVersion,
+	withoutPost,
 	writeDraft,
 	type Draft,
 } from './story-drafts'
@@ -187,13 +189,33 @@ describe('stored drafts', () => {
 		expect(readDraft('s1', 'title', 'me')).toBeNull()
 	})
 
+	it('lists the comments sent from a story, oldest first, for whoever sent them', () => {
+		vi.useFakeTimers()
+		try {
+			writeDraft('s1', 'comment', 'me', draft('Typing', ''))
+			writeDraft('s1', 'post:b', 'me', { ...draft('First', ''), held: true })
+			vi.advanceTimersByTime(1)
+			writeDraft('s1', 'post:a', 'me', draft('Second', ''))
+			writeDraft('s2', 'post:c', 'me', draft('Another story', ''))
+			writeDraft('s1', 'post:d', 'you', draft('Another person', ''))
+		} finally {
+			vi.useRealTimers()
+		}
+		expect(readPosts('s1', 'me')).toMatchObject([
+			{ id: 'b', text: 'First', held: true },
+			{ id: 'a', text: 'Second', held: false },
+		])
+		clearDraft('s1', 'post:b', 'me')
+		expect(readPosts('s1', 'me').map(p => p.id)).toEqual(['a'])
+	})
+
 	it('forgets a draft once the save that carried it lands, unless more was typed', () => {
 		writeDraft('s1', 'title', 'me', draft('New ', 'Old'))
 		clearSavedDraft({ type: 'update', storyId: 's1', title: 'New', baseTitle: 'Old', sent: [] })
 		expect(readDraft('s1', 'title', 'me')).toBeNull()
 
 		writeDraft('s1', 'comment', 'me', draft('Sent, and more', ''))
-		clearSavedDraft({ type: 'addComment', storyId: 's1', content: 'Sent' })
+		clearSavedDraft({ type: 'close', storyId: 's1', content: 'Sent' })
 		expect(readDraft('s1', 'comment', 'me')).toEqual(draft('Sent, and more', ''))
 
 		clearSavedDraft({ type: 'close', storyId: 's1', content: '' })
@@ -213,5 +235,17 @@ describe('stored drafts', () => {
 
 		clearSavedDraft({ type: 'transition', storyId: 's1', action: 'start' })
 		expect(readDraft('s1', 'comment', 'me')).not.toBeNull()
+	})
+})
+
+describe('withoutPost', () => {
+	it('takes a comment that was saved after all out of the box, and leaves what was typed since', () => {
+		expect(withoutPost('Yes', 'Yes')).toBe('')
+		expect(withoutPost('Yes\n\nAnd another thing', 'Yes')).toBe('And another thing')
+	})
+
+	it('leaves a box where it has been changed', () => {
+		expect(withoutPost('Yes, but later', 'Yes')).toBe('Yes, but later')
+		expect(withoutPost('No', 'Yes')).toBe('No')
 	})
 })

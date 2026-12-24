@@ -523,9 +523,9 @@ export function createTrackerDb(
 	const changed = () => projectChanged(prisma, projectId)
 	const recordChanges = (storyId: string, changes: StoryChange[]) =>
 		record ? recordStoryEvents(prisma, actor, projectId, storyId, changes) : Promise.resolve()
-	const saveComment = (storyId: string, content: string) =>
+	const saveComment = (storyId: string, content: string, id?: string) =>
 		prisma.comment.create({
-			data: { storyId, content, authorId: actorUserId, apiKeyId: actorKeyId, githubLogin: githubLoginOf(actor) },
+			data: { id, storyId, content, authorId: actorUserId, apiKeyId: actorKeyId, githubLogin: githubLoginOf(actor) },
 			include: COMMENTS_INCLUDE.include,
 		})
 	const commentAdded = (storyId: string, { id, content }: { id: string; content: string }) => {
@@ -1352,6 +1352,18 @@ export function createTrackerDb(
 			const comment = await saveComment(storyId, content)
 			commentAdded(storyId, comment)
 			return mapComment(comment, await loadTeam(prisma, projectId))
+		},
+
+		/** Sent twice under one id it is saved once. False when that id is some other comment, which stays as it is. */
+		async addCommentOnce(storyId: string, id: string, content: string): Promise<boolean> {
+			try {
+				commentAdded(storyId, await saveComment(storyId, content, id))
+				return true
+			} catch (error) {
+				if (!(error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2002')) throw error
+				const saved = await prisma.comment.findUnique({ where: { id } })
+				return saved?.storyId === storyId && saved.authorId === actorUserId && saved.content === content
+			}
 		},
 
 		async deleteComment(commentId: string): Promise<boolean> {
