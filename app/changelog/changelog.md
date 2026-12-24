@@ -9,6 +9,7 @@ Shipped something people will notice? Add a line under today's date, newest date
 
 ## 2026-12-24
 
+- Close a story you won't do, alone or with a comment saying why. Search still finds it, and you can reopen it.
 - Boards open more than twice as fast, and show at once that they're opening.
 
 ## 2026-12-23

@@ -71,6 +71,7 @@ The rules:
 4. An agent works for a person, and that person's name is on the card.
 5. One way to work. No custom states, fields or columns.
 6. You can take everything with you and leave.
+7. Fix the bug or close it. Don't collect them.
 
 ## Connect an agent (optional)
 
