@@ -179,6 +179,7 @@ const DraftSave = z.union([
 	z.object({ type: z.literal('update'), storyId: z.string(), title: z.string() }),
 	z.object({ type: z.literal('update'), storyId: z.string(), description: z.string() }),
 	z.object({ type: z.literal('addComment'), storyId: z.string(), content: z.string() }),
+	z.object({ type: z.literal('close'), storyId: z.string(), content: z.string() }),
 	z.object({ type: z.literal('setBlocked'), storyId: z.string(), reason: z.string().nullable() }),
 ])
 

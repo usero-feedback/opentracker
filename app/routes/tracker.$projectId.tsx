@@ -113,6 +113,8 @@ import { HoldTyping } from '~/components/tracker/HoldTyping'
 import { MissingStory } from '~/components/tracker/MissingStory'
 import { ProjectsOpening } from '~/components/tracker/ProjectsFrame'
 import { ShowMore } from '~/components/tracker/ShowMore'
+import { useCloseAnswers } from '~/components/tracker/use-close-answers'
+import { ToastAction } from '~/components/ui/toast'
 import { LIST_WINDOW, windowIterations, windowList } from '~/utils/list-window'
 import { AddStoryRow } from '~/components/tracker/AddStoryRow'
 import { screenReaderInstructions, storyAnnouncements } from '~/components/tracker/dnd-announcements'
@@ -788,6 +790,9 @@ export const action = async ({ params, request, context }: ActionFunctionArgs) =
 	}
 }
 
+const lightUp = (el: Element | null | undefined) =>
+	el?.animate([{ backgroundColor: 'rgb(59 130 246 / 0.45)' }, {}], { duration: 1200, easing: 'ease-out' })
+
 function usePendingDeletes() {
 	const fetchers = useFetchers()
 	return fetchers
@@ -969,14 +974,17 @@ export default function Tracker() {
 		)
 	}, [currentStories, iceboxStories, pendingReordersMap, allFetchers, landedReorders])
 
+	// Stories closed here, by id with their number: gone at once, until the board without them is drawn
+	const [justClosed, setJustClosed] = useState<ReadonlyMap<string, number>>(new Map())
+
 	// Map-based optimistic merge
 	const { optimisticCurrentStories, optimisticIceboxStories, optimisticAcceptedStories } = useMemo(() => {
 		// The server's copy of a new story replaces the one sent. Include doneStories so accepted stories can be shown via the toggle
 		const allStories = [...sentStories, ...currentStories, ...iceboxStories, ...doneStories]
 		const byId = new Map(allStories.map(s => [s.id, s]))
 
-		// Remove pending deletes
-		for (const deletedId of pendingDeletes) {
+		// Remove pending deletes, and what was just closed
+		for (const deletedId of [...pendingDeletes, ...justClosed.keys()]) {
 			byId.delete(deletedId)
 		}
 
@@ -1022,6 +1030,7 @@ export default function Tracker() {
 		sentStories,
 		pendingReorders,
 		pendingDeletes,
+		justClosed,
 		pendingTransitions,
 		project.calendar,
 		me,
@@ -1044,9 +1053,10 @@ export default function Tracker() {
 	// Mobile tab for switching between Current and Icebox
 	// A new project opens on the Icebox, where its first story goes
 	const openInIcebox = optimisticIceboxStories.some(s => s.number === expandedStoryNumber)
-	// A closed story is in no list, so an open one stands above Current
-	const openClosed = closedStory?.number === expandedStoryNumber ? (closedStory ?? null) : null
-	const openInCurrent = openClosed !== null || optimisticCurrentStories.some(s => s.number === expandedStoryNumber)
+	// A closed story is in no list, so an open one stands above them
+	const openClosed = closedStory?.number === expandedStoryNumber && !justClosed.has(closedStory.id) ? closedStory : null
+	const openInCurrent =
+		(openClosed !== null && !openInIcebox) || optimisticCurrentStories.some(s => s.number === expandedStoryNumber)
 	const [mobileTab, setMobileTab] = useState<'current' | 'icebox'>(
 		openInIcebox || (currentStories.length === 0 && iceboxStories.length === 0 && !readOnly) ? 'icebox' : 'current',
 	)
@@ -1219,9 +1229,12 @@ export default function Tracker() {
 	}
 
 	// A link scrolls to its story at once; My work opens a story where it lives on the board, its iteration unfolded
-	const [scrollToStory, setScrollToStory] = useState<{ number: number; smooth: boolean; focus?: boolean } | null>(
-		linkedNumber === null ? null : { number: linkedNumber, smooth: false },
-	)
+	const [scrollToStory, setScrollToStory] = useState<{
+		number: number
+		smooth: boolean
+		focus?: boolean
+		flash?: boolean
+	} | null>(linkedNumber === null ? null : { number: linkedNumber, smooth: false })
 	const openOnBoard = (storyNumber: number | null) => {
 		if (storyNumber === null) return
 		const iteration = iterations.find(it => it.stories.some(s => s.number === storyNumber))
@@ -1255,6 +1268,7 @@ export default function Tracker() {
 		if (!card) return
 		const still = !scrollToStory.smooth || window.matchMedia('(prefers-reduced-motion: reduce)').matches
 		if (scrollToStory.focus) card.querySelector<HTMLElement>('[data-card]')?.focus({ preventScroll: true })
+		if (scrollToStory.flash) lightUp(card.querySelector('[data-card]')?.firstElementChild)
 		requestAnimationFrame(() => card.scrollIntoView({ behavior: still ? 'auto' : 'smooth', block: 'start' }))
 		// The rest of Done lands above it, so scroll again once that has loaded
 		if (activeView !== 'done' || allDoneStories !== null) setScrollToStory(null)
@@ -1270,10 +1284,69 @@ export default function Tracker() {
 		closedInView.current = false
 		if (closed === null || expandedStoryNumber !== null) return
 		const card = document.querySelector<HTMLElement>(`[data-card="${closed}"]`)
+		if (search.query !== null && !card) document.querySelector<HTMLElement>('[aria-label="Search results"]')?.focus()
 		// A long story shrinks to one line, so follow it, but not if they had scrolled on to others
 		if (inView) (card?.closest('[data-story-number]') ?? card)?.scrollIntoView({ block: 'nearest' })
 		if (document.activeElement === document.body) card?.focus({ preventScroll: true })
 	}, [expandedStoryNumber])
+
+	const [reopened, setReopened] = useState<string | null>(null)
+	useCloseAnswers({
+		close: storyId => {
+			const story = [...currentStories, ...iceboxStories].find(s => s.id === storyId)
+			if (!story) return
+			const { number, title } = story
+			// Focus goes on to the next card in view, so closing several stays in one place
+			const cards = [...document.querySelectorAll<HTMLElement>('[data-story-number] > [data-card]')].filter(c => c.offsetParent)
+			const at = cards.findIndex(c => c.dataset.card === String(number))
+			const next = at < 0 ? undefined : (cards[at + 1] ?? cards[at - 1])
+			const hadFocus = document.activeElement === document.body || cards[at]?.contains(document.activeElement)
+			search.opened.current = null
+			// Selected, it would still be counted
+			setSelectedStories(prev => new Set([...prev].filter(id => id !== storyId)))
+			setJustClosed(prev => new Map(prev).set(storyId, number))
+			if (next && hadFocus) {
+				next.focus({ preventScroll: true })
+				// Once the closed card is gone from above it
+				requestAnimationFrame(() => next.scrollIntoView({ block: 'nearest' }))
+			}
+			toast({
+				title: `Closed TR-${number}`,
+				description: <span className='line-clamp-2 wrap-anywhere'>{title}</span>,
+				action: (
+					<ToastAction
+						altText={`View TR-${number}`}
+						onClick={() => {
+							setJustClosed(prev => new Map([...prev].filter(([id]) => id !== storyId)))
+							latestOpenLinked.current({ number, state: 'closed' })
+						}}
+					>
+						View
+					</ToastAction>
+				),
+			})
+		},
+		reopen: setReopened,
+	})
+	// The URL lets go of a closed story only once the board has loaded: a navigation would cut that load short
+	useEffect(() => {
+		const isIdle = allFetchers.every(f => f.state === 'idle')
+		const onBoard = (id: string) => [...currentStories, ...iceboxStories].some(s => s.id === id)
+		const landed = [...justClosed].filter(([id]) => isIdle || !onBoard(id))
+		if (landed.length === 0) return
+		if (landed.some(([id, number]) => number === expandedStoryNumber && !onBoard(id))) boardUrl.closeStory()
+		const done = landed.filter(([id, number]) => number !== expandedStoryNumber || onBoard(id))
+		if (done.length > 0) setJustClosed(prev => new Map([...prev].filter(([id]) => !done.some(d => d[0] === id))))
+	}, [justClosed, allFetchers, currentStories, iceboxStories, expandedStoryNumber])
+	// The reopened card is a new one in the icebox, so the view and the focus follow it there
+	useEffect(() => {
+		const story = iceboxStories.find(s => s.id === reopened)
+		if (!story) return
+		setReopened(null)
+		setMoveNote(`Reopened ${story.title} in the icebox`)
+		if (story.number !== expandedStoryNumber) return
+		setScrollToStory({ number: story.number, smooth: true, focus: document.activeElement === document.body, flash: true })
+	}, [reopened, iceboxStories, expandedStoryNumber])
 
 	const handleSelectStory = (id: string, multi: boolean) => {
 		setSelectedStories(prev => {
@@ -1404,7 +1477,7 @@ export default function Tracker() {
 		const visible = card.offsetParent !== null
 		if (visible) card.scrollIntoView({ block: 'nearest' })
 		const target = visible ? card.firstElementChild : currentTabRef.current
-		target?.animate([{ backgroundColor: 'rgb(59 130 246 / 0.45)' }, {}], { duration: 1200, easing: 'ease-out' })
+		lightUp(target)
 	}, [revealStoryId, optimisticCurrentStories, optimisticIceboxStories])
 
 	// DnD handlers
@@ -1476,7 +1549,7 @@ export default function Tracker() {
 		const spot = dropSpot(optimisticCurrentStories, story.id, 'unstarted', top?.id ?? null, 'before')
 		if (!spot) return
 		moveStory({ storyId: story.id, from: 'icebox', column: 'current', ...spot })
-		setMoveNote(`Planned ${story.title}`)
+		setMoveNote(`Moved ${story.title} to the backlog`)
 		setRevealStoryId(story.id)
 		// The card leaves with its button, so focus goes on to the next icebox card on screen, in the column or an epic
 		const onScreen = optimisticIceboxStories.filter(s => storyRefs.current.has(s.id))
@@ -1589,7 +1662,7 @@ export default function Tracker() {
 
 	const iceboxWindow = windowList(optimisticIceboxStories, iceboxLimit, s => addedIds.has(s.id))
 	const shownIceboxStories = [...iceboxWindow.shown, ...iceboxWindow.kept]
-	// A card in either column; Plan only shows on icebox stories
+	// A card in either column; To backlog only shows on icebox stories
 	const columnCard = (story: Story) => (
 		<div key={story.id} ref={getStoryRef(story.id)} data-story-number={story.number} className={UNDER_HEADER}>
 			<StoryCard
@@ -1940,6 +2013,7 @@ export default function Tracker() {
 										{!readOnly && <AddStoryRow column='icebox' onAdded={handleAdded} onDetails={openDetails} />}
 
 										<div className='flex-1 overflow-y-auto'>
+											{openClosed && columnCard(openClosed)}
 											<DroppableColumn id='icebox-column' stories={shownIceboxStories}>
 												{iceboxCards}
 												{optimisticIceboxStories.length === 0 && (
@@ -1987,6 +2061,7 @@ export default function Tracker() {
 										accepted={epicDone}
 										acceptedLoaded={epicAccepted?.epicId === openEpicId}
 										onDragging={setDraggingEpic}
+										closedStory={openClosed && columnCard(openClosed)}
 										renderStory={story => (
 											<div key={story.id} ref={getStoryRef(story.id)} data-story-number={story.number} className={UNDER_HEADER}>
 												<StoryCard

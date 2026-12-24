@@ -274,7 +274,11 @@ export function SearchResults({
 	// A server from before stories could close sends none
 	const closedToo = found?.closedToo ?? 0
 	return (
-		<section aria-label='Search results' className='flex min-w-0 flex-1 flex-col overflow-hidden bg-slate-900/30'>
+		<section
+			aria-label='Search results'
+			tabIndex={-1}
+			className='flex min-w-0 flex-1 flex-col overflow-hidden bg-slate-900/30 focus:outline-none'
+		>
 			<div className='flex flex-wrap items-center gap-x-4 gap-y-1 border-b border-slate-700 px-3 py-2 text-xs text-slate-400'>
 				<p role='status'>
 					{answer === null && <span className='save-mark-saving'>Searching</span>}

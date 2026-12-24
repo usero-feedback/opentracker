@@ -45,11 +45,15 @@ export function CommentSection({ storyId, state: storyState, comments: initialCo
 	const fetcher = useFetcher<CommentsResponse>({ key: `comment-${storyId}` })
 	const userId = useBoardPeople().me?.userId ?? null
 	const [newComment, setNewComment] = useState('')
-	const [error, setError] = useState<string | null>(null)
+	// A refusal that moves the card, as when someone accepted the story, still shows in its new place
+	const [error, setError] = useState<string | null>(() => (fetcher.data && 'error' in fetcher.data ? fetcher.data.error : null))
 	const [isCollapsed, setIsCollapsed] = useState(false)
 	const currentName = useCurrentUserName()
 	const box = useRef<HTMLTextAreaElement>(null)
 	useKeptFocus(`comment-${storyId}`, box, !isCollapsed)
+	useEffect(() => {
+		if (error !== null && document.activeElement === document.body) box.current?.focus()
+	}, [])
 
 	const write = (text: string) => {
 		setNewComment(text)
@@ -74,8 +78,6 @@ export function CommentSection({ storyId, state: storyState, comments: initialCo
 		const sent = posting.current
 		posting.current = null
 		if (sent === null) return
-		// Closed or reopened with nothing to say
-		if (sent === '' && answer && !('error' in answer)) return
 		if (answer && 'comments' in answer) write(afterSending(newComment, sent))
 		else setError(answer && 'error' in answer ? answer.error : 'Not saved')
 	}, [state, answer, formData])
@@ -92,27 +94,23 @@ export function CommentSection({ storyId, state: storyState, comments: initialCo
 	}, [answer])
 
 	const isSubmitting = state === 'submitting'
+	// Until the board has it, not only until the server has
+	const isClosing = state !== 'idle' && formData !== undefined && formDataToJson(formData).type === 'close' && error === null
+	const isBusy = isSubmitting || isClosing
 
 	const handleSubmit = (e?: React.FormEvent) => {
 		e?.preventDefault()
-		if (!newComment.trim() || isSubmitting) return
+		if (!newComment.trim() || isBusy) return
 		setError(null)
 		posting.current = newComment.trim()
 		void fetcher.submit(jsonToFormData({ type: 'addComment', storyId, content: posting.current }), { method: 'POST' })
 	}
 
 	const handleClose = () => {
-		if (isSubmitting) return
+		if (isBusy) return
 		setError(null)
 		posting.current = newComment.trim()
 		void fetcher.submit(jsonToFormData({ type: 'close', storyId, content: posting.current }), { method: 'POST' })
-	}
-	// What is typed stays in the box
-	const handleReopen = () => {
-		if (isSubmitting) return
-		setError(null)
-		posting.current = ''
-		void fetcher.submit(jsonToFormData({ type: 'reopen', storyId }), { method: 'POST' })
 	}
 
 	const handleKeyDown = (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
@@ -179,10 +177,11 @@ export function CommentSection({ storyId, state: storyState, comments: initialCo
 						<form onSubmit={handleSubmit} className='flex gap-3'>
 							<UserAvatar name={currentName} className='mt-1' />
 
-							<div className='flex-1'>
+							<div className='min-w-0 flex-1'>
 								<Textarea
 									ref={box}
 									value={newComment}
+									readOnly={isClosing}
 									onChange={e => {
 										write(e.target.value)
 										setError(null)
@@ -193,36 +192,33 @@ export function CommentSection({ storyId, state: storyState, comments: initialCo
 									rows={2}
 									aria-label='New comment'
 								/>
-								<div className='flex items-center justify-between mt-2'>
-									{error === null ? (
-										<span className='text-[10px] text-slate-500'>Cmd+Enter to submit</span>
-									) : (
-										<span role='alert' className='text-[11px] text-red-300'>
-											{error}
-										</span>
-									)}
-									<div className='flex items-center gap-2'>
-										{storyState !== 'accepted' && (
-											<Button
-												type='button'
-												size='sm'
-												variant='ghost'
-												disabled={isSubmitting}
-												onClick={storyState === 'closed' ? handleReopen : handleClose}
-												className='h-7 px-3 text-xs'
-											>
-												{storyState === 'closed' ? 'Reopen' : newComment.trim() ? 'Close with comment' : 'Close'}
-											</Button>
-										)}
-										<Button
-											type='submit'
-											size='sm'
-											disabled={!newComment.trim() || isSubmitting}
-											className='bg-blue-600 text-white hover:bg-blue-500 h-7 px-3 text-xs'
+								{error !== null && (
+									<p role='alert' className='mt-1.5 text-xs text-red-300'>
+										{error}
+									</p>
+								)}
+								{/* Apart from Comment, and at the left so its longer label moves nothing */}
+								<div className='mt-2 flex items-center gap-3'>
+									{storyState !== 'accepted' && storyState !== 'closed' && (
+										<button
+											type='button'
+											// Not disabled, which would drop the focus while it waits
+											aria-disabled={isBusy}
+											onClick={handleClose}
+											className='h-8 shrink-0 rounded-md border border-slate-600 px-3 text-xs font-medium text-slate-300 transition-colors hover:border-slate-400 hover:bg-slate-700 hover:text-slate-100 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-slate-300 aria-disabled:pointer-events-none aria-disabled:opacity-50 pointer-coarse:h-10'
 										>
-											{isSubmitting ? 'Posting...' : 'Comment'}
-										</Button>
-									</div>
+											{isClosing ? 'Closing...' : newComment.trim() ? 'Close with comment' : 'Close'}
+										</button>
+									)}
+									<span className='ml-auto hidden text-[10px] text-slate-500 @md:inline'>Cmd+Enter to comment</span>
+									<Button
+										type='submit'
+										size='sm'
+										disabled={!newComment.trim() || isBusy}
+										className='h-8 bg-blue-600 px-3 text-xs text-white hover:bg-blue-500 pointer-coarse:h-10 @max-md:ml-auto'
+									>
+										{isSubmitting && !isClosing ? 'Posting...' : 'Comment'}
+									</Button>
 								</div>
 							</div>
 						</form>

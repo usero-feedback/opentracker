@@ -16,6 +16,8 @@ const Created = z.object({ id: z.string(), number: z.number() })
 const card = (page: Page, title: string) => page.getByRole('button', { name: `Story: ${title}` })
 const boxIn = (page: Page, title: string) => card(page, title).getByLabel('New comment')
 const button = (page: Page, title: string, name: string) => card(page, title).getByRole('button', { name, exact: true })
+const closedToast = (page: Page, number: number) =>
+	page.locator('li[data-state="open"]').filter({ hasText: `Closed TR-${number}` })
 
 async function setup(page: Page) {
 	await signupFreshUser(page)
@@ -42,13 +44,17 @@ test.describe('Closing a story', () => {
 		await button(page, 'Dark mode', 'Close with comment').click()
 		await closed
 
-		// Still open to look at, with the comment saved and the box empty
+		// Gone, with the focus on the next card and a way to look at it
+		await expect(card(page, 'Dark mode')).toHaveCount(0)
+		await expect(card(page, 'Light mode')).toBeFocused()
+		await expect(page).not.toHaveURL(/story=/)
+		await closedToast(page, 1).getByRole('button', { name: 'View' }).click()
 		await expect(button(page, 'Dark mode', 'Reopen')).toBeVisible()
+		await expect(button(page, 'Dark mode', 'Close')).toHaveCount(0)
 		await expect(card(page, 'Dark mode').getByLabel('Comments')).toContainText('Nobody asked for it')
 		await expect(boxIn(page, 'Dark mode')).toHaveValue('')
 		await page.keyboard.press('Escape')
 		await expect(card(page, 'Dark mode')).toHaveCount(0)
-		await expect(card(page, 'Light mode')).toBeVisible()
 
 		await page.goto(`/tracker/${projectId}?q=dark`)
 		await waitForHydration(page)
@@ -65,6 +71,73 @@ test.describe('Closing a story', () => {
 		await expect(button(page, 'Dark mode', 'Close')).toBeVisible()
 		await expect(page.locator('[data-story-number="1"]')).toHaveCount(1)
 		await expect(card(page, 'Dark mode').getByLabel('State', { exact: true })).toHaveText('Icebox')
+		await expect(card(page, 'Dark mode')).toBeFocused()
+	})
+
+	test('from the icebox stays there, by keyboard, and Cmd+Enter only comments', async ({ page }) => {
+		const { projectId, create } = await setup(page)
+		for (const title of ['One', 'Two', 'Three']) await create(title)
+		await openBoard(page, projectId, '?view=icebox')
+		await card(page, 'Two').click()
+		await boxIn(page, 'Two').fill('A thought')
+		const posted = boardActionSaved(page, 'addComment', 'A thought')
+		await boxIn(page, 'Two').press('ControlOrMeta+Enter')
+		await posted
+		await expect(boxIn(page, 'Two')).toHaveValue('')
+
+		// Waits for the server, and a second press does nothing
+		let sent = 0
+		let answer = () => {}
+		const held = new Promise<void>(resolve => (answer = resolve))
+		await page.route('**/*', async route => {
+			if (route.request().method() === 'POST' && (route.request().postData() ?? '').includes('close')) {
+				sent++
+				await held
+			}
+			await route.fallback()
+		})
+		await button(page, 'Two', 'Close').focus()
+		await page.keyboard.press('Enter')
+		await expect(button(page, 'Two', 'Closing...')).toBeFocused()
+		await page.keyboard.press('Enter')
+		answer()
+		await expect(closedToast(page, 2)).toContainText('Two')
+		await expect(card(page, 'Two')).toHaveCount(0)
+		await expect(card(page, 'Three')).toBeFocused()
+		await expect(page).toHaveURL(/view=icebox$/)
+		expect(sent).toBe(1)
+	})
+
+	test('opened from a search, goes back to it', async ({ page }) => {
+		const { projectId, create } = await setup(page)
+		await create('Dark mode')
+		await create('Dark icons')
+		await openBoard(page, projectId, '?q=dark')
+		const results = page.getByRole('region', { name: 'Search results' })
+		await results.getByRole('button', { name: /Dark mode/ }).click()
+		await button(page, 'Dark mode', 'Close').click()
+		await expect(closedToast(page, 1)).toBeVisible()
+		await expect(results).toBeFocused()
+		await expect(results.getByRole('listitem')).toHaveText([/Dark icons/])
+		await expect(results.getByRole('button', { name: 'Show 1 closed story' })).toBeVisible()
+	})
+
+	test('while someone has it open in the icebox, stays open for them', async ({ page }) => {
+		const { projectId, create, update } = await setup(page)
+		const story = await create('Dark mode')
+		await openBoard(page, projectId, '?view=icebox&story=1')
+		await boxIn(page, 'Dark mode').fill('Half a thought')
+		await update(story.id, { state: 'closed' })
+		await expect(button(page, 'Dark mode', 'Reopen')).toBeVisible()
+		await expect(boxIn(page, 'Dark mode')).toHaveValue('Half a thought')
+		await page.setViewportSize({ width: 375, height: 812 })
+		await page.goto(`/tracker/${projectId}?story=1`)
+		await waitForHydration(page)
+		await button(page, 'Dark mode', 'Reopen').click()
+		// The phone goes to the icebox tab with it, title and all
+		await expect(button(page, 'Dark mode', 'To backlog')).toBeVisible()
+		const title = await card(page, 'Dark mode').getByLabel('Story title').boundingBox()
+		expect(title?.height).toBeGreaterThan(10)
 	})
 
 	test('refused because someone accepted it, keeps the words', async ({ page }) => {
@@ -79,6 +152,8 @@ test.describe('Closing a story', () => {
 		await button(page, 'Dark mode', 'Close with comment').click()
 		await expect(errorToast(page, "This story is accepted, so it can't be closed.")).toBeVisible()
 		await expect(boxIn(page, 'Dark mode')).toHaveValue('Too late')
+		await expect(boxIn(page, 'Dark mode')).toBeFocused()
+		await expect(card(page, 'Dark mode').getByRole('alert')).toHaveText("This story is accepted, so it can't be closed.")
 	})
 
 	test('leaves an open board standing: the card goes, and what waited for it is free', async ({ page }) => {
