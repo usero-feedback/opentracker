@@ -349,8 +349,10 @@ export function ExpandedStoryDetails({ story, blocked, allLabels, onClose }: Exp
 								<SelectContent>
 									{pickableStates.map(stateKey => {
 										const stateConfig = storyStateConfig[stateKey]
+										// Not while another state saves, which the close would then refuse
+										const isOff = stateKey === 'closed' && (isBusy || state.status === 'saving')
 										return (
-											<SelectItem key={stateKey} value={stateKey} disabled={stateKey === 'closed' && isBusy}>
+											<SelectItem key={stateKey} value={stateKey} disabled={isOff}>
 												<div className='flex items-center gap-2'>
 													<span className={cn('w-2 h-2 rounded-full', stateConfig.dotClass)} />
 													{stateConfig.label}
