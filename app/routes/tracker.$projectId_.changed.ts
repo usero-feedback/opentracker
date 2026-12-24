@@ -1,4 +1,4 @@
-import type { LoaderFunctionArgs } from 'react-router'
+import type { HeadersFunction, LoaderFunctionArgs } from 'react-router'
 import type { BoardChanges } from '~/components/tracker/types'
 import { MAX_NAMED_STORIES } from '~/live/messages'
 import { loadBoardChanges } from '~/utils/board-changes.server'
@@ -9,7 +9,7 @@ import { parseStoryParam } from '~/utils/story-link'
 // The stories a live message named (?id=), for a board that has the rest; ?story= is the one it has open, as in its own address.
 // No id asks for the labels alone. No board uses this yet: docs/PERFORMANCE.md, "Live updates"
 // Asked for as changed.data?_routes=…, as fetchBoard asks for a board, so its dates arrive as dates
-export const headers = { 'Cache-Control': 'no-store' }
+export const headers: HeadersFunction = () => ({ 'Cache-Control': 'no-store' })
 
 export const loader = async ({ params, request, context }: LoaderFunctionArgs): Promise<BoardChanges> => {
 	const projectId = params.projectId
