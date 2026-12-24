@@ -132,7 +132,7 @@ describe('trips to the database', () => {
 		['board', [boardLoader, rootLoader], '/tracker/p1', true, [4, 23]],
 		['public board', [boardLoader, rootLoader], '/tracker/p1', false, [5, 24]],
 		['board with an epic open', [boardLoader], '/tracker/p1?epic=p1-epic0', true, [5, 32]],
-		['board on Done', [boardLoader], '/tracker/p1?view=done', true, [4, 22]],
+		['board on Done', [boardLoader], '/tracker/p1?view=done', true, [5, 22]],
 		['projects', [projectsLoader, rootLoader], '/tracker', true, [6, 21]],
 		['comments', [commentsLoader], '/tracker/p1/comments?story=p1-s1', true, [3, 9]],
 		['history', [historyLoader], '/tracker/p1/history?story=p1-s1&moves=1&blockers=1', true, [4, 24]],

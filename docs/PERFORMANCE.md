@@ -28,8 +28,12 @@ a minute; any number works). On 24 December 2026, as trips / queries / size of t
 | Page | 125 stories | 1,000 | 20,000 |
 | --- | --- | --- | --- |
 | Board | 4 / 22 / 37 KB | 4 / 25 / 134 KB | 5 / 96 / 2.4 MB |
-| Done view | 4 / 24 / 153 KB | 4 / 54 / 1.2 MB | 6 / 692 / 23 MB |
+| Done view | 5 / 24 / 153 KB | 5 / 31 / 386 KB | 6 / 99 / 2.7 MB |
 | Everything else, MCP included | same trips and queries at every size | | |
 
-The board sends every open story and Done every accepted one. Past six queries they also queue for a connection, so 692 queries are about
-119 waits. D1 limits how many queries one request may make, so Done stops working on a big enough project.
+Every view sends every open story, and past six queries they also queue for a connection. D1 limits how many queries one request may make.
+
+Done adds its newest whole iterations holding at least 200 accepted stories, and 200 more for each "Show more" (`?show=`, up to
+10,000). `app/utils/done-window.ts` works out where to stop from the accept dates, which takes the extra trip. It cuts inside an iteration
+too big to send whole, but never the current one: the board counts its points from its stories, so every view sends all of those. Before
+this, Done sent every accepted story: 54 queries and 1.2 MB at 1,000 stories, 692 and 23 MB at 20,000.
