@@ -23,6 +23,20 @@ interface BoardLocation {
 
 const openedHere = (state: unknown): boolean => typeof state === 'object' && state !== null && 'openedHere' in state
 
+/** The step the browser is on. React's location trails it: an opened story is on screen before React hears it landed. */
+function browserStep(): { search: string; state: unknown; hasStory: boolean; hasQuery: boolean } {
+	const search = window.location.search
+	const entry: unknown = window.history.state
+	const { story, query } = readBoardUrl(search)
+	return {
+		search,
+		// React Router keeps a location's own state under usr
+		state: typeof entry === 'object' && entry !== null && 'usr' in entry ? entry.usr : null,
+		hasStory: story !== null,
+		hasQuery: query !== '',
+	}
+}
+
 /** The view, epic and story on screen, kept in the URL. A link to a story lands on the view that has it. */
 export function useBoardUrl({
 	stories,
@@ -62,7 +76,7 @@ export function useBoardUrl({
 	const closingFrom = useRef<string | null>(null)
 	useEffect(() => {
 		closingFrom.current = null
-	}, [location.key])
+	}, [shown.key])
 
 	const replaceWith = (search: string) => {
 		setLanding(null)
@@ -71,9 +85,9 @@ export function useBoardUrl({
 
 	/** Back to where it was opened from, or the board under it when it was linked to. */
 	const leave = (search: string) => {
-		if (closingFrom.current === location.key) return
-		closingFrom.current = location.key
-		if (openedHere(location.state)) void navigate(-1)
+		if (closingFrom.current === shown.key) return
+		closingFrom.current = shown.key
+		if (openedHere(browserStep().state)) void navigate(-1)
 		else replaceWith(search)
 	}
 
@@ -85,25 +99,25 @@ export function useBoardUrl({
 		search: query => {
 			if (query === url.query) return
 			if (query === '') return leave(withQuery(location.search, ''))
-			const isOn = url.query !== ''
+			const step = browserStep()
 			setLanding(null)
 			void navigate(
-				{ search: withQuery(location.search, query) },
-				{ replace: isOn, state: isOn ? location.state : { openedHere: true }, preventScrollReset: true },
+				{ search: withQuery(step.search, query) },
+				{ replace: step.hasQuery, state: step.hasQuery ? step.state : { openedHere: true }, preventScrollReset: true },
 			)
 		},
 		isLinkTo: number => url.story !== null && ('number' in url.story ? url.story.number === number : number === null),
 		openStory: (number, view) => {
 			landedOn.current = number
 			setLanding(null)
-			const from = view === undefined ? location.search : withView(location.search, view)
-			const isOpen = url.story !== null
+			const step = browserStep()
+			const from = view === undefined ? step.search : withView(step.search, view)
 			void navigate(
 				{ search: withStory(from, number) },
 				{
 					// One open story is one step back, however many were looked at
-					replace: isOpen,
-					state: isOpen ? location.state : { openedHere: true },
+					replace: step.hasStory,
+					state: step.hasStory ? step.state : { openedHere: true },
 					preventScrollReset: true,
 					flushSync: true,
 				},
