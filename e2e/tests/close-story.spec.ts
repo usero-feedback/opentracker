@@ -5,6 +5,7 @@ import {
 	createApiKey,
 	createProject,
 	errorToast,
+	isBoardLoad,
 	mcp,
 	openBoard,
 	signupFreshUser,
@@ -18,6 +19,30 @@ const boxIn = (page: Page, title: string) => card(page, title).getByLabel('New c
 const button = (page: Page, title: string, name: string) => card(page, title).getByRole('button', { name, exact: true })
 const closedToast = (page: Page, number: number) =>
 	page.locator('li[data-state="open"]').filter({ hasText: `Closed TR-${number}` })
+
+/** Holds every reload of the board until let go. */
+async function holdReload(page: Page) {
+	let release = () => {}
+	const released = new Promise<void>(resolve => (release = resolve))
+	let asked = () => {}
+	const waiting = new Promise<void>(resolve => (asked = resolve))
+	let isHeld = true
+	await page.route('**/*', async route => {
+		if (isHeld && isBoardLoad(route.request())) {
+			asked()
+			await released
+		}
+		// Dropped by the page meanwhile, there is nothing to continue
+		await route.fallback().catch(() => {})
+	})
+	return {
+		waiting,
+		release: () => {
+			isHeld = false
+			release()
+		},
+	}
+}
 
 async function setup(page: Page) {
 	await signupFreshUser(page)
@@ -106,6 +131,65 @@ test.describe('Closing a story', () => {
 		await expect(card(page, 'Three')).toBeFocused()
 		await expect(page).toHaveURL(/view=icebox$/)
 		expect(sent).toBe(1)
+	})
+
+	for (const [from, state] of [
+		['current', 'unstarted'],
+		['icebox', 'unscheduled'],
+	] as const) {
+		test(`from ${from}, stays gone when opening the next card drops the reload, and View shows it closed`, async ({ page }) => {
+			const { projectId, create } = await setup(page)
+			await create('Dark mode', { state })
+			await create('Light mode', { state })
+			await openBoard(page, projectId, `?view=${from}&story=1`)
+			const reload = await holdReload(page)
+			await button(page, 'Dark mode', 'Close').click()
+			await reload.waiting
+			await card(page, 'Light mode').click()
+			await expect(page).toHaveURL(/story=2/)
+			await expect(button(page, 'Light mode', 'Close')).toBeVisible()
+			// Long enough for the board to have drawn it again
+			await page.waitForTimeout(300)
+			await expect(card(page, 'Dark mode')).toHaveCount(0, { timeout: 1 })
+
+			await closedToast(page, 1).getByRole('button', { name: 'View' }).click()
+			await expect(button(page, 'Dark mode', 'Reopen')).toBeVisible()
+			reload.release()
+			await expect(card(page, 'Light mode')).toHaveCount(1)
+			await expect(card(page, 'Dark mode')).toHaveCount(1)
+			await button(page, 'Dark mode', 'Reopen').click()
+			await expect(card(page, 'Dark mode').getByLabel('State', { exact: true })).toHaveText('Icebox')
+		})
+	}
+
+	test('comes back when someone reopens it before the board has reloaded', async ({ page }) => {
+		const { projectId, create, update } = await setup(page)
+		const story = await create('Dark mode', { state: 'unstarted' })
+		await openBoard(page, projectId, '?story=1')
+		const reload = await holdReload(page)
+		await button(page, 'Dark mode', 'Close').click()
+		await reload.waiting
+		await update(story.id, { state: 'unscheduled' })
+		reload.release()
+		await expect(card(page, 'Dark mode')).toHaveCount(1)
+	})
+
+	test('planned by someone before the board has reloaded, says nothing of a reopening later', async ({ page }) => {
+		const { projectId, create, update } = await setup(page)
+		const story = await create('Dark mode', { state: 'unstarted' })
+		await update(story.id, { state: 'closed' })
+		await openBoard(page, projectId, '?story=1')
+		const reload = await holdReload(page)
+		await button(page, 'Dark mode', 'Reopen').click()
+		await reload.waiting
+		await update(story.id, { state: 'unstarted' })
+		reload.release()
+		const state = card(page, 'Dark mode').getByLabel('State', { exact: true })
+		await expect(state).toHaveText('Planned')
+		await update(story.id, { state: 'unscheduled' })
+		await expect(state).toHaveText('Icebox')
+		await page.waitForTimeout(300)
+		await expect(page.getByText('Reopened Dark mode in the icebox')).toHaveCount(0)
 	})
 
 	test('opened from a search, goes back to it', async ({ page }) => {

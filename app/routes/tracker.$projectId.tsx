@@ -552,6 +552,12 @@ export const action = async ({ params, request, context }: ActionFunctionArgs) =
 		return data({ error }, { status: 403 })
 	}
 
+	// Someone closed or deleted it between the check and the write
+	const notLanded = async (storyId: string) =>
+		(await trackerDb.getStoryState(storyId))
+			? data({ error: REOPEN_FIRST }, { status: 409 })
+			: data({ error: 'Story not found' }, { status: 404 })
+
 	try {
 		switch (actionData.type) {
 			case 'transition': {
@@ -566,7 +572,7 @@ export const action = async ({ params, request, context }: ActionFunctionArgs) =
 					return data({ error: `Invalid transition: cannot ${action} from ${storyState.state}` }, { status: 400 })
 				}
 
-				await applyStoryState(trackerDb, storyId, storyState, ACTION_TO_STATE[action])
+				if (!(await applyStoryState(trackerDb, storyId, storyState, ACTION_TO_STATE[action]))) return await notLanded(storyId)
 				const comment = action === 'reject' ? rejectionComment(actionData.reason) : null
 				if (comment) await trackerDb.addComment(storyId, comment)
 				break
@@ -647,7 +653,10 @@ export const action = async ({ params, request, context }: ActionFunctionArgs) =
 				}
 				const updated = await trackerDb.updateStory(actionData.storyId, updates)
 				if (!updated) return data({ error: 'Story not found' }, { status: 404 })
-				if (from && actionData.state !== undefined) await applyStoryState(trackerDb, actionData.storyId, from, actionData.state)
+				if (from && actionData.state !== undefined) {
+					const landed = await applyStoryState(trackerDb, actionData.storyId, from, actionData.state)
+					if (!landed) return await notLanded(actionData.storyId)
+				}
 				break
 			}
 			case 'toggleTask': {
@@ -703,7 +712,8 @@ export const action = async ({ params, request, context }: ActionFunctionArgs) =
 				const { storyId, content } = actionData
 				const result = await trackerDb.closeStory(storyId, content === '' ? undefined : content)
 				if (result !== 'ok') return data({ error: closeRefusalText(result) }, { status: result === 'notFound' ? 404 : 409 })
-				return data({ success: true, comments: await trackerDb.getStoryComments(storyId) })
+				const closedAt = new Date()
+				return data({ success: true, closedAt, comments: await trackerDb.getStoryComments(storyId) })
 			}
 			case 'reopen': {
 				const reopened = await trackerDb.reopenStory(actionData.storyId)
@@ -974,8 +984,10 @@ export default function Tracker() {
 		)
 	}, [currentStories, iceboxStories, pendingReordersMap, allFetchers, landedReorders])
 
-	// Stories closed here, by id with their number: gone at once, until the board without them is drawn
-	const [justClosed, setJustClosed] = useState<ReadonlyMap<string, number>>(new Map())
+	// Stories closed here, by id: gone at once, until the board has heard. A navigation can drop the reload that would tell it
+	const [justClosed, setJustClosed] = useState<ReadonlyMap<string, { number: number; closedAt: Date | null; isViewed: boolean }>>(
+		new Map(),
+	)
 
 	// Map-based optimistic merge
 	const { optimisticCurrentStories, optimisticIceboxStories, optimisticAcceptedStories } = useMemo(() => {
@@ -1054,7 +1066,14 @@ export default function Tracker() {
 	// A new project opens on the Icebox, where its first story goes
 	const openInIcebox = optimisticIceboxStories.some(s => s.number === expandedStoryNumber)
 	// A closed story is in no list, so an open one stands above them
-	const openClosed = closedStory?.number === expandedStoryNumber && !justClosed.has(closedStory.id) ? closedStory : null
+	const viewedStory = [...currentStories, ...iceboxStories].find(
+		s => s.number === expandedStoryNumber && justClosed.get(s.id)?.isViewed,
+	)
+	const openClosed: Story | null = viewedStory
+		? { ...viewedStory, state: 'closed' }
+		: closedStory?.number === expandedStoryNumber && !justClosed.has(closedStory.id)
+			? closedStory
+			: null
 	const openInCurrent =
 		(openClosed !== null && !openInIcebox) || optimisticCurrentStories.some(s => s.number === expandedStoryNumber)
 	const [mobileTab, setMobileTab] = useState<'current' | 'icebox'>(
@@ -1290,9 +1309,11 @@ export default function Tracker() {
 		if (document.activeElement === document.body) card?.focus({ preventScroll: true })
 	}, [expandedStoryNumber])
 
-	const [reopened, setReopened] = useState<string | null>(null)
+	// With the lists it was reopened from, which don't show it yet
+	const [reopened, setReopened] = useState<{ id: string; before: Story[] } | null>(null)
 	useCloseAnswers({
-		close: storyId => {
+		close: (storyId, closedAt) => {
+			setReopened(prev => (prev?.id === storyId ? null : prev))
 			const story = [...currentStories, ...iceboxStories].find(s => s.id === storyId)
 			if (!story) return
 			const { number, title } = story
@@ -1304,7 +1325,7 @@ export default function Tracker() {
 			search.opened.current = null
 			// Selected, it would still be counted
 			setSelectedStories(prev => new Set([...prev].filter(id => id !== storyId)))
-			setJustClosed(prev => new Map(prev).set(storyId, number))
+			setJustClosed(prev => new Map(prev).set(storyId, { number, closedAt, isViewed: false }))
 			if (next && hadFocus) {
 				next.focus({ preventScroll: true })
 				// Once the closed card is gone from above it
@@ -1317,7 +1338,10 @@ export default function Tracker() {
 					<ToastAction
 						altText={`View TR-${number}`}
 						onClick={() => {
-							setJustClosed(prev => new Map([...prev].filter(([id]) => id !== storyId)))
+							setJustClosed(prev => {
+								const closed = prev.get(storyId)
+								return closed ? new Map(prev).set(storyId, { ...closed, isViewed: true }) : prev
+							})
 							latestOpenLinked.current({ number, state: 'closed' })
 						}}
 					>
@@ -1326,27 +1350,36 @@ export default function Tracker() {
 				),
 			})
 		},
-		reopen: setReopened,
+		reopen: storyId => {
+			setJustClosed(prev => new Map([...prev].filter(([id]) => id !== storyId)))
+			setReopened({ id: storyId, before: currentStories })
+		},
 	})
 	// The URL lets go of a closed story only once the board has loaded: a navigation would cut that load short
 	useEffect(() => {
-		const isIdle = allFetchers.every(f => f.state === 'idle')
-		const onBoard = (id: string) => [...currentStories, ...iceboxStories].some(s => s.id === id)
-		const landed = [...justClosed].filter(([id]) => isIdle || !onBoard(id))
-		if (landed.length === 0) return
-		if (landed.some(([id, number]) => number === expandedStoryNumber && !onBoard(id))) boardUrl.closeStory()
-		const done = landed.filter(([id, number]) => number !== expandedStoryNumber || onBoard(id))
+		const board = [...currentStories, ...iceboxStories]
+		const done = [...justClosed].filter(([id, { number, closedAt, isViewed }]) => {
+			const story = board.find(s => s.id === id)
+			// Changed after the close and here again: someone reopened it
+			if (story) return closedAt !== null && story.updatedAt > closedAt
+			if (number !== expandedStoryNumber || isViewed) return true
+			boardUrl.closeStory()
+			return false
+		})
 		if (done.length > 0) setJustClosed(prev => new Map([...prev].filter(([id]) => !done.some(d => d[0] === id))))
-	}, [justClosed, allFetchers, currentStories, iceboxStories, expandedStoryNumber])
+	}, [justClosed, currentStories, iceboxStories, expandedStoryNumber])
 	// The reopened card is a new one in the icebox, so the view and the focus follow it there
 	useEffect(() => {
-		const story = iceboxStories.find(s => s.id === reopened)
+		if (!reopened || reopened.before === currentStories) return
+		const story = iceboxStories.find(s => s.id === reopened.id)
+		// Someone planned it before the board had it back
+		if (!story && currentStories.some(s => s.id === reopened.id)) setReopened(null)
 		if (!story) return
 		setReopened(null)
 		setMoveNote(`Reopened ${story.title} in the icebox`)
 		if (story.number !== expandedStoryNumber) return
 		setScrollToStory({ number: story.number, smooth: true, focus: document.activeElement === document.body, flash: true })
-	}, [reopened, iceboxStories, expandedStoryNumber])
+	}, [reopened, currentStories, iceboxStories, expandedStoryNumber])
 
 	const handleSelectStory = (id: string, multi: boolean) => {
 		setSelectedStories(prev => {
