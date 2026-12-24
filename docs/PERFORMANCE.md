@@ -19,3 +19,17 @@ not a rule: if one more trip makes a page better, raise the number in the same c
 - `TRIPS=1 npx vitest run app/test/page-trips.test.ts --disable-console-intercept` prints every count.
 - `TRIPS=board ...` also prints what the board sends.
 - A new page or tool gets a line there.
+
+## At scale
+
+`STORIES=20000 npx vitest run app/test/scale.measure.test.ts --disable-console-intercept` measures every page on a board that size (about
+a minute; any number works). On 24 December 2026, as trips / queries / size of the answer:
+
+| Page | 125 stories | 1,000 | 20,000 |
+| --- | --- | --- | --- |
+| Board | 4 / 22 / 37 KB | 4 / 25 / 134 KB | 5 / 96 / 2.4 MB |
+| Done view | 4 / 24 / 153 KB | 4 / 54 / 1.2 MB | 6 / 692 / 23 MB |
+| Everything else, MCP included | same trips and queries at every size | | |
+
+The board sends every open story and Done every accepted one. Past six queries they also queue for a connection, so 692 queries are about
+119 waits. D1 limits how many queries one request may make, so Done stops working on a big enough project.
