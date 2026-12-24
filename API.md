@@ -243,13 +243,15 @@ curl "https://tracker.usero.io/api/stories?ids=0b6f3c1e-7d0a-4c55-9b39-2f6f0f4f9
 			"number": 12,
 			"title": "Charge tax on invoices",
 			"state": "accepted",
+			"acceptedAt": "2026-12-24T11:02:00.000Z",
 			"url": "https://tracker.usero.io/tracker/clxyz123abc?story=12"
 		}
 	]
 }
 ```
 
-They come in no particular order. A story that was deleted, or is in a project the key's user isn't on, is left out.
+`acceptedAt` is when it was accepted, null on a story that isn't. They come in no particular order. A story that was deleted, or
+is in a project the key's user isn't on, is left out.
 
 ### GET /api/projects/:projectId/activity
 
