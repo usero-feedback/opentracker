@@ -11,6 +11,8 @@ type ToasterToast = ToastProps & {
 	title?: React.ReactNode
 	description?: React.ReactNode
 	action?: ToastActionElement
+	/** At the bottom of a phone, by the thumb. Others stay at the top, where a keyboard can't cover them */
+	low?: boolean
 }
 
 const actionTypes = {
@@ -138,7 +140,7 @@ type Toast = Omit<ToasterToast, 'id'>
 function toast({ ...props }: Toast) {
 	const id = genId()
 
-	const update = (props: ToasterToast) =>
+	const update = (props: Partial<Toast>) =>
 		dispatch({
 			type: 'UPDATE_TOAST',
 			toast: { ...props, id },

@@ -82,26 +82,27 @@ export const UndoStepSchema = z.object({
 export type UndoStep = z.infer<typeof UndoStepSchema>
 
 /** What was done, as in "Accepted TR-12". */
-export function undoStepText({ from, to }: Pick<UndoStep, 'from' | 'to'>): string {
-	if (from === to) return 'Moved'
-	if (from === 'closed') return 'Reopened'
+export function undoStepText({ from, to, number }: Pick<UndoStep, 'from' | 'to' | 'number'>): string {
+	const story = `TR-${number}`
+	if (from === to) return `Moved ${story}`
+	if (from === 'closed') return `Reopened ${story}`
 	switch (to) {
 		case 'unscheduled':
-			return 'Moved to the icebox'
+			return `Moved ${story} to the icebox`
 		case 'unstarted':
-			return 'Moved to the backlog'
+			return `Moved ${story} to the backlog`
 		case 'started':
-			return 'Started'
+			return `Started ${story}`
 		case 'finished':
-			return 'Finished'
+			return `Finished ${story}`
 		case 'delivered':
-			return 'Delivered'
+			return `Delivered ${story}`
 		case 'accepted':
-			return 'Accepted'
+			return `Accepted ${story}`
 		case 'rejected':
-			return 'Rejected'
+			return `Rejected ${story}`
 		case 'closed':
-			return 'Closed'
+			return `Closed ${story}`
 	}
 }
 

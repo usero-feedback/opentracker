@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest'
+import type { StoryState } from './tracker-db.server'
 import { readMoves, sealedMoves, storeMoves, UNDO_MAX, undoStepText, withMove, type StoryMoveRecord } from './undo'
 
 const move = (id: string, position = 1): StoryMoveRecord => ({
@@ -40,9 +41,10 @@ describe('stored moves', () => {
 
 describe('undoStepText', () => {
 	it('says what was done', () => {
-		expect(undoStepText({ from: 'delivered', to: 'accepted' })).toBe('Accepted')
-		expect(undoStepText({ from: 'closed', to: 'unscheduled' })).toBe('Reopened')
-		expect(undoStepText({ from: 'unscheduled', to: 'unstarted' })).toBe('Moved to the backlog')
-		expect(undoStepText({ from: 'started', to: 'started' })).toBe('Moved')
+		const text = (from: StoryState, to: StoryState) => undoStepText({ from, to, number: 12 })
+		expect(text('delivered', 'accepted')).toBe('Accepted TR-12')
+		expect(text('closed', 'unscheduled')).toBe('Reopened TR-12')
+		expect(text('unscheduled', 'unstarted')).toBe('Moved TR-12 to the backlog')
+		expect(text('started', 'started')).toBe('Moved TR-12')
 	})
 })

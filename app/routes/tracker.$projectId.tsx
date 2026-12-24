@@ -71,7 +71,7 @@ import { storiesFor } from '~/utils/agent-presence'
 import { canEdit, canRunIntent } from '~/utils/board-access'
 import { copyLater } from '~/utils/copy-later'
 import { runBoardAction } from '~/utils/board-action'
-import { undoRefusalText, undoStepText } from '~/utils/undo'
+import { undoRefusalText, undoStepText, type UndoStep } from '~/utils/undo'
 import { deserialise, jsonToFormData, formDataToJson } from '~/utils/deserialise'
 import { epicDescriptionArg, epicNameArg, epicRankArg } from '~/utils/epics'
 import { createEpic, deleteEpic, listEpics, updateEpic } from '~/utils/epics.server'
@@ -121,7 +121,7 @@ import { ProjectsOpening } from '~/components/tracker/ProjectsFrame'
 import { ShowMore } from '~/components/tracker/ShowMore'
 import { useCloseAnswers } from '~/components/tracker/use-close-answers'
 import { useUndo } from '~/components/tracker/use-undo'
-import { ToastAction } from '~/components/ui/toast'
+import { StoryLine, UNDO_MESSAGE_MS, UndoButton, ViewButton } from '~/components/tracker/UndoMessage'
 import { LIST_WINDOW, windowIterations, windowList } from '~/utils/list-window'
 import { AddStoryRow } from '~/components/tracker/AddStoryRow'
 import { screenReaderInstructions, storyAnnouncements } from '~/components/tracker/dnd-announcements'
@@ -1352,30 +1352,85 @@ export default function Tracker() {
 
 	// With the lists it was reopened from, which don't show it yet
 	const [reopened, setReopened] = useState<{ id: string; before: Story[] } | null>(null)
-	const undoButton = (step: { id: string; number: number }) => (
-		<ToastAction altText={`Undo TR-${step.number}`} onClick={() => undo.undo(step.id)}>
-			Undo
-		</ToastAction>
-	)
+	// Cmd+Z undoes the newest change, so a message about an older one stops offering it
+	const dropUndoKey = useRef(() => {})
+	const showUndoable = (
+		{ id, number, title }: { id: string | undefined; number: number; title: string },
+		done: string,
+		onView?: () => void,
+	) => {
+		const buttons = (isNewest: boolean) => (
+			<div className='flex shrink-0 gap-1'>
+				{onView && <ViewButton number={number} onView={onView} />}
+				{id !== undefined && <UndoButton number={number} isNewest={isNewest} onUndo={() => undo.undo(id)} />}
+			</div>
+		)
+		const message = toast({
+			title: done,
+			description: <StoryLine>{title}</StoryLine>,
+			action: buttons(true),
+			duration: UNDO_MESSAGE_MS,
+			low: true,
+		})
+		dropUndoKey.current = () => message.update({ action: buttons(false) })
+	}
+	// Undone on the server; shown once the board has them back. Several quick ones can come with one load
+	const [undone, setUndone] = useState<{ steps: UndoStep[]; before: Story[] | null } | null>(null)
 	const undo = useUndo(projectId, {
 		onChange: step => {
+			dropUndoKey.current()
 			// Closing has its own message
-			if (step.to !== 'accepted' && step.to !== 'rejected') return
-			toast({
-				title: `${undoStepText(step)} TR-${step.number}`,
-				description: <span className='line-clamp-2 wrap-anywhere'>{step.title}</span>,
-				action: undoButton(step),
-			})
+			if (step.to === 'accepted' || step.to === 'rejected') showUndoable(step, undoStepText(step))
 		},
 		onUndone: step => {
 			// The board shows its own idea of these until it hears more
 			setJustClosed(prev => new Map([...prev].filter(([id]) => id !== step.storyId)))
 			setPendingReordersMap(prev => new Map([...prev].filter(([id]) => id !== step.storyId)))
 			setReopened(prev => (prev?.id === step.storyId ? null : prev))
-			setMoveNote(`Undone: ${undoStepText(step)} TR-${step.number}`)
+			setUndone(prev => ({ steps: [...(prev?.steps ?? []), step], before: currentStories }))
 		},
-		onRefused: (step, reason) => toast({ title: `TR-${step.number} ${step.title}`, description: reason }),
+		onRefused: (step, reason) =>
+			toast({ title: reason, description: <StoryLine>{`TR-${step.number} ${step.title}`}</StoryLine>, low: true }),
 	})
+	useEffect(() => {
+		if (!undone || undone.before === currentStories) return
+		const { steps, before } = undone
+		const last = steps[steps.length - 1]
+		if (before !== null) {
+			// Whatever could hide the card gives way first
+			const inIcebox = iceboxStories.some(s => s.id === last.storyId)
+			const iteration = iterations.find(it => it.stories.some(s => s.id === last.storyId))
+			if (iteration && collapsedIterations.has(iteration.index)) toggleIterationCollapse(iteration.index)
+			if (inIcebox || iteration) setMobileTab(inIcebox ? 'icebox' : 'current')
+			setAddedIds(prev => new Set([...prev, ...steps.map(s => s.storyId)]))
+			setUndone({ steps, before: null })
+			return
+		}
+		setUndone(null)
+		const cardOf = (step: UndoStep) =>
+			[...document.querySelectorAll<HTMLElement>(`[data-card="${step.number}"]`)].find(c => c.offsetParent !== null)
+		for (const step of steps) lightUp(cardOf(step)?.firstElementChild)
+		const card = cardOf(last)
+		if (card) {
+			const { top, bottom, height } = card.getBoundingClientRect()
+			const still = window.matchMedia('(prefers-reduced-motion: reduce)').matches
+			// Clear of the headers above and of the message below
+			if (top < 130 || bottom > window.innerHeight - 110)
+				card.scrollIntoView({ behavior: still ? 'auto' : 'smooth', block: height > window.innerHeight / 2 ? 'start' : 'center' })
+			const target = card.tabIndex === 0 ? card : card.querySelector('a')
+			if (!card.contains(document.activeElement)) target?.focus({ preventScroll: true })
+		}
+		toast({
+			title: steps.length === 1 ? `Undone: ${undoStepText(last)}` : `Undone: ${steps.length} changes`,
+			description: <StoryLine>{steps.length === 1 ? last.title : steps.map(undoStepText).join(', ')}</StoryLine>,
+			// From Done, My work or a search the story may be out of sight
+			action: card ? undefined : (
+				<ViewButton number={last.number} onView={() => latestOpenLinked.current({ number: last.number, state: last.from })} />
+			),
+			duration: card ? undefined : UNDO_MESSAGE_MS,
+			low: true,
+		})
+	}, [undone, currentStories, iceboxStories, iterations, collapsedIterations, toast])
 	const isDragging = activeStory !== null || draggingEpic
 	const undoNewest = undo.undo
 	useKeyboardShortcut(
@@ -1405,26 +1460,12 @@ export default function Tracker() {
 				// Once the closed card is gone from above it
 				requestAnimationFrame(() => next.scrollIntoView({ block: 'nearest' }))
 			}
-			toast({
-				title: `Closed TR-${number}`,
-				description: <span className='line-clamp-2 wrap-anywhere'>{title}</span>,
-				action: (
-					<div className='flex shrink-0 gap-2'>
-						{undoId !== undefined && undoButton({ id: undoId, number })}
-						<ToastAction
-							altText={`View TR-${number}`}
-							onClick={() => {
-								setJustClosed(prev => {
-									const closed = prev.get(storyId)
-									return closed ? new Map(prev).set(storyId, { ...closed, isViewed: true }) : prev
-								})
-								latestOpenLinked.current({ number, state: 'closed' })
-							}}
-						>
-							View
-						</ToastAction>
-					</div>
-				),
+			showUndoable({ id: undoId, number, title }, `Closed TR-${number}`, () => {
+				setJustClosed(prev => {
+					const closed = prev.get(storyId)
+					return closed ? new Map(prev).set(storyId, { ...closed, isViewed: true }) : prev
+				})
+				latestOpenLinked.current({ number, state: 'closed' })
 			})
 		},
 		delete: storyId => setDeletedIds(prev => new Set(prev).add(storyId)),

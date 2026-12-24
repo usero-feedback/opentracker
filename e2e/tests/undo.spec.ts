@@ -32,7 +32,9 @@ test.describe('Undo', () => {
 
 		await button(page, 'Two', 'Accept story').click()
 		await message(page, 'Accepted TR-2').getByRole('button', { name: 'Undo' }).click()
+		await expect(message(page, 'Undone: Accepted TR-2')).toContainText('Two')
 		await expect(button(page, 'Two', 'Accept story')).toBeVisible()
+		await expect(card(page, 'Two')).toBeFocused()
 		expect(await titles(page)).toEqual(before)
 
 		await button(page, 'Two', 'Reject story').click()
@@ -73,7 +75,7 @@ test.describe('Undo', () => {
 		await search.blur()
 		await page.keyboard.press('?')
 		const shortcuts = page.getByRole('dialog', { name: 'Keyboard shortcuts' })
-		await expect(shortcuts).toContainText('Undo your last move or change of state')
+		await expect(shortcuts).toContainText('Undo your last move or state change')
 		await page.keyboard.press(UNDO)
 		await page.keyboard.press('Escape')
 		await expect(shortcuts).toBeHidden()
@@ -84,6 +86,67 @@ test.describe('Undo', () => {
 		await expect(button(page, 'Two', 'Finish story')).toBeVisible()
 		await expect(button(page, 'One', 'Start story')).toBeVisible()
 		expect(undos).toBe(2)
+	})
+
+	test('shows the card again, from the other tab of a phone and out of a folded iteration', async ({ page }) => {
+		const { projectId, create } = await setup(page)
+		await create('Planned', 'unstarted')
+		await create('Parked', 'unscheduled')
+		await page.setViewportSize({ width: 375, height: 812 })
+		await openBoard(page, projectId)
+		// Last, as the closed menu has buttons of the same names
+		const tab = (name: RegExp) => page.locator('button').filter({ hasText: name }).last()
+		await tab(/^Icebox/).click()
+		await button(page, 'Parked', 'To backlog').click()
+		await tab(/^Current \/ Backlog/).click()
+		await expect(button(page, 'Parked', 'Start story')).toBeEnabled()
+		await page.keyboard.press(UNDO)
+		await expect(message(page, 'Undone: Moved TR-2 to the backlog')).toContainText('Parked')
+		await expect(button(page, 'Parked', 'To backlog')).toBeInViewport()
+
+		await tab(/^Current \/ Backlog/).click()
+		await button(page, 'Planned', 'Start story').click()
+		await expect(button(page, 'Planned', 'Finish story')).toBeEnabled()
+		await tab(/ - Current/).click()
+		await expect(card(page, 'Planned')).toHaveCount(0)
+		await page.keyboard.press(UNDO)
+		await expect(button(page, 'Planned', 'Start story')).toBeInViewport()
+	})
+
+	test('from a view without the story offers to open it', async ({ page }) => {
+		const { projectId, create } = await setup(page)
+		await create('One', 'delivered')
+		await openBoard(page, projectId)
+		await button(page, 'One', 'Accept story').click()
+		await expect(message(page, 'Accepted TR-1')).toBeVisible()
+		await page.locator('button:visible').filter({ hasText: /^Done/ }).click()
+		await expect(card(page, 'One')).toBeVisible()
+		await page.keyboard.press(UNDO)
+		await message(page, 'Undone: Accepted TR-1').getByRole('button', { name: 'View' }).click()
+		await expect(button(page, 'One', 'Accept story')).toBeVisible()
+	})
+
+	test('the message waits while it has the focus, and the next one still leaves by itself', async ({ page }) => {
+		const { projectId, create } = await setup(page)
+		await create('One', 'delivered')
+		await create('Two', 'unstarted')
+		await openBoard(page, projectId)
+		await button(page, 'One', 'Accept story').click()
+		const accepted = message(page, 'Accepted TR-1')
+		await expect(accepted.locator('kbd')).toBeVisible()
+		// Cmd+Z would now undo the start
+		await button(page, 'Two', 'Start story').click()
+		await expect(accepted.locator('kbd')).toHaveCount(0)
+
+		await page.keyboard.press('F8')
+		await page.keyboard.press('Tab')
+		await page.keyboard.press('Tab')
+		await expect(accepted.getByRole('button', { name: 'Undo' })).toBeFocused()
+		await page.waitForTimeout(10_500)
+		await page.keyboard.press('Enter')
+		await expect(message(page, 'Undone: Accepted TR-1')).toBeVisible()
+		await expect(card(page, 'One')).toBeFocused()
+		await expect(message(page, 'Undone')).toHaveCount(0, { timeout: 8000 })
 	})
 
 	test('pressed while the accept is still being saved undoes that accept, not the change before it', async ({ page }) => {
