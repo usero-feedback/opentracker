@@ -169,6 +169,7 @@ export async function importExportStories(
 	now = new Date(),
 ): Promise<{ imported: number }> {
 	await requireImportProject(prisma, user.id, projectId, auth, now)
+	projectChanged(prisma, projectId, 'everything')
 
 	const existing = await prisma.label.findMany({ where: { projectId }, select: { name: true } })
 	const known = new Set(existing.map(l => l.name))
@@ -267,7 +268,6 @@ export async function importExportStories(
 	for (const rows of splitEvery(labelRows, LABEL_ROWS_PER_INSERT)) await prisma.storyLabel.createMany({ data: rows })
 	for (const rows of splitEvery(ownerRows, OWNER_ROWS_PER_INSERT)) await prisma.storyOwner.createMany({ data: rows })
 	await insertEventRows(prisma, events)
-	projectChanged(prisma, projectId)
 	queueWebhook(prisma, projectId, userActor(user), { kind: 'import', stories: stories.length })
 	return { imported: stories.length }
 }

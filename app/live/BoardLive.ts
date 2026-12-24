@@ -1,6 +1,6 @@
 import { DurableObject } from 'cloudflare:workers'
 import { isMemberRole, type BoardAccess } from '~/utils/board-access'
-import { CLOSE_REVOKED, LIVE_PING, LIVE_PONG, type LiveMessage } from './messages'
+import { changedMessage, CLOSE_REVOKED, LIVE_PING, LIVE_PONG, type NumberedChange } from './messages'
 
 // Per pool (members in any role, the public), per project
 export const MAX_SOCKETS = 50
@@ -47,9 +47,9 @@ export class BoardLive extends DurableObject<Env> {
 		return new Response(null, { status: 101, webSocket: client })
 	}
 
-	/** Tells every open board to reload. Returns how many sockets heard it. */
-	async changed(): Promise<number> {
-		const message = JSON.stringify({ type: 'changed', at: Date.now() } satisfies LiveMessage)
+	/** Tells every open board what changed; a Worker from before changes had numbers passes none. Returns how many sockets heard it. */
+	async changed(change?: NumberedChange): Promise<number> {
+		const message = changedMessage(change)
 		let sent = 0
 		for (const ws of this.ctx.getWebSockets()) {
 			try {

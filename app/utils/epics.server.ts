@@ -113,6 +113,7 @@ export async function createEpic(
 	const taken = { ok: false as const, error: `There is already an epic called "${label.name}".`, status: 409 }
 	if (await prisma.epic.findUnique({ where: { labelId: label.id }, select: { id: true } })) return taken
 	const epicId = crypto.randomUUID()
+	projectChanged(prisma, projectId, 'everything')
 	const { position } = await positionAtRank(prisma, projectId, epicId, input.rank ?? null)
 	const description = input.description?.trim() ? input.description : null
 	try {
@@ -122,7 +123,6 @@ export async function createEpic(
 		if (await prisma.epic.findUnique({ where: { labelId: label.id }, select: { id: true } })) return taken
 		throw error
 	}
-	projectChanged(prisma, projectId)
 	queueWebhook(prisma, projectId, actor, {
 		kind: 'epic',
 		epic: { id: epicId, name: label.name, description },
@@ -145,6 +145,7 @@ export async function updateEpic(
 	])
 	if (!epic) return { ok: false, error: 'Epic not found', status: 404 }
 	const after = { id: epicId, name: epic.label.name, description: epic.description }
+	projectChanged(prisma, projectId, 'everything')
 	const sent: EpicChange[] = []
 	if (changes.name !== undefined) {
 		const clash = findLabelByName(
@@ -168,7 +169,6 @@ export async function updateEpic(
 			data: { description: changes.description === undefined ? undefined : after.description, position: placed?.position },
 		})
 	}
-	projectChanged(prisma, projectId)
 	const differing = sent.filter(change => change.from !== change.to)
 	if (differing.length > 0) queueWebhook(prisma, projectId, actor, { kind: 'epic', epic: after, changes: differing })
 	return { ok: true, epicId }
@@ -177,9 +177,9 @@ export async function updateEpic(
 /** Removes the epic only; its label stays on its stories. */
 export async function deleteEpic(prisma: PrismaClient, projectId: string, epicId: string, actor: Actor): Promise<boolean> {
 	const epic = await prisma.epic.findFirst({ where: { id: epicId, projectId }, select: EPIC_VALUES_SELECT })
+	projectChanged(prisma, projectId, 'everything')
 	const { count } = await prisma.epic.deleteMany({ where: { id: epicId, projectId } })
 	if (!epic || count === 0) return false
-	projectChanged(prisma, projectId)
 	queueWebhook(prisma, projectId, actor, {
 		kind: 'epic',
 		epic: { id: epicId, name: epic.label.name, description: epic.description },

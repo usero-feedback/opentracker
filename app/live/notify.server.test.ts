@@ -1,17 +1,20 @@
 import { describe, expect, it, vi } from 'vitest'
+import { testContext } from '~/test/context'
+import type { NumberedChange } from './messages'
 import {
-	flushProjectChanges,
 	notifyProject,
 	notifyWritesThrough,
 	projectChanged,
+	projectDeletedLater,
 	revokeUser,
 	revokeViewers,
+	type LiveChanges,
 	type LiveEnv,
 } from './notify.server'
 
 function fakeEnv(fail = false) {
 	const stub = {
-		changed: vi.fn(() => (fail ? Promise.reject(new Error('object down')) : Promise.resolve(1))),
+		changed: vi.fn((_change?: NumberedChange) => (fail ? Promise.reject(new Error('object down')) : Promise.resolve(1))),
 		revokeViewers: vi.fn(() => Promise.resolve(0)),
 		revokeUser: vi.fn((_userId: string) => Promise.resolve(0)),
 	}
@@ -24,9 +27,9 @@ function fakeEnv(fail = false) {
 describe('notifyProject', () => {
 	it('pings the Durable Object named after the project', async () => {
 		const { env, stub } = fakeEnv()
-		await notifyProject(env, 'p1')
+		await notifyProject(env, 'p1', { n: 3, stories: ['a'] })
 		expect(env.BOARD_LIVE.get).toHaveBeenCalledWith('id:p1')
-		expect(stub.changed).toHaveBeenCalledTimes(1)
+		expect(stub.changed.mock.calls).toEqual([[{ n: 3, stories: ['a'] }]])
 	})
 
 	it('swallows and logs a failed ping, so the write it follows never fails', async () => {
@@ -52,30 +55,51 @@ describe('notifyProject', () => {
 	})
 })
 
-describe('projectChanged', () => {
-	it('collects every write of a request and notifies once per project after it, through waitUntil', async () => {
+describe('projectDeletedLater', () => {
+	it('tells the boards after the answer, without a number', async () => {
 		const { env, stub } = fakeEnv()
-		const waited: Promise<unknown>[] = []
-		const changes = new Set<string>()
+		const later: Promise<unknown>[] = []
+		const context = testContext(null)
+		Object.assign(context.cloudflare, { env, ctx: { waitUntil: (work: Promise<unknown>) => void later.push(work) } })
+		projectDeletedLater(context, 'p1')
+		await Promise.all(later)
+		expect(env.BOARD_LIVE.get).toHaveBeenCalledWith('id:p1')
+		expect(stub.changed.mock.calls).toEqual([[undefined]])
+	})
+})
+
+describe('projectChanged', () => {
+	it('gathers what each write of a request names, by project', () => {
+		const changes: LiveChanges = new Map()
 		const client = {}
 		const otherClientSameRequest = {}
 		notifyWritesThrough(client, changes)
 		notifyWritesThrough(otherClientSameRequest, changes)
 
-		projectChanged(client, 'from', 'to')
-		projectChanged(client, 'from')
-		projectChanged(otherClientSameRequest, 'to')
-		expect(stub.changed).not.toHaveBeenCalled()
+		projectChanged(client, 'labels', [])
+		projectChanged(client, 'from', ['a', 'b'])
+		projectChanged(client, 'to', ['a'])
+		projectChanged(otherClientSameRequest, 'from', ['b', 'c'])
+		expect(changes).toEqual(
+			new Map([
+				['labels', new Set()],
+				['from', new Set(['a', 'b', 'c'])],
+				['to', new Set(['a'])],
+			]),
+		)
+	})
 
-		flushProjectChanges(env, { waitUntil: promise => waited.push(promise) }, changes)
-		await Promise.all(waited)
-		expect(waited).toHaveLength(2)
-		expect(stub.changed).toHaveBeenCalledTimes(2)
-		expect(vi.mocked(env.BOARD_LIVE.get).mock.calls.map(([id]) => id)).toEqual(['id:from', 'id:to'])
-		expect(changes.size).toBe(0)
+	it('keeps everything as everything, whatever else is named before or after', () => {
+		const changes: LiveChanges = new Map()
+		const client = {}
+		notifyWritesThrough(client, changes)
+		projectChanged(client, 'p1', ['a'])
+		projectChanged(client, 'p1', 'everything')
+		projectChanged(client, 'p1', ['b'])
+		expect(changes).toEqual(new Map([['p1', 'everything']]))
 	})
 
 	it('does nothing for a client no request set up, like a test database', () => {
-		expect(() => projectChanged({}, 'p1')).not.toThrow()
+		expect(() => projectChanged({}, 'p1', ['a'])).not.toThrow()
 	})
 })

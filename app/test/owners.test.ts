@@ -2,7 +2,7 @@ import type { PrismaClient } from '@prisma/client'
 import type { AppLoadContext } from 'react-router'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { z } from 'zod'
-import { notifyWritesThrough } from '~/live/notify.server'
+import { notifyWritesThrough, type LiveChanges } from '~/live/notify.server'
 import { createStory } from '~/mcp/tools/createStory'
 import { getStory } from '~/mcp/tools/getStory'
 import { listStories } from '~/mcp/tools/listStories'
@@ -233,7 +233,7 @@ describe('board changes that land together', () => {
 		expect((await ownerEvents(storyId)).sort()).toEqual(
 			[`+${users.owner.email}`, `+${users.member.email}`, `-${users.owner.email}`].sort(),
 		)
-		expect([...context.liveChanges]).toEqual([projectId])
+		expect(context.liveChanges).toEqual(new Map([[projectId, new Set([storyId])]]))
 	})
 
 	it('saves and records a double click once', async () => {
@@ -274,7 +274,7 @@ describe('board changes that land together', () => {
 			},
 		})
 		const client = new Proxy(prisma, { get: (target, key) => (key === 'storyOwner' ? storyOwner : Reflect.get(target, key)) })
-		const pinged = new Set<string>()
+		const pinged: LiveChanges = new Map()
 		notifyWritesThrough(client, pinged)
 		return { client, pinged }
 	}
@@ -284,7 +284,7 @@ describe('board changes that land together', () => {
 		const { client, pinged } = racing(storyId, extra.slice(0, 5))
 		expect(await addOwner(client, projectId, storyId, extra[5])).toMatchObject({ ok: false })
 		expect((await ownerIds(storyId)).sort()).toEqual(extra.slice(0, 5).sort())
-		expect([...pinged]).toEqual([projectId])
+		expect(pinged).toEqual(new Map([[projectId, new Set([storyId])]]))
 	})
 
 	it('keeps a full-list change within five when others land first, and reports only who stayed', async () => {
@@ -296,7 +296,7 @@ describe('board changes that land together', () => {
 			{ field: 'owner', oldValue: null, newValue: 'extra.4@example.com' },
 		])
 		expect((await ownerIds(storyId)).sort()).toEqual(extra.slice(0, 5).sort())
-		expect([...pinged]).toEqual([projectId])
+		expect(pinged).toEqual(new Map([[projectId, new Set([storyId])]]))
 	})
 
 	it('refuses a sixth owner, and accepts one again after a remove', async () => {

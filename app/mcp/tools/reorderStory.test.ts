@@ -1,7 +1,7 @@
 import type { PrismaClient } from '@prisma/client'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { z } from 'zod'
-import { notifyWritesThrough } from '~/live/notify.server'
+import { notifyWritesThrough, type LiveChanges } from '~/live/notify.server'
 import { createTestDb } from '~/test/d1'
 import { errorOf, mcpContext, okOf, runTool } from '~/test/mcp'
 import { placeStory } from '~/utils/place-story.server'
@@ -145,13 +145,13 @@ describe('reorder_story', () => {
 
 	it('tells open boards, but not when the story is already there', async () => {
 		const { move, projectId } = await board(backlogOf('a', 'b', 'c'))
-		const changes = new Set<string>()
+		const changes: LiveChanges = new Map()
 		notifyWritesThrough(prisma, changes)
 		okOf(await move('a', { before: 'b' }))
-		expect([...changes]).toEqual([])
+		expect(changes.size).toBe(0)
 		okOf(await move('c', { before: 'b' }))
-		expect([...changes]).toEqual([projectId])
-		notifyWritesThrough(prisma, new Set())
+		expect([...changes.keys()]).toEqual([projectId])
+		notifyWritesThrough(prisma, new Map())
 	})
 
 	it('moves the release dates get_plan gives', async () => {

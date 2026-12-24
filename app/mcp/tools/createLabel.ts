@@ -32,11 +32,11 @@ export const createLabel = defineTool({
 		const select = { id: true, name: true, color: true } as const
 		const existing = await ctx.prisma.label.findFirst({ where: { projectId: args.projectId, name: args.name }, select })
 		if (existing) return { ok: { ...existing, created: false } }
+		projectChanged(ctx.prisma, args.projectId, [])
 		const label = await ctx.prisma.label.create({
 			data: { projectId: args.projectId, name: args.name, color: args.color ?? defaultLabelColor(args.name) },
 			select,
 		})
-		projectChanged(ctx.prisma, args.projectId)
 		return { ok: { ...label, created: true } }
 	},
 })

@@ -3,7 +3,7 @@ import { finishDelivery, NOT_FINISHED, recordDelivery } from '~/github/connectio
 import { MAX_BODY_BYTES, readBody, readDelivery, SMALL_BODY_BYTES, type Delivery } from '~/github/delivery.server'
 import { rememberRepo } from '~/github/repos.server'
 import { githubSecret, isSigned, readSignature } from '~/github/signature.server'
-import { flushProjectChanges } from '~/live/notify.server'
+import { flushProjectChanges } from '~/live/announce.server'
 import { contextToBackendConfig } from '~/utils/backendConfig'
 import { getPrisma } from '~/utils/db.server'
 import { countGitHubFailure, hasManyGitHubFailures, requireGitHubDeliveryLimit } from '~/utils/rateLimit.server'
@@ -73,7 +73,7 @@ async function run(
 	{ projectId, secretSalt, event, at }: { projectId: string; secretSalt: string; event: string; at: Date },
 ): Promise<void> {
 	// The Worker flushes the request's own context when it answers, too early for these changes
-	const context: AppLoadContext = { cloudflare, liveChanges: new Set(), webhookEvents: [] }
+	const context: AppLoadContext = { cloudflare, liveChanges: new Map(), webhookEvents: [] }
 	const prisma = getPrisma({ context })
 	let error: string | null
 	try {
@@ -83,7 +83,7 @@ async function run(
 		console.error(`GitHub delivery failed (projectId=${projectId}, event=${event}):`, thrown)
 		error = 'Something went wrong. Redeliver it from GitHub.'
 	}
-	flushProjectChanges(cloudflare.env, cloudflare.ctx, context.liveChanges)
+	flushProjectChanges(context)
 	flushWebhooks(request, context)
 	await finishDelivery(prisma, projectId, secretSalt, { error, at }).catch(failure =>
 		console.error(`finishDelivery failed (projectId=${projectId}):`, failure),

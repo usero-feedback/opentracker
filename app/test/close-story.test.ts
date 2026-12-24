@@ -20,7 +20,7 @@ import { action, loader } from '~/routes/tracker.$projectId'
 import { loader as burnupLoader } from '~/routes/tracker.$projectId_.burnup'
 import { loader as historyLoader } from '~/routes/tracker.$projectId_.history'
 import { loader as searchLoader } from '~/routes/tracker.$projectId_.search'
-import { notifyWritesThrough } from '~/live/notify.server'
+import { notifyWritesThrough, type LiveChanges } from '~/live/notify.server'
 import { jsonToFormData } from '~/utils/deserialise'
 import { moveStory as moveStoryTo } from '~/utils/move-story.server'
 import { myWorkCards, projectStats, STATS_PROJECT_SELECT } from '~/utils/overview.server'
@@ -47,7 +47,7 @@ let cookie: string
 let me: McpContext
 let projectId: string
 const events: QueuedEvent[] = []
-const changed = new Set<string>()
+const changed: LiveChanges = new Map()
 
 const newProject = async (isPublic = false) =>
 	(
@@ -205,7 +205,7 @@ describe('closing with a comment', () => {
 
 		const other = await add(2)
 		await db().closeStory(other, 'Nor this')
-		expect([...changed]).toEqual([projectId])
+		expect([...changed.keys()]).toEqual([projectId])
 		const project = { id: projectId, name: 'Closing', estimateBugsAndChores: false }
 		const snapshots = await storySnapshots(prisma, projectId, [other])
 		expect(buildPayloads(events, project, snapshots, new Map(), 'https://t.example')).toMatchObject([

@@ -19,12 +19,12 @@ export const updateProject = defineTool({
 		}
 		const access = await requireProjectAccess(ctx, args.projectId, 'manage')
 		if (!access.ok) return { error: access.error }
+		projectChanged(ctx.prisma, args.projectId, 'everything')
 		const project = await ctx.prisma.project.update({
 			where: { id: args.projectId },
 			data: { name: args.name, isPublic: args.isPublic },
 			select: PROJECT_SELECT,
 		})
-		projectChanged(ctx.prisma, args.projectId)
 		if (args.isPublic === false) revokeViewersLater(ctx.context, args.projectId)
 		const velocities = await projectVelocities(ctx.prisma, [project])
 		return { ok: serializeProject(ctx, project, access.role, velocities.get(project.id)) }

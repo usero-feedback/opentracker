@@ -21,7 +21,7 @@ import { searchStories } from '~/utils/story-search.server'
 import type { StoryState } from '~/utils/tracker-db.server'
 import { buildPayloads, storySnapshots } from '~/webhooks/payload.server'
 import { queueWebhooksThrough, type QueuedEvent } from '~/webhooks/queue.server'
-import { notifyWritesThrough } from '~/live/notify.server'
+import { notifyWritesThrough, type LiveChanges } from '~/live/notify.server'
 import { sessionCookie, testContext } from './context'
 import { applyMigrations, countingClient, createEmptyDb, createTestDb, MIGRATION_FILES, rowReadingClient } from './d1'
 import { errorOf, mcpContext, okOf, runTool } from './mcp'
@@ -34,7 +34,7 @@ let cookie: string
 let me: McpContext
 let projectId: string
 const events: QueuedEvent[] = []
-const changed = new Set<string>()
+const changed: LiveChanges = new Map()
 
 beforeAll(async () => {
 	test = await createTestDb()
@@ -191,10 +191,10 @@ describe('what blocks a story', () => {
 	it('tells open boards about the change', async () => {
 		const [a, b] = [await add(1), await add(2)]
 		await setBlockedBy(a, [b])
-		expect([...changed]).toEqual([projectId])
+		expect([...changed.keys()]).toEqual([projectId])
 		changed.clear()
 		await runTool(updateStory, { projectId, storyId: b, state: 'accepted' }, me)
-		expect([...changed]).toEqual([projectId])
+		expect([...changed.keys()]).toEqual([projectId])
 	})
 })
 

@@ -97,9 +97,9 @@ export const action = async ({ params, request, context }: ActionFunctionArgs) =
 	}
 
 	if (input.type === 'leave') {
+		projectChanged(prisma, project.id, 'everything')
 		const left = await removeMember(prisma, project.id, user.id, userActor(user))
 		if (!left.ok) return data<MembersActionData>({ type: 'error', error: left.error }, { status: 409 })
-		projectChanged(prisma, project.id)
 		revokeUserLater(context, project.id, user.id)
 		return redirect('/tracker?list')
 	}
@@ -150,15 +150,15 @@ export const action = async ({ params, request, context }: ActionFunctionArgs) =
 			await revokeInvite(prisma, project.id, input.inviteId)
 			return data<MembersActionData>({ type: 'done' })
 		case 'changeRole': {
+			projectChanged(prisma, project.id, 'everything')
 			const changed = await changeRole(prisma, project.id, input.userId, input.role, userActor(user))
 			if (!changed.ok) return data<MembersActionData>({ type: 'error', error: changed.error }, { status: 409 })
-			projectChanged(prisma, project.id)
 			return data<MembersActionData>({ type: 'done' })
 		}
 		case 'remove': {
+			projectChanged(prisma, project.id, 'everything')
 			const removed = await removeMember(prisma, project.id, input.userId, userActor(user))
 			if (!removed.ok) return data<MembersActionData>({ type: 'error', error: removed.error }, { status: 409 })
-			projectChanged(prisma, project.id)
 			revokeUserLater(context, project.id, input.userId)
 			if (input.userId === user.id) return redirect('/tracker?list')
 			return data<MembersActionData>({ type: 'done' })

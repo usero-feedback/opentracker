@@ -93,7 +93,7 @@ beforeAll(async () => {
 	const waitUntil = (promise: Promise<unknown>) => void promise
 	context = {
 		cloudflare: { ...base.cloudflare, env, ctx: { ...base.cloudflare.ctx, waitUntil } },
-		liveChanges: new Set<string>(),
+		liveChanges: new Map(),
 		webhookEvents: [],
 	}
 	for (const who of WHO) {

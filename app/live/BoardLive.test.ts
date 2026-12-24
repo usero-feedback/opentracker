@@ -84,6 +84,17 @@ describe('BoardLive', () => {
 		}
 	})
 
+	it('passes on which stories changed, and a bulk change without any', async () => {
+		const socket = new FakeSocket({ access: 'owner' })
+		const { live } = boardLive([socket])
+		await live.changed({ n: 7, stories: ['a', 'b'] })
+		await live.changed({ n: 8, stories: 'everything' })
+		expect(socket.sent.map(parseLiveMessage)).toEqual([
+			{ type: 'changed', at: expect.any(Number), n: 7, stories: ['a', 'b'] },
+			{ type: 'changed', at: expect.any(Number), n: 8 },
+		])
+	})
+
 	it('keeps going past a socket that fails to send', async () => {
 		const broken = new FakeSocket({ access: 'owner' }, true)
 		const fine = new FakeSocket({ access: 'viewer' })

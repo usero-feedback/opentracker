@@ -1,6 +1,6 @@
 import type { PrismaClient } from '@prisma/client'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
-import { notifyWritesThrough } from '~/live/notify.server'
+import { notifyWritesThrough, type LiveChanges } from '~/live/notify.server'
 import { createTestDb } from '~/test/d1'
 import { createTrackerDb } from './tracker-db.server'
 
@@ -92,13 +92,13 @@ describe('toggleTask', () => {
 	it('tells open boards about a tick that changed the story, and only then', async () => {
 		const db = createTrackerDb(prisma, tasksProjectId)
 		const id = await newStory(104)
-		const changes = new Set<string>()
+		const changes: LiveChanges = new Map()
 		notifyWritesThrough(prisma, changes)
 		await db.toggleTask(id, 4, true, 'Three')
 		await db.toggleTask(id, 2, true, 'Two')
-		expect([...changes]).toEqual([])
+		expect(changes.size).toBe(0)
 		await db.toggleTask(id, 2, true, 'One')
-		expect([...changes]).toEqual([tasksProjectId])
+		expect(changes).toEqual(new Map([[tasksProjectId, new Set([id])]]))
 	})
 })
 

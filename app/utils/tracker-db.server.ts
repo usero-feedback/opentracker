@@ -55,6 +55,7 @@ import type { StoryParam } from './story-link'
 import { keepTheirTicks, parseTasks, setTaskDone } from './tasks'
 import { storyOwner, type StoryOwner } from './owners'
 import { addOwner, OWNERS_INCLUDE, ownIfUnowned, removeOwner, replaceOwners, type OwnerAdd } from './owners.server'
+import type { ChangedStories } from '~/live/messages'
 import { projectChanged } from '~/live/notify.server'
 import { storySnapshots } from '~/webhooks/payload.server'
 import { queueWebhook } from '~/webhooks/queue.server'
@@ -519,19 +520,19 @@ export function createTrackerDb(
 ) {
 	const actorKeyId = actor.keyId
 	const actorUserId = actor.userId
-	// Every write below calls this once it lands, so open boards reload
-	const changed = () => projectChanged(prisma, projectId)
+	// Every write below calls this first, so open boards hear of it
+	const changed = (stories: ChangedStories) => projectChanged(prisma, projectId, stories)
 	const recordChanges = (storyId: string, changes: StoryChange[]) =>
 		record ? recordStoryEvents(prisma, actor, projectId, storyId, changes) : Promise.resolve()
-	const saveComment = (storyId: string, content: string) =>
-		prisma.comment.create({
+	const saveComment = (storyId: string, content: string) => {
+		changed([storyId])
+		return prisma.comment.create({
 			data: { storyId, content, authorId: actorUserId, apiKeyId: actorKeyId, githubLogin: githubLoginOf(actor) },
 			include: COMMENTS_INCLUDE.include,
 		})
-	const commentAdded = (storyId: string, { id, content }: { id: string; content: string }) => {
-		changed()
-		queueWebhook(prisma, projectId, actor, { kind: 'comment', storyId, comment: { id, content } })
 	}
+	const commentAdded = (storyId: string, { id, content }: { id: string; content: string }) =>
+		queueWebhook(prisma, projectId, actor, { kind: 'comment', storyId, comment: { id, content } })
 	return {
 		actor,
 
@@ -737,6 +738,7 @@ export function createTrackerDb(
 		// Numbers come from a per-project counter, so deleting the newest story never frees its number
 		async createStory(data: NewStory): Promise<Story> {
 			const id = data.id ?? crypto.randomUUID()
+			changed([id])
 			const team = await loadTeam(prisma, projectId)
 			const created = await createWithRetry(async () => {
 				const [column, number] = await Promise.all([
@@ -785,7 +787,6 @@ export function createTrackerDb(
 				})
 				return mapStory(story, team)
 			})
-			changed()
 			await recordChanges(created.id, [{ field: 'created', oldValue: null, newValue: created.title }])
 			return created
 		},
@@ -808,6 +809,7 @@ export function createTrackerDb(
 			})
 			if (!before) return undefined
 
+			changed([id])
 			// updateMany with projectId keeps the ownership check in the write
 			const result = await prisma.story.updateMany({
 				where: { id, projectId },
@@ -835,7 +837,6 @@ export function createTrackerDb(
 					})
 				}
 			}
-			changed()
 
 			const changes = fieldChanges(before, otherUpdates)
 			if (labels !== undefined) {
@@ -865,12 +866,12 @@ export function createTrackerDb(
 				const { blockedReason: stored } = story
 				if (stored === reason) return 'ok'
 				if (savedVersion('note', versions, stored ?? '') === undefined) return 'conflict'
+				changed([id])
 				const result = await prisma.story.updateMany({
 					where: { id, projectId, blockedReason: stored },
 					data: { blockedReason: reason, updatedAt: new Date() },
 				})
 				if (result.count === 0) continue
-				changed()
 				await recordChanges(id, [{ field: 'blockedReason', oldValue: stored, newValue: reason }])
 				return 'ok'
 			}
@@ -886,12 +887,12 @@ export function createTrackerDb(
 				if (!task || task.text !== text) return { status: 'conflict' }
 				if (task.done === done) return { status: 'ok', description: story.description }
 				const description = setTaskDone(story.description, line, done)
+				changed([id])
 				const result = await prisma.story.updateMany({
 					where: { id, projectId, description: story.description },
 					data: { description, updatedAt: new Date() },
 				})
 				if (result.count > 0) {
-					changed()
 					await recordChanges(id, [{ field: 'description', oldValue: story.description, newValue: description }])
 					return { status: 'ok', description }
 				}
@@ -920,12 +921,12 @@ export function createTrackerDb(
 					changes.push({ field, oldValue: stored, newValue: next })
 				}
 				if (changes.length === 0) return 'ok'
+				changed([id])
 				const result = await prisma.story.updateMany({
 					where: { id, projectId, ...from },
 					data: { ...to, updatedAt: new Date() },
 				})
 				if (result.count > 0) {
-					changed()
 					await recordChanges(id, changes)
 					return 'ok'
 				}
@@ -937,15 +938,17 @@ export function createTrackerDb(
 			try {
 				const [snapshots, waiting] = await Promise.all([
 					storySnapshots(prisma, projectId, [id]),
-					storiesWaitingFor(prisma, projectId, id),
+					storiesWaitingFor(prisma, projectId, [id]),
 				])
 				const story = snapshots.get(id)
+				if (!story) return false
+				// Boards can't find who waited for it once it is gone, and velocity counted it if it was accepted
+				changed(story.state === 'accepted' ? 'everything' : [id, ...waiting])
 				// Use deleteMany with projectId in where clause to combine ownership check with delete
 				const result = await prisma.story.deleteMany({
 					where: { id, projectId },
 				})
-				if (result.count > 0) changed()
-				if (result.count > 0 && story) {
+				if (result.count > 0) {
 					queueWebhook(prisma, projectId, actor, { kind: 'deleted', story })
 					// Its blocker rows went with it
 					await recordRemovals(prisma, actor, projectId, waiting, blockerRemoved(story.number))
@@ -978,6 +981,9 @@ export function createTrackerDb(
 				fields.state !== undefined || fields.priority !== undefined
 					? await prisma.story.findFirst({ where: { id, projectId }, select: { state: true, priority: true } })
 					: null
+			// Velocity and Done stop counting one that leaves accepted
+			const isUnaccepted = before?.state === 'accepted' && fields.state !== undefined && fields.state !== 'accepted'
+			changed(isUnaccepted ? 'everything' : [id])
 			const result = await prisma.story.updateMany({
 				where: {
 					id,
@@ -996,7 +1002,6 @@ export function createTrackerDb(
 				},
 			})
 			if (result.count === 0) return false
-			changed()
 			if (before) await recordChanges(id, stateChanges(before, fields))
 			// A move between projects re-places the story; only a real start takes ownership
 			if (record && fields.state === 'started' && before?.state !== 'started') {
@@ -1007,12 +1012,12 @@ export function createTrackerDb(
 
 		/** Sets the proof link unless the story has one. */
 		async addProof(id: string, proofUrl: string): Promise<void> {
+			changed([id])
 			const added = await prisma.story.updateMany({
 				where: { id, projectId, proofUrl: null },
 				data: { proofUrl, updatedAt: new Date() },
 			})
 			if (added.count === 0) return
-			changed()
 			await recordChanges(id, [{ field: 'proofUrl', oldValue: null, newValue: proofUrl }])
 		},
 
@@ -1020,8 +1025,8 @@ export function createTrackerDb(
 		async setOwners(id: string, owners: ReadonlyArray<{ userId: string; email: string }>): Promise<boolean> {
 			const story = await prisma.story.findFirst({ where: { id, projectId }, select: { id: true } })
 			if (!story) return false
+			changed([id])
 			const changes = await replaceOwners(prisma, projectId, id, owners)
-			if (changes.length > 0) changed()
 			await recordChanges(id, changes)
 			return true
 		},
@@ -1030,11 +1035,9 @@ export function createTrackerDb(
 		async addOwner(id: string, userId: string): Promise<OwnerAdd | null> {
 			const story = await prisma.story.findFirst({ where: { id, projectId }, select: { id: true } })
 			if (!story) return null
+			changed([id])
 			const added = await addOwner(prisma, projectId, id, userId)
-			if (added.ok && added.changes.length > 0) {
-				changed()
-				await recordChanges(id, added.changes)
-			}
+			if (added.ok) await recordChanges(id, added.changes)
 			return added
 		},
 
@@ -1042,11 +1045,8 @@ export function createTrackerDb(
 		async removeOwner(id: string, userId: string): Promise<boolean> {
 			const story = await prisma.story.findFirst({ where: { id, projectId }, select: { id: true } })
 			if (!story) return false
-			const changes = await removeOwner(prisma, id, userId)
-			if (changes.length > 0) {
-				changed()
-				await recordChanges(id, changes)
-			}
+			changed([id])
+			await recordChanges(id, await removeOwner(prisma, id, userId))
 			return true
 		},
 
@@ -1055,9 +1055,9 @@ export function createTrackerDb(
 
 		/** Saves what planBlockers allowed. */
 		async applyBlockers(id: string, plan: BlockerPlan): Promise<{ ok: true } | BlockerRefusal> {
-			const result = await applyBlockers(prisma, projectId, id, plan)
 			// Refused after writing too: a board may have loaded meanwhile
-			if (plan.add.length > 0 || plan.remove.length > 0) changed()
+			if (plan.add.length > 0 || plan.remove.length > 0) changed([id])
+			const result = await applyBlockers(prisma, projectId, id, plan)
 			if (!result.ok) return result
 			await recordChanges(id, result.changes)
 			return { ok: true }
@@ -1086,11 +1086,11 @@ export function createTrackerDb(
 			})
 			if (!before) return false
 			if (before.requestedById === requester.userId) return true
+			changed([id])
 			await prisma.story.updateMany({
 				where: { id, projectId },
 				data: { requestedById: requester.userId, updatedAt: new Date() },
 			})
-			changed()
 			await recordChanges(id, [{ field: 'requester', oldValue: before.requestedBy?.email ?? null, newValue: requester.email }])
 			return true
 		},
@@ -1242,6 +1242,8 @@ export function createTrackerDb(
 				above.position,
 				peers.map(s => s.position),
 			)
+			// These move by position, so which stories they are isn't known here
+			if (moves.length > 0) changed('everything')
 			for (const { from, to } of moves) {
 				const { count } = await prisma.story.updateMany({
 					// Equal positions stand in number order, so only below and what follows it move
@@ -1257,7 +1259,6 @@ export function createTrackerDb(
 				})
 				// Someone else moved it first, so the rest was worked out from an old order
 				if (count === 0) return
-				changed()
 			}
 		},
 
@@ -1305,11 +1306,11 @@ export function createTrackerDb(
 			const existing = findLabelByName(labels, name)
 			if (existing) return existing
 			const clean = normaliseLabelName(name)
+			changed([])
 			const label = await prisma.label.create({
 				data: { projectId, name: clean, color: defaultLabelColor(clean) },
 				select: { id: true, name: true, color: true },
 			})
-			changed()
 			return label
 		},
 
@@ -1320,6 +1321,7 @@ export function createTrackerDb(
 			if (story.labels.some(l => l.id === labelId)) return story
 
 			// Add label via StoryLabel join table
+			changed([storyId])
 			try {
 				await prisma.storyLabel.create({ data: { storyId, labelId } })
 			} catch (error) {
@@ -1327,7 +1329,6 @@ export function createTrackerDb(
 				if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2002') return this.getStoryById(storyId)
 				throw error
 			}
-			changed()
 			await recordChanges(storyId, [{ field: 'label', oldValue: null, newValue: label.name }])
 
 			return this.getStoryById(storyId)
@@ -1337,9 +1338,9 @@ export function createTrackerDb(
 			const story = await this.getStoryById(storyId)
 			if (!story) return undefined
 
+			changed([storyId])
 			// deleteMany so a double click doesn't throw on the second request
 			const removed = await prisma.storyLabel.deleteMany({ where: { storyId, labelId } })
-			changed()
 			const label = story.labels.find(l => l.id === labelId)
 			if (removed.count > 0 && label) await recordChanges(storyId, [{ field: 'label', oldValue: label.name, newValue: null }])
 
@@ -1351,18 +1352,6 @@ export function createTrackerDb(
 			const comment = await saveComment(storyId, content)
 			commentAdded(storyId, comment)
 			return mapComment(comment, await loadTeam(prisma, projectId))
-		},
-
-		async deleteComment(commentId: string): Promise<boolean> {
-			try {
-				await prisma.comment.delete({
-					where: { id: commentId },
-				})
-				changed()
-				return true
-			} catch {
-				return false
-			}
 		},
 	}
 }

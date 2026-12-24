@@ -1,4 +1,5 @@
 import { Prisma, type PrismaClient } from '@prisma/client'
+import { projectChanged } from '~/live/notify.server'
 import { isMemberRole, type MemberRole } from './board-access'
 import { dropFormerOwner } from './former-owners.server'
 import { canOwnStories, initialsOf } from './owners'
@@ -281,6 +282,7 @@ export async function acceptInvite(
 	// Claim first, so two tabs racing on one link join once
 	const claimed = await prisma.projectInvite.updateMany({ where: { id: invite.id, acceptedAt: null }, data: { acceptedAt: now } })
 	if (claimed.count === 0) return { status: 'used', invite }
+	projectChanged(prisma, invite.projectId, 'everything')
 	await prisma.projectMember.upsert({
 		where: { projectId_userId: { projectId: invite.projectId, userId: user.id } },
 		create: { projectId: invite.projectId, userId: user.id, role: invite.role },

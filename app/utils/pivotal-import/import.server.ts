@@ -212,6 +212,7 @@ export async function importStories(
 		if (refusal) throw new ImportRejectedError(`"${story.title.slice(0, 80)}": ${refusal}`)
 	}
 
+	projectChanged(prisma, projectId, 'everything')
 	const existing = await prisma.label.findMany({ where: { projectId }, select: { name: true } })
 	const known = new Set(existing.map(l => l.name))
 	await createLabels(
@@ -286,7 +287,6 @@ export async function importStories(
 	for (const rows of splitEvery(labelRows, LABEL_ROWS_PER_INSERT)) await prisma.storyLabel.createMany({ data: rows })
 	for (const rows of splitEvery(ownerRows, OWNER_ROWS_PER_INSERT)) await prisma.storyOwner.createMany({ data: rows })
 	await insertEventRows(prisma, createdEvents)
-	projectChanged(prisma, projectId)
 	queueWebhook(prisma, projectId, IMPORT_ACTOR, { kind: 'import', stories: stories.length })
 	return { imported: stories.length }
 }
@@ -301,6 +301,7 @@ export async function importEpics(
 	now = new Date(),
 ): Promise<{ imported: number }> {
 	await requireImportProject(prisma, userId, projectId, auth, now)
+	projectChanged(prisma, projectId, 'everything')
 	await createImportedEpics(prisma, projectId, epics, now)
 	return { imported: epics.length }
 }
@@ -333,8 +334,8 @@ export async function importBlockers(
 		waits.set(storyId, [...own, blockerId])
 		rows.push({ storyId, blockerId, projectId, createdAt: now })
 	}
+	projectChanged(prisma, projectId, 'everything')
 	for (const chunk of splitEvery(rows, BLOCKER_ROWS_PER_INSERT)) await prisma.storyBlocker.createMany({ data: chunk })
-	projectChanged(prisma, projectId)
 	return { imported: rows.length }
 }
 

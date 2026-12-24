@@ -404,8 +404,9 @@ describe('people who are not on the project now', () => {
 		okOf(
 			await runTool(moveStoryTool, { projectId, storyId, toProjectId: other.id }, { ...agent, prisma: getPrisma({ context }) }),
 		)
-		// A live update only says to load the board again, which is the page data below
-		expect([...context.liveChanges].sort()).toEqual([projectId, other.id].sort())
+		// A live update only says which story to load again, which is the page data below
+		const theStory = new Set([storyId])
+		expect(context.liveChanges).toEqual(new Map([projectId, other.id].map(id => [id, theStory])))
 		projectId = other.id
 
 		// Someone not on the project behind a change to it: her request was still running when the story moved
@@ -422,7 +423,7 @@ describe('people who are not on the project now', () => {
 		const context = fresh()
 		const leave = { request: request('ana', `/tracker/${projectId}/members`, { type: 'leave' }), params: { projectId }, context }
 		await membersAction(leave)
-		expect([...context.liveChanges]).toEqual([projectId])
+		expect(context.liveChanges).toEqual(new Map([[projectId, 'everything']]))
 		await setName('ana', 'Zoe Quinn')
 
 		const told = await everything(context.webhookEvents)
@@ -473,7 +474,7 @@ describe('a visitor to a public board', () => {
 	it('isn’t told by the live board that someone changed their name', async () => {
 		const context = fresh()
 		await profileAction({ request: request('sam', '/profile', { type: 'setName', name: 'Zoe Quinn' }), params: {}, context })
-		expect([...context.liveChanges]).toEqual([])
+		expect(context.liveChanges.size).toBe(0)
 		// All a live update ever holds
 		const update = { type: 'changed', at: 1, name: 'Zoe Quinn' }
 		expect(parseLiveMessage(JSON.stringify(update))).toEqual({ type: 'changed', at: 1 })

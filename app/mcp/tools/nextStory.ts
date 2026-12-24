@@ -71,13 +71,13 @@ export async function claimStory(prisma: PrismaClient, projectId: string, candid
 		...db,
 		async updateStoryFields(id, fields) {
 			const now = new Date()
+			projectChanged(prisma, projectId, [id])
 			const result = await prisma.story.updateMany({
 				where: { id, projectId, state: candidate.state, ...notBlocked(projectId), ...takeableBy(projectId, actor.userId) },
 				data: { ...fields, acceptedAt: null, ...startStamp(fields.state, actor.keyId, now), updatedAt: now },
 			})
 			claimed = result.count > 0
 			if (claimed) {
-				projectChanged(prisma, projectId)
 				// The where clause pinned the state it replaced
 				await recordStoryEvents(
 					prisma,

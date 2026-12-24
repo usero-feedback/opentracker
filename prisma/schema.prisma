@@ -130,6 +130,7 @@ model Project {
   webhooks         Webhook[]
   webhookUsage     WebhookUsage?
   github           GitHubConnection?
+  boardChange      BoardChange?
   githubRepos      GitHubRepo[]
   velocity         Int             @default(10)
   // Manual velocity set on the board; null means the average over velocityWindow iterations
@@ -153,6 +154,14 @@ model Project {
   updatedAt        DateTime        @updatedAt
 
   @@index([userId])
+}
+
+// How many changes a project has had. Boards hear each one's number, so a gap tells them they missed one.
+// Not a column on Project: every write there moves updatedAt, which sorts the projects page
+model BoardChange {
+  projectId String  @id
+  project   Project @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  last      Int
 }
 
 model Story {

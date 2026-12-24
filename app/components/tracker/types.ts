@@ -87,4 +87,30 @@ export interface TrackerLoaderData {
 	/** Viewers and the public */
 	readOnly: boolean
 	signedIn: boolean
+	/** The number of the project's last change before this was read, so it has that one and all before it; missing from a server from before they had numbers */
+	lastChange?: number
+}
+
+/** The part of a board about the story named in ?story=. */
+export type LinkedFields = Required<Pick<TrackerLoaderData, 'linkedNumber' | 'openDescription' | 'linkedStory' | 'closedStory'>>
+
+/** What a board works out from every story its project ever accepted. */
+export interface BoardTotals extends Pick<TrackerLoaderData, 'velocityData'> {
+	velocity: number
+	computedVelocity: number
+	doneCount: number
+}
+
+/** What /changed answers: the stories a board asked about and those waiting for them, as that board would have them now. */
+export interface BoardChanges extends Pick<TrackerLoaderData, 'currentStories' | 'iceboxStories' | 'acceptedStories' | 'labels'> {
+	/** On none of the lists above: closed, or accepted in an earlier iteration */
+	unlisted: string[]
+	/** Asked about and not in this project, any more or ever */
+	gone: string[]
+	/** Of the stories asked about */
+	descriptions: StoryDescription[]
+	/** Only when one of the stories asked about is accepted; nothing else changes them without a full reload */
+	totals: BoardTotals | null
+	/** Only when the story in ?story= is one of these */
+	linked: LinkedFields | null
 }

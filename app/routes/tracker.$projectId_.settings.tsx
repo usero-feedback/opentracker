@@ -9,7 +9,7 @@ import { WebhooksSection } from '~/components/WebhooksSection'
 import { connectGitHub, disconnectGitHub, githubStatus, renewGitHubSecret } from '~/github/connection.server'
 import { useLeaveGuard } from '~/hooks/use-leave-guard'
 import { cn } from '~/lib/utils'
-import { projectChanged } from '~/live/notify.server'
+import { projectChanged, projectDeletedLater } from '~/live/notify.server'
 import { contextToBackendConfig } from '~/utils/backendConfig'
 import { canManage } from '~/utils/board-access'
 import { openBoard } from '~/utils/open-board.server'
@@ -147,7 +147,7 @@ export const action = async ({ params, request, context }: ActionFunctionArgs) =
 			return data<SettingsActionData>({ type: 'error', error: "That isn't the project's name." }, { status: 400 })
 		}
 		await prisma.project.delete({ where: { id: project.id } })
-		projectChanged(prisma, project.id)
+		projectDeletedLater(context, project.id)
 		return redirect('/tracker?list')
 	}
 	if (input.type === 'addWebhook') {
@@ -177,10 +177,10 @@ export const action = async ({ params, request, context }: ActionFunctionArgs) =
 		// Not an error status, so the page reloads and shows what they changed
 		return data<SettingsActionData>({ type: 'overtaken', error: overtakenMessage(overtaken), now: overtaken })
 	}
+	// Open boards reload and re-plan
+	projectChanged(prisma, project.id, 'everything')
 	const saved = await saveProjectSettings(prisma, project.id, settings)
 	if (!saved.ok) return data<SettingsActionData>({ type: 'error', error: saved.error }, { status: 400 })
-	// Open boards reload and re-plan
-	projectChanged(prisma, project.id)
 	return data<SettingsActionData>({ type: 'saved' })
 }
 

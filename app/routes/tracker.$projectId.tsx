@@ -32,9 +32,8 @@ import { Button } from '~/components/ui/button'
 import { placeAt, placeStory } from '~/utils/place-story.server'
 import { createTrackerDb, type NewStory, type TextEdits } from '~/utils/tracker-db.server'
 import { BLOCKED_REASON_MAX } from '~/utils/blocked'
-import { sendClosedApart } from '~/utils/blockers'
-import { boardStory, descriptionOf } from '~/utils/board-story'
-import { projectBlockers, withBlockers } from '~/utils/blockers.server'
+import { boardTotals, cardMaker, counted, linkedFields, readBoardProject } from '~/utils/board-data.server'
+import { projectBlockers } from '~/utils/blockers.server'
 import { deadlineArg } from '~/utils/deadline'
 import { normaliseLabelName } from '~/utils/label-colors'
 import {
@@ -67,7 +66,6 @@ import { groupMyWork, myWorkCount } from '~/utils/my-work'
 import { getPrisma } from '~/utils/db.server'
 import { openBoard } from '~/utils/open-board.server'
 import { asPerson, getLoginRedirectString } from '~/utils/session.server'
-import { storiesFor } from '~/utils/agent-presence'
 import { canEdit, canRunIntent } from '~/utils/board-access'
 import { runBoardAction } from '~/utils/board-action'
 import { deserialise, jsonToFormData, formDataToJson } from '~/utils/deserialise'
@@ -78,7 +76,6 @@ import { needsBoardLoad, readBoardUrl } from '~/utils/board-url'
 import { DONE_LIMIT_MAX, doneWindow, pointsOfIterations } from '~/utils/done-window'
 import { amongClosed } from '~/utils/search-query'
 import { fillPivotalIdsLater } from '~/utils/pivotal-id.server'
-import { visitorView } from '~/github/visitors.server'
 import { useBoardUrl } from '~/hooks/use-board-url'
 import { useLiveBoard } from '~/hooks/use-live-board'
 import { usePreloadedRoute } from '~/hooks/use-preloaded-route'
@@ -86,6 +83,7 @@ import { boardCache } from '~/live/board-cache'
 import { earlyBoards } from '~/live/early-boards'
 import { boardAt } from '~/live/fetch-board'
 import { projectChanged, revokeViewersLater } from '~/live/notify.server'
+import { lastChange } from '~/live/announce.server'
 import { proofUrlArg } from '~/utils/proof-url'
 import { REJECTION_REASON_MAX, rejectionComment } from '~/utils/rejection'
 import { parsePoints } from '~/components/tracker/story-update'
@@ -126,17 +124,12 @@ import { boardKeyboardCodes, refocusMoved, useKeyboardDrag, useKeyboardDragCance
 import type { AddStoryDestination, Story, StoryState, TrackerLoaderData } from '~/components/tracker'
 import { acceptedThisIteration, epicProjections, planIterations, projectedDates } from '~/utils/iteration-planning'
 import {
-	acceptedPointsByIteration,
 	currentLength,
-	iterationEndDate,
 	iterationNumberAt,
 	iterationStartDate,
-	reportedIterations,
 	unclampedIterationAt,
 } from '~/utils/iterations'
 import {
-	CALENDAR_SELECT,
-	countedPoints,
 	isEstimable,
 	isStoryType,
 	pointScaleOf,
@@ -145,7 +138,6 @@ import {
 	scaleValues,
 } from '~/utils/project-settings'
 import { checkPoints, loadEstimateRules } from '~/utils/project-settings.server'
-import { boardVelocity } from '~/utils/projected-dates.server'
 
 export const meta: MetaFunction<typeof loader> = ({ data }) => {
 	const projectName = data?.project?.name ?? 'Project'
@@ -182,23 +174,11 @@ export const loader = async ({ params, request, context }: LoaderFunctionArgs) =
 		throw new Response('Project ID is required', { status: 400 })
 	}
 
-	const { prisma, user, project, access } = await openBoard(request, context, projectId, prisma =>
-		prisma.project.findUnique({
-			where: { id: projectId },
-			select: {
-				name: true,
-				velocity: true,
-				velocityOverride: true,
-				velocityWindow: true,
-				pointScale: true,
-				estimateBugsAndChores: true,
-				isPublic: true,
-				nextStoryNumber: true,
-				pivotalIdsFrom: true,
-				...CALENDAR_SELECT,
-			},
-		}),
-	)
+	const { prisma, user, project, access } = await openBoard(request, context, projectId, async prisma => {
+		// The number before any story, so whatever has changed up to it is on this board
+		const [project, change] = await Promise.all([readBoardProject(prisma, projectId), lastChange(prisma, projectId)])
+		return project && { ...project, lastChange: change }
+	})
 	if (!project) {
 		if (!user) throw redirect(getLoginRedirectString(request))
 		throw new Response('Project not found', { status: 404 })
@@ -211,9 +191,6 @@ export const loader = async ({ params, request, context }: LoaderFunctionArgs) =
 		const calendar = projectCalendar(project)
 		const currentIteration = iterationNumberAt(calendar, now)
 		const currentIterationStart = iterationStartDate(calendar, currentIteration)
-		// Bugs and chores show and count no points unless the project estimates them
-		const counted = <T extends { type: string; points: number | null }>(stories: T[]): T[] =>
-			stories.map(story => ({ ...story, points: countedPoints(story, project) }))
 		const openEpicId = url.searchParams.get('epic')
 		const wantsDone = url.searchParams.get('view') === 'done'
 		const isThisIteration = (story: Pick<Story, 'acceptedAt' | 'updatedAt'>) =>
@@ -241,20 +218,14 @@ export const loader = async ({ params, request, context }: LoaderFunctionArgs) =
 		const { current: currentStories, icebox: iceboxStories } = board
 		const doneStories = wantsDone ? board.accepted : null
 		const acceptedStories = wantsDone ? board.accepted.filter(isThisIteration) : board.accepted
-		const stats = {
-			currentCount: currentStories.length,
-			iceboxCount: iceboxStories.length,
-			doneCount: acceptedRows.length,
-		}
-
 		const loaded = [...currentStories, ...iceboxStories, ...(doneStories ?? acceptedStories), ...epicAccepted]
 		const listed = storyParam && loaded.find(namesStory(storyParam))
 		const unlisted = storyParam && !listed ? await trackerDb.getLinkedStory(storyParam) : undefined
 		const linked = listed ?? unlisted
 		const missingNumber = storyParam && 'number' in storyParam ? storyParam.number : null
 
-		const accepted = counted(acceptedRows)
-		const { computed: computedVelocity, velocity } = boardVelocity(project, accepted, calendar, now)
+		const accepted = counted(acceptedRows, project)
+		const { doneCount, velocity, computedVelocity, velocityData } = boardTotals(project, accepted, calendar, now)
 
 		// A linked story from before the window shows alone, so its iteration needs its points too
 		const linkedDone = window && unlisted?.state === 'accepted' ? unlisted : null
@@ -263,27 +234,10 @@ export const loader = async ({ params, request, context }: LoaderFunctionArgs) =
 			linkedDone && unclampedIterationAt(calendar, linkedDone.acceptedAt ?? linkedDone.updatedAt),
 		].filter(n => n !== null)
 
-		// One bar per iteration from the first accept to the current one, empty iterations included
-		const byIteration = acceptedPointsByIteration(accepted, calendar)
-		const firstIteration = Math.min(currentIteration, ...byIteration.keys())
-		const reported = accepted.length > 0 ? reportedIterations(firstIteration, currentIteration) : []
-		const velocityData = reported.map(iteration => ({
-			iteration,
-			points: byIteration.get(iteration) ?? 0,
-			startDate: iterationStartDate(calendar, iteration),
-			endDate: iterationEndDate(calendar, iteration),
-		}))
-
 		if (project.pivotalIdsFrom !== null && access !== 'public') fillPivotalIdsLater(context, projectId)
 
 		const listedAndLinked = unlisted ? [...loaded, unlisted] : loaded
-		const forVisitor = access === 'public' ? await visitorView(prisma, projectId, listedAndLinked) : null
-		const shown = (stories: typeof loaded) => {
-			const visible = withBlockers(storiesFor(access, counted(stories)), blockers).map(story =>
-				sendClosedApart(boardStory(story)),
-			)
-			return forVisitor ? visible.map(forVisitor) : visible
-		}
+		const shown = await cardMaker(prisma, { projectId, project, access }, listedAndLinked, blockers)
 		return data<TrackerLoaderData>({
 			currentStories: shown(currentStories),
 			iceboxStories: shown(iceboxStories),
@@ -298,7 +252,7 @@ export const loader = async ({ params, request, context }: LoaderFunctionArgs) =
 			labels,
 			epics,
 			epicAccepted: openEpicId === null ? null : { epicId: openEpicId, stories: shown(epicAccepted) },
-			stats,
+			stats: { currentCount: currentStories.length, iceboxCount: iceboxStories.length, doneCount },
 			project: {
 				name: project.name,
 				velocity,
@@ -315,10 +269,7 @@ export const loader = async ({ params, request, context }: LoaderFunctionArgs) =
 				memberCount: access === 'public' ? null : (viewersTeamSize ?? members.length),
 			},
 			velocityData,
-			linkedNumber: linked?.number ?? null,
-			openDescription: linked ? descriptionOf(linked) : null,
-			linkedStory: unlisted && unlisted.state !== 'closed' ? (shown([unlisted])[0] ?? null) : null,
-			closedStory: unlisted?.state === 'closed' ? (shown([unlisted])[0] ?? null) : null,
+			...linkedFields(linked, unlisted && shown([unlisted])[0]),
 			missingStory:
 				storyParam && !linked
 					? { number: missingNumber, existed: missingNumber === null || missingNumber < project.nextStoryNumber }
@@ -328,6 +279,7 @@ export const loader = async ({ params, request, context }: LoaderFunctionArgs) =
 			access,
 			readOnly: !canEdit(access),
 			signedIn: user !== null,
+			lastChange: project.lastChange,
 		})
 	} catch (error) {
 		throw new Response(error instanceof Error ? error.message : 'Failed to load tracker data', { status: 503 })
@@ -753,13 +705,13 @@ export const action = async ({ params, request, context }: ActionFunctionArgs) =
 				break
 			}
 			case 'setVelocity': {
+				projectChanged(prisma, projectId, 'everything')
 				await prisma.project.update({ where: { id: projectId }, data: { velocityOverride: actionData.velocity } })
-				projectChanged(prisma, projectId)
 				break
 			}
 			case 'setPublic': {
+				projectChanged(prisma, projectId, 'everything')
 				await prisma.project.update({ where: { id: projectId }, data: { isPublic: actionData.isPublic } })
-				projectChanged(prisma, projectId)
 				if (!actionData.isPublic) revokeViewersLater(context, projectId)
 				break
 			}

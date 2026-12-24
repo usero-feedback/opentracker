@@ -29,7 +29,7 @@ beforeAll(async () => {
 	const fakeLive = { idFromName: (name: string) => name, get: () => stub }
 	// The handler only calls idFromName, get and fetch on the binding
 	const env = { ...base.cloudflare.env, BOARD_LIVE: fakeLive as unknown as Env['BOARD_LIVE'] }
-	context = { cloudflare: { ...base.cloudflare, env }, liveChanges: new Set<string>(), webhookEvents: [] }
+	context = { cloudflare: { ...base.cloudflare, env }, liveChanges: new Map(), webhookEvents: [] }
 	const [owner, stranger] = await Promise.all([
 		prisma.user.create({ data: { email: 'owner@example.com', password: 'x' } }),
 		prisma.user.create({ data: { email: 'stranger@example.com', password: 'x' } }),

@@ -94,10 +94,10 @@ async function keepAllowed(
 ): Promise<ReadonlySet<string>> {
 	let mine = [...added]
 	const backOut = async (userIds: string[]) => {
+		// A board may have loaded while they were there
+		projectChanged(prisma, projectId, [storyId])
 		await prisma.storyOwner.deleteMany({ where: { storyId, userId: { in: userIds } } })
 		mine = mine.filter(id => !userIds.includes(id))
-		// A board may have loaded while they were there
-		projectChanged(prisma, projectId)
 	}
 	if (mine.length === 0) return new Set()
 	// Someone removed since the caller checked: their stories may have been cleared before this one was added

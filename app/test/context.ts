@@ -7,7 +7,7 @@ export function testContext(db: unknown, vars: Record<string, string> = {}): App
 	// The generated Env type lists every var in .dev.vars, which these paths never read
 	return {
 		cloudflare: { env, ctx: { waitUntil: () => {}, passThroughOnException: () => {} } },
-		liveChanges: new Set<string>(),
+		liveChanges: new Map(),
 		webhookEvents: [],
 	} as unknown as AppLoadContext
 }

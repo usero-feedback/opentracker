@@ -1,7 +1,8 @@
 import { PrismaClient } from '@prisma/client'
-import { createRequestHandler } from 'react-router'
+import { createRequestHandler, type AppLoadContext } from 'react-router'
 import prismaEngineModule from '.prisma/client/query_engine_bg.wasm'
-import { flushProjectChanges } from '../app/live/notify.server'
+import { flushProjectChanges } from '../app/live/announce.server'
+import type { LiveChanges } from '../app/live/notify.server'
 import { handleLiveSocket, liveSocketProjectId } from '../app/live/socket.server'
 import { refuseCrossSitePost } from '../app/utils/crossSite.server'
 import { get } from '../app/utils/frontendConfig'
@@ -19,8 +20,8 @@ declare module 'react-router' {
 			env: Env
 			ctx: ExecutionContext
 		}
-		/** Projects this request changed; their open boards hear once, after the response */
-		liveChanges: Set<string>
+		/** What this request changed; the projects' open boards hear once, after the response */
+		liveChanges: LiveChanges
 		/** What this request changed, sent to the projects' webhooks after the response */
 		webhookEvents: QueuedEvent[]
 	}
@@ -40,7 +41,7 @@ export default {
 		const env = safeEnv(workerEnv, request, import.meta.env.DEV)
 		const sentryDsn = get('SENTRY_DSN', env)
 		if (sentryDsn) forwardConsoleErrors(sentryDsn)
-		const context = { cloudflare: { env, ctx }, liveChanges: new Set<string>(), webhookEvents: [] }
+		const context: AppLoadContext = { cloudflare: { env, ctx }, liveChanges: new Map(), webhookEvents: [] }
 		const liveProjectId = liveSocketProjectId(new URL(request.url).pathname)
 		if (liveProjectId !== null) return handleLiveSocket(request, context, liveProjectId)
 		const refused = refuseCrossSitePost(request)
@@ -49,7 +50,7 @@ export default {
 			const response = await requestHandler(request, context)
 			return withSignedInHint(request, response, async () => (await getUser(request, context)) !== null)
 		} finally {
-			flushProjectChanges(env, ctx, context.liveChanges)
+			flushProjectChanges(context)
 			flushWebhooks(request, context)
 		}
 	},

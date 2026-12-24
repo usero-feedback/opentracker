@@ -2,7 +2,7 @@ import type { PrismaClient } from '@prisma/client'
 import type { AppLoadContext } from 'react-router'
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 import { z } from 'zod'
-import { flushProjectChanges } from '~/live/notify.server'
+import { flushProjectChanges } from '~/live/announce.server'
 import { myWork } from '~/mcp/tools/myWork'
 import { nextStory } from '~/mcp/tools/nextStory'
 import { updateStory } from '~/mcp/tools/updateStory'
@@ -160,8 +160,7 @@ describe('someone stops working on a project', () => {
 			expect(await owners(elsewhere)).toEqual([bob.email])
 
 			pinged.length = 0
-			const { env, ctx } = context.cloudflare
-			flushProjectChanges(env, ctx, context.liveChanges)
+			flushProjectChanges(context)
 			await vi.waitFor(() => expect(pinged).toEqual([projectId]))
 		})
 	}

@@ -75,6 +75,7 @@ export async function moveStory(
 	// Re-placing it in the target is part of the move, not a state change of its own
 	const target = createTrackerDb(prisma, toProjectId, { actor, record: false })
 	const placement = movePlacement(story)
+	projectChanged(prisma, toProjectId, [storyId])
 	const [labelIds, project, from, presence, waiting] = await Promise.all([
 		labelsInTarget(prisma, toProjectId, story.labels),
 		prisma.project.findUniqueOrThrow({
@@ -83,8 +84,10 @@ export async function moveStory(
 		}),
 		prisma.project.findUniqueOrThrow({ where: { id: fromProjectId }, select: { name: true } }),
 		prisma.story.findUniqueOrThrow({ where: { id: storyId }, select: { startedAt: true, startedByKeyId: true } }),
-		storiesWaitingFor(prisma, fromProjectId, storyId),
+		storiesWaitingFor(prisma, fromProjectId, [storyId]),
 	])
+	// Its old board can't find who waited for it once it has left, and velocity counted it there if it was accepted
+	projectChanged(prisma, fromProjectId, story.state === 'accepted' ? 'everything' : [storyId, ...waiting])
 	const calendar = projectCalendar(project)
 	const currentIteration = iterationNumberAt(calendar, new Date())
 	await carryPrivateRepo(prisma, fromProjectId, toProjectId, story.proofUrl)
@@ -144,7 +147,6 @@ export async function moveStory(
 		members.filter(m => m.userId === o.userId && canOwnStories(m.role)).map(m => ({ userId: m.userId, email: m.email })),
 	)
 	const ownersDropped = await replaceOwners(prisma, toProjectId, storyId, staying)
-	projectChanged(prisma, fromProjectId, toProjectId)
 	// To the old project's webhooks the story is gone; they never learn where it went
 	queueWebhook(prisma, fromProjectId, actor, {
 		kind: 'deleted',

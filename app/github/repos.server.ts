@@ -1,15 +1,21 @@
 import type { PrismaClient } from '@prisma/client'
+import { projectChanged } from '~/live/notify.server'
 import { REPO_ROWS_PER_INSERT, splitEvery } from '~/utils/pivotal-import/chunks'
 
-/** Notes whether a repository is private, as GitHub last said. Runs before anything links to it. */
+/** Notes whether a repository is private, as GitHub last said. Runs before a delivery links to it, but cards may already. */
 export async function rememberRepo(
 	prisma: PrismaClient,
 	projectId: string,
 	repo: { html_url: string; private: boolean },
 ): Promise<void> {
 	const url = repo.html_url.toLowerCase()
+	const where = { projectId_url: { projectId, url } }
+	const known = await prisma.gitHubRepo.findUnique({ where, select: { isPrivate: true } })
+	if (known?.isPrivate === repo.private) return
+	// Visitors' cards lose their links into it, or get them back
+	if (known || repo.private) projectChanged(prisma, projectId, 'everything')
 	await prisma.gitHubRepo.upsert({
-		where: { projectId_url: { projectId, url } },
+		where,
 		create: { projectId, url, isPrivate: repo.private },
 		update: { isPrivate: repo.private },
 	})

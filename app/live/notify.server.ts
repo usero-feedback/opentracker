@@ -1,17 +1,22 @@
 import type { AppLoadContext } from 'react-router'
+import type { ChangedStories, NumberedChange } from './messages'
 
 /** The slice of the BOARD_LIVE binding the notifier uses, so tests can pass a fake. */
 export interface BoardLiveNamespace<Id> {
 	idFromName(name: string): Id
-	get(id: Id): { changed(): Promise<unknown>; revokeViewers(): Promise<unknown>; revokeUser(userId: string): Promise<unknown> }
+	get(id: Id): {
+		changed(change?: NumberedChange): Promise<unknown>
+		revokeViewers(): Promise<unknown>
+		revokeUser(userId: string): Promise<unknown>
+	}
 }
 
 export type LiveEnv<Id = unknown> = { BOARD_LIVE: BoardLiveNamespace<Id> }
 
-/** Tells the project's open boards to reload. Never throws: a missed ping only delays a board until its next focus. */
-export async function notifyProject<Id>(env: LiveEnv<Id>, projectId: string): Promise<void> {
+/** Tells the project's open boards what changed. Never throws: after a missed call the next number shows them the gap. */
+export async function notifyProject<Id>(env: LiveEnv<Id>, projectId: string, change?: NumberedChange): Promise<void> {
 	try {
-		await env.BOARD_LIVE.get(env.BOARD_LIVE.idFromName(projectId)).changed()
+		await env.BOARD_LIVE.get(env.BOARD_LIVE.idFromName(projectId)).changed(change)
 	} catch (error) {
 		console.error(`notifyProject failed (projectId=${projectId}):`, error)
 	}
@@ -35,27 +40,33 @@ export async function revokeUser<Id>(env: LiveEnv<Id>, projectId: string, userId
 	}
 }
 
-type Waiter = { waitUntil(promise: Promise<unknown>): void }
+/** What one request changed, by project: the stories whose cards differ now, or everything. */
+export type LiveChanges = Map<string, Set<string> | 'everything'>
 
 // Keyed by the request's Prisma client, so the shared write helpers can record changes without every caller passing context.
-const requestChanges = new WeakMap<object, Set<string>>()
+const requestChanges = new WeakMap<object, LiveChanges>()
 
-/** Called by getPrisma: writes made through this client add their project to the request's set of changes. */
-export function notifyWritesThrough(client: object, changes: Set<string>): void {
+/** Called by getPrisma: writes made through this client add what they change to the request's changes. */
+export function notifyWritesThrough(client: object, changes: LiveChanges): void {
 	requestChanges.set(client, changes)
 }
 
-/** Every story, label or comment write calls this after it lands. A client from a test has no set and does nothing. */
-export function projectChanged(client: object, ...projectIds: string[]): void {
+/**
+ * Every write that shows on a board calls this first: boards hear once the request is over, even of a write whose answer was lost.
+ * Name each story whose own card changes; the ones waiting for it are found when boards ask, unless the write takes that away too.
+ * No stories means only the project's labels. A client from a test has no request and does nothing.
+ */
+export function projectChanged(client: object, projectId: string, stories: ChangedStories): void {
 	const changes = requestChanges.get(client)
 	if (!changes) return
-	for (const projectId of projectIds) changes.add(projectId)
+	const known = changes.get(projectId)
+	if (stories === 'everything' || known === 'everything') changes.set(projectId, 'everything')
+	else changes.set(projectId, new Set([...(known ?? []), ...stories]))
 }
 
-/** After the response: one ping per changed project, via waitUntil so it never delays or fails the request. */
-export function flushProjectChanges<Id>(env: LiveEnv<Id>, ctx: Waiter, changes: Set<string>): void {
-	for (const projectId of changes) ctx.waitUntil(notifyProject(env, projectId))
-	changes.clear()
+/** A deleted project has no number to raise, so its boards are told without one, reload, and see that it is gone. */
+export function projectDeletedLater(context: AppLoadContext, projectId: string): void {
+	context.cloudflare.ctx.waitUntil(notifyProject(context.cloudflare.env, projectId))
 }
 
 export function revokeViewersLater(context: AppLoadContext, projectId: string): void {
