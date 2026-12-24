@@ -10,7 +10,8 @@ interface ShortcutOptions {
 	mod?: boolean
 }
 
-function isTypingTarget(target: EventTarget | null): boolean {
+/** A field, or an open dialog or list that takes keys. */
+export function isTypingTarget(target: EventTarget | null): boolean {
 	if (typeof HTMLElement === 'undefined' || !(target instanceof HTMLElement)) return false
 	return (
 		target.isContentEditable ||

@@ -69,6 +69,8 @@ export function useUndo(projectId: string, events: UndoEvents): Undo {
 					if (undoing?.step.id !== asked.data.moveId || !result.success) return
 					const { refused } = result.data
 					undoing.answered(refused)
+					// Asked on a board that has been left since
+					if (undoing.step.projectId !== projectId) return
 					if (refused === null) latest.current.events.onUndone(undoing.step)
 					else latest.current.events.onRefused(undoing.step, refused)
 					return

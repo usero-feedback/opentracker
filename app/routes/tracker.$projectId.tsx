@@ -11,7 +11,7 @@ import type {
 import { data, Link, redirect, useFetcher, useFetchers, useLoaderData, useNavigation, useParams, useSubmit } from 'react-router'
 import { useToast } from '~/hooks/use-toast'
 import { ImportResultBanner } from '~/components/ImportResultBanner'
-import { useKeyboardShortcut } from '~/hooks/use-keyboard-shortcut'
+import { isTypingTarget, useKeyboardShortcut } from '~/hooks/use-keyboard-shortcut'
 import {
 	DndContext,
 	DragOverlay,
@@ -45,6 +45,7 @@ import {
 	dropLanding,
 	dropSpot,
 	isCurrentColumnState,
+	isSettled,
 	sameColumnPlacement,
 	type BoardColumn,
 	type Drop,
@@ -1377,6 +1378,9 @@ export default function Tracker() {
 	const [reopened, setReopened] = useState<{ id: string; before: Story[] } | null>(null)
 	// Cmd+Z undoes the newest change, so a message about an older one stops offering it
 	const dropUndoKey = useRef(() => {})
+	// Undo belongs to this board: its message goes when the board is left
+	const dismissUndoable = useRef(() => {})
+	useEffect(() => () => dismissUndoable.current(), [projectId])
 	const showUndoable = (
 		{ id, number, title }: { id: string | undefined; number: number; title: string },
 		done: string,
@@ -1396,6 +1400,7 @@ export default function Tracker() {
 			low: true,
 		})
 		dropUndoKey.current = () => message.update({ action: buttons(false) })
+		dismissUndoable.current = message.dismiss
 	}
 	// Undone on the server; shown once the board has them back. Several quick ones can come with one load
 	const [undone, setUndone] = useState<{ steps: UndoStep[]; before: Story[] | null } | null>(null)
@@ -1420,12 +1425,18 @@ export default function Tracker() {
 		if (!undone || undone.before === currentStories) return
 		const { steps, before } = undone
 		const last = steps[steps.length - 1]
+		if (last.projectId !== projectId) return setUndone(null)
+		// A load from before the undo can come in first, with the story still where it was
+		const shown = [...currentStories, ...iceboxStories].find(s => s.id === last.storyId)
+		if (before !== null && (shown?.state ?? 'gone') !== (isSettled(last.from) ? 'gone' : last.from)) return
+		// Someone who went on typing elsewhere stays there
+		const isTyping = isTypingTarget(document.activeElement)
 		if (before !== null) {
 			// Whatever could hide the card gives way first
 			const inIcebox = iceboxStories.some(s => s.id === last.storyId)
 			const iteration = iterations.find(it => it.stories.some(s => s.id === last.storyId))
-			if (iteration && collapsedIterations.has(iteration.index)) toggleIterationCollapse(iteration.index)
-			if (inIcebox || iteration) setMobileTab(inIcebox ? 'icebox' : 'current')
+			if (iteration && !isTyping && collapsedIterations.has(iteration.index)) toggleIterationCollapse(iteration.index)
+			if (!isTyping && (inIcebox || iteration)) setMobileTab(inIcebox ? 'icebox' : 'current')
 			setAddedIds(prev => new Set([...prev, ...steps.map(s => s.storyId)]))
 			setUndone({ steps, before: null })
 			return
@@ -1434,7 +1445,7 @@ export default function Tracker() {
 		const cardOf = (step: UndoStep) =>
 			[...document.querySelectorAll<HTMLElement>(`[data-card="${step.number}"]`)].find(c => c.offsetParent !== null)
 		for (const step of steps) lightUp(cardOf(step)?.firstElementChild)
-		const card = cardOf(last)
+		const card = isTyping ? undefined : cardOf(last)
 		if (card) {
 			const { top, bottom, height } = card.getBoundingClientRect()
 			const still = window.matchMedia('(prefers-reduced-motion: reduce)').matches
@@ -1454,7 +1465,13 @@ export default function Tracker() {
 			duration: card ? undefined : UNDO_MESSAGE_MS,
 			low: true,
 		})
-	}, [undone, currentStories, iceboxStories, iterations, collapsedIterations, toast])
+	}, [undone, projectId, currentStories, iceboxStories, iterations, collapsedIterations, toast])
+	// Changed again by someone in that moment, it never shows as undone
+	useEffect(() => {
+		if (!undone) return
+		const giveUp = setTimeout(() => setUndone(prev => (prev === undone ? null : prev)), UNDO_MESSAGE_MS)
+		return () => clearTimeout(giveUp)
+	}, [undone])
 	const isDragging = activeStory !== null || draggingEpic
 	const undoNewest = undo.undo
 	useKeyboardShortcut(

@@ -1,6 +1,6 @@
 import { expect, test, type Page } from '@playwright/test'
 import { z } from 'zod'
-import { boardActionSaved, createApiKey, createProject, mcp, openBoard, signupFreshUser } from '../utils/fixtures'
+import { boardActionSaved, createApiKey, createProject, isBoardLoad, mcp, openBoard, signupFreshUser } from '../utils/fixtures'
 
 const Created = z.object({ id: z.string(), number: z.number() })
 const UNDO = 'ControlOrMeta+z'
@@ -86,6 +86,46 @@ test.describe('Undo', () => {
 		await expect(button(page, 'Two', 'Finish story')).toBeVisible()
 		await expect(button(page, 'One', 'Start story')).toBeVisible()
 		expect(undos).toBe(2)
+	})
+
+	test('leaves someone who went on typing where they are, and offers to show the story', async ({ page }) => {
+		const { projectId, create } = await setup(page)
+		await create('One', 'delivered')
+		await create('Two', 'unstarted')
+		await openBoard(page, projectId, '?story=2')
+		const title = card(page, 'Two').getByLabel('Story title')
+		await expect(title).toBeVisible()
+		await button(page, 'One', 'Accept story').click()
+		const undo = message(page, 'Accepted TR-1').getByRole('button', { name: 'Undo' })
+		await expect(undo).toBeVisible()
+		await expect(card(page, 'One')).toHaveCount(0)
+
+		let release = () => {}
+		const held = new Promise<void>(resolve => (release = resolve))
+		await page.route('**/*', async route => {
+			if (isBoardLoad(route.request())) await held
+			await route.fallback().catch(() => {})
+		})
+		await undo.click()
+		await title.focus()
+		await page.keyboard.type(' ha')
+		release()
+		await expect(message(page, 'Undone: accepting TR-1').getByRole('button', { name: 'View' })).toBeVisible()
+		await expect(title).toBeFocused()
+		await page.keyboard.type('lf')
+		await expect(title).toHaveValue(/ half/)
+		await expect(page.getByRole('dialog')).toHaveCount(0)
+	})
+
+	test("the message goes when its board is left, so it can't act on another one", async ({ page }) => {
+		const { projectId, create } = await setup(page)
+		await create('One', 'delivered')
+		await openBoard(page, projectId)
+		await button(page, 'One', 'Accept story').click()
+		await expect(message(page, 'Accepted TR-1')).toBeVisible()
+		await page.locator('a[href="/tracker?list"]:visible').first().click()
+		await expect(page).toHaveURL(/\/tracker\?list$/)
+		await expect(message(page, 'Accepted TR-1')).toHaveCount(0)
 	})
 
 	test('shows the card again, from the other tab of a phone and out of a folded iteration', async ({ page }) => {
