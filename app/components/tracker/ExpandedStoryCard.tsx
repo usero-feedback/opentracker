@@ -22,6 +22,7 @@ import { StoryLabels } from './StoryLabels'
 import { DraftNote } from './DraftNote'
 import { forgetStory, useKeptFocus, wasFocused } from './open-fields'
 import { fieldFetcherKey, useAutosaveField } from './use-autosave-field'
+import { useCommentFetcher } from './use-comment-fetcher'
 import { PivotalId } from './PivotalId'
 import { OwnersField, RequesterField } from './StoryPeople'
 import type { Story, StoryType, StoryState, Label } from './types'
@@ -30,8 +31,7 @@ const TaskTick = z.object({ type: z.literal('toggleTask'), storyId: z.string(), 
 const taskFetcherKey = (storyId: string, line: number) => `task-${storyId}-${line}`
 
 const STORY_TYPES = ['feature', 'bug', 'chore', 'release'] as const satisfies readonly StoryType[]
-// Close and Reopen have buttons of their own
-const STORY_STATES = (Object.keys(storyStateConfig) as StoryState[]).filter(s => s !== 'closed')
+const STORY_STATES = Object.keys(storyStateConfig) as StoryState[]
 const asStoryType = (value: string): StoryType => STORY_TYPES.find(t => t === value) ?? 'feature'
 const asStoryState = (value: string): StoryState => STORY_STATES.find(s => s === value) ?? 'unscheduled'
 
@@ -74,6 +74,7 @@ export function ExpandedStoryDetails({ story, blocked, allLabels, onClose }: Exp
 	const description = useAutosaveField(story, 'description')
 	const storyType = useAutosaveField(story, 'storyType')
 	const state = useAutosaveField(story, 'state')
+	const { isClosing, isBusy, close } = useCommentFetcher(story.id)
 	const points = useAutosaveField(story, 'points')
 	const { pointValues, estimateBugsAndChores } = useBoardViewer()
 	const deadline = useAutosaveField(story, 'deadline')
@@ -103,7 +104,9 @@ export function ExpandedStoryDetails({ story, blocked, allLabels, onClose }: Exp
 	}, [blockedShown])
 
 	const type = asStoryType(storyType.value)
-	const shownState = asStoryState(state.value)
+	const shownState = isClosing ? 'closed' : asStoryState(state.value)
+	// An accepted story can't be closed
+	const pickableStates = STORY_STATES.filter(s => s !== 'closed' || (story.state !== 'accepted' && shownState !== 'accepted'))
 	const config = storyTypeConfig[type]
 	const Icon = config.icon
 
@@ -325,6 +328,9 @@ export function ExpandedStoryDetails({ story, blocked, allLabels, onClose }: Exp
 							<Select
 								value={shownState}
 								onValueChange={v => {
+									if (isClosing) return
+									// Without what is typed in the comment box, which stays there
+									if (v === 'closed') return close('')
 									if (v === 'accepted' && !confirmAcceptBlocked(blocked)) return
 									state.commit(v)
 								}}
@@ -341,10 +347,10 @@ export function ExpandedStoryDetails({ story, blocked, allLabels, onClose }: Exp
 									<SelectValue />
 								</SelectTrigger>
 								<SelectContent>
-									{STORY_STATES.map(stateKey => {
+									{pickableStates.map(stateKey => {
 										const stateConfig = storyStateConfig[stateKey]
 										return (
-											<SelectItem key={stateKey} value={stateKey}>
+											<SelectItem key={stateKey} value={stateKey} disabled={stateKey === 'closed' && isBusy}>
 												<div className='flex items-center gap-2'>
 													<span className={cn('w-2 h-2 rounded-full', stateConfig.dotClass)} />
 													{stateConfig.label}
@@ -355,7 +361,7 @@ export function ExpandedStoryDetails({ story, blocked, allLabels, onClose }: Exp
 								</SelectContent>
 							</Select>
 						)}
-						<SaveMark status={state.status} error={state.error} field='State' />
+						<SaveMark status={isClosing ? 'saving' : state.status} error={state.error} field='State' />
 					</div>
 
 					{type !== 'release' && (

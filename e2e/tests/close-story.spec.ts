@@ -133,6 +133,53 @@ test.describe('Closing a story', () => {
 		expect(sent).toBe(1)
 	})
 
+	test('from the State picker is the same, and leaves a typed comment as the draft it was', async ({ page }) => {
+		const { projectId, create } = await setup(page)
+		await create('Dark mode', { state: 'unstarted' })
+		await create('Light mode', { state: 'unstarted' })
+		await openBoard(page, projectId, '?story=1')
+		await boxIn(page, 'Dark mode').fill('Half a thought')
+
+		await card(page, 'Dark mode').getByLabel('State', { exact: true }).focus()
+		await page.keyboard.press('Enter')
+		await expect(page.getByRole('option').last()).toHaveText('Closed')
+		await page.keyboard.press('End')
+		await expect(page.getByRole('option', { name: 'Closed' })).toBeFocused()
+		const closed = boardActionSaved(page, 'close', '"content":""')
+		await page.keyboard.press('Enter')
+		await closed
+
+		await expect(card(page, 'Dark mode')).toHaveCount(0)
+		await expect(card(page, 'Light mode')).toBeFocused()
+		await closedToast(page, 1).getByRole('button', { name: 'View' }).click()
+		await expect(card(page, 'Dark mode').getByText('No comments yet')).toBeVisible()
+		await expect(boxIn(page, 'Dark mode')).toHaveValue('Half a thought')
+		// Nothing to pick on a closed story: Reopen is beside it
+		await expect(card(page, 'Dark mode').getByLabel('State', { exact: true })).toHaveCount(0)
+		await expect(button(page, 'Dark mode', 'Reopen')).toBeVisible()
+	})
+
+	test('from the State picker is refused like the button, and an accepted story does not offer it', async ({ page }) => {
+		const { projectId, create, update } = await setup(page)
+		const story = await create('Dark mode', { state: 'delivered' })
+		await page.routeWebSocket(/\/live$/, () => {})
+		await page.goto(`/tracker/${projectId}?story=1`)
+		await waitForHydration(page)
+		await boxIn(page, 'Dark mode').fill('Too late')
+		await update(story.id, { state: 'accepted' })
+		const state = card(page, 'Dark mode').getByLabel('State', { exact: true })
+		await state.click()
+		await page.getByRole('option', { name: 'Closed' }).click()
+		await expect(errorToast(page, "This story is accepted, so it can't be closed.")).toBeVisible()
+		await expect(card(page, 'Dark mode').getByRole('alert')).toHaveText("This story is accepted, so it can't be closed.")
+		await expect(boxIn(page, 'Dark mode')).toHaveValue('Too late')
+
+		await expect(state).toHaveText('Accepted')
+		await state.click()
+		await expect(page.getByRole('option', { name: 'Rejected' })).toBeVisible()
+		await expect(page.getByRole('option', { name: 'Closed' })).toHaveCount(0)
+	})
+
 	for (const [from, state] of [
 		['current', 'unstarted'],
 		['icebox', 'unscheduled'],

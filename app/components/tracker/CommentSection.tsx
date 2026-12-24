@@ -1,5 +1,4 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
-import { useFetcher } from 'react-router'
 import { Loader2, MessageSquare } from 'lucide-react'
 import { Textarea } from '~/components/ui/textarea'
 import { Button } from '~/components/ui/button'
@@ -11,6 +10,7 @@ import { afterSending, clearDraft, readDraft, writeDraft } from '~/utils/story-d
 import { useBoardPeople, useBoardViewer } from './BoardAccess'
 import { HoldTyping } from './HoldTyping'
 import { useKeptFocus } from './open-fields'
+import { useCommentFetcher } from './use-comment-fetcher'
 import { useComments } from './use-comments'
 import { UserAvatar, useCurrentUserName } from './UserAvatar'
 import type { Comment, StoryState } from './types'
@@ -21,8 +21,6 @@ interface CommentSectionProps {
 	comments?: Comment[] // Optional - if undefined, comments will be lazy-loaded
 	commentCount: number // Always provided from the story's commentCount
 }
-
-type CommentsResponse = { success: true; comments: Comment[] } | { success: true } | { error: string }
 
 function formatRelativeTime(date: Date): string {
 	const now = new Date()
@@ -41,8 +39,7 @@ function formatRelativeTime(date: Date): string {
 
 export function CommentSection({ storyId, state: storyState, comments: initialComments, commentCount }: CommentSectionProps) {
 	const { readOnly } = useBoardViewer()
-	// Keyed, so a card that moves while a comment posts still hears the answer
-	const fetcher = useFetcher<CommentsResponse>({ key: `comment-${storyId}` })
+	const { fetcher, isClosing, isBusy, close } = useCommentFetcher(storyId)
 	const userId = useBoardPeople().me?.userId ?? null
 	const [newComment, setNewComment] = useState('')
 	// A refusal that moves the card, as when someone accepted the story, still shows in its new place
@@ -73,6 +70,8 @@ export function CommentSection({ storyId, state: storyState, comments: initialCo
 		if (state === 'submitting') {
 			const content = formData ? formDataToJson(formData).content : undefined
 			if (typeof content === 'string') posting.current = content
+			// The State picker closes too, and what an earlier try said is over
+			setError(null)
 			return
 		}
 		const sent = posting.current
@@ -94,9 +93,6 @@ export function CommentSection({ storyId, state: storyState, comments: initialCo
 	}, [answer])
 
 	const isSubmitting = state === 'submitting'
-	// Until the board has it, not only until the server has
-	const isClosing = state !== 'idle' && formData !== undefined && formDataToJson(formData).type === 'close' && error === null
-	const isBusy = isSubmitting || isClosing
 
 	const handleSubmit = (e?: React.FormEvent) => {
 		e?.preventDefault()
@@ -110,7 +106,7 @@ export function CommentSection({ storyId, state: storyState, comments: initialCo
 		if (isBusy) return
 		setError(null)
 		posting.current = newComment.trim()
-		void fetcher.submit(jsonToFormData({ type: 'close', storyId, content: posting.current }), { method: 'POST' })
+		close(posting.current)
 	}
 
 	const handleKeyDown = (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
