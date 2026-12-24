@@ -15,7 +15,7 @@ import {
 // Back closes what you opened, and a story link always opens its story (round 3 audit, B3 and B6)
 
 const story = (page: Page, title: string): Locator => page.getByRole('button', { name: `Story: ${title}`, exact: true })
-const close = (page: Page): Locator => page.getByRole('button', { name: 'Close story' })
+const close = (page: Page): Locator => page.getByRole('button', { name: 'Collapse story' })
 const Created = z.object({ id: z.string(), number: z.number() })
 
 async function setup(page: Page) {
@@ -35,7 +35,7 @@ async function follow(page: Page, projectId: string, story: number | string): Pr
 
 async function expectOpen(page: Page, title: string): Promise<void> {
 	const card = story(page, title)
-	await expect(card.getByRole('button', { name: 'Close story' })).toBeVisible()
+	await expect(card.getByRole('button', { name: 'Collapse story' })).toBeVisible()
 	await expect(card.getByLabel('Story title')).toBeInViewport({ ratio: 1 })
 	// Nothing sticky lies over the title
 	await expect

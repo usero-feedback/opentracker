@@ -151,7 +151,7 @@ test.describe('Board search', () => {
 		const open = card(other, 'Card design')
 		await open.getByLabel('Story title').fill('Card artwork')
 		await open.getByLabel('Story title').press('Enter')
-		await card(other, 'Card artwork').getByRole('button', { name: 'Plan story' }).click()
+		await card(other, 'Card artwork').getByRole('button', { name: 'To backlog' }).click()
 		await expect(rows(page)).toHaveText([/Card artwork.*In (Current|the Backlog)/])
 	})
 

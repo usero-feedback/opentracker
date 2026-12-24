@@ -91,7 +91,7 @@ test.describe('Story owners and My work', () => {
 			await expect(startedGroup.getByRole('button', { name: 'Story: Pair on checkout' })).toBeVisible()
 			await startedGroup.getByRole('button', { name: 'Story: Pair on checkout' }).click()
 			await expect(page.getByRole('button', { name: 'Add owner' })).toBeVisible()
-			await expect(page.getByRole('button', { name: 'Close story' })).toBeVisible()
+			await expect(page.getByRole('button', { name: 'Collapse story' })).toBeVisible()
 
 			// Hand it to the member: add them with the picker, then take myself off
 			await page.getByRole('button', { name: 'Add owner' }).click()
@@ -103,7 +103,7 @@ test.describe('Story owners and My work', () => {
 			await added
 			await picker.press('Escape')
 			await expect(picker).toHaveCount(0)
-			await expect(page.getByRole('button', { name: 'Close story' })).toBeVisible()
+			await expect(page.getByRole('button', { name: 'Collapse story' })).toBeVisible()
 			const removed = boardActionSaved(page, 'removeOwner')
 			await page.getByRole('button', { name: `Remove owner ${nameOf(ownerEmail)}` }).click()
 			await removed
@@ -118,7 +118,7 @@ test.describe('Story owners and My work', () => {
 			await expect(member.page.getByTestId('my-work-started')).toContainText('Pair on checkout')
 
 			// Public: initials, never a name or an email
-			await page.getByRole('button', { name: 'Close story' }).click()
+			await page.getByRole('button', { name: 'Collapse story' }).click()
 			await page.getByRole('button', { name: /^Sharing/ }).click()
 			const toggle = page.getByRole('dialog', { name: 'Sharing' }).getByRole('switch', { name: 'Public project' })
 			const shared = page.waitForResponse(

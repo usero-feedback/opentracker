@@ -231,8 +231,8 @@ export function ExpandedStoryDetails({ story, blocked, allLabels, onClose }: Exp
 						type='button'
 						onClick={onClose}
 						className='h-8 w-8 inline-flex items-center justify-center text-slate-400 hover:text-slate-100 hover:bg-slate-700 rounded transition-colors focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-slate-400'
-						aria-label='Close story'
-						title='Close (Esc)'
+						aria-label='Collapse story'
+						title='Collapse (Esc)'
 					>
 						<X className='h-4 w-4' />
 					</button>
@@ -418,7 +418,7 @@ export function ExpandedStoryDetails({ story, blocked, allLabels, onClose }: Exp
 
 					<RequesterField story={story} />
 					<OwnersField story={story} />
-					{shownState !== 'accepted' && <BlocksField storyId={story.id} />}
+					{shownState !== 'accepted' && story.state !== 'closed' && <BlocksField storyId={story.id} />}
 					{story.pivotalId !== null && (
 						<div className='flex items-center gap-2 border-t border-slate-700 px-3 py-2'>
 							<span className={rowLabel}>Pivotal id</span>

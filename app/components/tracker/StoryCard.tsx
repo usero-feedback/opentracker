@@ -58,6 +58,19 @@ function TitleField({ story, className }: { story: Story; className: string }) {
 	useLayoutEffect(() => {
 		if (ref.current) fitHeight(ref.current)
 	}, [title.value])
+	// Drawn in a phone's hidden tab it has no height until that tab shows
+	useEffect(() => {
+		const field = ref.current
+		if (!field) return
+		let width = field.clientWidth
+		const observer = new ResizeObserver(() => {
+			if (field.clientWidth === width) return
+			width = field.clientWidth
+			fitHeight(field)
+		})
+		observer.observe(field)
+		return () => observer.disconnect()
+	}, [])
 	useKeptFocus(fieldFetcherKey(story.id, 'title'), ref)
 	const isRelease = story.type === 'release'
 	return (
@@ -376,7 +389,23 @@ export function StoryCard({
 					<div className='ml-auto flex items-center gap-1 shrink-0' onClick={e => e.stopPropagation()}>
 						{proofUrl && !rejecting && <ProofLink url={proofUrl} />}
 						{!rejecting && <OwnerStack owners={owners} meId={meId} />}
-						{story.state === 'closed' && <ReadOnlyState state={story.state} />}
+						{story.state === 'closed' && (
+							<>
+								<ReadOnlyState state={story.state} />
+								<button
+									type='button'
+									aria-disabled={busy}
+									onClick={() => {
+										if (busy || submittingRef.current) return
+										submittingRef.current = true
+										void fetcher.submit(jsonToFormData({ type: 'reopen', storyId: story.id }), { method: 'POST' })
+									}}
+									className='ml-1 rounded bg-slate-600 px-3 py-1.5 text-xs font-medium text-white transition-colors hover:bg-slate-500 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-400 aria-disabled:pointer-events-none aria-disabled:opacity-50'
+								>
+									{busy ? 'Reopening...' : 'Reopen'}
+								</button>
+							</>
+						)}
 						{rejecting ? null : story.state === 'delivered' ? (
 							<>
 								<button
@@ -424,25 +453,26 @@ export function StoryCard({
 								onClick={() => onPlan(story)}
 								// Not until the server has the new story
 								disabled={busy || story.number === 0}
-								className='rounded border border-slate-500 px-3 py-[5px] text-xs font-medium text-slate-100 transition-colors hover:border-slate-300 hover:bg-slate-600 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-400'
+								className='rounded border border-slate-500 px-3 py-[5px] text-xs font-medium whitespace-nowrap text-slate-100 transition-colors hover:border-slate-300 hover:bg-slate-600 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-400'
 								title='Move to the top of the backlog'
-								aria-label='Plan story'
 							>
-								Plan
+								To backlog
 							</button>
 						)}
 
 						{/* Checkbox for selection - Issue #15: Use onChange instead of onClick with readOnly */}
-						<input
-							type='checkbox'
-							checked={isSelected}
-							onChange={() => {
-								onSelect?.(story.id, true)
-							}}
-							onClick={e => e.stopPropagation()}
-							className='ml-1 h-3.5 w-3.5 rounded border-slate-600 bg-slate-700 text-blue-500 focus:ring-blue-500 focus:ring-offset-0'
-							aria-label='Select story'
-						/>
+						{story.state !== 'closed' && (
+							<input
+								type='checkbox'
+								checked={isSelected}
+								onChange={() => {
+									onSelect?.(story.id, true)
+								}}
+								onClick={e => e.stopPropagation()}
+								className='ml-1 h-3.5 w-3.5 rounded border-slate-600 bg-slate-700 text-blue-500 focus:ring-blue-500 focus:ring-offset-0'
+								aria-label='Select story'
+							/>
+						)}
 					</div>
 				)}
 			</div>
