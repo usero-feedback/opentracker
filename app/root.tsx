@@ -20,6 +20,7 @@ import { CloudflareWebAnalytics } from '~/components/CloudflareWebAnalytics'
 import { RootErrorBoundary } from '~/components/GeneralErrorBoundary'
 import { GoogleAnalytics } from '~/components/GoogleAnalytics'
 import { Toaster } from '~/components/ui/toaster'
+import { sentComments } from '~/components/tracker/sent-comments'
 import { earlyBoards } from '~/live/early-boards'
 import { clearUserId, setUserId } from '~/utils/analytics'
 import { buildFrontendConfig } from '~/utils/frontendConfig'
@@ -117,7 +118,11 @@ export function Layout({ children }: { children: ReactNode }) {
 export default function App() {
 	const data = useLoaderData<typeof loader>()
 
-	useEffect(() => earlyBoards.signedInAs(data.user?.id ?? null), [data.user?.id])
+	useEffect(() => {
+		const person = data.user?.id ?? null
+		earlyBoards.signedInAs(person)
+		sentComments.signedInAs(person)
+	}, [data.user?.id])
 
 	// Set Google Analytics user ID when user is logged in
 	useEffect(() => {

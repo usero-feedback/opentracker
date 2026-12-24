@@ -99,6 +99,12 @@ export interface Label {
 	color: string
 }
 
+/** One to save; its id, if any, from the browser that shows it already. */
+export interface NewComment {
+	id?: string
+	content: string
+}
+
 export interface Comment {
 	id: string
 	content: string
@@ -523,11 +529,23 @@ export function createTrackerDb(
 	const changed = () => projectChanged(prisma, projectId)
 	const recordChanges = (storyId: string, changes: StoryChange[]) =>
 		record ? recordStoryEvents(prisma, actor, projectId, storyId, changes) : Promise.resolve()
-	const saveComment = (storyId: string, content: string) =>
+	const saveComment = (storyId: string, { id, content }: NewComment) =>
 		prisma.comment.create({
-			data: { storyId, content, authorId: actorUserId, apiKeyId: actorKeyId, githubLogin: githubLoginOf(actor) },
+			data: { id, storyId, content, authorId: actorUserId, apiKeyId: actorKeyId, githubLogin: githubLoginOf(actor) },
 			include: COMMENTS_INCLUDE.include,
 		})
+	// Sent twice under one id it is saved once. 'taken' when that id is some other comment, which stays as it is
+	const saveCommentOnce = async (storyId: string, comment: NewComment) => {
+		try {
+			return await saveComment(storyId, comment)
+		} catch (error) {
+			const isTaken = error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2002'
+			if (comment.id === undefined || !isTaken) throw error
+			const saved = await prisma.comment.findUnique({ where: { id: comment.id } })
+			const isSame = saved?.storyId === storyId && saved.authorId === actorUserId && saved.content === comment.content
+			return isSame ? 'saved before' : 'taken'
+		}
+	}
 	const commentAdded = (storyId: string, { id, content }: { id: string; content: string }) => {
 		changed()
 		queueWebhook(prisma, projectId, actor, { kind: 'comment', storyId, comment: { id, content } })
@@ -1159,18 +1177,26 @@ export function createTrackerDb(
 		},
 
 		/**
-		 * "We're not doing this", with a comment when given: both are saved or neither. D1 has no transactions, so the comment goes in
-		 * first and comes out again if the close doesn't land. Its place and iteration stay, for an undo.
+		 * "We're not doing this", with comments when given: all are saved or none. D1 has no transactions, so the comments go in
+		 * first and come out again if the close doesn't land. Its place and iteration stay, for an undo.
 		 */
-		async closeStory(id: string, comment?: string): Promise<'ok' | CloseRefusal> {
+		async closeStory(id: string, comment?: string | readonly NewComment[]): Promise<'ok' | CloseRefusal> {
 			const refusal = (story: { state: StoryState } | undefined): CloseRefusal | null =>
 				!story ? 'notFound' : story.state === 'accepted' || story.state === 'closed' ? story.state : null
 			let story = await this.getStoryState(id)
 			const refused = refusal(story)
 			if (refused) return refused
-			const saved = comment === undefined ? null : await saveComment(id, comment)
+			const comments = typeof comment === 'string' ? [{ content: comment }] : (comment ?? [])
+			// Only these come out again: one saved by an earlier try was there before this close
+			const saved: { id: string; content: string }[] = []
+			const takeOut = () => prisma.comment.deleteMany({ where: { id: { in: saved.map(c => c.id) } } })
 			let result: 'ok' | CloseRefusal = 'busy'
 			try {
+				for (const comment of comments) {
+					const added = await saveCommentOnce(id, comment)
+					if (added === 'taken') throw new Error('Invalid action data')
+					if (added !== 'saved before') saved.push(added)
+				}
 				// Someone may move it meanwhile, and history needs the state this really replaced
 				for (let attempt = 0; attempt < 3 && story && result === 'busy'; attempt++) {
 					if (await this.updateStoryFields(id, { state: 'closed' }, story.state)) result = 'ok'
@@ -1181,13 +1207,15 @@ export function createTrackerDb(
 				}
 			} catch (error) {
 				// The close may have landed with its answer lost. Unsure, keep the comment: a spare one is better than a lost one
-				const now = saved && (await this.getStoryState(id).catch(() => 'unknown' as const))
-				if (saved && (now === 'unknown' || now?.state === 'closed')) commentAdded(id, saved)
-				else if (saved) await prisma.comment.deleteMany({ where: { id: saved.id } })
+				if (saved.length > 0) {
+					const now = await this.getStoryState(id).catch(() => 'unknown' as const)
+					if (now === 'unknown' || now?.state === 'closed') for (const comment of saved) commentAdded(id, comment)
+					else await takeOut()
+				}
 				throw error
 			}
-			if (saved && result === 'ok') commentAdded(id, saved)
-			else if (saved) await prisma.comment.deleteMany({ where: { id: saved.id } })
+			if (result === 'ok') for (const comment of saved) commentAdded(id, comment)
+			else if (saved.length > 0) await takeOut()
 			return result
 		},
 
@@ -1359,9 +1387,19 @@ export function createTrackerDb(
 
 		// Comments
 		async addComment(storyId: string, content: string): Promise<Comment> {
-			const comment = await saveComment(storyId, content)
+			const comment = await saveComment(storyId, { content })
 			commentAdded(storyId, comment)
 			return mapComment(comment, await loadTeam(prisma, projectId))
+		},
+
+		/** In this order, each once however often it is sent. False when one's id is some other comment. */
+		async addComments(storyId: string, comments: readonly NewComment[]): Promise<boolean> {
+			for (const comment of comments) {
+				const saved = await saveCommentOnce(storyId, comment)
+				if (saved === 'taken') return false
+				if (saved !== 'saved before') commentAdded(storyId, saved)
+			}
+			return true
 		},
 
 		async deleteComment(commentId: string): Promise<boolean> {

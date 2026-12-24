@@ -2,7 +2,8 @@ import { z } from 'zod'
 import { keepTheirTicks } from './tasks'
 
 // 'note' is a blocked note being changed, 'blocker' what is typed to add one or to find a story
-export type DraftField = 'title' | 'description' | 'comment' | 'note' | 'blocker'
+// 'post:' and an id is a comment on its way; held once its text is back in the comment box
+export type DraftField = 'title' | 'description' | 'comment' | 'note' | 'blocker' | `post:${string}`
 
 // Text typed into a story that the server has not confirmed yet
 const DraftSchema = z.object({
@@ -71,6 +72,31 @@ export function afterSending(box: string, sent: string): string {
 	return rest.startsWith(sent) ? rest.slice(sent.length).trimStart() : box
 }
 
+/** The comment box without a comment that came back to it; run together with other text it is no longer that comment. */
+export function withoutPost(box: string, post: string): string {
+	for (let at = box.indexOf(post); at >= 0; at = box.indexOf(post, at + 1)) {
+		const before = box.slice(0, at)
+		const after = box.slice(at + post.length)
+		if (!/(^|\n)[^\S\n]*$/.test(before) || !/^[^\S\n]*(\n|$)/.test(after)) continue
+		return [before.trimEnd(), after.trimStart()].filter(text => text !== '').join('\n\n')
+	}
+	return box
+}
+
+/** The comment box as the comments to send: those that came back to it, under the ids they had, then the rest. */
+export function commentsIn(box: string, back: readonly { id: string; text: string }[]): { id: string; content: string }[] {
+	let rest = box.trim()
+	const comments: { id: string; content: string; at: number }[] = []
+	for (const { id, text } of back) {
+		const without = withoutPost(rest, text)
+		if (without === rest) continue
+		comments.push({ id, content: text, at: box.indexOf(text) })
+		rest = without.trim()
+	}
+	const inOrder = comments.sort((a, b) => a.at - b.at).map(({ id, content }) => ({ id, content }))
+	return rest === '' ? inOrder : [...inOrder, { id: crypto.randomUUID(), content: rest }]
+}
+
 const draftKey = (storyId: string, field: DraftField, userId: string | null) => `draft:${userId ?? ''}:${storyId}:${field}`
 
 // Holds drafts when the browser refuses to store them, so a card that moves still keeps its text
@@ -83,6 +109,15 @@ function readRaw(key: string): string | null {
 		return localStorage.getItem(key)
 	} catch {
 		return null
+	}
+}
+
+function storedKeys(): string[] {
+	try {
+		const stored = Array.from({ length: localStorage.length }, (_, i) => localStorage.key(i) ?? '')
+		return [...new Set([...memory.keys(), ...stored])]
+	} catch {
+		return [...memory.keys()]
 	}
 }
 
@@ -122,6 +157,7 @@ const TAB = tabId()
 const ABANDONED_MS = 60_000
 const written = new Set<string>()
 let leaving = false
+let lastAt = 0
 
 /** The stored draft, unless another open tab is still typing it. */
 function readStored(key: string): StoredDraft | null {
@@ -163,7 +199,9 @@ export function readDraft(storyId: string, field: DraftField, userId: string | n
 export function writeDraft(storyId: string, field: DraftField, userId: string | null, draft: Draft): void {
 	const key = draftKey(storyId, field, userId)
 	written.add(key)
-	writeRaw(key, { ...draft, tab: leaving ? null : TAB, at: Date.now() })
+	// Never the same twice, so comments sent together stay in order
+	lastAt = Math.max(Date.now(), lastAt + 1)
+	writeRaw(key, { ...draft, tab: leaving ? null : TAB, at: lastAt })
 }
 
 function clearKey(key: string): void {
@@ -175,11 +213,29 @@ export function clearDraft(storyId: string, field: DraftField, userId: string | 
 	clearKey(draftKey(storyId, field, userId))
 }
 
+/** Comments sent from here that the server never confirmed, oldest first. */
+export function readPosts(storyId: string, userId: string | null): { id: string; text: string; held: boolean }[] {
+	const prefix = draftKey(storyId, 'post:', userId)
+	return storedKeys()
+		.filter(key => key.startsWith(prefix))
+		.flatMap(key => {
+			const stored = readStored(key)
+			if (!stored) return []
+			written.add(key)
+			return [{ id: key.slice(prefix.length), text: stored.text, held: stored.held, at: stored.at }]
+		})
+		.sort((a, b) => a.at - b.at)
+}
+
 const DraftSave = z.union([
 	z.object({ type: z.literal('update'), storyId: z.string(), title: z.string() }),
 	z.object({ type: z.literal('update'), storyId: z.string(), description: z.string() }),
-	z.object({ type: z.literal('addComment'), storyId: z.string(), content: z.string() }),
-	z.object({ type: z.literal('close'), storyId: z.string(), content: z.string() }),
+	z.object({
+		type: z.literal('close'),
+		storyId: z.string(),
+		content: z.string(),
+		comments: z.array(z.object({ id: z.string() })).optional(),
+	}),
 	z.object({ type: z.literal('setBlocked'), storyId: z.string(), reason: z.string().nullable() }),
 ])
 
@@ -187,6 +243,11 @@ const DraftSave = z.union([
 export function clearSavedDraft(payload: unknown): void {
 	const save = DraftSave.safeParse(payload)
 	if (!save.success) return
+	if ('comments' in save.data) {
+		for (const { id } of save.data.comments ?? []) {
+			for (const key of [...written].filter(k => k.endsWith(`:${save.data.storyId}:post:${id}`))) clearKey(key)
+		}
+	}
 	const [fields, text]: [DraftField[], string] =
 		'content' in save.data
 			? [['comment'], save.data.content]

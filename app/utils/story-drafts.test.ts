@@ -3,13 +3,16 @@ import {
 	afterSending,
 	clearDraft,
 	clearSavedDraft,
+	commentsIn,
 	isMoot,
 	isOvertaken,
 	markSent,
 	onReopen,
 	readDraft,
+	readPosts,
 	releaseDrafts,
 	savedVersion,
+	withoutPost,
 	writeDraft,
 	type Draft,
 } from './story-drafts'
@@ -122,6 +125,10 @@ describe('stored drafts', () => {
 		getItem: (key: string) => store.get(key) ?? null,
 		setItem: (key: string, value: string) => void store.set(key, value),
 		removeItem: (key: string) => void store.delete(key),
+		key: (i: number) => [...store.keys()][i] ?? null,
+		get length() {
+			return store.size
+		},
 	}
 	beforeEach(() => {
 		store.clear()
@@ -187,19 +194,38 @@ describe('stored drafts', () => {
 		expect(readDraft('s1', 'title', 'me')).toBeNull()
 	})
 
+	it('lists the comments sent from a story, oldest first, for whoever sent them', () => {
+		writeDraft('s1', 'comment', 'me', draft('Typing', ''))
+		writeDraft('s1', 'post:b', 'me', { ...draft('First', ''), held: true })
+		writeDraft('s1', 'post:a', 'me', draft('Second', ''))
+		writeDraft('s2', 'post:c', 'me', draft('Another story', ''))
+		writeDraft('s1', 'post:d', 'you', draft('Another person', ''))
+		expect(readPosts('s1', 'me')).toMatchObject([
+			{ id: 'b', text: 'First', held: true },
+			{ id: 'a', text: 'Second', held: false },
+		])
+		clearDraft('s1', 'post:b', 'me')
+		expect(readPosts('s1', 'me').map(p => p.id)).toEqual(['a'])
+	})
+
 	it('forgets a draft once the save that carried it lands, unless more was typed', () => {
 		writeDraft('s1', 'title', 'me', draft('New ', 'Old'))
 		clearSavedDraft({ type: 'update', storyId: 's1', title: 'New', baseTitle: 'Old', sent: [] })
 		expect(readDraft('s1', 'title', 'me')).toBeNull()
 
 		writeDraft('s1', 'comment', 'me', draft('Sent, and more', ''))
-		clearSavedDraft({ type: 'addComment', storyId: 's1', content: 'Sent' })
+		clearSavedDraft({ type: 'close', storyId: 's1', content: 'Sent' })
 		expect(readDraft('s1', 'comment', 'me')).toEqual(draft('Sent, and more', ''))
 
 		clearSavedDraft({ type: 'close', storyId: 's1', content: '' })
 		expect(readDraft('s1', 'comment', 'me')).not.toBeNull()
 		clearSavedDraft({ type: 'close', storyId: 's1', content: 'Sent, and more' })
 		expect(readDraft('s1', 'comment', 'me')).toBeNull()
+
+		writeDraft('s1', 'post:a', 'me', draft('One', ''))
+		writeDraft('s1', 'post:b', 'me', draft('Another one', ''))
+		clearSavedDraft({ type: 'close', storyId: 's1', content: 'One', comments: [{ id: 'a', content: 'One' }] })
+		expect(readPosts('s1', 'me').map(p => p.id)).toEqual(['b'])
 		writeDraft('s1', 'comment', 'me', draft('Another', ''))
 
 		writeDraft('s1', 'blocker', 'me', draft('Keys', ''))
@@ -213,5 +239,44 @@ describe('stored drafts', () => {
 
 		clearSavedDraft({ type: 'transition', storyId: 's1', action: 'start' })
 		expect(readDraft('s1', 'comment', 'me')).not.toBeNull()
+	})
+})
+
+describe('withoutPost', () => {
+	it('takes a comment that was saved after all out of the box, and leaves what was typed since', () => {
+		expect(withoutPost('Yes', 'Yes')).toBe('')
+		expect(withoutPost('Yes\n\nAnd another thing', 'Yes')).toBe('And another thing')
+	})
+
+	it('finds it below something else too', () => {
+		expect(withoutPost('Before\n\nYes\n\nAfter', 'Yes')).toBe('Before\n\nAfter')
+	})
+
+	it('leaves a box where it has been changed', () => {
+		expect(withoutPost('Yes, but later', 'Yes')).toBe('Yes, but later')
+		expect(withoutPost('No', 'Yes')).toBe('No')
+	})
+})
+
+describe('commentsIn', () => {
+	const one = { id: 'one', text: 'One' }
+	const two = { id: 'two', text: 'Two\n\nwith two parts' }
+
+	it('is the box as one comment when nothing came back to it', () => {
+		expect(commentsIn(' Hello ', [])).toEqual([{ id: expect.any(String), content: 'Hello' }])
+		expect(commentsIn(' ', [one])).toEqual([])
+	})
+
+	it('keeps those that came back apart, under their ids, and the rest after them', () => {
+		expect(commentsIn(`One\n\n${two.text}\n\nTyped since`, [two, one])).toEqual([
+			{ id: 'one', content: 'One' },
+			{ id: 'two', content: two.text },
+			{ id: expect.stringMatching(/.{36}/), content: 'Typed since' },
+		])
+		expect(commentsIn('One', [one])).toEqual([{ id: 'one', content: 'One' }])
+	})
+
+	it('gives one that was changed an id of its own', () => {
+		expect(commentsIn('One more', [one])).toEqual([{ id: expect.stringMatching(/.{36}/), content: 'One more' }])
 	})
 })

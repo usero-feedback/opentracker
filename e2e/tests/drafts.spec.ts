@@ -255,7 +255,7 @@ test.describe('Typing is never lost', () => {
 		await comment(page).press('ControlOrMeta+Enter')
 		await expect(page.getByLabel('Comments').getByText('I think we should')).toBeVisible()
 		await expect(comment(page)).toHaveValue('')
-		expect((await saved()).comments).toHaveLength(1)
+		await expect.poll(async () => (await saved()).comments).toHaveLength(1)
 	})
 
 	test('a live update that moves the card keeps the text, the cursor and the focus', async ({ page }) => {
@@ -390,6 +390,6 @@ test.describe('Typing is never lost', () => {
 		await page.getByRole('button', { name: 'Comment', exact: true }).click()
 		await expect(page.getByLabel('Comments').getByText('Please keep me')).toBeVisible()
 		await expect(comment(page)).toHaveValue('')
-		expect((await saved()).comments).toHaveLength(1)
+		await expect.poll(async () => (await saved()).comments).toHaveLength(1)
 	})
 })

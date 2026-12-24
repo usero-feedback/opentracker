@@ -57,6 +57,7 @@ import {
 	isTransitionAction,
 	REOPEN_FIRST,
 	stateRefusal,
+	STORY_GONE,
 } from '~/utils/story-state'
 import { userActor } from '~/utils/story-events.server'
 import { revertStoryEvent } from '~/utils/story-revert.server'
@@ -115,6 +116,7 @@ import { SearchBox, SearchResults, useBoardSearch } from '~/components/tracker/B
 import { SearchHelpDialog } from '~/components/tracker/SearchHelp'
 import { HoldTyping } from '~/components/tracker/HoldTyping'
 import { useBoardDescriptions, wantedOf } from '~/components/tracker/use-description'
+import { LostComments } from '~/components/tracker/LostComments'
 import { MissingStory } from '~/components/tracker/MissingStory'
 import { ProjectsOpening } from '~/components/tracker/ProjectsFrame'
 import { ShowMore } from '~/components/tracker/ShowMore'
@@ -348,6 +350,9 @@ export const shouldRevalidate = ({
 // Saves only. A read sent as an action cancels an earlier save's reload when it lands, so reads get a loader route
 const KEPT_AS_DRAFT = 'Someone else changed this. Yours is kept as a draft.'
 
+// Under the ids the tab shows them by
+const PostedComments = z.array(z.object({ id: z.uuid(), content: z.string().min(1) })).max(100)
+
 const ActionSchema = z.discriminatedUnion('type', [
 	z.object({
 		type: z.literal('transition'),
@@ -434,14 +439,23 @@ const ActionSchema = z.discriminatedUnion('type', [
 	}),
 	z.object({
 		type: z.literal('addComment'),
+		// From the tab, which shows the comment under it before it is saved; an older tab sends none
+		id: z.uuid().optional(),
 		storyId: z.string(),
 		content: z.string().min(1),
+		// Who wrote it; someone else may have logged in since
+		author: z.string().optional(),
+		// Those to save first, when the page closes with several unsaved
+		before: PostedComments.optional(),
 	}),
 	z.object({
 		// "We're not doing this", with what is in the comment box, if anything: both are saved or neither
 		type: z.literal('close'),
 		storyId: z.string(),
 		content: z.string().trim().optional(),
+		// The same text as the comments it is; an older tab sends only the text
+		comments: PostedComments.optional(),
+		author: z.string().optional(),
 	}),
 	z.object({
 		// Back into the icebox
@@ -565,6 +579,10 @@ export const action = async ({ params, request, context }: ActionFunctionArgs) =
 	if (!canRunIntent(access, actionData.type)) {
 		const error = canEdit(access) ? 'Only a project owner can change this' : 'You can view this project but not change it'
 		return data({ error }, { status: 403 })
+	}
+
+	if ('author' in actionData && actionData.author !== undefined && actionData.author !== user?.id) {
+		return data({ error: 'Not saved' }, { status: 403 })
 	}
 
 	// Someone closed or deleted it between the check and the write
@@ -721,15 +739,18 @@ export const action = async ({ params, request, context }: ActionFunctionArgs) =
 			case 'addComment': {
 				// storyState was fetched in parallel above
 				if (!storyState) {
-					return data({ error: 'Story not found' }, { status: 404 })
+					return data({ error: STORY_GONE }, { status: 404 })
 				}
-				await trackerDb.addComment(actionData.storyId, actionData.content)
-				// The open card renders this list, so the new comment shows without a reopen
-				return data({ success: true, comments: await trackerDb.getStoryComments(actionData.storyId) })
+				const { id, storyId, content, before = [] } = actionData
+				if (!(await trackerDb.addComments(storyId, [...before, { id, content }]))) {
+					return data({ error: 'Invalid action data' }, { status: 409 })
+				}
+				// With it and any others the open card lacks
+				return data({ success: true, comments: await trackerDb.getStoryComments(storyId) })
 			}
 			case 'close': {
-				const { storyId, content } = actionData
-				const result = await trackerDb.closeStory(storyId, content === '' ? undefined : content)
+				const { storyId, content, comments } = actionData
+				const result = await trackerDb.closeStory(storyId, comments ?? (content === '' ? undefined : content))
 				if (result !== 'ok') return data({ error: closeRefusalText(result) }, { status: result === 'notFound' ? 404 : 409 })
 				const closedAt = new Date()
 				return data({ success: true, closedAt, comments: await trackerDb.getStoryComments(storyId) })
@@ -1860,6 +1881,7 @@ export default function Tracker() {
 							{missingStory && boardUrl.isLinkTo(missingStory.number) && (
 								<MissingStory story={missingStory} onDismiss={boardUrl.closeStory} />
 							)}
+							<LostComments projectId={projectId} />
 							{/* One bar on a phone, where the search opens over the project's name */}
 							<div className='relative z-30 shrink-0'>
 								{/* Mobile Header with hamburger */}

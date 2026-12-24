@@ -1,7 +1,8 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { useFetcher, useParams } from 'react-router'
 import { reconnectDelay } from '~/live/messages'
 import type { CommentsData } from '~/routes/tracker.$projectId_.comments'
+import type { SentComment } from './sent-comments'
 import type { Comment } from './types'
 
 /** Every comment from either list, oldest first: a load that started before a new comment can land after it. */
@@ -11,23 +12,42 @@ export function mergeComments(shown: readonly Comment[], loaded: readonly Commen
 	return merged.sort((a, b) => a.createdAt.getTime() - b.createdAt.getTime())
 }
 
+/** With those posted here: a saved one in its place, one still on its way last, and none twice. */
+export function withSent(loaded: readonly Comment[], sent: readonly SentComment[]): Comment[] {
+	const inState = (state: SentComment['state']) => sent.filter(c => c.state === state).map(c => c.comment)
+	const saved = mergeComments(inState('saved'), loaded)
+	return [...saved, ...inState('sending').filter(c => !saved.some(s => s.id === c.id))]
+}
+
 /** The open story's comments, loaded when its card opens and again whenever the live board counts more. */
 export function useComments({
 	storyId,
 	initial,
+	sent,
 	count,
 	paused,
 }: {
 	storyId: string
 	initial: Comment[] | undefined
+	/** Posted here, saved or not */
+	sent: readonly SentComment[]
 	/** How many the board says there are */
 	count: number
 	paused: boolean
 }) {
 	const { projectId } = useParams()
 	const fetcher = useFetcher<CommentsData>()
-	const [comments, setComments] = useState<Comment[] | null>(initial ?? null)
-	const add = (loaded: readonly Comment[]) => setComments(shown => mergeComments(shown ?? [], loaded))
+	const [loaded, setComments] = useState<Comment[] | null>(initial ?? null)
+	const comments = useMemo(
+		() =>
+			loaded &&
+			withSent(
+				loaded,
+				sent.filter(c => c.state === 'saved'),
+			),
+		[loaded, sent],
+	)
+	const add = (more: readonly Comment[]) => setComments(shown => mergeComments(shown ?? [], more))
 
 	const url = `/tracker/${projectId}/comments?story=${encodeURIComponent(storyId)}`
 	const { state, data } = fetcher
@@ -67,9 +87,12 @@ export function useComments({
 	}, [failed, data, paused, comments === null, url])
 
 	return {
+		/** What the server has said so far; null until it answers */
 		comments,
 		add,
 		failed: failed && state === 'idle' && comments === null,
 		retry: () => void load.current(url),
+		/** Asks again what was saved */
+		refresh: () => void load.current(`${url}&refresh`),
 	}
 }

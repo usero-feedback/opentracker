@@ -7,6 +7,10 @@ Shipped something people will notice? Add a line under today's date, newest date
 - What they can do now, or what stopped going wrong. One line, no code words, only once it's live.
 -->
 
+## 2026-12-25
+
+- A comment shows the moment you post it. If it can't be saved, its text goes back in the box.
+
 ## 2026-12-24
 
 - Close a story you won't do, alone or with a comment saying why. Search still finds it, and you can reopen it.

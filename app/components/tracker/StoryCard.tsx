@@ -25,6 +25,7 @@ import { usedPointerLast } from './keyboard-drag'
 import { useKeptFocus } from './open-fields'
 import { useDescriptionInView } from './use-description'
 import { fieldFetcherKey, useAutosaveField } from './use-autosave-field'
+import { useCommentCount, useCommentError } from './sent-comments'
 import { StartedBy } from './StartedBy'
 import type { Label, Story, StoryState } from './types'
 
@@ -163,6 +164,8 @@ export function StoryCard({
 	const readOnly = viewer.readOnly || to !== undefined
 	const meId = useBoardPeople().me?.userId ?? null
 	const { owners } = useShownOwners(story)
+	const commentCount = useCommentCount(story.id, story.commentCount)
+	const commentError = useCommentError(story.id)
 	// Keyed so a pending transition survives the card remounting in another group
 	const fetcher = useFetcher({ key: `story-${story.id}` })
 	const submittingRef = useRef(false)
@@ -333,7 +336,7 @@ export function StoryCard({
 						</div>
 					)}
 					{isRelease && <ReleaseDates projected={projectedDate} deadline={story.deadline} />}
-					{(story.labels.length > 0 || story.commentCount > 0 || story.tasks || blocked !== null) && (
+					{(story.labels.length > 0 || commentCount > 0 || commentError !== null || story.tasks || blocked !== null) && (
 						<div className='flex flex-wrap items-center gap-1 mt-1'>
 							{blocked !== null && (
 								<BlockedMark id={blockedId} text={blocked} by={blockedBy(blocking).join(', ')} isOpen={isExpanded} />
@@ -348,12 +351,13 @@ export function StoryCard({
 									{label.name}
 								</span>
 							))}
-							{story.commentCount > 0 && (
+							{commentCount > 0 && (
 								<span className='inline-flex items-center gap-0.5 text-[10px] text-slate-500 ml-1'>
 									<MessageSquare className='h-3 w-3' />
-									{story.commentCount}
+									{commentCount}
 								</span>
 							)}
+							{commentError !== null && <SaveMark status='error' error={commentError} field='Comment' className='ml-1' />}
 							{story.tasks && (
 								<span
 									className={cn(
