@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { toast } from '~/hooks/use-toast'
-import { onBoardAnswer, runBoardAction, savesSettled } from './board-action'
+import { holdSaves, onBoardAnswer, runBoardAction, savesSettled } from './board-action'
 import { jsonToFormData } from './deserialise'
 
 vi.mock('~/hooks/use-toast', () => ({ toast: vi.fn() }))
@@ -44,6 +44,19 @@ describe('runBoardAction', () => {
 		await Promise.all([slow, settled])
 		stop()
 		expect(order).toEqual(['heard', 'settled'])
+	})
+
+	it('counts a save that waits its turn, until it is let go, once', async () => {
+		const settled = vi.fn()
+		const [release, releaseOther] = [holdSaves(), holdSaves()]
+		void savesSettled().then(settled)
+		await runBoardAction(request('reorder'), async () => ({ success: true }))
+		release()
+		release()
+		await new Promise(resolve => setTimeout(resolve))
+		expect(settled).not.toHaveBeenCalled()
+		releaseOther()
+		await vi.waitFor(() => expect(settled).toHaveBeenCalledOnce())
 	})
 
 	it('shows a refusal once and lets the board reload', async () => {

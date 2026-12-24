@@ -70,7 +70,7 @@ import { asPerson, getLoginRedirectString } from '~/utils/session.server'
 import { storiesFor } from '~/utils/agent-presence'
 import { canEdit, canRunIntent } from '~/utils/board-access'
 import { copyLater } from '~/utils/copy-later'
-import { runBoardAction } from '~/utils/board-action'
+import { holdSaves, onBoardAnswer, runBoardAction } from '~/utils/board-action'
 import { didText, doingText, undoRefusalText, type UndoStep } from '~/utils/undo'
 import { deserialise, jsonToFormData, formDataToJson } from '~/utils/deserialise'
 import { epicDescriptionArg, epicNameArg, epicRankArg } from '~/utils/epics'
@@ -882,6 +882,7 @@ function usePendingTransitions() {
 interface PendingReorder extends Drop {
 	storyId: string
 }
+const Reordered = z.object({ type: z.literal('reorder'), storyId: z.string() })
 
 // A card scrolled to stops below the sticky iteration header, not under it
 const UNDER_HEADER = 'scroll-mt-9'
@@ -980,6 +981,24 @@ export default function Tracker() {
 	// Sent and not yet reloaded; a fetcher shows up in the list only a render or more after it is sent
 	const sentReorders = useRef<Map<string, PendingReorder>>(new Map())
 	const [landedReorders, setLandedReorders] = useState<PendingReorder[]>([])
+	// Every drag without an answer, the queued ones too, so Cmd+Z waits for the newest instead of undoing the one before
+	const heldReorders = useRef<Map<PendingReorder, () => void>>(new Map())
+	const releaseReorder = (move: PendingReorder | undefined) => {
+		if (!move) return
+		heldReorders.current.get(move)?.()
+		heldReorders.current.delete(move)
+	}
+	useEffect(() => {
+		const held = heldReorders.current
+		const stop = onBoardAnswer(json => {
+			const sent = Reordered.safeParse(json).data
+			if (sent) releaseReorder(sentReorders.current.get(sent.storyId))
+		})
+		return () => {
+			stop()
+			for (const move of held.keys()) releaseReorder(move)
+		}
+	}, [])
 	const sendReorder = useCallback(
 		(move: PendingReorder) => {
 			sentReorders.current.set(move.storyId, move)
@@ -988,6 +1007,8 @@ export default function Tracker() {
 				navigate: false,
 				fetcherKey: reorderFetcherKey(move.storyId),
 			}).finally(() => {
+				// Refused or never sent: nobody heard an answer
+				releaseReorder(move)
 				// In a transition, as the router's own updates are, so it never renders before the board that has the move
 				startTransition(() => setLandedReorders(prev => [...prev.filter(m => sentReorders.current.get(m.storyId) === m), move]))
 			})
@@ -1692,7 +1713,9 @@ export default function Tracker() {
 			return next.set(move.storyId, move)
 		})
 		// One move per story on the wire, so a quick second move can't land before the first
+		heldReorders.current.set(move, holdSaves())
 		if (isUnanswered(move.storyId)) {
+			releaseReorder(queuedReorders.current.get(move.storyId))
 			queuedReorders.current.set(move.storyId, move)
 		} else {
 			sendReorder(move)

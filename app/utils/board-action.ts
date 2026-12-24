@@ -30,6 +30,16 @@ export function onBoardAnswer(listener: AnswerListener): () => void {
 let running = 0
 const waiting = new Set<() => void>()
 
+/** Counts a save that waits its turn as on its way, until the returned function is called. */
+export function holdSaves(): () => void {
+	running++
+	let isHeld = true
+	return () => {
+		if (isHeld) saveEnded()
+		isHeld = false
+	}
+}
+
 /** Once no save is on its way and every listener has heard the last answer. */
 export function savesSettled(): Promise<void> {
 	return running === 0 ? Promise.resolve() : new Promise(resolve => waiting.add(resolve))

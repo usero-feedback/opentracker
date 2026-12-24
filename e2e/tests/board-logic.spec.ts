@@ -722,6 +722,29 @@ test.describe('Board logic', () => {
 		await expectColumn(page, 'icebox-column', ['A', 'B', 'C'])
 	})
 
+	test('Cmd+Z after two quick drags of the same card undoes the second, though it was still waiting for the first', async ({
+		page,
+	}) => {
+		for (const title of ['A', 'B', 'C']) await addStory(page, title)
+		let release = () => {}
+		const held = new Promise<void>(resolve => (release = resolve))
+		await page.route('**/tracker/*', async route => {
+			if ((route.request().postData() ?? '').includes('reorder')) await held
+			await route.fallback()
+		})
+		await drag(page, story(page, 'A'), story(page, 'C'), 'bottom', false)
+		await expectColumn(page, 'icebox-column', ['B', 'C', 'A'])
+		await drag(page, story(page, 'A'), story(page, 'B'), 'top', false)
+		await expectColumn(page, 'icebox-column', ['A', 'B', 'C'])
+		await page.keyboard.press('ControlOrMeta+z')
+		const undone = saved(page, 'undo')
+		release()
+		await undone
+		await expectColumn(page, 'icebox-column', ['B', 'C', 'A'])
+		await reload(page)
+		await expectColumn(page, 'icebox-column', ['B', 'C', 'A'])
+	})
+
 	for (const firstSave of ['is slow', 'fails'] as const) {
 		test(`a card dragged across and then again stays in its new column when the first save ${firstSave}`, async ({ page }) => {
 			test.setTimeout(60_000)
