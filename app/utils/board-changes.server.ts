@@ -29,12 +29,11 @@ export async function loadBoardChanges(
 	const [asked, waitingIds, labels] = await Promise.all([readHere(ids), storiesWaitingFor(prisma, projectId, ids), labelsRead])
 	const alsoChanged = waitingIds.filter(id => !ids.includes(id))
 	const hasAccepted = asked.some(row => row.state === 'accepted')
-	const [waiting, blockers, acceptedRows] = await Promise.all([
-		readHere(alsoChanged),
+	const [stories, blockers, acceptedRows] = await Promise.all([
+		readHere(alsoChanged).then(waiting => toListStories(prisma, [...asked, ...waiting], labelsRead)),
 		storyBlockers(prisma, [...asked.map(row => row.id), ...alsoChanged]),
 		hasAccepted ? trackerDb.getAcceptedPoints() : null,
 	])
-	const stories = await toListStories(prisma, [...asked, ...waiting], labelsRead)
 	const shown = await cardMaker(prisma, { projectId, project, access }, stories, blockers)
 
 	const now = new Date()

@@ -140,9 +140,9 @@ describe('trips to the database', () => {
 		['board with an epic open', [boardLoader], '/tracker/p1?epic=p1-epic0', true, [5, 33]],
 		['board on Done', [boardLoader], '/tracker/p1?view=done', true, [5, 23]],
 		// p1-s7 is a blocker, so p1-s1 comes with it; p1-s0 is accepted, so velocity does
-		['changed stories', [changedLoader], '/tracker/p1/changed?id=p1-s7', true, [6, 19]],
-		['changed stories for the public', [changedLoader], '/tracker/p1/changed?id=p1-s7', false, [7, 20]],
-		['an accepted story changed', [changedLoader], '/tracker/p1/changed?id=p1-s0', true, [6, 20]],
+		['changed stories', [changedLoader], '/tracker/p1/changed?id=p1-s7', true, [5, 16]],
+		['changed stories for the public', [changedLoader], '/tracker/p1/changed?id=p1-s7', false, [6, 16]],
+		['an accepted story changed', [changedLoader], '/tracker/p1/changed?id=p1-s0', true, [4, 14]],
 		['projects', [projectsLoader, rootLoader], '/tracker', true, [6, 21]],
 		['comments', [commentsLoader], '/tracker/p1/comments?story=p1-s1', true, [3, 9]],
 		['descriptions', [descriptionsLoader], '/tracker/p1/descriptions?story=p1-s1&story=p1-s2', true, [2, 4]],
