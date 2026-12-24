@@ -28,7 +28,7 @@ export function logErrorsInFull(): void {
 /** Writes to the log only, once console.error also goes to Sentry. */
 let writeToLog: ((...args: unknown[]) => void) | null = null
 
-/** Sends console.error to Sentry too. Once per isolate: wrapping on every render sent each error once per render so far. */
+/** Sends console.error to Sentry too. Once per isolate, however many requests ask. */
 export function forwardConsoleErrors(dsn: string): void {
 	if (writeToLog) return
 	const write = console.error

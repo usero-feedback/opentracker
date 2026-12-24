@@ -30,7 +30,8 @@ export function withStaticEngine(config: GetPrismaClientConfig): GetPrismaClient
 
 // `__internal.configOverride` is typed and validated by Prisma's runtime but left out of the generated options type.
 export function prismaClientOptions(adapter: DriverAdapter): Prisma.PrismaClientOptions {
-	const options = { adapter, __internal: { configOverride: withStaticEngine } }
+	// Minimal, so an error in the logs never quotes what was asked for, such as an email
+	const options = { adapter, errorFormat: 'minimal' as const, __internal: { configOverride: withStaticEngine } }
 	return options
 }
 

@@ -4,21 +4,14 @@ import type { AppLoadContext, EntryContext, HandleErrorFunction } from 'react-ro
 import { ServerRouter } from 'react-router'
 import { contextToBackendConfig } from '~/utils/backendConfig'
 import { describeError, errorToString, is404 } from '~/utils/errorToString'
-import { forwardConsoleErrors, logErrorsInFull, logOnly, pageOf, sendToSentry } from '~/utils/sentryUtils'
-
-logErrorsInFull()
+import { logOnly, pageOf, sendToSentry } from '~/utils/sentryUtils'
 
 export default async function handleRequest(
 	request: Request,
 	responseStatusCode: number,
 	responseHeaders: Headers,
 	routerContext: EntryContext,
-	loadContext: AppLoadContext,
 ) {
-	const backendConfig = contextToBackendConfig(loadContext)
-
-	if (backendConfig.sentryDsn) forwardConsoleErrors(backendConfig.sentryDsn)
-
 	let shellRendered = false
 	const userAgent = request.headers.get('user-agent')
 

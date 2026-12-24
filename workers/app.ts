@@ -4,8 +4,10 @@ import prismaEngineModule from '.prisma/client/query_engine_bg.wasm'
 import { flushProjectChanges } from '../app/live/notify.server'
 import { handleLiveSocket, liveSocketProjectId } from '../app/live/socket.server'
 import { refuseCrossSitePost } from '../app/utils/crossSite.server'
+import { get } from '../app/utils/frontendConfig'
 import { safeEnv } from '../app/utils/localEnv.server'
 import { startPrismaEngine } from '../app/utils/prismaEngine.server'
+import { forwardConsoleErrors, logErrorsInFull } from '../app/utils/sentryUtils'
 import { getUser } from '../app/utils/session.server'
 import { withSignedInHint } from '../app/utils/signedInHint'
 import { flushWebhooks } from '../app/webhooks/deliver.server'
@@ -26,6 +28,8 @@ declare module 'react-router' {
 
 export { BoardLive } from '../app/live/BoardLive'
 
+logErrorsInFull()
+
 // At startup, so no request owns Prisma's shared engine load: a cancelled one would break this isolate for good (docs/PRISMA-ENGINE-LOAD.md)
 if (prismaEngineModule) startPrismaEngine(PrismaClient, prismaEngineModule)
 
@@ -34,6 +38,8 @@ const requestHandler = createRequestHandler(() => import('virtual:react-router/s
 export default {
 	async fetch(request, workerEnv, ctx) {
 		const env = safeEnv(workerEnv, request, import.meta.env.DEV)
+		const sentryDsn = get('SENTRY_DSN', env)
+		if (sentryDsn) forwardConsoleErrors(sentryDsn)
 		const context = { cloudflare: { env, ctx }, liveChanges: new Set<string>(), webhookEvents: [] }
 		const liveProjectId = liveSocketProjectId(new URL(request.url).pathname)
 		if (liveProjectId !== null) return handleLiveSocket(request, context, liveProjectId)
