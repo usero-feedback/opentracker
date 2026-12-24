@@ -354,7 +354,14 @@ export function StoryCard({
 									{label.name}
 								</span>
 							))}
-							{waited !== null && <WaitingMark id={waitedId} days={waited} isRelease={isRelease} />}
+							{waited !== null && (
+								<WaitingMark
+									id={waitedId}
+									days={waited}
+									hasAccept={!readOnly && story.state === 'delivered'}
+									isRelease={isRelease}
+								/>
+							)}
 							{story.commentCount > 0 && (
 								<span className='inline-flex items-center gap-0.5 text-[10px] text-slate-500 ml-1'>
 									<MessageSquare className='h-3 w-3' />
