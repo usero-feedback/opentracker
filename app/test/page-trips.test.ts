@@ -172,7 +172,7 @@ describe('trips to the database', () => {
 	})
 
 	it.each<[string, Record<string, unknown>, [number, number]]>([
-		['undo a change of state', { type: 'transition', storyId: 'p1-s9', action: 'start' }, [6, 9]],
+		['undo a change of state', { type: 'transition', storyId: 'p1-s19', action: 'start' }, [6, 9]],
 		[
 			'undo a move',
 			{ type: 'reorder', storyId: 'p1-s14', column: 'icebox', from: 'icebox', above: ['p1-s20'], below: [], at: 30 },

@@ -7,7 +7,7 @@ import { UndoStepSchema, type UndoStep } from '~/utils/undo'
 import { UndoList, type UndoAnswer, type UndoState } from './undo-list'
 
 const Changed = z.object({ undo: UndoStepSchema })
-const Undo = z.object({ type: z.literal('undo'), moveId: z.string() })
+const Asked = z.object({ type: z.literal('undo'), moveId: z.string() })
 const Undone = z.object({ refused: z.string().nullable() })
 
 interface UndoEvents {
@@ -55,15 +55,15 @@ export function useUndo(projectId: string, events: UndoEvents): Undo {
 	useEffect(
 		() =>
 			onBoardAnswer((json, answer) => {
-				const undo = Undo.safeParse(json)
-				if (undo.success) {
-					const asked = sent.current
+				const asked = Asked.safeParse(json)
+				if (asked.success) {
+					const undoing = sent.current
 					const result = Undone.safeParse(answer)
-					if (asked?.step.id !== undo.data.moveId || !result.success) return
+					if (undoing?.step.id !== asked.data.moveId || !result.success) return
 					const { refused } = result.data
-					asked.answered(refused)
-					if (refused === null) latest.current.events.onUndone(asked.step)
-					else latest.current.events.onRefused(asked.step, refused)
+					undoing.answered(refused)
+					if (refused === null) latest.current.events.onUndone(undoing.step)
+					else latest.current.events.onRefused(undoing.step, refused)
 					return
 				}
 				const step = Changed.safeParse(answer).data?.undo
