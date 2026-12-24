@@ -204,7 +204,7 @@ export function StoryCard({
 		[setNodeRef, setActivatorNodeRef],
 	)
 
-	const loadDescription = useDescriptionInView(story, cardRef)
+	const loadDescription = useDescriptionInView(story, cardRef, isExpanded === true)
 
 	const [rejecting, setRejecting] = useState(false)
 	const proofUrl = story.state === 'finished' || story.state === 'delivered' ? story.proofUrl : null

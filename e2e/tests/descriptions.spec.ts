@@ -270,6 +270,8 @@ test.describe('A description that fails to load', () => {
 		await collapse(page).click()
 		expect(saves).toEqual([])
 		expect((await saved()).description).toBe('Second words')
+		// The closed card on screen asks for it again, and fails too
+		await page.waitForTimeout(500)
 
 		await story(page, 'Checkout').click()
 		await expect(retry).toBeVisible()

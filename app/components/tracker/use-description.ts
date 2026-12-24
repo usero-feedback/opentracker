@@ -54,12 +54,15 @@ export function useBoardDescriptions(projectId: string, opened: StoryDescription
 	return useMemo(() => ({ store, opened, watch }), [store, opened, watch])
 }
 
-/** Loads a card's description when it comes on screen; call what it returns when the card is pointed at or focused. */
-export function useDescriptionInView(story: Story, card: RefObject<Element | null>): () => void {
+/**
+ * Loads a card's description when it comes on screen; call what it returns when the card is pointed at or focused.
+ * Not while the story is open: that asks for itself, and says so when it fails.
+ */
+export function useDescriptionInView(story: Story, card: RefObject<Element | null>, isOpen: boolean): () => void {
 	const { store, watch } = useContext(DescriptionsContext)
 	const { id, version } = wantedOf(story)
 	// A story still being created isn't on the server yet
-	const isOff = watch === null || story.number === 0
+	const isOff = watch === null || isOpen || story.number === 0
 	useEffect(() => {
 		if (isOff || !card.current || savesData()) return
 		return watch(card.current, { id, version })
