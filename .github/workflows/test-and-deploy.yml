@@ -33,6 +33,8 @@ env:
 jobs:
   typecheck:
     name: Lint & Unit Test
+    # The push a merge makes already tests it
+    if: github.event.action != 'closed'
     runs-on: ubuntu-latest
     steps:
       - name: Checkout code
@@ -231,7 +233,8 @@ jobs:
     name: Deploy to Production
     needs: typecheck
     runs-on: ubuntu-latest
-    if: github.ref == 'refs/heads/main'
+    # Closing a merged pull request runs on main too, and deployed a second time
+    if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
 
     steps:
       - name: Checkout code
