@@ -1,48 +1,23 @@
 import type { PrismaClient } from '@prisma/client'
 import { epicProjections, planIterations, projectedDates, type EpicProjection } from './iteration-planning'
-import { computeVelocity, type IterationCalendar } from './iterations'
-import { CALENDAR_SELECT, countedPoints, projectCalendar } from './project-settings'
+import { countedPoints } from './project-settings'
 import { CURRENT_COLUMN_STATES, SETTLED_STATES } from './story-position'
-import { createTrackerDb, type StoryState, type StoryType } from './tracker-db.server'
-
-/** The velocity the board plans with: set by hand, else computed from the points accepted. */
-export function boardVelocity(
-	project: { velocity: number; velocityOverride: number | null; velocityWindow: number },
-	accepted: ReadonlyArray<{ points: number | null; acceptedAt: Date }>,
-	calendar: IterationCalendar,
-	now: Date,
-): { computed: number; velocity: number } {
-	const computed = computeVelocity(accepted, {
-		calendar,
-		now,
-		initialVelocity: project.velocity,
-		window: project.velocityWindow,
-	})
-	return { computed, velocity: project.velocityOverride ?? computed }
-}
+import type { StoryState, StoryType } from './tracker-db.server'
+import { recentAccepts, VELOCITY_PROJECT_SELECT } from './velocity.server'
 
 /** What planIterations needs to split Current and Backlog as the board does. */
 export async function loadPlan(prisma: PrismaClient, projectId: string) {
-	const [project, rows, acceptedRows] = await Promise.all([
-		prisma.project.findUniqueOrThrow({
-			where: { id: projectId },
-			select: {
-				velocity: true,
-				velocityOverride: true,
-				velocityWindow: true,
-				estimateBugsAndChores: true,
-				...CALENDAR_SELECT,
-			},
-		}),
+	const now = new Date()
+	const [[{ project, calendar, accepts, velocity }], rows] = await Promise.all([
+		// The project first, which costs a trip, to read only the accepts velocity and the current iteration count
+		prisma.project
+			.findUniqueOrThrow({ where: { id: projectId }, select: VELOCITY_PROJECT_SELECT })
+			.then(project => recentAccepts(prisma, [project], now)),
 		prisma.story.findMany({
 			where: { projectId, state: { in: [...CURRENT_COLUMN_STATES] } },
 			select: { id: true, number: true, position: true, type: true, state: true, points: true },
 		}),
-		createTrackerDb(prisma, projectId).getAcceptedPoints(),
 	])
-	const now = new Date()
-	const calendar = projectCalendar(project)
-	const accepted = acceptedRows.map(row => ({ ...row, points: countedPoints(row, project) }))
 	const stories = rows.map(row => ({
 		id: row.id,
 		number: row.number,
@@ -51,7 +26,7 @@ export async function loadPlan(prisma: PrismaClient, projectId: string) {
 		state: row.state as StoryState,
 		points: countedPoints(row, project),
 	}))
-	return { stories, accepted, options: { velocity: boardVelocity(project, accepted, calendar, now).velocity, calendar, now } }
+	return { stories, accepted: accepts, options: { velocity, calendar, now } }
 }
 
 /** The projected date of every story in Current and Backlog, by id. */

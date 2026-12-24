@@ -17,13 +17,6 @@ export interface Story extends Omit<StoredStory, 'description'> {
 /** A story whose description has loaded, so it can be edited. */
 export type DescribedStory = Story & { description: string }
 
-export interface VelocityDataPoint {
-	iteration: number
-	points: number
-	startDate: Date
-	endDate: Date
-}
-
 export interface TrackerLoaderData {
 	currentStories: Story[]
 	iceboxStories: Story[]
@@ -68,7 +61,8 @@ export interface TrackerLoaderData {
 		/** null for the public */
 		memberCount: number | null
 	}
-	velocityData: VelocityDataPoint[]
+	/** Always empty: the report's bars come from /burnup. A tab from before they did can't draw a board without it */
+	velocityData: never[]
 	/** The story named in ?story=, by number even when the link has its id */
 	linkedNumber: number | null
 	/** That story itself when none of the lists above has it: one accepted in an earlier iteration */

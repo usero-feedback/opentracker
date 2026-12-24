@@ -93,9 +93,10 @@ export function countingClient(
 	return { client, db: counted, count: () => statements.length, sent: () => statements, reset: () => (statements = []) }
 }
 
-/** A Prisma client over a test D1 that adds up the rows its reads go through, which is what D1 bills. */
-export function rowReadingClient(db: D1): { client: PrismaClient; rows: () => number } {
+/** A Prisma client over a test D1 that adds up the rows its reads go through, which is what D1 bills, and those they send back. */
+export function rowReadingClient(db: D1): { client: PrismaClient; db: D1; rows: () => number; returned: () => number } {
 	let rows = 0
+	let returned = 0
 	type Statement = ReturnType<D1['prepare']>
 	const counted = (statement: Statement): Statement =>
 		new Proxy(statement, {
@@ -105,8 +106,9 @@ export function rowReadingClient(db: D1): { client: PrismaClient; rows: () => nu
 				if (prop !== 'raw' || typeof value !== 'function') return typeof value === 'function' ? value.bind(obj) : value
 				return async (...args: unknown[]) => {
 					// raw leaves the count out, so the same read runs once more with it
-					const { meta } = await obj.all()
+					const { meta, results } = await obj.all()
 					rows += meta.rows_read
+					returned += results.length
 					return value.apply(obj, args)
 				}
 			},
@@ -118,5 +120,6 @@ export function rowReadingClient(db: D1): { client: PrismaClient; rows: () => nu
 			return typeof value === 'function' ? value.bind(obj) : value
 		},
 	})
-	return { client: new PrismaClient({ adapter: new PrismaD1(reading) }), rows: () => rows }
+	const client = new PrismaClient({ adapter: new PrismaD1(reading) })
+	return { client, db: reading, rows: () => rows, returned: () => returned }
 }

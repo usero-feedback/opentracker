@@ -126,15 +126,7 @@ import { screenReaderInstructions, storyAnnouncements } from '~/components/track
 import { boardKeyboardCodes, refocusMoved, useKeyboardDrag, useKeyboardDragCancel } from '~/components/tracker/keyboard-drag'
 import type { AddStoryDestination, Story, StoryState, TrackerLoaderData } from '~/components/tracker'
 import { acceptedThisIteration, epicProjections, planIterations, projectedDates } from '~/utils/iteration-planning'
-import {
-	acceptedPointsByIteration,
-	currentLength,
-	iterationEndDate,
-	iterationNumberAt,
-	iterationStartDate,
-	reportedIterations,
-	unclampedIterationAt,
-} from '~/utils/iterations'
+import { currentLength, iterationNumberAt, iterationStartDate, unclampedIterationAt } from '~/utils/iterations'
 import {
 	CALENDAR_SELECT,
 	countedPoints,
@@ -146,7 +138,7 @@ import {
 	scaleValues,
 } from '~/utils/project-settings'
 import { checkPoints, loadEstimateRules } from '~/utils/project-settings.server'
-import { boardVelocity } from '~/utils/projected-dates.server'
+import { boardVelocity, recentAccepts } from '~/utils/velocity.server'
 
 export const meta: MetaFunction<typeof loader> = ({ data }) => {
 	const projectName = data?.project?.name ?? 'Project'
@@ -220,18 +212,33 @@ export const loader = async ({ params, request, context }: LoaderFunctionArgs) =
 		const isThisIteration = (story: Pick<Story, 'acceptedAt' | 'updatedAt'>) =>
 			(story.acceptedAt ?? story.updatedAt) >= currentIterationStart
 		const labelsRead = trackerDb.getAllLabels()
-		const acceptedRead = trackerDb.getAcceptedPoints()
 		const doneLimit = readBoardUrl(url.search).doneLimit
-		// Done waits for the accept dates, to load only its newest iterations
-		const windowRead = wantsDone ? acceptedRead.then(rows => doneWindow(rows, { calendar, now, limit: doneLimit })) : null
+		// Done waits for every accept date, to load only its newest iterations. No other view reads them all
+		const everyAccept = wantsDone ? trackerDb.getAcceptedPoints().then(counted) : null
+		const windowRead = everyAccept?.then(rows => doneWindow(rows, { calendar, now, limit: doneLimit })) ?? null
 		// Each of these starts at once; a read added after them makes everyone wait for one more trip to the database
-		const [board, window, blockers, acceptedRows, labels, members, viewersTeamSize, epics, epicAccepted] = await Promise.all([
+		const [
+			board,
+			window,
+			blockers,
+			accepted,
+			doneCount,
+			{ computed: computedVelocity, velocity },
+			labels,
+			members,
+			viewersTeamSize,
+			epics,
+			epicAccepted,
+		] = await Promise.all([
 			windowRead
 				? windowRead.then(({ since, newest }) => trackerDb.getBoardStories(since, labelsRead, newest))
 				: trackerDb.getBoardStories(currentIterationStart, labelsRead),
 			windowRead,
 			projectBlockers(prisma, [projectId]),
-			acceptedRead,
+			everyAccept,
+			everyAccept?.then(rows => rows.length) ?? trackerDb.countAccepted(),
+			everyAccept?.then(rows => boardVelocity(project, rows, calendar, now)) ??
+				recentAccepts(prisma, [{ ...project, id: projectId }], now).then(([recent]) => recent),
 			labelsRead,
 			// The pickers' list: only people who can change owners get it
 			canEdit(access) ? listMembers(prisma, projectId) : [],
@@ -245,7 +252,7 @@ export const loader = async ({ params, request, context }: LoaderFunctionArgs) =
 		const stats = {
 			currentCount: currentStories.length,
 			iceboxCount: iceboxStories.length,
-			doneCount: acceptedRows.length,
+			doneCount,
 		}
 
 		const loaded = [...currentStories, ...iceboxStories, ...(doneStories ?? acceptedStories), ...epicAccepted]
@@ -254,26 +261,12 @@ export const loader = async ({ params, request, context }: LoaderFunctionArgs) =
 		const linked = listed ?? unlisted
 		const missingNumber = storyParam && 'number' in storyParam ? storyParam.number : null
 
-		const accepted = counted(acceptedRows)
-		const { computed: computedVelocity, velocity } = boardVelocity(project, accepted, calendar, now)
-
 		// A linked story from before the window shows alone, so its iteration needs its points too
 		const linkedDone = window && unlisted?.state === 'accepted' ? unlisted : null
 		const partial = [
 			window?.newest === undefined ? null : window.from,
 			linkedDone && unclampedIterationAt(calendar, linkedDone.acceptedAt ?? linkedDone.updatedAt),
 		].filter(n => n !== null)
-
-		// One bar per iteration from the first accept to the current one, empty iterations included
-		const byIteration = acceptedPointsByIteration(accepted, calendar)
-		const firstIteration = Math.min(currentIteration, ...byIteration.keys())
-		const reported = accepted.length > 0 ? reportedIterations(firstIteration, currentIteration) : []
-		const velocityData = reported.map(iteration => ({
-			iteration,
-			points: byIteration.get(iteration) ?? 0,
-			startDate: iterationStartDate(calendar, iteration),
-			endDate: iterationEndDate(calendar, iteration),
-		}))
 
 		if (project.pivotalIdsFrom !== null && access !== 'public') fillPivotalIdsLater(context, projectId)
 
@@ -294,7 +287,7 @@ export const loader = async ({ params, request, context }: LoaderFunctionArgs) =
 				limit: doneLimit,
 				from: window.from,
 				hidden: Math.max(0, window.hidden - (linkedDone ? 1 : 0)),
-				points: pointsOfIterations(accepted, calendar, partial),
+				points: pointsOfIterations(accepted ?? [], calendar, partial),
 			},
 			labels,
 			epics,
@@ -315,7 +308,7 @@ export const loader = async ({ params, request, context }: LoaderFunctionArgs) =
 				// The team's size is the team's business
 				memberCount: access === 'public' ? null : (viewersTeamSize ?? members.length),
 			},
-			velocityData,
+			velocityData: [],
 			linkedNumber: linked?.number ?? null,
 			openDescription: linked ? descriptionOf(linked) : null,
 			linkedStory: unlisted && unlisted.state !== 'closed' ? (shown([unlisted])[0] ?? null) : null,
@@ -903,7 +896,6 @@ export default function Tracker() {
 		epicAccepted,
 		stats,
 		project,
-		velocityData,
 		linkedNumber,
 		openDescription,
 		linkedStory,
@@ -2258,7 +2250,7 @@ export default function Tracker() {
 
 					{/* Velocity View Modal */}
 					<VelocityView
-						data={velocityData}
+						doneCount={stats.doneCount}
 						averageVelocity={project.computedVelocity}
 						velocityWindow={project.velocityWindow}
 						targetVelocity={velocity}

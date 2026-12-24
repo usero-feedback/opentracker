@@ -1,7 +1,7 @@
 import { isPublicArg, PROJECT_SELECT, projectIdArg, projectNameArg, requireProjectAccess, serializeProject } from '../access'
 import { defineTool } from '../types'
 import { projectChanged, revokeViewersLater } from '~/live/notify.server'
-import { projectVelocities } from '~/utils/overview.server'
+import { projectVelocities } from '~/utils/velocity.server'
 
 export const updateProject = defineTool({
 	name: 'update_project',
