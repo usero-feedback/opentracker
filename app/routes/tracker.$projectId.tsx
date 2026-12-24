@@ -71,7 +71,7 @@ import { storiesFor } from '~/utils/agent-presence'
 import { canEdit, canRunIntent } from '~/utils/board-access'
 import { copyLater } from '~/utils/copy-later'
 import { runBoardAction } from '~/utils/board-action'
-import { undoRefusalText, undoStepText, type UndoStep } from '~/utils/undo'
+import { didText, doingText, undoRefusalText, type UndoStep } from '~/utils/undo'
 import { deserialise, jsonToFormData, formDataToJson } from '~/utils/deserialise'
 import { epicDescriptionArg, epicNameArg, epicRankArg } from '~/utils/epics'
 import { createEpic, deleteEpic, listEpics, updateEpic } from '~/utils/epics.server'
@@ -1380,7 +1380,7 @@ export default function Tracker() {
 		onChange: step => {
 			dropUndoKey.current()
 			// Closing has its own message
-			if (step.to === 'accepted' || step.to === 'rejected') showUndoable(step, undoStepText(step))
+			if (step.to === 'accepted' || step.to === 'rejected') showUndoable(step, didText(step))
 		},
 		onUndone: step => {
 			// The board shows its own idea of these until it hears more
@@ -1421,8 +1421,8 @@ export default function Tracker() {
 			if (!card.contains(document.activeElement)) target?.focus({ preventScroll: true })
 		}
 		toast({
-			title: steps.length === 1 ? `Undone: ${undoStepText(last)}` : `Undone: ${steps.length} changes`,
-			description: <StoryLine>{steps.length === 1 ? last.title : steps.map(undoStepText).join(', ')}</StoryLine>,
+			title: steps.length === 1 ? `Undone: ${doingText(last)}` : `Undone: ${steps.length} changes`,
+			description: <StoryLine>{steps.length === 1 ? last.title : steps.map(doingText).join(', ')}</StoryLine>,
 			// From Done, My work or a search the story may be out of sight
 			action: card ? undefined : (
 				<ViewButton number={last.number} onView={() => latestOpenLinked.current({ number: last.number, state: last.from })} />

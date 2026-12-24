@@ -32,7 +32,7 @@ test.describe('Undo', () => {
 
 		await button(page, 'Two', 'Accept story').click()
 		await message(page, 'Accepted TR-2').getByRole('button', { name: 'Undo' }).click()
-		await expect(message(page, 'Undone: Accepted TR-2')).toContainText('Two')
+		await expect(message(page, 'Undone: accepting TR-2')).toContainText('Two')
 		await expect(button(page, 'Two', 'Accept story')).toBeVisible()
 		await expect(card(page, 'Two')).toBeFocused()
 		expect(await titles(page)).toEqual(before)
@@ -101,7 +101,7 @@ test.describe('Undo', () => {
 		await tab(/^Current \/ Backlog/).click()
 		await expect(button(page, 'Parked', 'Start story')).toBeEnabled()
 		await page.keyboard.press(UNDO)
-		await expect(message(page, 'Undone: Moved TR-2 to the backlog')).toContainText('Parked')
+		await expect(message(page, 'Undone: moving TR-2 to the backlog')).toContainText('Parked')
 		await expect(button(page, 'Parked', 'To backlog')).toBeInViewport()
 
 		await tab(/^Current \/ Backlog/).click()
@@ -122,7 +122,7 @@ test.describe('Undo', () => {
 		await page.locator('button:visible').filter({ hasText: /^Done/ }).click()
 		await expect(card(page, 'One')).toBeVisible()
 		await page.keyboard.press(UNDO)
-		await message(page, 'Undone: Accepted TR-1').getByRole('button', { name: 'View' }).click()
+		await message(page, 'Undone: accepting TR-1').getByRole('button', { name: 'View' }).click()
 		await expect(button(page, 'One', 'Accept story')).toBeVisible()
 	})
 
@@ -144,7 +144,7 @@ test.describe('Undo', () => {
 		await expect(accepted.getByRole('button', { name: 'Undo' })).toBeFocused()
 		await page.waitForTimeout(10_500)
 		await page.keyboard.press('Enter')
-		await expect(message(page, 'Undone: Accepted TR-1')).toBeVisible()
+		await expect(message(page, 'Undone: accepting TR-1')).toBeVisible()
 		await expect(card(page, 'One')).toBeFocused()
 		await expect(message(page, 'Undone')).toHaveCount(0, { timeout: 8000 })
 	})

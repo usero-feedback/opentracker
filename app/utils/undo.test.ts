@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { StoryState } from './tracker-db.server'
-import { readMoves, sealedMoves, storeMoves, UNDO_MAX, undoStepText, withMove, type StoryMoveRecord } from './undo'
+import { didText, doingText, readMoves, sealedMoves, storeMoves, UNDO_MAX, withMove, type StoryMoveRecord } from './undo'
 
 const move = (id: string, position = 1): StoryMoveRecord => ({
 	id,
@@ -39,12 +39,15 @@ describe('stored moves', () => {
 	})
 })
 
-describe('undoStepText', () => {
-	it('says what was done', () => {
-		const text = (from: StoryState, to: StoryState) => undoStepText({ from, to, number: 12 })
-		expect(text('delivered', 'accepted')).toBe('Accepted TR-12')
-		expect(text('closed', 'unscheduled')).toBe('Reopened TR-12')
-		expect(text('unscheduled', 'unstarted')).toBe('Moved TR-12 to the backlog')
-		expect(text('started', 'started')).toBe('Moved TR-12')
+describe('didText and doingText', () => {
+	it('say what was done and undone', () => {
+		const text = (from: StoryState, to: StoryState) => {
+			const step = { from, to, number: 12 }
+			return [didText(step), doingText(step)]
+		}
+		expect(text('delivered', 'accepted')).toEqual(['Accepted TR-12', 'accepting TR-12'])
+		expect(text('closed', 'unscheduled')).toEqual(['Reopened TR-12', 'reopening TR-12'])
+		expect(text('unscheduled', 'unstarted')).toEqual(['Moved TR-12 to the backlog', 'moving TR-12 to the backlog'])
+		expect(text('started', 'started')).toEqual(['Moved TR-12', 'moving TR-12'])
 	})
 })

@@ -81,29 +81,34 @@ export const UndoStepSchema = z.object({
 })
 export type UndoStep = z.infer<typeof UndoStepSchema>
 
-/** What was done, as in "Accepted TR-12". */
-export function undoStepText({ from, to, number }: Pick<UndoStep, 'from' | 'to' | 'number'>): string {
-	const story = `TR-${number}`
-	if (from === to) return `Moved ${story}`
-	if (from === 'closed') return `Reopened ${story}`
-	switch (to) {
-		case 'unscheduled':
-			return `Moved ${story} to the icebox`
-		case 'unstarted':
-			return `Moved ${story} to the backlog`
-		case 'started':
-			return `Started ${story}`
-		case 'finished':
-			return `Finished ${story}`
-		case 'delivered':
-			return `Delivered ${story}`
-		case 'accepted':
-			return `Accepted ${story}`
-		case 'rejected':
-			return `Rejected ${story}`
-		case 'closed':
-			return `Closed ${story}`
-	}
+type Done = Pick<UndoStep, 'from' | 'to' | 'number'>
+
+const WORDS: Record<StoryState, { did: string; doing: string; to?: string }> = {
+	unscheduled: { did: 'Moved', doing: 'moving', to: ' to the icebox' },
+	unstarted: { did: 'Moved', doing: 'moving', to: ' to the backlog' },
+	started: { did: 'Started', doing: 'starting' },
+	finished: { did: 'Finished', doing: 'finishing' },
+	delivered: { did: 'Delivered', doing: 'delivering' },
+	accepted: { did: 'Accepted', doing: 'accepting' },
+	rejected: { did: 'Rejected', doing: 'rejecting' },
+	closed: { did: 'Closed', doing: 'closing' },
+}
+
+function wordsFor({ from, to }: Done): { did: string; doing: string; to?: string } {
+	if (from === to) return { did: 'Moved', doing: 'moving' }
+	return from === 'closed' ? { did: 'Reopened', doing: 'reopening' } : WORDS[to]
+}
+
+/** What was done: "Accepted TR-12". */
+export function didText(step: Done): string {
+	const { did, to = '' } = wordsFor(step)
+	return `${did} TR-${step.number}${to}`
+}
+
+/** What was undone: "accepting TR-12", as "Undone: Accepted TR-12" reads as if it is accepted. */
+export function doingText(step: Done): string {
+	const { doing, to = '' } = wordsFor(step)
+	return `${doing} TR-${step.number}${to}`
 }
 
 export type UndoRefusal = 'gone' | 'changed'
