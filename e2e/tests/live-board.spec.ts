@@ -1,4 +1,5 @@
 import { test, expect, type Browser, type Locator, type Page, type Request, type Route } from '@playwright/test'
+import { UNSAFE_decodeViaTurboStream as decode } from 'react-router'
 import { z } from 'zod'
 import {
 	boardActionSaved,
@@ -93,6 +94,37 @@ async function signedOutPage(browser: Browser) {
 }
 
 test.describe('Live board', () => {
+	// Boards still reload in full, so nothing on screen would show it if the numbers stopped working
+	test('every change has the next number and names its stories, and /changed answers with those alone', async ({ page }) => {
+		await signupFreshUser(page)
+		const projectId = await createProject(page, `Numbered ${Date.now()}`)
+		const key = await createApiKey(page)
+		const Changed = z.object({ type: z.literal('changed'), n: z.number(), stories: z.array(z.string()) })
+		const heard: Array<z.infer<typeof Changed>> = []
+		page.on('websocket', ws =>
+			ws.on('framereceived', ({ payload }) => {
+				if (ws.url().endsWith('/live') && payload !== 'pong') heard.push(Changed.parse(JSON.parse(String(payload))))
+			}),
+		)
+		await openBoard(page, projectId)
+		const first = await mcp(page, key, 'create_story', { projectId, title: 'The first' })
+		const second = await mcp(page, key, 'create_story', { projectId, title: 'The second' })
+		await expect.poll(() => heard.map(({ stories }) => stories), { timeout: 5_000 }).toEqual([[first], [second]])
+		expect(heard[1].n).toBe(heard[0].n + 1)
+
+		const route = 'routes/tracker.$projectId_.changed'
+		const query = new URLSearchParams({ id: second, _routes: route })
+		const answer = await page.request.get(`/tracker/${projectId}/changed.data?${query}`)
+		expect(answer.status()).toBe(200)
+		expect(answer.headers()['cache-control']).toBe('no-store')
+		const { body } = new Response(new Uint8Array(await answer.body()))
+		if (!body) throw new Error('No answer')
+		const { value } = await decode(body, globalThis)
+		const Story = z.object({ id: z.string(), title: z.string(), createdAt: z.date() })
+		const { data } = z.object({ [route]: z.object({ data: z.object({ iceboxStories: z.array(Story) }) }) }).parse(value)[route]
+		expect(data.iceboxStories).toMatchObject([{ id: second, title: 'The second' }])
+	})
+
 	test('a change on one board, or from an agent over MCP, shows on every open board without a reload', async ({
 		page,
 		browser,

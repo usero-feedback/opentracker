@@ -100,7 +100,7 @@ async function board(projectId: string, who: Who, search = ''): Promise<TrackerL
 
 async function ask(projectId: string, who: Who, ids: readonly string[], story?: string | number): Promise<BoardChanges> {
 	const query = new URLSearchParams([...ids.map(id => ['id', id]), ...(story === undefined ? [] : [['story', String(story)]])])
-	return (await loader({ request: request(`/tracker/${projectId}/changed?${query}`, who), params: { projectId }, context })).data
+	return loader({ request: request(`/tracker/${projectId}/changed?${query}`, who), params: { projectId }, context })
 }
 
 async function refused(projectId: string, who: Who, ids: readonly string[]) {

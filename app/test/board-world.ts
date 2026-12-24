@@ -569,7 +569,7 @@ export async function createWorld(prisma: PrismaClient, db: unknown, random: () 
 			if (story !== null) query.set('story', story)
 			const answer = await read(changedLoader, `/tracker/${projectId}/changed?${query}`, projectId, who, reading)
 			if (answer instanceof Response) throw new Error(`/changed answered ${answer.status}`)
-			return answer.data
+			return answer
 		},
 	}
 
