@@ -27,6 +27,7 @@ import { useKeptFocus } from './open-fields'
 import { useDescriptionInView } from './use-description'
 import { fieldFetcherKey, useAutosaveField } from './use-autosave-field'
 import { StartedBy } from './StartedBy'
+import { WaitingMark } from './WaitingMark'
 import type { Label, Story, StoryState } from './types'
 
 // Viewers see where a story is instead of the button that would move it on
@@ -210,6 +211,7 @@ export function StoryCard({
 	const [rejecting, setRejecting] = useState(false)
 	const proofUrl = isWaiting(story.state) ? story.proofUrl : null
 	const waited = story.waitedDays && isWaiting(story.state) ? waitedText(story.waitedDays) : null
+	const hasMarks = story.labels.length > 0 || story.commentCount > 0 || story.tasks !== null || waited !== null
 
 	const handleStateTransition = (action: string, reason = '') => {
 		// A double click lands both clicks before the disabled state renders
@@ -247,10 +249,12 @@ export function StoryCard({
 	const isRelease = story.type === 'release'
 	const startedById = useId()
 	const blockedId = useId()
+	const waitedId = useId()
 	const startedByAgent = story.state === 'started' && story.startedAt !== null && story.startedBy !== null
 	// A card is a button, so a screen reader reads only its name and what describes it
 	const describedBy = [
 		blocked !== null && to === undefined && blockedId,
+		waited !== null && to === undefined && waitedId,
 		startedByAgent && to === undefined && startedById,
 		dragAttributes?.['aria-describedby'],
 	]
@@ -335,7 +339,7 @@ export function StoryCard({
 						</div>
 					)}
 					{isRelease && <ReleaseDates projected={projectedDate} deadline={story.deadline} />}
-					{(story.labels.length > 0 || story.commentCount > 0 || story.tasks || blocked !== null) && (
+					{(hasMarks || blocked !== null) && (
 						<div className='flex flex-wrap items-center gap-1 mt-1'>
 							{blocked !== null && (
 								<BlockedMark id={blockedId} text={blocked} by={blockedBy(blocking).join(', ')} isOpen={isExpanded} />
@@ -350,6 +354,7 @@ export function StoryCard({
 									{label.name}
 								</span>
 							))}
+							{waited !== null && <WaitingMark id={waitedId} days={waited} isRelease={isRelease} />}
 							{story.commentCount > 0 && (
 								<span className='inline-flex items-center gap-0.5 text-[10px] text-slate-500 ml-1'>
 									<MessageSquare className='h-3 w-3' />
@@ -368,11 +373,6 @@ export function StoryCard({
 									{story.tasks.done}/{story.tasks.total}
 								</span>
 							)}
-						</div>
-					)}
-					{waited !== null && (
-						<div className='px-1 text-[11px] leading-4 text-slate-400' data-testid='waited'>
-							{waited}
 						</div>
 					)}
 					{story.state === 'started' && story.startedAt && story.startedBy && (
