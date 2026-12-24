@@ -1,5 +1,6 @@
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js'
 import { z } from 'zod'
+import { StoryBusyError } from '~/utils/tracker-db.server'
 import { checkToolCallRateLimit, MCP_TOOL_CALLS_PER_MINUTE } from './rateLimit'
 import { addComment } from './tools/addComment'
 import { createEpic } from './tools/createEpic'
@@ -77,6 +78,7 @@ async function runTool(tool: McpToolDefinition, args: Record<string, unknown>, c
 	try {
 		return await tool.handler(args, ctx)
 	} catch (error) {
+		if (error instanceof StoryBusyError) return { error: error.message }
 		// Expected failures come back as { error }; anything here is a bug or outage.
 		console.error(`[mcp] ${tool.name} threw`, error)
 		return { error: `${tool.name} failed unexpectedly. Try again; if it keeps failing, report the time of the call.` }

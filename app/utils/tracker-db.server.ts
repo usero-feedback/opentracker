@@ -134,7 +134,12 @@ function overwrite(story: StoredState, written: { [K in keyof StoredState]?: Sto
 
 // Each try reads the story again after someone else changed its state or place
 const STATE_ATTEMPTS = 5
-const BUSY = 'Someone else is changing this story. Try again.'
+/** Others kept changing the story, so its state and place stay theirs. The message is for whoever asked. */
+export class StoryBusyError extends Error {
+	constructor() {
+		super('Someone else is changing this story. Try again.')
+	}
+}
 
 const EVENT_SELECT = {
 	id: true,
@@ -1123,7 +1128,7 @@ export function createTrackerDb(
 				}
 				return true
 			}
-			throw new Error(BUSY)
+			throw new StoryBusyError()
 		},
 
 		/**
@@ -1155,7 +1160,7 @@ export function createTrackerDb(
 				await recordChanges(id, changes)
 				return { from: story, to }
 			}
-			throw new Error(BUSY)
+			throw new StoryBusyError()
 		},
 
 		/** Sets the proof link unless the story has one. */

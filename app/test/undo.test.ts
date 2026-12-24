@@ -1,8 +1,11 @@
+import { Client } from '@modelcontextprotocol/sdk/client/index.js'
+import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js'
 import type { PrismaClient } from '@prisma/client'
 import type { AppLoadContext } from 'react-router'
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest'
 import { z } from 'zod'
 import { resetToolCallRateLimit } from '~/mcp/rateLimit'
+import { buildMcpServer } from '~/mcp/registry'
 import { getStory } from '~/mcp/tools/getStory'
 import { listStories } from '~/mcp/tools/listStories'
 import { myWork } from '~/mcp/tools/myWork'
@@ -17,7 +20,7 @@ import { moveStory } from '~/utils/move-story.server'
 import { userActor } from '~/utils/story-events.server'
 import { columnOfState, compareCurrentOrder, type BoardColumn } from '~/utils/story-position'
 import type { StoryState } from '~/utils/tracker-db.server'
-import { UNDO_MAX, UndoStepSchema, type UndoStep } from '~/utils/undo'
+import { sealedMoves, UNDO_MAX, UndoStepSchema, type UndoStep } from '~/utils/undo'
 import { buildPayloads, storySnapshots } from '~/webhooks/payload.server'
 import { sessionCookie, testContext } from './context'
 import { countingClient, createTestDb } from './d1'
@@ -481,6 +484,25 @@ describe('undo after something else changed the story', () => {
 		expect(step.from).toBe('finished')
 		await undo(step)
 		expect(await row(id)).toMatchObject({ state: 'finished', finishedAt: expect.any(Date), acceptedAt: null })
+	})
+})
+
+describe('a story others keep changing', () => {
+	it('stays as it is, and tells an agent and the board to try again', async () => {
+		const id = await add(1, 'started')
+		const crowded = countingClient(test.db, async sql => {
+			if (/^UPDATE `main`.`Story`/.test(sql)) await prisma.story.update({ where: { id }, data: { recentMoves: sealedMoves() } })
+		})
+		const [ours, theirs] = InMemoryTransport.createLinkedPair()
+		const client = new Client({ name: 'test', version: '1' })
+		await Promise.all([buildMcpServer({ ...agent, prisma: crowded.client }).connect(ours), client.connect(theirs)])
+		const answer = await client.callTool({ name: 'update_story', arguments: { projectId, storyId: id, state: 'finished' } })
+		await client.close()
+		const text = 'Someone else is changing this story. Try again.'
+		expect(answer).toMatchObject({ isError: true, content: [{ type: 'text', text }] })
+		const body = { type: 'transition', storyId: id, action: 'finish' }
+		expect(await act(body, 'owner', projectId, testContext(crowded.db))).toEqual({ status: 500, error: text })
+		expect((await row(id)).state).toBe('started')
 	})
 })
 
