@@ -27,7 +27,7 @@ type ViewType = 'current' | 'icebox' | 'done' | 'mine' | 'epics'
 interface SidebarItemProps {
 	icon: typeof LayoutList
 	label: string
-	count?: number
+	count?: number | null
 	detail?: string
 	active?: boolean
 	onClick?: () => void
@@ -47,7 +47,7 @@ function SidebarItem({ icon: Icon, label, count, detail, active, onClick }: Side
 			{active && <span aria-hidden className='absolute inset-y-1.5 left-0 w-0.5 rounded-full bg-blue-400' />}
 			<Icon className='h-4 w-4 shrink-0' />
 			<span className='text-sm flex-1'>{label}</span>
-			{count !== undefined && <span className='text-xs text-slate-500'>{count}</span>}
+			{typeof count === 'number' && <span className='text-xs text-slate-500'>{count}</span>}
 			{detail && <span className='text-xs text-slate-500'>{detail}</span>}
 		</button>
 	)
@@ -58,10 +58,11 @@ interface SidebarProps {
 	activeView: ViewType
 	onViewChange: (view: ViewType) => void
 	onVelocityClick?: () => void
+	/** null while the board is opening, as with the counts below */
 	stats: {
 		iceboxCount: number
 		doneCount: number
-	}
+	} | null
 	onNavigate?: () => void // Called when navigating (to close mobile drawer)
 	isPublic?: boolean
 	/** Owners only */
@@ -75,9 +76,11 @@ interface SidebarProps {
 	exportPath?: string
 	onShortcutsClick?: () => void
 	/** Stories you own that aren't accepted; undefined hides My work (viewers and the public own nothing) */
-	myWorkCount?: number
+	myWorkCount?: number | null
 	/** undefined hides Epics: someone who can't add one, on a board with none */
-	epicCount?: number
+	epicCount?: number | null
+	/** Only the ways back to the projects work until the board is here */
+	opening?: boolean
 	className?: string
 }
 
@@ -112,6 +115,7 @@ export function Sidebar({
 	onShortcutsClick,
 	myWorkCount,
 	epicCount,
+	opening,
 	className,
 }: SidebarProps) {
 	const { readOnly, signedIn, onTeam } = useBoardViewer()
@@ -143,7 +147,7 @@ export function Sidebar({
 				) : (
 					<Link
 						to='/tracker?list'
-						className='flex items-center gap-2 text-sm text-slate-400 hover:text-slate-200 transition-colors group'
+						className='flex items-center gap-2 text-sm text-slate-400 hover:text-slate-200 active:text-blue-400 transition-colors group'
 					>
 						<FolderOpen className='h-4 w-4' />
 						<span className='truncate flex-1'>{projectName}</span>
@@ -159,7 +163,7 @@ export function Sidebar({
 			)}
 
 			{/* Navigation */}
-			<nav className='flex-1 p-2 space-y-0.5 overflow-y-auto'>
+			<nav inert={opening} className='flex-1 p-2 space-y-0.5 overflow-y-auto'>
 				{/* No count: the board holds the Icebox too, and each column shows its own */}
 				<SidebarItem
 					icon={LayoutList}
@@ -179,14 +183,14 @@ export function Sidebar({
 				<SidebarItem
 					icon={Archive}
 					label='Icebox'
-					count={stats.iceboxCount}
+					count={stats?.iceboxCount}
 					active={activeView === 'icebox'}
 					onClick={() => handleViewChange('icebox')}
 				/>
 				<SidebarItem
 					icon={CheckCircle2}
 					label='Done'
-					count={stats.doneCount}
+					count={stats?.doneCount}
 					active={activeView === 'done'}
 					onClick={() => handleViewChange('done')}
 				/>
@@ -250,6 +254,7 @@ export function Sidebar({
 			{onShortcutsClick && (
 				<button
 					type='button'
+					inert={opening}
 					onClick={onShortcutsClick}
 					className='hidden md:flex items-center justify-between gap-2 mx-2 mb-2 px-3 py-2 rounded-sm text-xs text-slate-500 hover:bg-slate-800 hover:text-slate-300 transition-colors'
 				>
@@ -258,7 +263,7 @@ export function Sidebar({
 				</button>
 			)}
 			{onTeam && (
-				<div className='p-2 border-t border-slate-800 space-y-0.5'>
+				<div inert={opening} className='p-2 border-t border-slate-800 space-y-0.5'>
 					<Link
 						to='/profile#api-keys'
 						className='w-full flex items-center gap-3 px-3 py-2 rounded-sm text-sm text-slate-400 transition-colors hover:bg-slate-800 hover:text-slate-200'

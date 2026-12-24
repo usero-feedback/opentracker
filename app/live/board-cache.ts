@@ -8,13 +8,69 @@ export function isPassing(error: unknown): boolean {
 	return !isRouteErrorResponse(error) || error.status >= 500 || error.status === 429
 }
 
-/** The board on screen, so a reload that fails can keep it. Only ever used in the browser. */
-export class BoardCache<T> {
+/** How long a board loaded before its click may wait for it */
+const EARLY_MS = 5_000
+
+interface EarlyBoard<T> {
+	href: string
+	board: Promise<T | null>
+	landedAt: number | null
+	stop: AbortController
+}
+
+/** The board on screen, so a reload that fails can keep it, and one loading before its click. Only ever used in the browser. */
+export class BoardCache<T extends object> {
 	/** Loads started so far */
 	loads = 0
 	private shown: { projectId: string; board: T } | null = null
 	private failures = 0
 	private retryAt = 0
+	private early: EarlyBoard<T> | null = null
+	private openedEarly = new WeakSet<T>()
+
+	/** Loads a board that looks about to open, one at a time. A failure is silent: the click then loads as usual. */
+	prefetch(href: string, fetchBoard: (signal: AbortSignal) => Promise<T | null>): void {
+		if (this.early?.href === href && isFresh(this.early)) return
+		this.early?.stop.abort()
+		const stop = new AbortController()
+		const early: EarlyBoard<T> = {
+			href,
+			stop,
+			landedAt: null,
+			board: fetchBoard(stop.signal).then(
+				board => {
+					early.landedAt = Date.now()
+					// Nothing came: the next hover may try again
+					if (board === null && this.early === early) this.early = null
+					return board
+				},
+				() => {
+					if (this.early === early) this.early = null
+					return null
+				},
+			),
+		}
+		this.early = early
+	}
+
+	/** The board already loading for this address, once and only while it is fresh. */
+	async takeEarly(href: string): Promise<T | null> {
+		const early = this.early
+		this.early = null
+		if (early === null) return null
+		if (early.href !== href || !isFresh(early)) {
+			early.stop.abort()
+			return null
+		}
+		const board = await early.board
+		if (board !== null) this.openedEarly.add(board)
+		return board
+	}
+
+	/** Whether this board was read before its click, so a change since then may be missing from it. */
+	wasEarly(board: T): boolean {
+		return this.openedEarly.has(board)
+	}
 
 	show(projectId: string, board: T): void {
 		this.shown = { projectId, board }
@@ -56,5 +112,7 @@ export class BoardCache<T> {
 		this.retryAt = 0
 	}
 }
+
+const isFresh = ({ landedAt }: EarlyBoard<unknown>): boolean => landedAt === null || Date.now() - landedAt < EARLY_MS
 
 export const boardCache = new BoardCache<TrackerLoaderData>()

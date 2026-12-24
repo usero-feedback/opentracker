@@ -1,14 +1,17 @@
-import { OctagonX, Plus, Search } from 'lucide-react'
+import { OctagonX } from 'lucide-react'
 import { useState, useMemo } from 'react'
 import type { LoaderFunctionArgs, MetaFunction } from 'react-router'
 import { data, Link, redirect, useLoaderData } from 'react-router'
 import { BoardPeopleProvider } from '~/components/tracker/BoardAccess'
+import { BoardFrame } from '~/components/tracker/BoardFrame'
 import { MyWorkSection } from '~/components/tracker/MyWorkView'
+import { Opening } from '~/components/tracker/Opening'
+import { ProjectsFrame } from '~/components/tracker/ProjectsFrame'
 import { StoryCard } from '~/components/tracker/StoryCard'
-import { TrackerHeader } from '~/components/tracker/TrackerHeader'
-import { Button } from '~/components/ui/button'
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '~/components/ui/card'
-import { Input } from '~/components/ui/input'
+import { useBoardPrefetch } from '~/hooks/use-board-prefetch'
+import { useOpening } from '~/hooks/use-opening'
+import { cn } from '~/lib/utils'
 import { isMemberRole } from '~/utils/board-access'
 import { getPrisma } from '~/utils/db.server'
 import { myWorkCards, projectStats, STATS_PROJECT_SELECT } from '~/utils/overview.server'
@@ -60,7 +63,7 @@ export const loader = async ({ request, context }: LoaderFunctionArgs) => {
 		prisma.projectMember.findMany({
 			where: { userId: claimedId ?? '' },
 			orderBy: { project: { updatedAt: 'desc' } },
-			select: { role: true, project: { select: { name: true, updatedAt: true, ...STATS_PROJECT_SELECT } } },
+			select: { role: true, project: { select: { name: true, updatedAt: true, isPublic: true, ...STATS_PROJECT_SELECT } } },
 		}),
 	])
 	const projects = memberships.flatMap(m => (isMemberRole(m.role) ? [{ ...m.project, role: m.role }] : []))
@@ -76,14 +79,18 @@ export const loader = async ({ request, context }: LoaderFunctionArgs) => {
 
 	const [stats, myWork] = await Promise.all([projectStats(prisma, projects), myWorkCards(prisma, user.id, projects)])
 	return data({
-		projects: projects.flatMap(({ id, name, role, updatedAt, iterationLength }) => {
+		projects: projects.flatMap(({ id, name, role, updatedAt, isPublic, iterationLength }) => {
 			const projectStats = stats.get(id)
-			return projectStats ? [{ id, name, role, updatedAt, iterationLength, stats: projectStats }] : []
+			return projectStats ? [{ id, name, role, updatedAt, isPublic, iterationLength, stats: projectStats }] : []
 		}),
 		myWork,
 		me: yourself(await asPerson(user, context)),
 	})
 }
+
+// Outlines a pressed story over its card
+const PRESSED =
+	'relative after:pointer-events-none after:absolute after:inset-0 after:hidden after:ring-2 after:ring-inset after:ring-blue-400 active:after:block'
 
 type ProjectGroup = 'recent' | 'thisMonth' | 'older'
 
@@ -115,6 +122,10 @@ function groupProjectsByRecency(projects: Array<{ updatedAt: Date }>): Map<Proje
 export default function TrackerIndex() {
 	const { projects, myWork, me } = useLoaderData<typeof loader>()
 	const [searchTerm, setSearchTerm] = useState('')
+	const prefetchOn = useBoardPrefetch()
+	const { to, late } = useOpening()
+	const openingHref = to && to.pathname + to.search
+	const opening = projects.find(project => to?.pathname === `/tracker/${project.id}`)
 
 	const filteredProjects = useMemo(() => {
 		if (!searchTerm.trim()) {
@@ -144,9 +155,16 @@ export default function TrackerIndex() {
 					{projectIndices.map(index => {
 						const project = filteredProjects[index]
 						const { stats } = project
+						const href = `/tracker/${project.id}`
 						return (
-							<Link key={project.id} to={`/tracker/${project.id}`} className='block'>
-								<Card className='hover:border-slate-600 transition-colors cursor-pointer h-full'>
+							<Link key={project.id} to={href} {...prefetchOn(href)} className='group block'>
+								<Card
+									className={cn(
+										'h-full cursor-pointer transition-colors duration-75',
+										'ring-blue-400 group-active:border-blue-400 group-active:ring-1',
+										openingHref === href ? 'border-blue-400 ring-1' : 'not-group-active:hover:border-slate-600',
+									)}
+								>
 									<CardHeader>
 										<div className='flex items-start justify-between gap-3'>
 											<CardTitle className='text-lg'>{project.name}</CardTitle>
@@ -196,92 +214,74 @@ export default function TrackerIndex() {
 	}
 
 	return (
-		<div className='min-h-screen bg-slate-950 text-slate-200'>
-			<TrackerHeader />
-			<div className='max-w-6xl mx-auto p-4 md:p-8'>
-				<div className='flex items-center justify-between mb-8'>
-					<div>
-						<h1 className='text-3xl font-bold mb-2'>Your Projects</h1>
-						<p className='text-slate-400'>Select a project to work on</p>
-					</div>
-					<Button variant='default' size='lg' asChild className='bg-blue-600 text-white hover:bg-blue-700'>
-						<Link to='/tracker/new'>
-							<Plus className='mr-2 h-4 w-4' />
-							New Project
-						</Link>
-					</Button>
-				</div>
-
-				<div className='mb-6'>
-					<div className='relative max-w-md'>
-						<Search className='absolute left-3 top-1/2 transform -translate-y-1/2 h-4 w-4 text-slate-400' />
-						<Input
-							type='text'
-							placeholder='Search projects...'
-							value={searchTerm}
-							onChange={e => setSearchTerm(e.target.value)}
-							className='pl-10 bg-slate-900 border-field text-slate-200 placeholder:text-slate-500'
-						/>
-					</div>
-				</div>
-
-				{filteredProjects.length === 0 ? (
-					<div className='text-center py-12'>
-						<p className='text-slate-400'>
-							{searchTerm.trim() ? `No projects found matching "${searchTerm}"` : 'No projects yet. Create one to get started.'}
-						</p>
-					</div>
-				) : (
-					<>
-						{renderProjectGroup('Recent', groupedProjectIndices.get('recent') ?? [])}
-						{renderProjectGroup('This Month', groupedProjectIndices.get('thisMonth') ?? [])}
-						{renderProjectGroup('Older', groupedProjectIndices.get('older') ?? [])}
-						{shownWork.length > 0 && (
-							<BoardPeopleProvider value={{ people: [], me }}>
-								<section aria-labelledby='my-work'>
-									<h2 id='my-work' className='text-xl font-semibold mb-4 text-slate-300'>
-										My work
-									</h2>
-									<div className='grid grid-cols-1 lg:grid-cols-2 items-start gap-4'>
-										{shownWork.map(({ project, count, hidden, groups }) => (
-											<section
-												key={project.id}
-												aria-label={project.name}
-												className='min-w-0 overflow-hidden rounded-xl border bg-slate-900/30'
-											>
-												<div className='flex items-center gap-2 bg-slate-900 px-3 py-2'>
-													<h3 className='truncate text-sm font-semibold text-slate-200'>{project.name}</h3>
-													<span className='text-xs tabular-nums text-slate-500'>{count}</span>
-												</div>
-												{groups.map(({ state, count, points, shown }) => (
-													<MyWorkSection key={state} state={state} count={count} points={points}>
-														{shown.map(story => (
-															<StoryCard
-																key={story.id}
-																story={story}
-																tasks={story.tasks}
-																to={`/tracker/${project.id}?story=${story.number}`}
-															/>
-														))}
-													</MyWorkSection>
-												))}
-												{hidden > 0 && (
-													<Link
-														to={`/tracker/${project.id}`}
-														className='block px-3 py-2 text-xs text-slate-400 hover:bg-slate-800/60 hover:text-slate-200 transition-colors'
-													>
-														{hidden} more on the board
-													</Link>
-												)}
-											</section>
-										))}
-									</div>
-								</section>
-							</BoardPeopleProvider>
-						)}
-					</>
-				)}
+		<>
+			{/* Kept under the frame, so going back to it finds it as it was */}
+			<div inert={opening !== undefined && late}>
+				<ProjectsFrame searchTerm={searchTerm} onSearch={setSearchTerm}>
+					{filteredProjects.length === 0 ? (
+						<div className='text-center py-12'>
+							<p className='text-slate-400'>
+								{searchTerm.trim() ? `No projects found matching "${searchTerm}"` : 'No projects yet. Create one to get started.'}
+							</p>
+						</div>
+					) : (
+						<>
+							{renderProjectGroup('Recent', groupedProjectIndices.get('recent') ?? [])}
+							{renderProjectGroup('This Month', groupedProjectIndices.get('thisMonth') ?? [])}
+							{renderProjectGroup('Older', groupedProjectIndices.get('older') ?? [])}
+							{shownWork.length > 0 && (
+								<BoardPeopleProvider value={{ people: [], me }}>
+									<section aria-labelledby='my-work'>
+										<h2 id='my-work' className='text-xl font-semibold mb-4 text-slate-300'>
+											My work
+										</h2>
+										<div className='grid grid-cols-1 lg:grid-cols-2 items-start gap-4'>
+											{shownWork.map(({ project, count, hidden, groups }) => (
+												<section
+													key={project.id}
+													aria-label={project.name}
+													className='min-w-0 overflow-hidden rounded-xl border bg-slate-900/30'
+												>
+													<div className='flex items-center gap-2 bg-slate-900 px-3 py-2'>
+														<h3 className='truncate text-sm font-semibold text-slate-200'>{project.name}</h3>
+														<span className='text-xs tabular-nums text-slate-500'>{count}</span>
+													</div>
+													{groups.map(({ state, count, points, shown }) => (
+														<MyWorkSection key={state} state={state} count={count} points={points}>
+															{shown.map(story => {
+																const href = `/tracker/${project.id}?story=${story.number}`
+																return (
+																	<div
+																		key={story.id}
+																		{...prefetchOn(href)}
+																		className={cn(PRESSED, openingHref === href && 'after:block')}
+																	>
+																		<StoryCard story={story} tasks={story.tasks} to={href} />
+																	</div>
+																)
+															})}
+														</MyWorkSection>
+													))}
+													{hidden > 0 && (
+														<Link
+															to={`/tracker/${project.id}`}
+															{...prefetchOn(`/tracker/${project.id}`)}
+															className='block px-3 py-2 text-xs text-slate-400 hover:bg-slate-800/60 hover:text-slate-200 active:text-blue-400 transition-colors'
+														>
+															{hidden} more on the board
+														</Link>
+													)}
+												</section>
+											))}
+										</div>
+									</section>
+								</BoardPeopleProvider>
+							)}
+						</>
+					)}
+				</ProjectsFrame>
 			</div>
-		</div>
+			<Opening name={opening?.name ?? null} frame={opening && late && <BoardFrame project={opening} />} />
+		</>
 	)
 }

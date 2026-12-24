@@ -7,6 +7,10 @@ Shipped something people will notice? Add a line under today's date, newest date
 - What they can do now, or what stopped going wrong. One line, no code words, only once it's live.
 -->
 
+## 2026-12-24
+
+- Boards open in under half a second instead of about 1.6, and show at once that they're opening.
+
 ## 2026-12-23
 
 - Set the name your team sees, on your profile page. History and comments now say whose agent it was as well.

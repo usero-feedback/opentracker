@@ -50,6 +50,9 @@ export const shouldRevalidate = ({
 }: ShouldRevalidateFunctionArgs) => {
 	// Nothing was saved. React Router's own default says so too, but not to a route with this export
 	if (actionStatus !== undefined && actionStatus >= 400) return false
+	// Nor does going between the projects page and a board, which would wait for the answer
+	const isTracker = (url: URL) => /^\/tracker(\/[^/]+)?$/.test(url.pathname)
+	if (formAction === undefined && isTracker(currentUrl) && isTracker(nextUrl)) return false
 	const onBoard = /^\/tracker\/[^/]+$/.test(currentUrl.pathname) && currentUrl.pathname === nextUrl.pathname
 	const bySelf = formAction === undefined || new URL(formAction, currentUrl).pathname === currentUrl.pathname
 	return onBoard && bySelf ? false : defaultShouldRevalidate

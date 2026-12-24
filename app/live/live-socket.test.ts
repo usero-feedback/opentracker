@@ -57,6 +57,14 @@ describe('connectLive', () => {
 		expect(onChanged).toHaveBeenCalledTimes(1)
 	})
 
+	it('catches up on the first open when the board was loaded before it, once', () => {
+		const onChanged = vi.fn()
+		connectLive('ws://board/live', onChanged, { missed: true })
+		expect(onChanged).not.toHaveBeenCalled()
+		latest().open()
+		expect(onChanged).toHaveBeenCalledTimes(1)
+	})
+
 	it('replaces a socket that still reports OPEN, then catches up once the new one opens', () => {
 		const onChanged = vi.fn()
 		const live = connectLive('ws://board/live', onChanged)
