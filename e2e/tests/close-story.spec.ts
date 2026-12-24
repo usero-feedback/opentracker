@@ -209,6 +209,23 @@ test.describe('Closing a story', () => {
 		})
 	}
 
+	test('on a slow computer the card still goes at once, with its message', async ({ page, browserName }) => {
+		test.skip(browserName !== 'chromium', 'only Chromium can slow the processor down')
+		test.setTimeout(90_000)
+		const { projectId, create } = await setup(page)
+		for (const title of ['One', 'Two', 'Three']) await create(title, { state: 'unstarted' })
+		await openBoard(page, projectId)
+		const cdp = await page.context().newCDPSession(page)
+		await cdp.send('Emulation.setCPUThrottlingRate', { rate: 6 })
+		for (const [i, title] of ['One', 'Two', 'Three'].entries()) {
+			await card(page, title).getByText(title, { exact: true }).click()
+			await boxIn(page, title).fill('Not doing this')
+			await button(page, title, 'Close with comment').click()
+			await expect(closedToast(page, i + 1)).toBeVisible()
+			await expect(card(page, title)).toHaveCount(0)
+		}
+	})
+
 	test('a deleted story stays gone too when opening the next card drops the reload', async ({ page }) => {
 		const { projectId, create } = await setup(page)
 		await create('Dark mode', { state: 'unstarted' })

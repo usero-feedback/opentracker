@@ -239,6 +239,7 @@ describe('stories by id', () => {
 					number: 1,
 					title: 'Charge tax',
 					state: 'started',
+					acceptedAt: null,
 					url: `http://localhost/tracker/${open}?story=1`,
 				},
 			],
@@ -246,6 +247,17 @@ describe('stories by id', () => {
 		for (const who of ROLES) expect(await ask(who, id), who).toEqual({ status: 200, body: found })
 		expect(await ask('stranger', id)).toEqual({ status: 200, body: { stories: [] } })
 		expect((await ask(null, id)).status).toBe(401)
+	})
+
+	it('say when a story was accepted, until it is sent back', async () => {
+		const id = await file({ title: 'Charge tax' })
+		const before = Date.now()
+		okOf(await runTool(updateStory, { projectId, storyId: id, state: 'accepted' }, agent))
+		const Accepted = z.object({ stories: z.tuple([z.object({ state: z.literal('accepted'), acceptedAt: z.iso.datetime() })]) })
+		const [story] = Accepted.parse((await ask('viewer', id)).body).stories
+		expect(Date.parse(story.acceptedAt)).toBeGreaterThanOrEqual(before - 1000)
+		okOf(await runTool(updateStory, { projectId, storyId: id, state: 'rejected' }, agent))
+		expect((await ask('viewer', id)).body).toMatchObject({ stories: [{ state: 'rejected', acceptedAt: null }] })
 	})
 
 	it('follow a story to another project under the same id', async () => {

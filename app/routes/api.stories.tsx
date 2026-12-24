@@ -20,12 +20,15 @@ export async function loader({ request, context }: LoaderFunctionArgs) {
 		const { ids } = Query.parse(queryOf(request))
 		const found = await getPrisma({ context }).story.findMany({
 			where: { id: { in: ids }, project: { members: { some: { userId: user.id } } } },
-			select: { id: true, projectId: true, number: true, title: true, state: true },
+			select: { id: true, projectId: true, number: true, title: true, state: true, acceptedAt: true },
 		})
 		const { origin } = new URL(request.url)
-		return data({
-			stories: found.map(story => ({ ...story, url: `${origin}/tracker/${story.projectId}?story=${story.number}` })),
-		})
+		const stories = found.map(({ acceptedAt, ...story }) => ({
+			...story,
+			acceptedAt: story.state === 'accepted' ? (acceptedAt?.toISOString() ?? null) : null,
+			url: `${origin}/tracker/${story.projectId}?story=${story.number}`,
+		}))
+		return data({ stories })
 	} catch (error) {
 		// 401 and 429 from the auth helper are already the intended response
 		if (error instanceof Response) throw error
