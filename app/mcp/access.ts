@@ -197,7 +197,7 @@ export function serializeStory(ctx: McpContext, project: StoryProject, story: St
 		ownerNames: story.owners.flatMap(o => (o.name === null ? [] : [o.name])),
 		proofUrl: story.proofUrl,
 		// Every caller loads at least the "Rejected: " comments of a rejected story
-		rejectionReason: story.state === 'rejected' ? latestRejectionReason(story.comments ?? []) : null,
+		rejectionReason: story.state === 'rejected' ? latestRejectionReason(story.comments ?? [], story.rejectedAt) : null,
 		labels: story.labels.map(l => l.name),
 		commentCount: story.commentCount,
 		...(includeComments

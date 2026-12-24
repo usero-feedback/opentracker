@@ -8,11 +8,12 @@ import { daysWaited } from './waiting'
 const NOT_SENT = 'Reload this page to see this description.'
 
 /** A story as pages get it: its tasks and its days of waiting counted, its description left behind. */
-export function boardStory<T extends { description: string; finishedAt: Date | null }>(
+export function boardStory<T extends { description: string; finishedAt: Date | null; rejectedAt?: Date | null }>(
 	story: T,
 ): Omit<T, 'description'> & { tasks: TaskProgress | null; waitedDays: number | null } {
 	const waitedDays = daysWaited(story.finishedAt, new Date())
-	return { ...story, description: NOT_SENT, tasks: taskProgress(story.description), waitedDays }
+	// Only agents are told the reason of a reject, so no page needs its time
+	return { ...story, description: NOT_SENT, rejectedAt: undefined, tasks: taskProgress(story.description), waitedDays }
 }
 
 /** The text boardStory leaves behind. */

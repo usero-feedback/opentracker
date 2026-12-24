@@ -84,7 +84,7 @@ export async function moveStory(
 		prisma.project.findUniqueOrThrow({ where: { id: fromProjectId }, select: { name: true } }),
 		prisma.story.findUniqueOrThrow({
 			where: { id: storyId },
-			select: { startedAt: true, startedByKeyId: true, finishedAt: true },
+			select: { startedAt: true, startedByKeyId: true, finishedAt: true, rejectedAt: true },
 		}),
 		storiesWaitingFor(prisma, fromProjectId, storyId),
 	])

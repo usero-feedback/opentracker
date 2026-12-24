@@ -243,7 +243,8 @@ export const nextStory = defineTool({
 					story: {
 						...serializeStory(ctx, access.project, newestFirst, true),
 						// Still the review note once claiming has moved it to started
-						rejectionReason: candidate.state === 'rejected' ? latestRejectionReason(newestFirst.comments) : null,
+						rejectionReason:
+							candidate.state === 'rejected' ? latestRejectionReason(newestFirst.comments, story.rejectedAt) : null,
 					},
 					previousState: candidate.state,
 					started: args.start,

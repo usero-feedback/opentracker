@@ -3,9 +3,13 @@ import type { AppLoadContext } from 'react-router'
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest'
 import { z } from 'zod'
 import { resetToolCallRateLimit } from '~/mcp/rateLimit'
+import { getStory } from '~/mcp/tools/getStory'
+import { listStories } from '~/mcp/tools/listStories'
+import { myWork } from '~/mcp/tools/myWork'
+import { nextStory } from '~/mcp/tools/nextStory'
 import { reorderStory } from '~/mcp/tools/reorderStory'
 import { updateStory } from '~/mcp/tools/updateStory'
-import type { McpContext } from '~/mcp/types'
+import type { McpContext, McpToolDefinition } from '~/mcp/types'
 import { action } from '~/routes/tracker.$projectId'
 import { loader as burnupLoader } from '~/routes/tracker.$projectId_.burnup'
 import { jsonToFormData } from '~/utils/deserialise'
@@ -258,6 +262,49 @@ describe('what an undo leaves alone', () => {
 		expect(await row(id)).toMatchObject({ state: 'delivered', title: 'Renamed', description: 'Say more', points: 2 })
 		expect((await ownersOf(id)).map(o => o.userId)).toEqual([users.member.id])
 		expect(await commentsOn(id)).toEqual(['Rejected: Wrong total'])
+	})
+
+	it('gives agents the reason of the reject that stands, never of one undone or of an earlier round', async () => {
+		const id = await add(1, 'delivered')
+		await prisma.storyOwner.create({ data: { storyId: id, userId: users.owner.id } })
+		const reasons = async () => {
+			const One = z.object({ id: z.literal(id), rejectionReason: z.string().nullable() })
+			const inList = async (tool: McpToolDefinition, args: Record<string, unknown>) => {
+				const { stories } = z.object({ stories: z.array(z.unknown()) }).parse(okOf(await runTool(tool, args, agent)))
+				return stories.find(s => One.safeParse(s).success)
+			}
+			const told = [
+				okOf(await runTool(getStory, { projectId, storyId: id }, agent)),
+				await inList(listStories, { projectId }),
+				await inList(myWork, {}),
+				okOf(await runTool(nextStory, { projectId, start: false }, agent)).story,
+			]
+			return told.map(s => One.parse(s).rejectionReason)
+		}
+		const reject = (reason?: string) => change({ type: 'transition', storyId: id, action: 'reject', reason })
+		const all = (reason: string | null) => [reason, reason, reason, reason]
+
+		await undo(await reject('Wrong story, sorry'))
+		await reject()
+		expect(await reasons()).toEqual(all(null))
+
+		await change({ type: 'update', storyId: id, state: 'delivered' })
+		await reject('Wrong total')
+		expect(await reasons()).toEqual(all('Wrong total'))
+		// Back to the same reject, by an undo or a revert
+		await undo(await change({ type: 'transition', storyId: id, action: 'restart' }))
+		expect(await reasons()).toEqual(all('Wrong total'))
+		await change({ type: 'transition', storyId: id, action: 'restart' })
+		const restart = await prisma.storyEvent.findFirstOrThrow({
+			where: { storyId: id, field: 'state', newValue: 'started' },
+			orderBy: { createdAt: 'desc' },
+		})
+		await change({ type: 'revert', eventId: restart.id })
+		expect(await reasons()).toEqual(all('Wrong total'))
+
+		await change({ type: 'update', storyId: id, state: 'delivered' })
+		await reject()
+		expect(await reasons()).toEqual(all(null))
 	})
 
 	it('takes back the owner a start added, and no other', async () => {

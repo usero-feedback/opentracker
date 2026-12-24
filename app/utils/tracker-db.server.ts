@@ -87,6 +87,7 @@ const STATE_SELECT = {
 	startedAt: true,
 	startedByKeyId: true,
 	finishedAt: true,
+	rejectedAt: true,
 	recentMoves: true,
 	updatedAt: true,
 } as const
@@ -109,6 +110,7 @@ const placeValues = (story: StoredState): StoryPlaceValues => ({
 	startedAt: story.startedAt,
 	startedByKeyId: story.startedByKeyId,
 	finishedAt: story.finishedAt,
+	rejectedAt: story.rejectedAt,
 })
 
 /** The story after a write, where undefined left a field alone. */
@@ -124,6 +126,7 @@ function overwrite(story: StoredState, written: { [K in keyof StoredState]?: Sto
 		startedAt: keep(written.startedAt, story.startedAt),
 		startedByKeyId: keep(written.startedByKeyId, story.startedByKeyId),
 		finishedAt: keep(written.finishedAt, story.finishedAt),
+		rejectedAt: keep(written.rejectedAt, story.rejectedAt),
 		recentMoves: keep(written.recentMoves, story.recentMoves),
 		updatedAt: keep(written.updatedAt, story.updatedAt),
 	}
@@ -228,6 +231,8 @@ export interface Story {
 	acceptedAt: Date | null
 	/** Since when it waits for review; null unless finished or delivered, and when nobody knows */
 	finishedAt: Date | null
+	/** When its last review ended in a reject, if that is known; pages aren't sent it */
+	rejectedAt?: Date | null
 	/** The typed note on why it is blocked; null when there is none. isBlocked says whether anything blocks it */
 	blockedReason: string | null
 	/** The stories it waits for, accepted ones too, by number; left out when there are none */
@@ -276,6 +281,10 @@ export function finishStamp(
 	if (isWaiting(before.state)) return undefined
 	return (isSettled(before.state) ? before.finishedAt : null) ?? now
 }
+
+/** When a review ended in a reject. Back to rejected from anywhere else, as by a revert, it is still the same reject. */
+const rejectStamp = (from: StoryState, to: StoryState | undefined, now: Date): Date | undefined =>
+	to === 'rejected' && (isWaiting(from) || from === 'accepted') ? now : undefined
 
 const waitingSince = ({ state, finishedAt }: Pick<StoryRow, 'state' | 'finishedAt'>) => (isWaiting(state) ? finishedAt : null)
 
@@ -363,6 +372,7 @@ function mapStory(record: Omit<ListRecord, 'projectId' | 'startedByKeyId'> & { c
 		deadline: record.deadline,
 		acceptedAt: record.acceptedAt,
 		finishedAt: waitingSince(record),
+		rejectedAt: record.rejectedAt,
 		blockedReason: record.blockedReason,
 		labels: record.labels.map(sl => sl.label),
 		comments: record.comments.map(c => mapComment(c, team)),
@@ -391,6 +401,7 @@ export interface StoryRow {
 	deadline: string | null
 	acceptedAt: Date | null
 	finishedAt: Date | null
+	rejectedAt: Date | null
 	blockedReason: string | null
 	startedAt: Date | null
 	proofUrl: string | null
@@ -429,6 +440,7 @@ function mapStoryWithoutComments(record: ListRecord, commentCount: number, team:
 		deadline: record.deadline,
 		acceptedAt: record.acceptedAt,
 		finishedAt: waitingSince(record),
+		rejectedAt: record.rejectedAt,
 		blockedReason: record.blockedReason,
 		labels: record.labels.map(sl => sl.label),
 		// comments is intentionally omitted - will be lazy-loaded when story is expanded
@@ -1089,6 +1101,7 @@ export function createTrackerDb(
 					acceptedAt,
 					...startStamp(fields.state, actorKeyId, now),
 					finishedAt: finishStamp(before, fields.state, now),
+					rejectedAt: rejectStamp(before.state, fields.state, now),
 					recentMoves: !isMove ? undefined : moves === null ? sealedMoves() : storeMoves(moves),
 				}
 				const result = await prisma.story.updateMany({

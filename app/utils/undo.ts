@@ -25,6 +25,7 @@ const PlaceSchema = z.object({
 	startedAt: time.nullable(),
 	startedByKeyId: z.string().nullable(),
 	finishedAt: time.nullable(),
+	rejectedAt: time.nullable(),
 })
 
 /** Everything a change of state or place writes. */
