@@ -11,6 +11,8 @@ Shipped something people will notice? Add a line under today's date, newest date
 
 - Close a story you won't do, alone or with a comment saying why. Search still finds it, and you can reopen it.
 - Boards open more than twice as fast, and show at once that they're opening.
+- A letter typed by accident on a story's State, Points or Type no longer changes it.
+- A deleted story no longer flashes back on the board.
 
 ## 2026-12-23
 
