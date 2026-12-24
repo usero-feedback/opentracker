@@ -140,7 +140,11 @@ test.describe('Closing a story', () => {
 		await openBoard(page, projectId, '?story=1')
 		await boxIn(page, 'Dark mode').fill('Half a thought')
 
-		await card(page, 'Dark mode').getByLabel('State', { exact: true }).focus()
+		const state = card(page, 'Dark mode').getByLabel('State', { exact: true })
+		await state.focus()
+		// Shut, the list takes a letter as a choice; not this one
+		await page.keyboard.type('cC')
+		await expect(state).toHaveText('Planned')
 		await page.keyboard.press('Enter')
 		await expect(page.getByRole('option').last()).toHaveText('Closed')
 		await page.keyboard.press('End')
