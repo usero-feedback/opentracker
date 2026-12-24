@@ -198,7 +198,8 @@ export function StoryHistory({
 	hasDescription,
 }: {
 	storyId: string
-	/** Until it is here, no change to it can be reverted */ hasDescription: boolean
+	/** Until the description is here, no change to it can be reverted */
+	hasDescription: boolean
 }) {
 	const { projectId } = useParams()
 	const [open, setOpen] = useState(false)

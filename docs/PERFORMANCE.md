@@ -37,3 +37,20 @@ Done adds its newest whole iterations holding at least 200 accepted stories, and
 10,000). `app/utils/done-window.ts` works out where to stop from the accept dates, which takes the extra trip. It cuts inside an iteration
 too big to send whole, but never the current one: the board counts its points from its stories, so every view sends all of those. Before
 this, Done sent every accepted story: 54 queries and 1.2 MB at 1,000 stories, 692 and 23 MB at 20,000.
+
+## Descriptions come after the board
+
+They were more than half of what a board sent, on every load and every live update. Now:
+
+- The board sends each story's task count in place of its description (`app/utils/board-story.ts`). The server still reads the text to
+  count from it; a stored count would need a column that every write and import keeps right.
+- `?story=` in the address adds that one story's description. A link shows it in the page itself, and as an open story is always in the
+  address, each live reload brings its text and its other fields from the same moment.
+- `/tracker/:projectId/descriptions?story=` answers for up to 50 stories (`app/live/descriptions.ts` asks). Cards on screen are gathered
+  into one or two requests, then those scrolled to, pointed at or focused. An opened story asks for itself at once. With Save-Data on,
+  only opened stories ask.
+- What is kept goes by story id and version, the story's `updatedAt`. Every write of a description has to move it, or boards go on
+  showing the old text; `app/test/descriptions.test.ts` checks the ones there are.
+- The editor, ticks and drafts are drawn only once the text is there (`StoryDescription.tsx`), and `useAutosaveField` takes a description
+  only from a story that has one. Never fill a missing description with `''` to please a type: it could be saved.
+- A tab left open over the deploy that brought this in shows "…" for a description until it is reloaded.

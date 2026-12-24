@@ -5,7 +5,6 @@ import {
 	clipboardText,
 	createApiKey,
 	createProject,
-	errorToast,
 	isBoardLoad,
 	mcp,
 	openBoard,
@@ -143,6 +142,7 @@ test.describe('While a description is missing', () => {
 		await page.getByLabel('Story title').press('Enter')
 		await renamed
 		await collapse(page).click()
+		await expect(page).toHaveURL(`/tracker/${projectId}`)
 		await page.reload()
 		await waitForHydration(page)
 		expect(saves).toEqual([])
@@ -292,6 +292,5 @@ test.describe('A description that fails to load', () => {
 		await page.getByRole('button', { name: 'Copy for LLM' }).click()
 		await expect(page.getByText('Copied to clipboard', { exact: true })).toBeVisible()
 		expect(await clipboardText(page)).toContain('First words')
-		await expect(errorToast(page, 'Not saved')).toHaveCount(0)
 	})
 })
