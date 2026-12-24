@@ -1,0 +1,96 @@
+import type { BoardChanges, LinkedFields, Story, TrackerLoaderData } from '~/components/tracker/types'
+import { readBoardUrl } from '~/utils/board-url'
+import { namesStory } from '~/utils/story-link'
+import { comparePosition } from '~/utils/story-position'
+
+const NO_LINK: LinkedFields = { linkedNumber: null, openDescription: null, linkedStory: null, closedStory: null }
+
+/** As the board loads them: newest first, and those without an accept date last. */
+function newestAcceptFirst(a: Story, b: Story): number {
+	if (a.acceptedAt === null || b.acceptedAt === null) {
+		if (a.acceptedAt !== b.acceptedAt) return a.acceptedAt === null ? 1 : -1
+		return b.updatedAt.getTime() - a.updatedAt.getTime()
+	}
+	return b.acceptedAt.getTime() - a.acceptedAt.getTime() || b.updatedAt.getTime() - a.updatedAt.getTime()
+}
+
+/** The card without any blocker that has left the project; the same card when it had none. */
+function withoutGone(story: Story, gone: ReadonlySet<string>): Story {
+	const stays = ({ id }: { id: string }) => !gone.has(id)
+	const { blockers = [], closedBlockers = [] } = story
+	if (blockers.every(stays) && closedBlockers.every(stays)) return story
+	const { blockers: _, closedBlockers: __, ...rest } = story
+	const open = blockers.filter(stays)
+	const closed = closedBlockers.filter(stays)
+	if (closed.length > 0) return { ...rest, blockers: open, closedBlockers: closed }
+	return open.length > 0 ? { ...rest, blockers: open } : rest
+}
+
+/** What the board at this address says of the story in ?story=; null when only the server can tell. */
+function linkedIn(
+	board: TrackerLoaderData,
+	{ linked, unlisted }: BoardChanges,
+	lists: readonly Story[],
+	link: ReturnType<typeof readBoardUrl>['story'],
+): LinkedFields | null {
+	if (link === null) return NO_LINK
+	if (linked && lists.concat(linked.linkedStory ?? [], linked.closedStory ?? []).some(namesStory(link))) return linked
+	const { openDescription = null, linkedStory, closedStory = null } = board
+	const listed = lists.find(namesStory(link))
+	if (listed) {
+		// Opened since the board loaded: its card asks for the description
+		return {
+			...NO_LINK,
+			linkedNumber: listed.number,
+			openDescription: openDescription?.id === listed.id ? openDescription : null,
+		}
+	}
+	const apart = linkedStory ?? closedStory
+	if (apart === null || !namesStory(link)(apart) || unlisted.includes(apart.id)) return null
+	return { linkedNumber: apart.number, openDescription, linkedStory, closedStory }
+}
+
+/**
+ * The board after these changes, as a full load of this address would give it, but for the epics' progress, which it can't work out.
+ * Null when only a full load will do. Lists are always new arrays, changed stories new objects, and every other story the same one:
+ * the page tells by that what changed.
+ */
+export function mergeBoard(board: TrackerLoaderData, changes: BoardChanges, search: string): TrackerLoaderData | null {
+	const { view, epicId, story: link } = readBoardUrl(search)
+	// These show accepted stories and progress that a board doesn't have
+	if (view === 'done' || view === 'epics' || epicId !== null) return null
+
+	const gone = new Set(changes.gone)
+	const listed = [changes.currentStories, changes.iceboxStories, changes.acceptedStories]
+	const replaced = new Set([...listed.flat().map(s => s.id), ...changes.unlisted, ...gone])
+	const isIn = (list: readonly Story[], id: string) => list.some(s => s.id === id)
+	// One it had as accepted no longer is, so velocity and Done counted it
+	if (board.acceptedStories.some(({ id }) => replaced.has(id) && !isIn(changes.acceptedStories, id))) return null
+	if (board.linkedStory && replaced.has(board.linkedStory.id) && !changes.unlisted.includes(board.linkedStory.id)) return null
+
+	const merged = (before: readonly Story[], now: readonly Story[], order: (a: Story, b: Story) => number) =>
+		[...before.filter(s => !replaced.has(s.id)).map(s => withoutGone(s, gone)), ...now].sort(order)
+	const currentStories = merged(board.currentStories, changes.currentStories, comparePosition)
+	const iceboxStories = merged(board.iceboxStories, changes.iceboxStories, comparePosition)
+	const acceptedStories = merged(board.acceptedStories, changes.acceptedStories, newestAcceptFirst)
+
+	const linked = linkedIn(board, changes, [...currentStories, ...iceboxStories, ...acceptedStories], link)
+	if (linked === null) return null
+	const { doneCount = board.stats.doneCount, velocityData = board.velocityData, ...velocities } = changes.totals ?? {}
+	return {
+		...board,
+		...linked,
+		missingStory: null,
+		currentStories,
+		iceboxStories,
+		acceptedStories,
+		// Left from another view, and loaded again when it opens
+		doneStories: null,
+		doneWindow: null,
+		epicAccepted: null,
+		labels: changes.labels,
+		stats: { currentCount: currentStories.length, iceboxCount: iceboxStories.length, doneCount },
+		project: { ...board.project, ...velocities },
+		velocityData,
+	}
+}

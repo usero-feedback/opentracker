@@ -8,6 +8,7 @@ import { loader as rootLoader } from '~/root'
 import { action as mcpAction } from '~/routes/mcp'
 import { action as boardAction, loader as boardLoader } from '~/routes/tracker.$projectId'
 import { loader as burnupLoader } from '~/routes/tracker.$projectId_.burnup'
+import { loader as changedLoader } from '~/routes/tracker.$projectId_.changed'
 import { loader as commentsLoader } from '~/routes/tracker.$projectId_.comments'
 import { loader as descriptionsLoader } from '~/routes/tracker.$projectId_.descriptions'
 import { loader as historyLoader } from '~/routes/tracker.$projectId_.history'
@@ -133,10 +134,15 @@ describe('trips to the database', () => {
 	const member = () => ({ headers: { Cookie: cookie } })
 
 	it.each<[string, unknown[], string, boolean, [number, number]]>([
-		['board', [boardLoader, rootLoader], '/tracker/p1', true, [4, 23]],
-		['public board', [boardLoader, rootLoader], '/tracker/p1', false, [5, 24]],
-		['board with an epic open', [boardLoader], '/tracker/p1?epic=p1-epic0', true, [5, 32]],
-		['board on Done', [boardLoader], '/tracker/p1?view=done', true, [5, 22]],
+		// One query is the number of the project's last change, in the first trip: a board that has it can later ask for what is newer
+		['board', [boardLoader, rootLoader], '/tracker/p1', true, [4, 24]],
+		['public board', [boardLoader, rootLoader], '/tracker/p1', false, [5, 25]],
+		['board with an epic open', [boardLoader], '/tracker/p1?epic=p1-epic0', true, [5, 33]],
+		['board on Done', [boardLoader], '/tracker/p1?view=done', true, [5, 23]],
+		// p1-s7 is a blocker, so p1-s1 comes with it; p1-s0 is accepted, so velocity does
+		['changed stories', [changedLoader], '/tracker/p1/changed?id=p1-s7', true, [6, 19]],
+		['changed stories for the public', [changedLoader], '/tracker/p1/changed?id=p1-s7', false, [7, 20]],
+		['an accepted story changed', [changedLoader], '/tracker/p1/changed?id=p1-s0', true, [6, 20]],
 		['projects', [projectsLoader, rootLoader], '/tracker', true, [6, 21]],
 		['comments', [commentsLoader], '/tracker/p1/comments?story=p1-s1', true, [3, 9]],
 		['descriptions', [descriptionsLoader], '/tracker/p1/descriptions?story=p1-s1&story=p1-s2', true, [2, 4]],

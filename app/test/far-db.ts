@@ -1,6 +1,8 @@
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { DatabaseSync, type SQLInputValue } from 'node:sqlite'
+import { PrismaD1 } from '@prisma/adapter-d1'
+import { PrismaClient } from '@prisma/client'
 import { MIGRATION_FILES } from './d1'
 
 // No new query for this long means the page is waiting for the ones it has sent
@@ -60,8 +62,11 @@ export function createFarDb() {
 		}
 	}
 
+	const db = { prepare: (sql: string) => prepare(sql), exec: (sql: string) => trip(sql, () => sqlite.exec(sql)) }
 	return {
-		db: { prepare: (sql: string) => prepare(sql), exec: (sql: string) => trip(sql, () => sqlite.exec(sql)) },
+		db,
+		/** A client over it; the adapter only calls what `db` has */
+		newClient: () => new PrismaClient({ adapter: new PrismaD1(db as unknown as ConstructorParameters<typeof PrismaD1>[0]) }),
 		/** What this asked the database, one list per trip. */
 		async watch<T>(run: () => Promise<T>): Promise<{ result: T; trips: string[][] }> {
 			trips = []
