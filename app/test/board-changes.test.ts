@@ -28,12 +28,13 @@ const random = seeded(SEED)
 beforeAll(() => {
 	// Drops land at a random spot between their neighbours
 	vi.spyOn(Math, 'random').mockImplementation(random)
-	// Each Prisma client says once that D1 has no transactions, and each GitHub delivery makes one
-	vi.spyOn(console, 'log').mockImplementation(() => {})
+	// Each Prisma client says that D1 has no transactions, and each GitHub delivery makes one
+	vi.stubEnv('PRISMA_DISABLE_WARNINGS', 'true')
 })
 const closing: Array<() => void> = []
 afterAll(() => {
 	vi.restoreAllMocks()
+	vi.unstubAllEnvs()
 	for (const close of closing) close()
 })
 
