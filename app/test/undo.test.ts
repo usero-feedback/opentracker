@@ -6,7 +6,8 @@ import { resetToolCallRateLimit } from '~/mcp/rateLimit'
 import { reorderStory } from '~/mcp/tools/reorderStory'
 import { updateStory } from '~/mcp/tools/updateStory'
 import type { McpContext } from '~/mcp/types'
-import { action, loader } from '~/routes/tracker.$projectId'
+import { action } from '~/routes/tracker.$projectId'
+import { loader as burnupLoader } from '~/routes/tracker.$projectId_.burnup'
 import { jsonToFormData } from '~/utils/deserialise'
 import { moveStory } from '~/utils/move-story.server'
 import { userActor } from '~/utils/story-events.server'
@@ -93,14 +94,12 @@ const historyOf = async (storyId: string) =>
 	(await prisma.storyEvent.findMany({ where: { storyId }, orderBy: [{ createdAt: 'asc' }, { id: 'asc' }] })).map(
 		({ field, oldValue, newValue, actorUserId }) => ({ field, oldValue, newValue, actorUserId }),
 	)
-const boardOf = async () =>
-	(
-		await loader({
-			request: new Request(`http://localhost/tracker/${projectId}`, { headers: { Cookie: users.owner.cookie } }),
-			params: { projectId },
-			context,
-		})
-	).data
+const Report = z.object({ bars: z.array(z.object({ iteration: z.number(), points: z.number() })) })
+const velocityBars = async () => {
+	const request = new Request(`http://localhost/tracker/${projectId}/burnup`, { headers: { Cookie: users.owner.cookie } })
+	const answer: unknown = await (await burnupLoader({ request, params: { projectId }, context })).json()
+	return Report.parse(answer).bars
+}
 const order = async () => {
 	const rows = await prisma.story.findMany({
 		where: { projectId },
@@ -467,7 +466,7 @@ describe('what others see of an undo', () => {
 	it('is a plain un-accept in history and webhooks, and velocity stops counting it', async () => {
 		const id = await add(1, 'delivered')
 		const step = await change({ type: 'transition', storyId: id, action: 'accept' })
-		expect((await boardOf()).velocityData.at(-1)?.points).toBe(3)
+		expect((await velocityBars()).at(-1)?.points).toBe(3)
 		// Webhooks wait on the request's own context
 		const request = testContext(test.db)
 		await act({ type: 'undo', storyId: id, moveId: step.id }, 'owner', projectId, request)
@@ -475,7 +474,7 @@ describe('what others see of an undo', () => {
 			{ field: 'state', oldValue: 'delivered', newValue: 'accepted', ...by('owner') },
 			{ field: 'state', oldValue: 'accepted', newValue: 'delivered', ...by('owner') },
 		])
-		expect((await boardOf()).velocityData).toEqual([])
+		expect(await velocityBars()).toEqual([])
 		const project = { id: projectId, name: 'Undoing', estimateBugsAndChores: false }
 		const snapshots = await storySnapshots(prisma, projectId, [id])
 		expect(buildPayloads(request.webhookEvents, project, snapshots, new Map(), 'https://t.example')).toMatchObject([
@@ -486,6 +485,17 @@ describe('what others see of an undo', () => {
 			},
 		])
 		expect([...request.liveChanges]).toEqual([projectId])
+	})
+
+	it('counts in the iteration it was accepted in again, even one from before stories kept that date', async () => {
+		const id = await add(1, 'accepted', { acceptedAt: null, updatedAt: daysAgo(15) })
+		const before = await velocityBars()
+		expect(before.filter(bar => bar.points > 0)).toHaveLength(1)
+		expect(before.at(-1)?.points).toBe(0)
+		const step = await change({ type: 'update', storyId: id, state: 'delivered' })
+		expect(await velocityBars()).toEqual([])
+		await undo(step)
+		expect(await velocityBars()).toEqual(before)
 	})
 
 	it('names the owner it took back', async () => {

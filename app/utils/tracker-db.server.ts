@@ -88,6 +88,7 @@ const STATE_SELECT = {
 	startedByKeyId: true,
 	finishedAt: true,
 	recentMoves: true,
+	updatedAt: true,
 } as const
 
 /** Where a story stands, and all that a change of state or place replaces. */
@@ -96,16 +97,18 @@ export interface StoredState extends StoryPlaceValues {
 	title: string
 	priority: boolean
 	recentMoves: string | null
+	updatedAt: Date
 }
 
-const placeValues = ({ state, position, iteration, acceptedAt, startedAt, startedByKeyId, finishedAt }: StoredState) => ({
-	state,
-	position,
-	iteration,
-	acceptedAt,
-	startedAt,
-	startedByKeyId,
-	finishedAt,
+const placeValues = (story: StoredState): StoryPlaceValues => ({
+	state: story.state,
+	position: story.position,
+	iteration: story.iteration,
+	// Without a date it counts from its last change, which an undo moves
+	acceptedAt: story.state === 'accepted' ? (story.acceptedAt ?? story.updatedAt) : story.acceptedAt,
+	startedAt: story.startedAt,
+	startedByKeyId: story.startedByKeyId,
+	finishedAt: story.finishedAt,
 })
 
 /** The story after a write, where undefined left a field alone. */
@@ -122,6 +125,7 @@ function overwrite(story: StoredState, written: { [K in keyof StoredState]?: Sto
 		startedByKeyId: keep(written.startedByKeyId, story.startedByKeyId),
 		finishedAt: keep(written.finishedAt, story.finishedAt),
 		recentMoves: keep(written.recentMoves, story.recentMoves),
+		updatedAt: keep(written.updatedAt, story.updatedAt),
 	}
 }
 
@@ -1094,7 +1098,7 @@ export function createTrackerDb(
 				})
 				if (result.count === 0) continue
 				changed()
-				known.set(id, overwrite(before, written))
+				known.set(id, overwrite(before, { ...written, updatedAt: now }))
 				if (isMove && moves) {
 					const { number, title } = before
 					undoStep = { id: changeId, projectId, storyId: id, number, title, from: moves[0].before.state, to }
