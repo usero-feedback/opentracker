@@ -622,13 +622,14 @@ export function createTrackerDb(
 
 		/** The descriptions of those of these stories that are in this project. */
 		async getDescriptions(ids: readonly string[]): Promise<StoryDescription[]> {
+			// By id alone: asked for the project too, SQLite can go through all of its stories instead of these
 			const rows = await readChunks(ids, chunk =>
 				prisma.story.findMany({
-					where: { projectId, id: { in: chunk } },
-					select: { id: true, updatedAt: true, description: true },
+					where: { id: { in: chunk } },
+					select: { id: true, projectId: true, updatedAt: true, description: true },
 				}),
 			)
-			return rows.map(descriptionOf)
+			return rows.filter(row => row.projectId === projectId).map(descriptionOf)
 		},
 
 		// Lightweight lookup for transition validation

@@ -93,6 +93,11 @@ test.describe('Descriptions load after the board', () => {
 		expect(asked).toHaveLength(1)
 		expect(new URL(asked[0]).searchParams.getAll('story')).toHaveLength(7)
 
+		// The dev server's comments code can't load ahead as a build's does, so a first story opens while it still can
+		await story(page, 'Idea 1').click({ position: { x: 70, y: 16 } })
+		await expect(page.getByText('No comments yet')).toBeVisible()
+		await collapse(page).click()
+
 		await page.context().setOffline(true)
 		await story(page, 'Idea 3').click({ position: { x: 70, y: 16 } })
 		await expect(text(page, 'Words 3')).toBeVisible()
@@ -158,8 +163,7 @@ test.describe('While a description is missing', () => {
 		await ticked
 		await edit(page).click()
 		await expect(editor(page)).toHaveValue(TASKS.replace('[ ]', '[x]'))
-		await editor(page).press('ControlOrMeta+End')
-		await page.keyboard.type('\n\nMore')
+		await editor(page).fill(`${TASKS.replace('[ ]', '[x]')}\n\nMore`)
 		const written = boardActionSaved(page, 'update', 'More')
 		await editor(page).blur()
 		await written

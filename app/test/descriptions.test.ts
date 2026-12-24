@@ -7,7 +7,8 @@ import { DESCRIPTIONS_PER_REQUEST } from '~/live/descriptions'
 import { action, loader as boardLoader } from '~/routes/tracker.$projectId'
 import { loader } from '~/routes/tracker.$projectId_.descriptions'
 import { jsonToFormData } from '~/utils/deserialise'
-import { createTestDb } from './d1'
+import { createTrackerDb } from '~/utils/tracker-db.server'
+import { createTestDb, rowReadingClient } from './d1'
 import { sessionCookie, testContext } from './context'
 
 const Answer = z.object({ descriptions: z.array(z.object({ id: z.string(), version: z.number(), text: z.string() })) })
@@ -17,13 +18,13 @@ const text = (id: string) => `Secret words of ${id}\n- [x] one\n- [ ] two`
 
 let prisma: PrismaClient
 let dispose: () => Promise<void>
+let db: Awaited<ReturnType<typeof createTestDb>>['db']
 let context: AppLoadContext
 const cookies: Record<'owner' | 'viewer' | 'stranger', string> = { owner: '', viewer: '', stranger: '' }
 
 beforeAll(async () => {
-	const db = await createTestDb()
-	;({ prisma, dispose } = db)
-	context = testContext(db.db)
+	;({ prisma, db, dispose } = await createTestDb())
+	context = testContext(db)
 	const [owner, viewer, stranger] = await Promise.all(
 		['owner', 'viewer', 'stranger'].map(name => prisma.user.create({ data: { email: `${name}@example.com`, password: 'x' } })),
 	)
@@ -156,6 +157,24 @@ describe('the descriptions route', () => {
 		expect((await ask('open', 'owner', ['private-unstarted', 'open-started', 'nothing'])).stories).toMatchObject([
 			{ id: 'open-started' },
 		])
+	})
+
+	it('reads the stories asked for, however many the project has', async () => {
+		const { id: userId } = await prisma.user.findFirstOrThrow()
+		await prisma.project.create({ data: { id: 'big', name: 'big', userId } })
+		const all = Array.from({ length: 600 }, (_, i) => `big-${i}`)
+		for (let i = 0; i < all.length; i += 200) {
+			const rows = all.slice(i, i + 200).map((id, j) => ({ id, number: i + j + 1 }))
+			await prisma.story.createMany({
+				data: rows.map(row => ({ ...row, projectId: 'big', title: 'One', type: 'feature', state: 'unscheduled' })),
+			})
+		}
+		const { client, rows } = rowReadingClient(db)
+		const asked = all.slice(0, DESCRIPTIONS_PER_REQUEST)
+		expect(await createTrackerDb(client, 'big').getDescriptions(asked)).toHaveLength(asked.length)
+		await client.$disconnect()
+		// Each is a row in the index and one in the table
+		expect(rows()).toBeLessThanOrEqual(2 * asked.length)
 	})
 
 	it('refuses to be asked about nothing, or about too many', async () => {

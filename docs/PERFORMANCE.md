@@ -27,8 +27,8 @@ a minute; any number works). On 24 December 2026, as trips / queries / size of t
 
 | Page | 125 stories | 1,000 | 20,000 |
 | --- | --- | --- | --- |
-| Board | 4 / 22 / 37 KB | 4 / 25 / 134 KB | 5 / 96 / 2.4 MB |
-| Done view | 5 / 24 / 153 KB | 5 / 31 / 386 KB | 6 / 99 / 2.7 MB |
+| Board | 4 / 22 / 24 KB | 4 / 25 / 86 KB | 5 / 96 / 1.5 MB |
+| Done view | 5 / 24 / 95 KB | 5 / 31 / 239 KB | 6 / 99 / 1.6 MB |
 | Everything else, MCP included | same trips and queries at every size | | |
 
 Every view sends every open story, and past six queries they also queue for a connection. D1 limits how many queries one request may make.
@@ -40,7 +40,8 @@ this, Done sent every accepted story: 54 queries and 1.2 MB at 1,000 stories, 69
 
 ## Descriptions come after the board
 
-They were more than half of what a board sent, on every load and every live update. Now:
+They were more than half of what a board sent, on every load and every live update. In the table above each is 465 characters; with them
+the board was 37 KB, 134 KB and 2.4 MB, and Done 153 KB, 386 KB and 2.7 MB. Now:
 
 - The board sends each story's task count in place of its description (`app/utils/board-story.ts`). The server still reads the text to
   count from it; a stored count would need a column that every write and import keeps right.
@@ -49,6 +50,8 @@ They were more than half of what a board sent, on every load and every live upda
 - `/tracker/:projectId/descriptions?story=` answers for up to 50 stories (`app/live/descriptions.ts` asks). Cards on screen are gathered
   into one or two requests, then those scrolled to, pointed at or focused. An opened story asks for itself at once. With Save-Data on,
   only opened stories ask.
+- They are read by id alone, and other projects' stories dropped in code. Filtered by project too, from about ten ids SQLite picks the
+  project's index and reads all its stories: 1,001 rows for ten ids in a project of 1,000, against 20.
 - What is kept goes by story id and version, the story's `updatedAt`. Every write of a description has to move it, or boards go on
   showing the old text; `app/test/descriptions.test.ts` checks the ones there are.
 - The editor, ticks and drafts are drawn only once the text is there (`StoryDescription.tsx`), and `useAutosaveField` takes a description
