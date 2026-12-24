@@ -408,6 +408,10 @@ test.describe('Tracker board', () => {
 			await page.keyboard.press('Escape')
 			await expect(state).toHaveText('Icebox')
 			await expect(state).toHaveAttribute('aria-expanded', 'false')
+			// The focus is back on the list, and the board's own shortcuts still work from there
+			await expect(state).toBeFocused()
+			await page.keyboard.press('/')
+			await expect(page.getByRole('textbox', { name: 'Search stories' })).toBeFocused()
 		})
 
 		test('dragging across the title selects text instead of dragging the card', async ({ page }) => {

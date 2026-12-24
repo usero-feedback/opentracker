@@ -19,7 +19,8 @@ const SelectTrigger = React.forwardRef<
 		// Shut, the list would take a letter or digit as a choice, so one stray key could accept a story
 		onKeyDown={event => {
 			onKeyDown?.(event)
-			const isTyped = event.key.length === 1 && event.key !== ' ' && !event.ctrlKey && !event.metaKey && !event.altKey
+			// Not / or ?, which are the board's own shortcuts
+			const isTyped = /^[\p{L}\p{N}]$/u.test(event.key) && !event.ctrlKey && !event.metaKey && !event.altKey
 			if (isTyped) event.preventDefault()
 		}}
 		className={cn(
