@@ -37,6 +37,22 @@ describe('BoardCache', () => {
 		await expect(cache.load('p1', signal, offline)).rejects.toThrow()
 	})
 
+	it('gives a load that was overtaken the later board, for the same address only', async () => {
+		const cache = new BoardCache<object>()
+		const lands: Array<(board: object) => void> = []
+		const slow = () => new Promise<object>(resolve => lands.push(resolve))
+		const old = {}
+		const saved = {}
+		const reload = cache.load('p1', signal, slow, '/p1')
+		const done = cache.load('p1', signal, slow, '/p1?view=done')
+		expect(await cache.load('p1', signal, async () => saved, '/p1')).toBe(saved)
+		lands.forEach(land => land(old))
+		expect(await reload).toBe(saved)
+		expect(await done).toBe(old)
+		const next = {}
+		expect(await cache.load('p1', signal, async () => next, '/p1')).toBe(next)
+	})
+
 	it('passes on a refusal, and a load the router cancelled', async () => {
 		const cache = new BoardCache<object>()
 		cache.show('p1', {})

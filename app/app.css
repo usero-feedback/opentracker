@@ -103,6 +103,11 @@ body {
 	color-scheme: dark;
 }
 
+/* The page under a frame would leave its scrollbar beside it */
+html:has(.page-opening) {
+	overflow: hidden;
+}
+
 /* shadcn dark theme on the slate scale, so token surfaces match the bg-slate-* pages */
 :root {
 	--background: oklch(0.129 0.042 264.695);

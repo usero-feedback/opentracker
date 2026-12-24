@@ -6,7 +6,7 @@ import { matchesShortcut } from '~/hooks/use-keyboard-shortcut'
 import { cn } from '~/lib/utils'
 import { isSearch, parseSearch, SEARCH_MAX } from '~/utils/search-query'
 import type { SearchRow } from '~/utils/story-search.server'
-import { storyStateConfig } from './constants'
+import { stateLook } from './constants'
 import { SearchExamples } from './SearchHelp'
 import { foundIn, titleShows } from './search-match'
 import type { Label, Story } from './types'
@@ -257,7 +257,7 @@ export function SearchResults({
 		const wasPivotal = id !== null && named.includes(story.id) && story.number !== Number(id)
 		if (wasPivotal) return `Was Pivotal ${id}, now in ${placeOf(story)}`
 		const isSaid = story.state === 'accepted' || story.state === 'unscheduled' || story.state === 'unstarted'
-		return `In ${placeOf(story)}${isSaid ? '' : `, ${storyStateConfig[story.state].label.toLowerCase()}`}`
+		return `In ${placeOf(story)}${isSaid ? '' : `, ${stateLook(story.state).label.toLowerCase()}`}`
 	}
 	// Said only when the title doesn't show it
 	const whyFound = (row: SearchRow, live: Story | undefined): string | null => {

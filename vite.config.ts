@@ -11,6 +11,8 @@ import { unstable_readConfig } from 'wrangler'
 const { routes = [] } = unstable_readConfig({ config: 'wrangler.jsonc' }, { hideWarnings: true })
 const hostedSite = routes.some(route => (typeof route === 'string' ? route : route.pattern).startsWith('tracker.usero.io/'))
 
+const PRISMA_ENGINE = '.prisma/client/query_engine_bg.wasm'
+
 // Dev resolves packages' "browser" builds (the AWS SDK's), as wrangler's bundler does for the deployed Worker.
 const browserFieldInWorker: Plugin = {
 	name: 'browser-field-in-worker',
@@ -23,6 +25,15 @@ const browserFieldInWorker: Plugin = {
 			esbuildOptions: { ...config.optimizeDeps?.esbuildOptions, platform: 'browser', mainFields },
 		}
 	},
+}
+
+// Vite can't import a compiled module outside a build; without one the engine loads as Prisma does it by itself
+const noStaticEngine: Plugin = {
+	name: 'no-static-prisma-engine',
+	apply: 'serve',
+	enforce: 'pre',
+	resolveId: id => (id === PRISMA_ENGINE ? '\0no-prisma-engine' : null),
+	load: id => (id === '\0no-prisma-engine' ? 'export default null' : null),
 }
 
 export default defineConfig(({ command, isSsrBuild, isPreview }) => {
@@ -42,12 +53,15 @@ export default defineConfig(({ command, isSsrBuild, isPreview }) => {
 							'cloudflare:workers',
 							'cloudflare:sockets',
 							/^cloudflare:.*/, // Pattern to match all cloudflare runtime modules
+							// Prisma's engine; wrangler bundles a .wasm import as a compiled module (docs/PRISMA-ENGINE-LOAD.md)
+							PRISMA_ENGINE,
 						],
 					}
 				: undefined,
 		},
 		plugins: [
 			...worker,
+			noStaticEngine,
 			tailwindcss(),
 			reactRouter(),
 			tsconfigPaths(),

@@ -3,20 +3,15 @@ import { renderToReadableStream } from 'react-dom/server'
 import type { AppLoadContext, EntryContext, HandleErrorFunction } from 'react-router'
 import { ServerRouter } from 'react-router'
 import { contextToBackendConfig } from '~/utils/backendConfig'
-import { errorToString, is404 } from '~/utils/errorToString'
-import { forwardConsoleErrors, sendToSentry } from '~/utils/sentryUtils'
+import { describeError, errorToString, is404 } from '~/utils/errorToString'
+import { logOnly, pageOf, sendToSentry } from '~/utils/sentryUtils'
 
 export default async function handleRequest(
 	request: Request,
 	responseStatusCode: number,
 	responseHeaders: Headers,
 	routerContext: EntryContext,
-	loadContext: AppLoadContext,
 ) {
-	const backendConfig = contextToBackendConfig(loadContext)
-
-	if (backendConfig.sentryDsn) forwardConsoleErrors(backendConfig.sentryDsn)
-
 	let shellRendered = false
 	const userAgent = request.headers.get('user-agent')
 
@@ -59,12 +54,12 @@ export const handleError: HandleErrorFunction = (error, { request, context }: { 
 		return
 	}
 
-	// Log the error
-	console.error(error)
+	const page = pageOf(request)
+	logOnly(`${page} failed:`, describeError(error))
 
 	// Send to Sentry using waitUntil to keep worker alive
 	if (backendConfig.sentryDsn && context.cloudflare?.ctx?.waitUntil) {
-		const sentryPromise = sendToSentry([errorToString(error)], backendConfig.sentryDsn).then(result => {
+		const sentryPromise = sendToSentry([error], backendConfig.sentryDsn, page).then(result => {
 			if (result.success) {
 				console.log(`Sentry: sent (eventId=${result.eventId}, status=${result.status})`)
 			} else {

@@ -89,6 +89,80 @@ test.describe('Back', () => {
 		await expect(page).toHaveURL(/\/tracker\?list$/)
 	})
 
+	// The router tells React a story's step has landed a moment late, longer on a slow machine; these act in that moment
+	const onLanding = (page: Page, act: 'press Esc twice' | 'open Second') =>
+		page.evaluate(act => {
+			const pushState = history.pushState.bind(history)
+			history.pushState = (...step) => {
+				history.pushState = pushState
+				pushState(...step)
+				queueMicrotask(() => {
+					if (act === 'open Second') return document.querySelector<HTMLElement>('[aria-label="Story: Second"]')?.click()
+					for (let i = 0; i < 2; i++) {
+						document.body.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }))
+					}
+				})
+			}
+		}, act)
+
+	test('a story closed the moment it opens leaves no extra step behind', async ({ page }) => {
+		const { projectId, create } = await setup(page)
+		await create('Only')
+		await page.goto('/tracker?list')
+		await waitForHydration(page)
+		await page.locator(`a[href="/tracker/${projectId}"]`).first().click()
+		await expect(story(page, 'Only')).toBeVisible()
+		await onLanding(page, 'press Esc twice')
+		await story(page, 'Only').click()
+		await expect(close(page)).toHaveCount(0)
+		await expect(page).toHaveURL(new RegExp(`/tracker/${projectId}$`))
+		await page.goBack()
+		await expect(page).toHaveURL(/\/tracker\?list$/)
+	})
+
+	test('a second story opened the moment the first does is still one step back', async ({ page }) => {
+		const { projectId, create } = await setup(page)
+		await create('First')
+		await create('Second')
+		await page.goto('/tracker?list')
+		await waitForHydration(page)
+		await page.locator(`a[href="/tracker/${projectId}"]`).first().click()
+		await expect(story(page, 'Second')).toBeVisible()
+		await onLanding(page, 'open Second')
+		await story(page, 'First').click()
+		await expect(story(page, 'Second').getByLabel('Story title')).toBeVisible()
+		await expect(page).toHaveURL(/\?story=2$/)
+		await close(page).click()
+		await expect(page).toHaveURL(new RegExp(`/tracker/${projectId}$`))
+		await page.goBack()
+		await expect(page).toHaveURL(/\/tracker\?list$/)
+	})
+
+	test('a story opened while Back is still loading the page before keeps its view', async ({ page }) => {
+		const { projectId, create } = await setup(page)
+		await create('Later')
+		await page.goto('/tracker?list')
+		await waitForHydration(page)
+		await page.locator(`a[href="/tracker/${projectId}"]`).first().click()
+		await page
+			.getByRole('link', { name: 'Icebox' })
+			.or(page.getByRole('button', { name: 'Icebox' }))
+			.first()
+			.click()
+		await expect(page).toHaveURL(/\?view=icebox$/)
+		let release = () => {}
+		const held = new Promise<void>(resolve => (release = resolve))
+		await page.route(/\/tracker(\/_)?\.data/, async route => {
+			await held
+			await route.continue().catch(() => {})
+		})
+		await page.goBack()
+		await expect(page).toHaveURL(/\/tracker\?list$/)
+		await story(page, 'Later').click()
+		release()
+		await expect(page).toHaveURL(new RegExp(`/tracker/${projectId}\\?view=icebox&story=1$`))
+	})
+
 	test('closing a story puts the focus back on its card, unless something else has it', async ({ page }) => {
 		const { projectId, create } = await setup(page)
 		await create('First')

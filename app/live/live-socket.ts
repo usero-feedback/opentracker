@@ -12,13 +12,15 @@ export interface LiveSocket {
 // Tries in a row that never opened before the board is asked to reload anyway
 const REFUSED_LIMIT = 2
 
-/** Keeps a socket to the board open; onChanged also runs when a new one opens after a gap, for changes missed in it. */
-export function connectLive(url: string | URL, onChanged: () => void): LiveSocket {
+/**
+ * Keeps a socket to the board open; onChanged also runs when a new one opens after a gap, for changes missed in it.
+ * A board loaded a while before it opened starts with such a gap: missed.
+ */
+export function connectLive(url: string | URL, onChanged: () => void, { missed = false } = {}): LiveSocket {
 	let socket: WebSocket | null = null
 	let retry: ReturnType<typeof setTimeout> | null = null
 	let attempt = 0
 	let refused = 0
-	let missed = false
 	let ended = false
 
 	const connect = () => {

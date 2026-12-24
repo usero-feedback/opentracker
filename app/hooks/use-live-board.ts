@@ -3,6 +3,7 @@ import { useFetchers, useNavigation, useParams, useRevalidator } from 'react-rou
 import type { TrackerLoaderData } from '~/components/tracker/types'
 import { boardCache } from '~/live/board-cache'
 import { boardActivity, PendingReload } from '~/live/board-reload'
+import { earlyBoards } from '~/live/early-boards'
 import { connectLive } from '~/live/live-socket'
 import { liveSocketPath } from '~/live/messages'
 
@@ -25,7 +26,9 @@ export function useLiveBoard(loaderData: TrackerLoaderData, { paused }: { paused
 	const fetchers = useFetchers()
 
 	// A reload that fails keeps what is on screen; leaving the board forgets it
+	const shown = useRef(loaderData)
 	useEffect(() => {
+		shown.current = loaderData
 		if (projectId) boardCache.show(projectId, loaderData)
 	}, [projectId, loaderData])
 	useEffect(() => () => boardCache.leave(), [])
@@ -84,7 +87,7 @@ export function useLiveBoard(loaderData: TrackerLoaderData, { paused }: { paused
 		if (!projectId) return
 		const url = new URL(liveSocketPath(projectId), window.location.href)
 		url.protocol = url.protocol === 'https:' ? 'wss:' : 'ws:'
-		const socket = connectLive(url, markChanged)
+		const socket = connectLive(url, markChanged, { missed: earlyBoards.wasEarly(shown.current) })
 		const ping = setInterval(socket.ping, PING_MS)
 		const onVisible = () => {
 			if (document.visibilityState !== 'visible') return

@@ -13,6 +13,7 @@ export class BoardCache<T> {
 	/** Loads started so far */
 	loads = 0
 	private shown: { projectId: string; board: T } | null = null
+	private latest: { order: number; href: string | undefined; board: T } | null = null
 	private failures = 0
 	private retryAt = 0
 
@@ -22,6 +23,7 @@ export class BoardCache<T> {
 
 	leave(): void {
 		this.shown = null
+		this.latest = null
 		this.failures = 0
 		this.retryAt = 0
 	}
@@ -30,13 +32,18 @@ export class BoardCache<T> {
 		return this.shown?.projectId === projectId ? (this.shown?.board ?? null) : null
 	}
 
-	/** Loads the board, or hands back the same one when the load fails and there is one to keep. */
-	async load(projectId: string | undefined, signal: AbortSignal, fetchBoard: () => Promise<T>): Promise<T> {
-		this.loads++
+	/**
+	 * Loads the board, or hands back the same one when the load fails and there is one to keep.
+	 * A load overtaken by a later one for the same address gives that one's board: its own may be from before a save.
+	 */
+	async load(projectId: string | undefined, signal: AbortSignal, fetchBoard: () => Promise<T>, href = projectId): Promise<T> {
+		const order = ++this.loads
 		try {
 			const board = await fetchBoard()
 			this.failures = 0
 			this.retryAt = 0
+			if (this.latest !== null && this.latest.order > order) return this.latest.href === href ? this.latest.board : board
+			this.latest = { order, href, board }
 			return board
 		} catch (error) {
 			const kept = this.current(projectId)

@@ -72,6 +72,8 @@ import { visitorView } from '~/github/visitors.server'
 import { useBoardUrl } from '~/hooks/use-board-url'
 import { useLiveBoard } from '~/hooks/use-live-board'
 import { boardCache } from '~/live/board-cache'
+import { earlyBoards } from '~/live/early-boards'
+import { boardAt } from '~/live/fetch-board'
 import { projectChanged, revokeViewersLater } from '~/live/notify.server'
 import { proofUrlArg } from '~/utils/proof-url'
 import { REJECTION_REASON_MAX, rejectionComment } from '~/utils/rejection'
@@ -101,6 +103,7 @@ import { SearchBox, SearchResults, useBoardSearch } from '~/components/tracker/B
 import { SearchHelpDialog } from '~/components/tracker/SearchHelp'
 import { HoldTyping } from '~/components/tracker/HoldTyping'
 import { MissingStory } from '~/components/tracker/MissingStory'
+import { ProjectsOpening } from '~/components/tracker/ProjectsFrame'
 import { ShowMore } from '~/components/tracker/ShowMore'
 import { LIST_WINDOW, windowIterations, windowList } from '~/utils/list-window'
 import { AddStoryRow } from '~/components/tracker/AddStoryRow'
@@ -313,8 +316,12 @@ export const loader = async ({ params, request, context }: LoaderFunctionArgs) =
 }
 
 // A reload that fails keeps the board on screen, and useLiveBoard tries again; only the first load can show the error page
-export const clientLoader = ({ params, request, serverLoader }: ClientLoaderFunctionArgs) =>
-	boardCache.load(params.projectId, request.signal, () => serverLoader<typeof loader>())
+export const clientLoader = ({ params, request, serverLoader }: ClientLoaderFunctionArgs) => {
+	const { pathname, search } = new URL(request.url)
+	const fetchBoard = async () =>
+		(await earlyBoards.take(pathname, board => boardAt(board, search))) ?? serverLoader<typeof loader>()
+	return boardCache.load(params.projectId, request.signal, fetchBoard, pathname + search)
+}
 
 // Opening and closing stories and most views need nothing new from the server
 export const shouldRevalidate = ({
@@ -2044,6 +2051,7 @@ export default function Tracker() {
 							{moveNote}
 						</div>
 					</div>
+					<ProjectsOpening />
 
 					{/* Drag Overlay - shows dragged item */}
 					{/* Outside the board's own element, so it needs the board's font again */}

@@ -20,6 +20,7 @@ import { CloudflareWebAnalytics } from '~/components/CloudflareWebAnalytics'
 import { RootErrorBoundary } from '~/components/GeneralErrorBoundary'
 import { GoogleAnalytics } from '~/components/GoogleAnalytics'
 import { Toaster } from '~/components/ui/toaster'
+import { earlyBoards } from '~/live/early-boards'
 import { clearUserId, setUserId } from '~/utils/analytics'
 import { buildFrontendConfig } from '~/utils/frontendConfig'
 import { asPerson, getUser } from '~/utils/session.server'
@@ -50,6 +51,9 @@ export const shouldRevalidate = ({
 }: ShouldRevalidateFunctionArgs) => {
 	// Nothing was saved. React Router's own default says so too, but not to a route with this export
 	if (actionStatus !== undefined && actionStatus >= 400) return false
+	// Nor does going between the projects page and a board, which would wait for the answer
+	const isTracker = (url: URL) => /^\/tracker(\/[^/]+)?$/.test(url.pathname)
+	if (formAction === undefined && isTracker(currentUrl) && isTracker(nextUrl)) return false
 	const onBoard = /^\/tracker\/[^/]+$/.test(currentUrl.pathname) && currentUrl.pathname === nextUrl.pathname
 	const bySelf = formAction === undefined || new URL(formAction, currentUrl).pathname === currentUrl.pathname
 	return onBoard && bySelf ? false : defaultShouldRevalidate
@@ -112,6 +116,8 @@ export function Layout({ children }: { children: ReactNode }) {
 
 export default function App() {
 	const data = useLoaderData<typeof loader>()
+
+	useEffect(() => earlyBoards.signedInAs(data.user?.id ?? null), [data.user?.id])
 
 	// Set Google Analytics user ID when user is logged in
 	useEffect(() => {

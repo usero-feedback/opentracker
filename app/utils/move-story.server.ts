@@ -36,6 +36,8 @@ export function movePlacement(story: { state: StoryState; acceptedAt: Date | nul
 		case 'unstarted':
 			return { column: 'icebox' }
 	}
+	story.state satisfies never
+	return { column: 'icebox' }
 }
 
 /** Label ids in the target project for these names, creating any that are missing with the source colour. */

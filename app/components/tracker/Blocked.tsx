@@ -7,7 +7,7 @@ import { formDataToJson, jsonToFormData } from '~/utils/deserialise'
 import { applyBlockerOps, blockerIdOf, blockerOpKey, isBlockerOpKey, parseBlockerOp, type BlockerOp } from './blocker-ops'
 import { BlockerPicker, pickerKey } from './BlockerPicker'
 import { useBoardStories } from './BoardAccess'
-import { storyStateConfig } from './constants'
+import { stateLook } from './constants'
 import { wasFocused } from './open-fields'
 import type { Story } from './types'
 
@@ -120,7 +120,7 @@ function RemoveButton({ label, onClick, disabled }: { label: string; onClick: ()
 
 function StoryRow({ story, isSaving, onRemove }: { story: StoryBlocker; isSaving?: boolean; onRemove?: () => void }) {
 	const { openStory } = useBoardStories()
-	const { label, textClass } = storyStateConfig[story.state]
+	const { label, textClass } = stateLook(story.state)
 	const isDone = story.state === 'accepted'
 	return (
 		<li className='flex items-start gap-2 text-xs leading-5'>

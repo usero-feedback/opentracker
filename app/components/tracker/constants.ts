@@ -72,6 +72,12 @@ export const storyStateConfig: Record<
 	},
 }
 
+/** How a state looks. One a newer version saved is shown by its own name, since a card that throws takes the whole board with it. */
+export function stateLook(state: string): (typeof storyStateConfig)[StoryState] {
+	const known: Record<string, (typeof storyStateConfig)[StoryState] | undefined> = storyStateConfig
+	return known[state] ?? { ...storyStateConfig.unscheduled, label: state.charAt(0).toUpperCase() + state.slice(1) }
+}
+
 // State transition machine - defines valid actions from each state
 // Issue #3: Allow unscheduled stories to be started
 export const stateTransitions: Record<StoryState, string[]> = {
