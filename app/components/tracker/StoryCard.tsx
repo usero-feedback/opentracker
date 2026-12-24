@@ -8,7 +8,8 @@ import { jsonToFormData } from '~/utils/deserialise'
 import { blockedBy, blockedText } from '~/utils/blockers'
 import { labelChip } from '~/utils/label-colors'
 import { isSettled } from '~/utils/story-position'
-import { useBoardPeople, useBoardViewer } from './BoardAccess'
+import { isWaiting, waitedText } from '~/utils/waiting'
+import { useBoardPeople, useBoardViewer, useLoadedAt } from './BoardAccess'
 import { OwnerStack, useShownOwners } from './OwnerStack'
 import { BlockedMark, confirmAcceptBlocked, useBlocked } from './Blocked'
 import { EpicMark } from './EpicMark'
@@ -207,7 +208,9 @@ export function StoryCard({
 	const loadDescription = useDescriptionInView(story, cardRef, isExpanded === true)
 
 	const [rejecting, setRejecting] = useState(false)
-	const proofUrl = story.state === 'finished' || story.state === 'delivered' ? story.proofUrl : null
+	const proofUrl = isWaiting(story.state) ? story.proofUrl : null
+	const loadedAt = useLoadedAt()
+	const waited = loadedAt && story.finishedAt && isWaiting(story.state) ? waitedText(story.finishedAt, loadedAt) : null
 
 	const handleStateTransition = (action: string, reason = '') => {
 		// A double click lands both clicks before the disabled state renders
@@ -366,6 +369,11 @@ export function StoryCard({
 									{story.tasks.done}/{story.tasks.total}
 								</span>
 							)}
+						</div>
+					)}
+					{waited !== null && (
+						<div className='px-1 text-[11px] leading-4 text-slate-400' data-testid='waited'>
+							{waited}
 						</div>
 					)}
 					{story.state === 'started' && story.startedAt && story.startedBy && (

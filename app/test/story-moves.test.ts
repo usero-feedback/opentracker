@@ -106,7 +106,7 @@ async function board(...seeds: Seed[]) {
 	const drag = async (title: string, above: string, below: string, who: keyof typeof cookies = 'owner') => {
 		const spot = { above: [...above].map(idOf), below: [...below].map(idOf), at: 0 }
 		const result = await act({ type: 'reorder', storyId: idOf(title), from: 'current', column: 'current', ...spot }, who)
-		expect(result.data).toEqual({ success: true })
+		expect(result.data).toMatchObject({ success: true })
 	}
 	const agentMove = async (title: string, place: Record<string, unknown>) =>
 		okOf(await runTool(reorderStory, { projectId, storyId: idOf(title), ...place }, agent))

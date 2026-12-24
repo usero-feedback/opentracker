@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { toast } from '~/hooks/use-toast'
-import { onBoardAnswer, runBoardAction } from './board-action'
+import { onBoardAnswer, runBoardAction, savesSettled } from './board-action'
 import { jsonToFormData } from './deserialise'
 
 vi.mock('~/hooks/use-toast', () => ({ toast: vi.fn() }))
@@ -28,6 +28,22 @@ describe('runBoardAction', () => {
 		stop()
 		await runBoardAction(request('close'), async () => result)
 		expect(heard.mock.calls).toEqual([[{ type: 'close' }, result]])
+	})
+
+	it('says when nothing is on its way any more, after the listeners have heard, failures included', async () => {
+		const order: string[] = []
+		const stop = onBoardAnswer(() => order.push('heard'))
+		await savesSettled()
+		let answer = () => {}
+		const slow = runBoardAction(request('transition'), () => new Promise(resolve => (answer = () => resolve({}))))
+		const failing = runBoardAction(request('update'), () => Promise.reject(new TypeError('Failed to fetch')))
+		const settled = savesSettled().then(() => order.push('settled'))
+		await failing
+		expect(order).toEqual([])
+		answer()
+		await Promise.all([slow, settled])
+		stop()
+		expect(order).toEqual(['heard', 'settled'])
 	})
 
 	it('shows a refusal once and lets the board reload', async () => {

@@ -27,9 +27,25 @@ export function onBoardAnswer(listener: AnswerListener): () => void {
 	return () => void listeners.delete(listener)
 }
 
+let running = 0
+const waiting = new Set<() => void>()
+
+/** Once no save is on its way and every listener has heard the last answer. */
+export function savesSettled(): Promise<void> {
+	return running === 0 ? Promise.resolve() : new Promise(resolve => waiting.add(resolve))
+}
+
+function saveEnded() {
+	running--
+	if (running > 0) return
+	for (const resolve of waiting) resolve()
+	waiting.clear()
+}
+
 /** Runs a board action from the browser and toasts its failure, once, whichever component sent it. */
 export async function runBoardAction(request: Request, serverAction: () => Promise<unknown>) {
 	const sent = request.clone()
+	running++
 	try {
 		const result = await serverAction()
 		const error = errorMessage(result)
@@ -47,5 +63,7 @@ export async function runBoardAction(request: Request, serverAction: () => Promi
 		if (error instanceof Response || request.signal.aborted) throw error
 		showError('Not saved')
 		return data({ error: 'Not saved', unsent: true }, { status: 503 })
+	} finally {
+		saveEnded()
 	}
 }

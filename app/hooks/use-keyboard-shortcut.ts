@@ -1,7 +1,13 @@
 import { useEffect } from 'react'
 
 type ShortcutEvent = Pick<KeyboardEvent, 'key' | 'metaKey' | 'ctrlKey' | 'altKey' | 'repeat' | 'defaultPrevented'> & {
+	shiftKey?: boolean
 	target: EventTarget | null
+}
+
+interface ShortcutOptions {
+	/** With Cmd or Ctrl, and never Shift, as in Cmd+Z */
+	mod?: boolean
 }
 
 function isTypingTarget(target: EventTarget | null): boolean {
@@ -14,22 +20,23 @@ function isTypingTarget(target: EventTarget | null): boolean {
 	)
 }
 
-// Plain key only: Cmd+A must still select all, and typing anywhere must never trigger it
-export function matchesShortcut(e: ShortcutEvent, key: string): boolean {
-	if (e.defaultPrevented || e.repeat || e.metaKey || e.ctrlKey || e.altKey) return false
+// Plain key only, unless asked for one with Cmd or Ctrl: Cmd+A must still select all, and typing anywhere must never trigger it
+export function matchesShortcut(e: ShortcutEvent, key: string, { mod = false }: ShortcutOptions = {}): boolean {
+	if (e.defaultPrevented || e.repeat || e.altKey || (e.metaKey || e.ctrlKey) !== mod) return false
+	if (mod && e.shiftKey) return false
 	if (isTypingTarget(e.target)) return false
 	return e.key.toLowerCase() === key.toLowerCase()
 }
 
-export function useKeyboardShortcut(key: string, callback: () => void) {
+export function useKeyboardShortcut(key: string, callback: () => void, { mod = false }: ShortcutOptions = {}) {
 	useEffect(() => {
 		const handleKeyDown = (e: KeyboardEvent) => {
-			if (!matchesShortcut(e, key)) return
+			if (!matchesShortcut(e, key, { mod })) return
 			e.preventDefault()
 			callback()
 		}
 
 		window.addEventListener('keydown', handleKeyDown)
 		return () => window.removeEventListener('keydown', handleKeyDown)
-	}, [key, callback])
+	}, [key, callback, mod])
 }

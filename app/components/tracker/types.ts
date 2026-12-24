@@ -18,6 +18,8 @@ export interface Story extends Omit<StoredStory, 'description'> {
 export type DescribedStory = Story & { description: string }
 
 export interface TrackerLoaderData {
+	/** The server's time; missing from a server older than this tab */
+	loadedAt?: Date
 	currentStories: Story[]
 	iceboxStories: Story[]
 	/** Accepted in the current iteration */

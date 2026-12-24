@@ -110,7 +110,7 @@ const placeValues = ({ state, position, iteration, acceptedAt, startedAt, starte
 
 /** The story after a write, where undefined left a field alone. */
 function overwrite(story: StoredState, written: { [K in keyof StoredState]?: StoredState[K] | undefined }): StoredState {
-	const keep = <T,>(next: T | undefined, now: T): T => (next === undefined ? now : next)
+	const keep = <T>(next: T | undefined, now: T): T => (next === undefined ? now : next)
 	return {
 		...story,
 		state: keep(written.state, story.state),
@@ -1366,7 +1366,7 @@ export function createTrackerDb(
 		/** A move within its list; one that changed the state is in history as that. */
 		recordMove: (move: StoryMove) => (record ? recordMove(prisma, actor, projectId, move) : Promise.resolve()),
 
-		/** Room for a story between two neighbours with none, moving only the crowded ones; `peers` is their list from `below` on, in order. */
+		/** Room for a story between two neighbours with none, moving only the crowded ones; `peers` is their list from `below` on, in order, the moving one included. */
 		async makeRoomBetween(
 			movingId: string,
 			above: { position: number },

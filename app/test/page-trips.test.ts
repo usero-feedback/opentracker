@@ -4,6 +4,7 @@ import { PrismaD1 } from '@prisma/adapter-d1'
 import { PrismaClient } from '@prisma/client'
 import type { LoaderFunctionArgs } from 'react-router'
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
+import { z } from 'zod'
 import { loader as rootLoader } from '~/root'
 import { action as mcpAction } from '~/routes/mcp'
 import { action as boardAction, loader as boardLoader } from '~/routes/tracker.$projectId'
@@ -17,6 +18,7 @@ import { loader as settingsLoader } from '~/routes/tracker.$projectId_.settings'
 import { loader as projectsLoader } from '~/routes/tracker._index'
 import { apiKeyStorageFields } from '~/utils/api-auth.server'
 import { jsonToFormData } from '~/utils/deserialise'
+import { UndoStepSchema } from '~/utils/undo'
 import { sessionCookie, testContext } from './context'
 import { createFarDb } from './far-db'
 
@@ -167,6 +169,22 @@ describe('trips to the database', () => {
 			limit,
 			name,
 		)
+	})
+
+	it.each<[string, Record<string, unknown>, [number, number]]>([
+		['undo a change of state', { type: 'transition', storyId: 'p1-s9', action: 'start' }, [6, 9]],
+		[
+			'undo a move',
+			{ type: 'reorder', storyId: 'p1-s14', column: 'icebox', from: 'icebox', above: ['p1-s20'], below: [], at: 30 },
+			[6, 9],
+		],
+	])('%s', async (name, change, limit) => {
+		const send = (body: Record<string, unknown>) =>
+			visit([boardAction], '/tracker/p1', { ...member(), method: 'POST', body: jsonToFormData(body) })
+		const { undo } = z.object({ data: z.object({ undo: UndoStepSchema }) }).parse((await send(change)).result).data
+		const undone = await send({ type: 'undo', storyId: undo.storyId, moveId: undo.id })
+		expect(undone.result).toMatchObject({ data: { refused: null } })
+		expectWithin(undone, limit, name)
 	})
 
 	it.each<[string, Record<string, unknown>, [number, number]]>([

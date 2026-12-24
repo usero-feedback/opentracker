@@ -29,7 +29,7 @@ import {
 import { Menu, Search } from 'lucide-react'
 import { z } from 'zod'
 import { Button } from '~/components/ui/button'
-import { placeAt, placeStory } from '~/utils/place-story.server'
+import { placeAt, placeStory, undoStoryMove } from '~/utils/place-story.server'
 import { createTrackerDb, type NewStory, type TextEdits } from '~/utils/tracker-db.server'
 import { BLOCKED_REASON_MAX } from '~/utils/blocked'
 import { sendClosedApart } from '~/utils/blockers'
@@ -71,6 +71,7 @@ import { storiesFor } from '~/utils/agent-presence'
 import { canEdit, canRunIntent } from '~/utils/board-access'
 import { copyLater } from '~/utils/copy-later'
 import { runBoardAction } from '~/utils/board-action'
+import { undoRefusalText, undoStepText } from '~/utils/undo'
 import { deserialise, jsonToFormData, formDataToJson } from '~/utils/deserialise'
 import { epicDescriptionArg, epicNameArg, epicRankArg } from '~/utils/epics'
 import { createEpic, deleteEpic, listEpics, updateEpic } from '~/utils/epics.server'
@@ -119,6 +120,7 @@ import { MissingStory } from '~/components/tracker/MissingStory'
 import { ProjectsOpening } from '~/components/tracker/ProjectsFrame'
 import { ShowMore } from '~/components/tracker/ShowMore'
 import { useCloseAnswers } from '~/components/tracker/use-close-answers'
+import { useUndo } from '~/components/tracker/use-undo'
 import { ToastAction } from '~/components/ui/toast'
 import { LIST_WINDOW, windowIterations, windowList } from '~/utils/list-window'
 import { AddStoryRow } from '~/components/tracker/AddStoryRow'
@@ -270,6 +272,7 @@ export const loader = async ({ params, request, context }: LoaderFunctionArgs) =
 			return forVisitor ? visible.map(forVisitor) : visible
 		}
 		return data<TrackerLoaderData>({
+			loadedAt: now,
 			currentStories: shown(currentStories),
 			iceboxStories: shown(iceboxStories),
 			acceptedStories: shown(acceptedStories),
@@ -447,6 +450,12 @@ const ActionSchema = z.discriminatedUnion('type', [
 		// Back into the icebox
 		type: z.literal('reopen'),
 		storyId: z.string(),
+	}),
+	z.object({
+		// Undoes the sender's own change of a story's state or place, by the id its answer gave
+		type: z.literal('undo'),
+		storyId: z.string(),
+		moveId: z.string(),
 	}),
 	z.object({
 		type: z.literal('setPublic'),
@@ -732,7 +741,13 @@ export const action = async ({ params, request, context }: ActionFunctionArgs) =
 				const result = await trackerDb.closeStory(storyId, content === '' ? undefined : content)
 				if (result !== 'ok') return data({ error: closeRefusalText(result) }, { status: result === 'notFound' ? 404 : 409 })
 				const closedAt = new Date()
-				return data({ success: true, closedAt, comments: await trackerDb.getStoryComments(storyId) })
+				const comments = await trackerDb.getStoryComments(storyId)
+				return data({ success: true, closedAt, comments, undo: trackerDb.undoStep() ?? undefined })
+			}
+			case 'undo': {
+				const refusal = await undoStoryMove(prisma, trackerDb, projectId, actionData.storyId, actionData.moveId)
+				// Not an error: the tab says it in its own words, and the board reloads to show what changed
+				return data({ success: true, refused: refusal && undoRefusalText(refusal) })
 			}
 			case 'reopen': {
 				const reopened = await trackerDb.reopenStory(actionData.storyId)
@@ -813,7 +828,7 @@ export const action = async ({ params, request, context }: ActionFunctionArgs) =
 			}
 		}
 
-		return data({ success: true })
+		return data({ success: true, undo: trackerDb.undoStep() ?? undefined })
 	} catch (error) {
 		return data({ error: error instanceof Error ? error.message : 'An error occurred' }, { status: 500 })
 	}
@@ -1338,8 +1353,41 @@ export default function Tracker() {
 
 	// With the lists it was reopened from, which don't show it yet
 	const [reopened, setReopened] = useState<{ id: string; before: Story[] } | null>(null)
+	const undoButton = (step: { id: string; number: number }) => (
+		<ToastAction altText={`Undo TR-${step.number}`} onClick={() => undo.undo(step.id)}>
+			Undo
+		</ToastAction>
+	)
+	const undo = useUndo(projectId, {
+		onChange: step => {
+			// Closing has its own message
+			if (step.to !== 'accepted') return
+			toast({
+				title: `Accepted TR-${step.number}`,
+				description: <span className='line-clamp-2 wrap-anywhere'>{step.title}</span>,
+				action: undoButton(step),
+			})
+		},
+		onUndone: step => {
+			// The board shows its own idea of these until it hears more
+			setJustClosed(prev => new Map([...prev].filter(([id]) => id !== step.storyId)))
+			setPendingReordersMap(prev => new Map([...prev].filter(([id]) => id !== step.storyId)))
+			setReopened(prev => (prev?.id === step.storyId ? null : prev))
+			setMoveNote(`Undone: ${undoStepText(step)} TR-${step.number}`)
+		},
+		onRefused: (step, reason) => toast({ title: `TR-${step.number} ${step.title}`, description: reason }),
+	})
+	const isDragging = activeStory !== null || draggingEpic
+	const undoNewest = undo.undo
+	useKeyboardShortcut(
+		'z',
+		useCallback(() => {
+			if (!readOnly && !isDragging) undoNewest()
+		}, [readOnly, isDragging, undoNewest]),
+		{ mod: true },
+	)
 	useCloseAnswers({
-		close: (storyId, closedAt) => {
+		close: (storyId, closedAt, undoId) => {
 			setReopened(prev => (prev?.id === storyId ? null : prev))
 			const story = [...currentStories, ...iceboxStories].find(s => s.id === storyId)
 			if (!story) return
@@ -1362,18 +1410,21 @@ export default function Tracker() {
 				title: `Closed TR-${number}`,
 				description: <span className='line-clamp-2 wrap-anywhere'>{title}</span>,
 				action: (
-					<ToastAction
-						altText={`View TR-${number}`}
-						onClick={() => {
-							setJustClosed(prev => {
-								const closed = prev.get(storyId)
-								return closed ? new Map(prev).set(storyId, { ...closed, isViewed: true }) : prev
-							})
-							latestOpenLinked.current({ number, state: 'closed' })
-						}}
-					>
-						View
-					</ToastAction>
+					<div className='flex shrink-0 gap-2'>
+						{undoId !== undefined && undoButton({ id: undoId, number })}
+						<ToastAction
+							altText={`View TR-${number}`}
+							onClick={() => {
+								setJustClosed(prev => {
+									const closed = prev.get(storyId)
+									return closed ? new Map(prev).set(storyId, { ...closed, isViewed: true }) : prev
+								})
+								latestOpenLinked.current({ number, state: 'closed' })
+							}}
+						>
+							View
+						</ToastAction>
+					</div>
 				),
 			})
 		},
@@ -1777,7 +1828,12 @@ export default function Tracker() {
 
 	return (
 		<BoardViewerProvider value={viewer}>
-			<BoardDataProvider people={boardPeople} stories={boardStories} descriptions={descriptions}>
+			<BoardDataProvider
+				people={boardPeople}
+				stories={boardStories}
+				descriptions={descriptions}
+				loadedAt={board.loadedAt ?? null}
+			>
 				<DndContext
 					id='tracker-dnd'
 					sensors={readOnly ? noSensors : sensors}
