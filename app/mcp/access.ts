@@ -183,6 +183,7 @@ export function serializeStory(ctx: McpContext, project: StoryProject, story: St
 		iteration: story.iteration,
 		deadline: story.deadline,
 		acceptedAt: story.acceptedAt?.toISOString() ?? null,
+		finishedAt: story.finishedAt?.toISOString() ?? null,
 		blocked: isBlocked(story),
 		blockedReason: story.blockedReason,
 		blockedBy: (story.blockers ?? []).map(({ id, number, title, state }) => ({ id, number, title, state })),

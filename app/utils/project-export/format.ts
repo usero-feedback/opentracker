@@ -83,6 +83,8 @@ export const ExportStorySchema = z.object({
 	createdAt: iso,
 	updatedAt: iso,
 	acceptedAt: iso.nullable(),
+	// Missing from a file made before stories kept it
+	finishedAt: iso.nullable().default(null),
 	startedAt: iso.nullable(),
 	// Caps that let the busiest single story still import in one Worker request
 	comments: z.array(ExportCommentSchema).max(2000),

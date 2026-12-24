@@ -240,6 +240,7 @@ describe('stories by id', () => {
 					title: 'Charge tax',
 					state: 'started',
 					acceptedAt: null,
+					finishedAt: null,
 					url: `http://localhost/tracker/${open}?story=1`,
 				},
 			],
@@ -258,6 +259,16 @@ describe('stories by id', () => {
 		expect(Date.parse(story.acceptedAt)).toBeGreaterThanOrEqual(before - 1000)
 		okOf(await runTool(updateStory, { projectId, storyId: id, state: 'rejected' }, agent))
 		expect((await ask('viewer', id)).body).toMatchObject({ stories: [{ state: 'rejected', acceptedAt: null }] })
+	})
+
+	it('say since when a finished story waits, until it is accepted', async () => {
+		const id = await file({ title: 'Charge tax', state: 'finished' })
+		const Waiting = z.object({ stories: z.tuple([z.object({ finishedAt: z.iso.datetime() })]) })
+		const [{ finishedAt }] = Waiting.parse((await ask('viewer', id)).body).stories
+		okOf(await runTool(updateStory, { projectId, storyId: id, state: 'delivered' }, agent))
+		expect((await ask('viewer', id)).body).toMatchObject({ stories: [{ state: 'delivered', finishedAt }] })
+		okOf(await runTool(updateStory, { projectId, storyId: id, state: 'accepted' }, agent))
+		expect((await ask('viewer', id)).body).toMatchObject({ stories: [{ state: 'accepted', finishedAt: null }] })
 	})
 
 	it('follow a story to another project under the same id', async () => {

@@ -116,6 +116,7 @@ describe('runExportImport', () => {
 				createdAt: at,
 				updatedAt: at,
 				acceptedAt: null,
+				finishedAt: null,
 				startedAt: null,
 				comments: [{ id: 'c1', author: null, githubLogin: null, body: 'Hi', createdAt: at }],
 				history: [],

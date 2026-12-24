@@ -21,6 +21,7 @@ import { createImportedEpics, createLabels, type ImportAuth, requireImportProjec
 import { importedPivotalId } from '../pivotal-id'
 import { serializeSchedule } from '../project-settings'
 import { type Actor, insertEventRows, type StoryChange, type StoryEventRow, userActor } from '../story-events.server'
+import { isWaiting } from '../waiting'
 import {
 	ExportEpicSchema,
 	type ExportHistory,
@@ -212,6 +213,10 @@ export async function importExportStories(
 			position: story.position,
 			deadline: release && impossibleDeadline(story) === null ? story.deadline : null,
 			acceptedAt: story.acceptedAt === null ? null : new Date(story.acceptedAt),
+			finishedAt:
+				story.finishedAt === null || !isWaiting(story.state)
+					? null
+					: new Date(Math.min(Date.parse(story.finishedAt), now.getTime())),
 			// Never after the import: a later start is one made here, and its card names the key's owner
 			startedAt: story.startedAt === null ? null : new Date(Math.min(Date.parse(story.startedAt), now.getTime())),
 			startedByKeyId: story.startedBy === null ? null : (keyIds.get(story.startedBy) ?? null),

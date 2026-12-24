@@ -10,6 +10,7 @@ import { CALENDAR_SELECT, pointScaleOf, projectCalendar } from '../project-setti
 import { eventGitHubLogin } from '../story-events.server'
 import { isStoryField } from '../story-fields'
 import { withoutOldMoves } from '../story-moves'
+import { isWaiting } from '../waiting'
 import {
 	EXPORT_FORMAT,
 	EXPORT_VERSION,
@@ -133,6 +134,7 @@ async function loadPage(
 			createdAt: true,
 			updatedAt: true,
 			acceptedAt: true,
+			finishedAt: true,
 			startedAt: true,
 		},
 	})
@@ -209,6 +211,7 @@ async function loadPage(
 		createdAt: story.createdAt.toISOString(),
 		updatedAt: story.updatedAt.toISOString(),
 		acceptedAt: story.acceptedAt?.toISOString() ?? null,
+		finishedAt: isWaiting(story.state) ? (story.finishedAt?.toISOString() ?? null) : null,
 		startedAt: story.startedAt?.toISOString() ?? null,
 		comments: (commentsByStory.get(story.id) ?? []).map(c => ({
 			id: c.id,
