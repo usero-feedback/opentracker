@@ -405,7 +405,30 @@ export async function createWorld(prisma: PrismaClient, db: unknown, random: () 
 		create_project: async () => () => tool('create_project', { name: words('Side') }),
 	}
 
+	const isAccepted = (s: StoryRow) => s.state === 'accepted'
 	const otherKinds: Record<string, Kind> = {
+		// Rare by chance, and each changes more than the story itself: velocity, or its neighbours
+		'accepted story taken back': withTool(
+			'update_story',
+			async ({ id }) => ({ storyId: id, state: pick(['started', 'unscheduled']) }),
+			isAccepted,
+		),
+		'accepted story deleted': onStory(({ id }) => ({ type: 'delete', storyId: id }), isAccepted),
+		'accepted story moved away': withTool('move_story', async ({ id }) => ({ storyId: id, toProjectId: 'other' }), isAccepted),
+		'accepted story estimated': withTool(
+			'update_story',
+			async ({ id, points }) => ({ storyId: id, type: 'feature', points: points === 2 ? 1 : 2 }),
+			isAccepted,
+		),
+		'drop between two at one position': async () => {
+			const [a, b, moving] = (await readStories(prisma, 'main')).filter(s => s.state === 'unscheduled')
+			const drop = { type: 'reorder', column: 'icebox' }
+			return async () => {
+				if (!moving) return Response.error()
+				await act({ ...drop, storyId: a.id, order: b.position })
+				return act({ ...drop, storyId: moving.id, from: 'icebox', above: [a.id], below: [b.id], at: b.position })
+			}
+		},
 		'REST create': async () => () =>
 			restAction({
 				request: new Request('http://localhost/api/projects/main/stories', {

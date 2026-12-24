@@ -162,7 +162,8 @@ describe(`random changes, SEED=${SEED}`, () => {
 			needed.filter(kind => !landed.has(kind)),
 			'kinds of change that never went through',
 		).toEqual([])
-		const bulk = /setVelocity|setPublic|epic|update_project|create_project|private or public|member|settings|import/i
+		const bulk =
+			/setVelocity|setPublic|epic|update_project|create_project|private or public|member|settings|import|taken back|accepted story (deleted|moved)|one position/i
 		expect(
 			world.kinds.filter(kind => !bulk.test(kind) && !patched.has(kind)),
 			'kinds that only ever reloaded',
