@@ -67,6 +67,11 @@ card that is wrong. It prints its seed: `SEED=123 npx vitest run app/test/board-
 longer one. A new board action or MCP tool that writes needs an entry in `app/test/board-world.ts`. Its other tests lose and swap messages,
 mix in a tab's own saves, make changes at the same time, fail writes halfway, end iterations, restore the database and turn patching off.
 
+Some stories tie on purpose, and one run has the clock stopped: whatever a board lists needs a last sort key, the same on the server and in
+`mergeBoard`. Accepted stories lacked one until 26 December 2026. That day the test of an iteration's end failed once, while the check for a
+restored database was switched off on purpose, and never again as it was. The missing key is the likely cause: with that check off and more ties
+in the test, it fails on 5 of 40 seeds without the key and on none with it. The first failure's output was not kept, so this was not proven.
+
 ## The check
 
 `app/test/page-trips.test.ts` runs in CI with the unit tests. It counts the trips and queries of each page, board save and MCP tool, and fails over a limit,
