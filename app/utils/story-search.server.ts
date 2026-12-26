@@ -50,7 +50,7 @@ export interface NearMatch extends Found {
 export interface SearchPage extends Found {
 	/** Stories the whole query names by id; they come first */
 	named: string[]
-	/** Only when nothing matched, accepted and closed stories included; never mixed into rows */
+	/** Only when nothing matched and no story anywhere has the word that was swapped; never mixed into rows */
 	near: NearMatch | null
 }
 

@@ -37,6 +37,8 @@ newest first.
 - Accepted stories are left out, and counted, unless the search has `includedone:true`, `state:accepted` or their id.
 - Closed stories are left out and counted the same way. `state:closed` or their id finds them; `includedone:true` doesn't, since they
   were never done.
+- Neither is counted when the search has a `state:` that rules it out, or in MCP and REST when the `state` filter is set. The count is
+  then 0 even though such stories match.
 - A search that is only an id (`187000109`, `#12`, `TR-12`) puts the story with that number first, then any with that Pivotal id, then
   stories that mention it.
 - Anything else before a colon is text, so `sprint:4` looks for "sprint:4". So is a value a keyword doesn't have.
@@ -54,9 +56,9 @@ newest first.
 
 ## When nothing matches
 
-If no story matches, accepted and closed ones included, a word may be swapped for one from a title: another form of it (blocks,
+When nothing matches the search and any filters sent with it, a word may be swapped for one from a title: another form of it (blocks,
 blocked, blocking), or a near spelling (bloker for blocker, keybord). The answer to that search comes back in `near`, apart from the
-results, with the search that was run and the words that were swapped. Running `near.query` gives the same stories. MCP and REST
+results, with the search that was run and the words that were swapped. Running `near.query` with the same filters gives the same stories. MCP and REST
 always look for it with `query`; the board's `/tracker/:projectId/search` only with `near=1` in the address.
 
 - A word is swapped only when no story in the project has it: not in a title, description, comment or label, in any state, whatever
