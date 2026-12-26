@@ -147,7 +147,9 @@ describe('trips to the database', () => {
 		['comments', [commentsLoader], '/tracker/p1/comments?story=p1-s1', true, [3, 9]],
 		['descriptions', [descriptionsLoader], '/tracker/p1/descriptions?story=p1-s1&story=p1-s2', true, [2, 4]],
 		['history', [historyLoader], '/tracker/p1/history?story=p1-s1&moves=1&blockers=1', true, [4, 24]],
-		['search', [searchLoader], '/tracker/p1/search?q=Story&closed=1', true, [3, 7]],
+		['search', [searchLoader], '/tracker/p1/search?q=Story&closed=1', true, [3, 9]],
+		// The titles, then the same search with a word swapped
+		['search with a typo', [searchLoader], '/tracker/p1/search?q=Storey&closed=1', true, [6, 16]],
 		['search of accepted and closed', [searchLoader], '/tracker/p1/search?q=state:accepted,closed&closed=1', true, [3, 8]],
 		['settings', [settingsLoader], '/tracker/p1/settings', true, [2, 7]],
 		['members', [membersLoader], '/tracker/p1/members', true, [3, 6]],

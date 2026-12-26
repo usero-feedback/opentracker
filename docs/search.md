@@ -4,8 +4,12 @@ The board's search box, `query` in the MCP tool `list_stories` and `query` in `G
 searches. The syntax is Pivotal Tracker's, from the keyword tables on its "Advanced search" help page as the
 [Internet Archive kept it](http://web.archive.org/web/20250120130603/http://www.pivotaltracker.com/help/articles/advanced_search/).
 
-A search covers the whole project and answers in board order: Current, Backlog, Icebox, then Done with the newest first.
-Closed stories, when asked for, come after all of those, the last changed first.
+A search covers the whole project and puts the best match first: stories with every word in the title, then those that need a
+label's name too, then the description, then comments. Ties are in board order: Current, Backlog, Icebox. A search of keywords
+only (`label:billing state:started`), `name:` words or exclusions is all ties, so it is in board order.
+
+Accepted stories, when asked for, come after every open one, and closed ones after those, however well they match. Each of the two
+is ranked the same way, with the newest accepted or last changed first in a tie.
 
 | Type                             | Finds                                                                                                 |
 | -------------------------------- | ----------------------------------------------------------------------------------------------------- |
@@ -32,7 +36,7 @@ Closed stories, when asked for, come after all of those, the last changed first.
 - Accepted stories are left out, and counted, unless the search has `includedone:true`, `state:accepted` or their id.
 - Closed stories are left out and counted the same way. `state:closed` or their id finds them; `includedone:true` doesn't, since they
   were never done.
-- A search that is only an id (`187000109`, `#12`) puts the story with that number first, then any with that Pivotal id, then
+- A search that is only an id (`187000109`, `#12`, `TR-12`) puts the story with that number first, then any with that Pivotal id, then
   stories that mention it.
 - Anything else before a colon is text, so `sprint:4` looks for "sprint:4". So is a value a keyword doesn't have.
 - Case never matters. `50%` and `snake_case` are found as typed. `%` and `_` match any one character instead when a search has more
@@ -46,6 +50,26 @@ Closed stories, when asked for, come after all of those, the last changed first.
 - Someone looking at a public board without being on the project finds owners by the initials on the cards. `requester:` finds
   nothing for them, and neither does `me`. Words aren't looked for in the comments commits and pull requests leave, whose text they
   aren't shown.
+
+## When nothing matches
+
+If no story matches, accepted and closed ones included, a word may be swapped for one from a title: another form of it (blocks,
+blocked, blocking), or a near spelling (bloker, keybord). The answer to that search comes back in `near`, apart from the results,
+with the search that was run and the words that were swapped. Running `near.query` gives the same stories.
+
+- Only plain words of four letters or more are swapped. Never a quoted phrase, an excluded word, a keyword's value, a word in an
+  `OR`, a number, or a code name such as `round_tax` or `roundTax`. Nor one in Chinese, Japanese, Thai and other scripts written
+  without spaces. A search with more than eight such words is left alone.
+- One letter may be wrong, missing, extra or swapped with the next in a word of five letters, two from six letters on if the first
+  two are right. In four letters only a swap counts ("fomr"), as most are one letter from another word. Accents don't count.
+- A word that some title has is not misspelt, so only its other forms are tried.
+- Another form comes before a spelling, and the form most titles have before the rest. One word is searched for, so "caching" may show
+  "cached" and not "caches".
+- Words come only from stories the search would list. If only an accepted or closed story has a near word, nothing is said unless the
+  search asks for those. `near` has its own counts of the accepted and closed stories it leaves out.
+- `search` in MCP and REST has no near matches.
+
+`app/utils/near-words.ts` picks the words.
 
 ## What a search costs
 

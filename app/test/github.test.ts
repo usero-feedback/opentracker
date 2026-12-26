@@ -1099,6 +1099,10 @@ describe('a public board’s visitors', () => {
 				'-round_tax -a_b_c -b_c',
 				'round_tax '.repeat(30).trim(),
 				'[WIP] '.repeat(20).trim(),
+				// Only a commit has these, so to a visitor nothing matches, and a near title may be offered
+				'rename',
+				'types',
+				'cents roundxtux',
 			)
 			const stranger = await newStranger()
 			const ask = async () => {

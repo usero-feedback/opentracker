@@ -208,6 +208,23 @@ const literal = await Promise.all(
 	['snake_case', 'round_tax'].map(search => call('list_stories', { projectId: idBoard.id, search })),
 )
 check('list_stories search takes a _ as itself', literal.map(l => l.totalCount).join() === '1,0', literal)
+const written = await call('list_stories', { projectId: idBoard.id, query: `tr-${cited.number}` })
+check('list_stories query finds TR-1 by its number', written.stories[0]?.id === cited.id, written)
+await call('create_story', { projectId: idBoard.id, title: 'Tidy up', description: 'The follow button', state: 'started' })
+const ranked = await call('list_stories', { projectId: idBoard.id, query: 'follow' })
+check(
+	'list_stories query puts a title before a description',
+	ranked.stories.map(s => s.title).join() === `Follow up on #${cited.number},Tidy up` && ranked.near === null,
+	ranked,
+)
+const typo = await call('list_stories', { projectId: idBoard.id, query: 'folow' })
+check(
+	'a query nothing matches keeps near matches apart',
+	typo.stories.length === 0 && typo.totalCount === 0 && typo.near?.query === 'follow' && typo.near.totalCount === 2,
+	typo,
+)
+const quoted = await call('list_stories', { projectId: idBoard.id, query: '"folow"' })
+check('a quoted phrase has no near match', quoted.totalCount === 0 && quoted.near === null, quoted)
 const tooMuch = await call('list_stories', { projectId: idBoard.id, query: 'word '.repeat(60) })
 check('a query for too much is a readable error', typeof tooMuch.error === 'string', tooMuch)
 

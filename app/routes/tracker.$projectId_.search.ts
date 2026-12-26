@@ -40,7 +40,7 @@ export const loader = async ({ params, request, context }: LoaderFunctionArgs): 
 	// A tab opened before stories could close doesn't ask for them, and would break drawing one
 	const filter = new URL(request.url).searchParams.has('closed') ? {} : { state: { not: 'closed' } }
 	const who = { access, userId: user?.id ?? null }
-	const { ok, ...answer } = await searchStories(prisma, projectId, query, who, { filter, limit: ROWS })
+	const { ok, ...answer } = await searchStories(prisma, projectId, query, who, { filter, limit: ROWS, nearLimit: ROWS })
 	return { query, ...answer }
 }
 

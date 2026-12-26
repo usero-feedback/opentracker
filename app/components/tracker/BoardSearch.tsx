@@ -226,7 +226,7 @@ export function SearchBox({
 
 const stories = (count: number) => `${count.toLocaleString('en')} ${count === 1 ? 'story' : 'stories'}`
 
-/** Every story in the project the search found, in board order, each opening where it lives. */
+/** Every story in the project the search found, best match first, each opening where it lives. */
 export function SearchResults({
 	search,
 	query,

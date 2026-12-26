@@ -145,11 +145,11 @@ const numbers = async (query: string, user: User | null = users.ana) => (await b
 
 describe('what a search finds', () => {
 	it.each<[string, number[]]>([
-		// Titles, descriptions and comments, in board order: work under way, the backlog, the Icebox
-		['card', [4, 2, 1]],
-		['CARD', [4, 2, 1]],
-		['card payments', [2, 1]],
-		['"card payments"', [2, 1]],
+		// Titles, then descriptions and comments: 2 only has it in a comment
+		['card', [4, 1, 2]],
+		['CARD', [4, 1, 2]],
+		['card payments', [1, 2]],
+		['"card payments"', [1, 2]],
 		['"payments card"', []],
 		['card -payments', [4]],
 		['card -"payments first"', [4, 1]],
@@ -160,7 +160,7 @@ describe('what a search finds', () => {
 		['"UI kit"', [4, 3]],
 		['uil', [4]],
 		['design billing', []],
-		['billing payments', [2, 1]],
+		['billing payments', [1, 2]],
 		['card -billing', [4]],
 		['name:billing', []],
 		['name:billing -label:later', []],
@@ -216,7 +216,7 @@ describe('what a search finds', () => {
 describe('accepted stories', () => {
 	it('come only when asked for, newest first after the rest, and are counted when not', async () => {
 		expect(await board('card')).toMatchObject({ total: 3, acceptedToo: 2 })
-		expect(await numbers('card includedone:true')).toEqual([4, 2, 1, 6, 5])
+		expect(await numbers('card includedone:true')).toEqual([4, 1, 2, 6, 5])
 		expect(await board('card includedone:true')).toMatchObject({ total: 5, acceptedToo: 0 })
 		expect(await numbers('card state:accepted')).toEqual([6, 5])
 		expect(await numbers('includedone:true')).toEqual([4, 3, 2, 1, 7, 8, 6, 5])
@@ -246,6 +246,275 @@ describe('a search by id', () => {
 		expect(await numbers('-id:3 state:started,rejected')).toEqual([4])
 		expect(await numbers('id:99999999999999999999')).toEqual([])
 	})
+
+	it('takes the number as the board writes it, in any case', async () => {
+		for (const query of ['TR-5', 'tr-5', ' Tr-5 ', 'includedone:true TR-5']) {
+			const found = await board(query)
+			expect(found.rows[0].number, query).toBe(5)
+			expect(found.named, query).toEqual([found.rows[0].id])
+		}
+		expect(await numbers('id:TR-3,#1')).toEqual([3, 1])
+		expect(await numbers('-id:tr-3 state:started,rejected')).toEqual([4])
+		// Another project's 1 is never this one's, and no story is 99
+		expect((await board('TR-99')).rows).toEqual([])
+		expect(await numbers('TR-1', null)).toEqual([1])
+	})
+})
+
+describe('the best match first', () => {
+	let ranked = ''
+	const who = { access: 'owner', userId: '' } as const
+	const find = async (query: string, options: { limit?: number; offset?: number } = {}) => {
+		const found = await searchStories(prisma, ranked, query, who, { limit: 100, ...options })
+		if (!found.ok) throw new Error(found.error)
+		return found.rows.map(r => r.number)
+	}
+
+	beforeAll(async () => {
+		const project = await prisma.project.create({ data: { name: 'Ranked', userId: users.ana.id, pivotalIdsFrom: null } })
+		ranked = project.id
+		const label = await prisma.label.create({ data: { projectId: ranked, name: 'walrus team' } })
+		// The worst match is the highest on the board in each group, so board order alone would fail
+		const places = ['comment', 'description', 'label', 'title', 'title'] as const
+		const groups = [
+			{ from: 10, state: 'started' },
+			{ from: 20, state: 'unscheduled' },
+			{ from: 30, state: 'accepted' },
+			{ from: 40, state: 'closed' },
+		]
+		for (const { from, state } of groups) {
+			for (const [i, place] of places.entries()) {
+				const at = new Date(Date.UTC(2026, 0, 20 - i))
+				await prisma.story.create({
+					data: {
+						projectId: ranked,
+						number: from + i,
+						title: place === 'title' ? 'Feed the walrus' : 'Feed it',
+						description: place === 'description' ? 'A walrus eats' : '',
+						type: 'feature',
+						state,
+						position: from + i,
+						acceptedAt: state === 'accepted' ? at : null,
+						updatedAt: at,
+						labels: { create: place === 'label' ? [{ labelId: label.id }] : [] },
+						comments: { create: place === 'comment' ? [{ content: 'For the walrus', authorId: users.ana.id }] : [] },
+					},
+				})
+			}
+		}
+	})
+
+	const OPEN = [13, 14, 23, 24, 12, 22, 11, 21, 10, 20]
+	const DONE = [33, 34, 32, 31, 30]
+	const CLOSED = [43, 44, 42, 41, 40]
+
+	it('is the title, then a label, the description and comments, with ties in board order', async () => {
+		expect(await find('walrus')).toEqual(OPEN)
+	})
+
+	it('comes first among accepted and closed stories too, each after every open one', async () => {
+		expect(await find('walrus includedone:true')).toEqual([...OPEN, ...DONE])
+		expect(await find('walrus state:accepted')).toEqual(DONE)
+		expect(await find('walrus state:closed')).toEqual(CLOSED)
+		expect(await find('walrus state:started,accepted,closed')).toEqual([13, 14, 12, 11, 10, ...DONE, ...CLOSED])
+	})
+
+	it('needs every word there: the last one found decides', async () => {
+		// Each has "feed" in its title
+		expect(await find('feed walrus')).toEqual(OPEN)
+		expect(await find('feed "the walrus"')).toEqual([13, 14, 23, 24, 10, 20])
+	})
+
+	it('is not looked for in a search of keywords, title words or exclusions alone', async () => {
+		const board = [10, 11, 12, 13, 14, 20, 21, 22, 23, 24]
+		expect(await find('state:started,unscheduled')).toEqual(board)
+		expect(await find('name:feed')).toEqual(board)
+		expect(await find('-walrus includedone:true')).toEqual([])
+		expect(await find('type:feature includedone:true')).toEqual([...board, 30, 31, 32, 33, 34])
+	})
+
+	it('pages without a gap or a repeat, however the pages fall', async () => {
+		for (const query of [
+			'walrus',
+			'walrus includedone:true',
+			'walrus state:accepted,closed',
+			'walrus state:started,accepted,closed',
+		]) {
+			const all = await find(query)
+			for (let limit = 1; limit <= all.length; limit++) {
+				const paged: number[] = []
+				for (let offset = 0; offset < all.length; offset += limit) paged.push(...(await find(query, { limit, offset })))
+				expect(paged, `${query} by ${limit}`).toEqual(all)
+			}
+		}
+	}, 60_000)
+
+	it('never brings back an accepted story that an excluded word rules out', async () => {
+		await prisma.story.create({
+			data: {
+				projectId: ranked,
+				number: 50,
+				title: 'Otter in the title',
+				description: 'And a badger',
+				type: 'bug',
+				state: 'accepted',
+				acceptedAt: day(3),
+				comments: { create: [{ content: 'heron', authorId: users.ana.id }] },
+			},
+		})
+		await prisma.story.create({
+			data: {
+				projectId: ranked,
+				number: 51,
+				title: 'Other',
+				description: 'otter',
+				type: 'bug',
+				state: 'accepted',
+				acceptedAt: day(2),
+			},
+		})
+		expect(await find('otter includedone:true')).toEqual([50, 51])
+		for (const word of ['badger', 'heron']) expect(await find(`otter -${word} includedone:true`), word).toEqual([51])
+	})
+
+	it('knows a real % or _ from another character when it ranks', async () => {
+		const { id } = await prisma.project.create({ data: { name: 'Wild', userId: users.ana.id, pivotalIdsFrom: null } })
+		const add = (number: number, state: string, title: string, description = '') =>
+			prisma.story.create({
+				data: { projectId: id, number, title, description, type: 'bug', state, position: number, acceptedAt: day(1) },
+			})
+		// Only looks like it in the title, and really has it in the description
+		await add(1, 'started', 'roundxtax', 'round_tax')
+		await add(2, 'started', 'round_tax')
+		await add(3, 'accepted', 'roundxtax')
+		await add(4, 'accepted', 'roundxtax', 'round_tax')
+		await add(5, 'accepted', 'round_tax')
+		const found = await searchStories(prisma, id, 'round_tax includedone:true', who, { limit: 10 })
+		expect(found.ok && found.rows.map(r => r.number)).toEqual([2, 1, 5, 4])
+	})
+
+	it('never lists a story without the real _, even with too many to rank by it', async () => {
+		const { id } = await prisma.project.create({ data: { name: 'Wilder', userId: users.ana.id, pivotalIdsFrom: null } })
+		// Over 20 with it in the title and over 20 that only look like it there, of which all but 45 have it below
+		await prisma.story.createMany({
+			data: Array.from({ length: 45 }, (_, i) => ({
+				projectId: id,
+				number: i + 1,
+				title: i < 22 ? 'round_tax' : 'roundxtax',
+				description: i < 44 ? 'round_tax' : '',
+				type: 'bug',
+				state: 'accepted',
+				acceptedAt: day(i + 1),
+			})),
+		})
+		const found = await searchStories(prisma, id, 'round_tax includedone:true', who, { limit: 100 })
+		if (!found.ok) throw new Error(found.error)
+		expect(found.total).toBe(44)
+		expect(found.rows.map(r => r.number).sort((a, b) => a - b)).toEqual(Array.from({ length: 44 }, (_, i) => i + 1))
+	})
+})
+
+describe('when nothing matches', () => {
+	const Near = z.object({
+		near: z
+			.object({
+				query: z.string(),
+				replaced: z.array(z.object({ typed: z.string(), searched: z.string() })),
+				rows: z.array(z.object({ number: z.number() })),
+				total: z.number(),
+				acceptedToo: z.number(),
+				closedToo: z.number(),
+			})
+			.nullable(),
+	})
+	const near = async (query: string, user: User | null = users.ana) => Near.parse(await ask(query, user)).near
+	const nearNumbers = async (query: string, user: User | null = users.ana) =>
+		(await near(query, user))?.rows.map(r => r.number) ?? null
+
+	it('shows what a near spelling or another form finds, apart from the results', async () => {
+		expect(await board('paymnets')).toMatchObject({ rows: [], total: 0, named: [], acceptedToo: 0 })
+		expect(await near('paymnets')).toEqual({
+			query: 'payments',
+			replaced: [{ typed: 'paymnets', searched: 'payments' }],
+			rows: [expect.objectContaining({ number: 1 }), expect.objectContaining({ number: 2 })],
+			total: 2,
+			acceptedToo: 0,
+			closedToo: 0,
+		})
+		expect(await near('designing')).toMatchObject({ query: 'design', total: 1 })
+		// The answer is the one its own query gets
+		expect(await nearNumbers('paymnets')).toEqual(await numbers('payments'))
+	})
+
+	it('is not tried when anything matched, in whatever state', async () => {
+		expect(await near('card')).toBeNull()
+		// Only an accepted story has "reader", and it is counted
+		expect(await board('reader')).toMatchObject({ total: 0, acceptedToo: 1 })
+		expect(await near('reader')).toBeNull()
+	})
+
+	it('says nothing of a word that only a story left out has', async () => {
+		expect(await near('raeder')).toBeNull()
+		expect(await near('raeder includedone:true')).toMatchObject({ query: 'reader includedone:true', total: 1 })
+		expect(await near('raeder state:accepted')).toMatchObject({ query: 'reader state:accepted', total: 1 })
+	})
+
+	it('takes the nearest word among stories it lists, whatever the others have', async () => {
+		const { id } = await prisma.project.create({ data: { name: 'Nearest', userId: users.ana.id, pivotalIdsFrom: null } })
+		for (const [i, [title, state]] of [
+			['Blocker', 'accepted'],
+			['Blocked', 'started'],
+			['Blokner', 'closed'],
+		].entries()) {
+			await prisma.story.create({ data: { projectId: id, number: i + 1, title, state, type: 'bug' } })
+		}
+		const who = { access: 'owner', userId: users.ana.id } as const
+		const found = await searchStories(prisma, id, 'bloker', who, { limit: 5, nearLimit: 5 })
+		expect(found).toMatchObject({ total: 0, near: { query: 'blocked', total: 1 } })
+	})
+
+	it('counts what else the near search leaves out', async () => {
+		expect(await near('invoicse OR x')).toBeNull()
+		// "design" is in one open title; nothing accepted has it
+		expect(await near('desing')).toMatchObject({ query: 'design', acceptedToo: 0 })
+	})
+
+	it.each([
+		'"paymnets"',
+		'card -paymnets label:nothing',
+		'name:paymnets',
+		'label:biling',
+		'paymnets OR zzz',
+		'999',
+		'TR-99',
+		'crad_payments',
+		'ui2',
+	])('leaves %s as typed', async query => expect(await near(query)).toBeNull())
+
+	it('keeps the rest of the search', async () => {
+		expect(await near('paymnets label:billing')).toMatchObject({ query: 'payments label:billing', total: 2 })
+		expect(await near('paymnets label:ui')).toBeNull()
+		expect(await near('paymnets -label:later')).toBeNull()
+		expect(await near('desing owner:rob')).toMatchObject({ query: 'design owner:rob', total: 1 })
+		// "Stripe" is in a description
+		expect(await near('paymnets stripe')).toMatchObject({ query: 'payments stripe', total: 1 })
+	})
+
+	it('gives visitors only what they could have found themselves', async () => {
+		for (const visitor of [null, users.stranger]) {
+			expect(await nearNumbers('paymnets', visitor)).toEqual([1, 2])
+			// Names, emails and old titles are never offered
+			for (const query of ['lopes', 'suzan', 'secretcrop', 'platypsu', 'desing requester:rob', 'desing owner:ana'])
+				expect(await near(query, visitor), query).toBeNull()
+		}
+	})
+
+	it('never takes a word from another project', async () => expect(await near('elsewhree')).toBeNull())
+
+	it('leaves tabs from before it with the answer they know', async () => {
+		const answer = await ask('paymnets')
+		expect(answer).toMatchObject({ query: 'paymnets', rows: [], total: 0, named: [], acceptedToo: 0, closedToo: 0 })
+	})
 })
 
 describe('odd input', () => {
@@ -267,7 +536,7 @@ describe('odd input', () => {
 		// % stands for one character, not any text
 		['50%case', []],
 		['snake_case', [7]],
-		['"card pay', [2, 1]],
+		['"card pay', [1, 2]],
 		// D1 refuses a LIKE pattern this long
 		[`"${LONG_PHRASE}"`, [7]],
 		[`"${LONG_PHRASE.replace('empty', 'blank')}"`, []],
@@ -303,7 +572,7 @@ describe('odd input', () => {
 		// The most one search can hold still runs
 		expect(await numbers('zq OR zw OR zx OR zv OR zk OR zj OR zy OR stripe')).toEqual([1])
 		expect(await numbers(Array.from({ length: 70 }, () => 'name:card').join(' '))).toEqual([4, 1])
-		expect(await numbers('card '.repeat(24).trim())).toEqual([4, 2, 1])
+		expect(await numbers('card '.repeat(24).trim())).toEqual([4, 1, 2])
 		expect((await board('x'.repeat(5000))).rows).toEqual([])
 	})
 
@@ -347,7 +616,7 @@ describe('odd input', () => {
 describe('visitors to a public board', () => {
 	it('search what they can read', async () => {
 		for (const visitor of [null, users.stranger]) {
-			expect(await numbers('card', visitor)).toEqual([4, 2, 1])
+			expect(await numbers('card', visitor)).toEqual([4, 1, 2])
 			expect(await numbers('"needs card"', visitor)).toEqual([2])
 			expect(await numbers('label:ui is:blocked', visitor)).toEqual([4])
 			expect(await numbers('billing', visitor)).toEqual([2, 1])
@@ -432,7 +701,7 @@ describe('who may search', () => {
 	it('is limited per person, since one search can read the whole project', async () => {
 		for (let i = 0; i < 60; i++) await ask('card', null)
 		expect(await ask('card', null)).toMatchObject({ query: 'card', error: expect.stringMatching(/^Too many searches/) })
-		expect(await numbers('card')).toEqual([4, 2, 1])
+		expect(await numbers('card')).toEqual([4, 1, 2])
 	})
 
 	it('is not repeated by every board reload', () => expect(shouldRevalidate()).toBe(false))
@@ -481,7 +750,7 @@ describe('MCP and REST', () => {
 
 	it('combine a query with the other filters', async () => {
 		expect(listed(await mcp({ query: 'card', type: 'chore' }))).toEqual([2])
-		expect(listed(await mcp({ query: 'card', label: 'billing v2' }))).toEqual([2, 1])
+		expect(listed(await mcp({ query: 'card', label: 'billing v2' }))).toEqual([1, 2])
 		expect(listed(await mcp({ query: 'card', owner: 'rob@example.com' }))).toEqual([4])
 		expect(listed(await mcp({ query: 'card', search: 'invoices' }))).toEqual([2])
 		expect(listed(await mcp({ query: 'label:billing', search: '#1' }))).toEqual([1])
@@ -491,7 +760,7 @@ describe('MCP and REST', () => {
 	})
 
 	it('page through open and accepted stories without a gap or a repeat', async () => {
-		for (const query of ['includedone:true', '5 includedone:true']) {
+		for (const query of ['includedone:true', '5 includedone:true', 'card includedone:true']) {
 			const all = listed(await mcp({ query }))
 			for (const limit of [1, 2, 3, 5, 7]) {
 				const paged: number[] = []
@@ -503,6 +772,58 @@ describe('MCP and REST', () => {
 				}
 				expect(paged, `${query} by ${limit}`).toEqual(all)
 			}
+		}
+	})
+
+	it('keep near matches in a field of their own, so stories only ever holds exact ones', async () => {
+		const Near = z.object({
+			near: z
+				.object({
+					query: z.string(),
+					replaced: z.array(z.object({ typed: z.string(), searched: z.string() })),
+					stories: z.array(z.object({ number: z.number(), url: z.string() })),
+					totalCount: z.number(),
+					acceptedNotShown: z.number(),
+					closedNotShown: z.number(),
+				})
+				.nullable(),
+		})
+		const nearOf = async (args: Record<string, unknown>) =>
+			Near.parse(okOf(await runTool(listStories, { projectId, ...args }, agent))).near
+		expect(await mcp({ query: 'paymnets' })).toMatchObject({ stories: [], totalCount: 0, hasMore: false, nextOffset: null })
+		const near = await nearOf({ query: 'paymnets' })
+		expect(near).toMatchObject({
+			query: 'payments',
+			replaced: [{ typed: 'paymnets', searched: 'payments' }],
+			totalCount: 2,
+			acceptedNotShown: 0,
+			closedNotShown: 0,
+		})
+		expect(near?.stories.map(s => s.number)).toEqual([1, 2])
+		// Its query gets the same stories, all of them
+		expect(listed(await mcp({ query: near?.query }))).toEqual([1, 2])
+		expect((await nearOf({ query: 'paymnets', limit: 1 }))?.stories).toHaveLength(1)
+		expect(await nearOf({ query: 'card' })).toBeNull()
+		expect(await nearOf({ query: '"paymnets"' })).toBeNull()
+		// The other filters hold for it too, and a word they hide is still known to be right
+		expect((await nearOf({ query: 'paymnets', type: 'feature' }))?.stories.map(s => s.number)).toEqual([1])
+		expect(await nearOf({ query: 'desing', state: 'started' })).toBeNull()
+		expect((await nearOf({ query: 'raeder', state: 'accepted' }))?.stories.map(s => s.number)).toEqual([6])
+
+		const headers = { Authorization: `Bearer ${apiKey}` }
+		const request = new Request('http://localhost/api/x?query=paymnets', { headers })
+		const { data } = z.object({ data: Near }).parse(await restStories({ request, params: { projectId }, context }))
+		expect(data.near).toMatchObject({ query: 'payments', totalCount: 2 })
+		// A list, or a plain `search`, has none
+		for (const args of [{}, { search: 'paymnets' }])
+			expect(okOf(await runTool(listStories, { projectId, ...args }, agent))).not.toHaveProperty('near')
+	})
+
+	it('take TR-5 as an id in `search` too', async () => {
+		for (const search of ['TR-5', 'tr-5']) {
+			expect(listed(await mcp({ search })), search).toEqual([5])
+			expect(listed(await rest({ search })), search).toEqual([5])
+			expect(listed(await mcp({ search, query: 'type:feature', state: 'accepted' })), search).toEqual([5])
 		}
 	})
 
@@ -575,7 +896,7 @@ describe('a project of 20,000 stories', () => {
 		const find = async (query: string) => {
 			reset()
 			const found = await searchStories(client, big.id, query, { access: 'owner', userId: users.ana.id }, { limit: 200 })
-			expect(count(), query).toBeLessThanOrEqual(7)
+			expect(count(), query).toBeLessThanOrEqual(9)
 			if (!found.ok) throw new Error(found.error)
 			return { numbers: found.rows.map(r => r.number), total: found.total, acceptedToo: found.acceptedToo }
 		}
@@ -635,7 +956,34 @@ describe('the statements it sends', () => {
 		const { client, count } = countingClient(test.db)
 		try {
 			await searchStories(client, projectId, 'a_ b_ c_ d_ e_ f% g% h%', { access: 'public', userId: null }, { limit: 50 })
-			expect(count()).toBeLessThanOrEqual(8)
+			expect(count()).toBeLessThanOrEqual(10)
+		} finally {
+			await client.$disconnect()
+		}
+	})
+
+	it('read the titles once, and only when nothing matched and a word may be swapped', async () => {
+		const { client, sent, reset } = countingClient(test.db)
+		// The rows shown have numbers, and a % or _ is looked up with descriptions
+		const titleReads = () =>
+			sent().filter(sql => {
+				const columns = sql.slice(0, sql.indexOf(' FROM '))
+				return columns.includes('`title`') && !/`(?:number|description)`/.test(columns)
+			}).length
+		try {
+			for (const [query, reads] of [
+				['card', 0],
+				['reader', 0],
+				['"paymnets"', 0],
+				['round_tax', 0],
+				['paymnets', 1],
+				['paymnets desing', 1],
+				['zzzzzz', 1],
+			] as const) {
+				reset()
+				await searchStories(client, projectId, query, { access: 'public', userId: null }, { limit: 50, nearLimit: 50 })
+				expect(titleReads(), query).toBe(reads)
+			}
 		} finally {
 			await client.$disconnect()
 		}
@@ -649,6 +997,7 @@ describe('the statements it sends', () => {
 			await searchStories(client, projectId, query, who, { limit: 50 })
 			await searchStories(client, projectId, 'card', who, { limit: 50 })
 			await searchStories(client, projectId, 'billing 50%', who, { limit: 50 })
+			await searchStories(client, projectId, 'paymnets label:billing', who, { limit: 50, nearLimit: 50 })
 			expect(sent().length).toBeGreaterThan(5)
 			for (const sql of sent()) {
 				const binds = Array.from({ length: sql.split('?').length - 1 }, () => 'x')

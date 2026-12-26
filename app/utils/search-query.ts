@@ -5,7 +5,7 @@ import type { StoryState, StoryType } from './tracker-db.server'
 export const SEARCH_MAX = 500
 
 export type SearchTerm =
-	| { kind: 'text'; text: string; in: 'anywhere' | 'title' }
+	| { kind: 'text'; text: string; in: 'anywhere' | 'title'; quoted?: true }
 	| { kind: 'label' | 'epic' | 'owner' | 'requester' | 'mywork'; value: string }
 	| { kind: 'state'; states: StoryState[] }
 	| { kind: 'type'; types: StoryType[] }
@@ -91,13 +91,13 @@ function listOf<T>(value: string, read: (item: string) => T | null | undefined):
 const has = (what: Has, wanted: boolean): SearchNode =>
 	wanted ? { kind: 'has', what } : { kind: 'not', node: { kind: 'has', what } }
 
-function text(value: string, where: 'anywhere' | 'title' = 'anywhere'): SearchNode | null {
+function text(value: string, where: 'anywhere' | 'title' = 'anywhere'): Extract<SearchTerm, { kind: 'text' }> | null {
 	// % and _ alone would match everything
 	return /^[%_\s]*$/.test(value) ? null : { kind: 'text', text: value.trim(), in: where }
 }
 
 // Pivotal's * at either end; a word already matches inside others
-const withoutStars = (value: string) => value.replace(/^\*+|\*+$/g, '')
+export const withoutStars = (value: string) => value.replace(/^\*+|\*+$/g, '')
 
 class Parser {
 	private at = 0
@@ -140,7 +140,10 @@ class Parser {
 	private unsigned(inGroup: boolean, negated: boolean): SearchNode | null {
 		if (this.take(/\(/y)) return this.group(true, negated)
 		const quoted = this.quoted()
-		if (quoted !== null) return text(quoted)
+		if (quoted !== null) {
+			const phrase = text(quoted)
+			return phrase && { ...phrase, quoted: true }
+		}
 		const start = this.at
 		const name = this.take(/([a-z_]+):/iy)?.[1].toLowerCase()
 		if (name === undefined) return text(withoutStars(this.word(inGroup)))
@@ -229,9 +232,9 @@ function join(kind: 'and' | 'or', left: SearchNode, right: SearchNode): SearchNo
 	return { kind, nodes: [...nodesOf(left), ...nodesOf(right)] }
 }
 
-/** Reads a search in Pivotal Tracker's syntax. Anything it can't read is text to look for, never an error. */
-export function parseSearch(input: string): SearchQuery {
-	const cleaned = input
+/** A search as it is read: straight quotes, no control characters, and no longer than SEARCH_MAX. */
+export const cleanSearch = (input: string): string =>
+	input
 		.replace(/\p{Cc}/gu, ' ')
 		// Phones type curly quotes
 		.replace(/[“”„]/g, '"')
@@ -240,6 +243,10 @@ export function parseSearch(input: string): SearchQuery {
 		// Half an emoji, as the cut can leave: no database takes it, and a URL turns it into U+FFFD
 		.replace(/[\p{Cs}\ufffd]/gu, ' ')
 		.trim()
+
+/** Reads a search in Pivotal Tracker's syntax. Anything it can't read is text to look for, never an error. */
+export function parseSearch(input: string): SearchQuery {
+	const cleaned = cleanSearch(input)
 	const parser = new Parser(cleaned)
 	const root = parser.group(false, false)
 	const alone = cleaned.replace(/(?<!\S)includedone:(?:true|false)(?!\S)/gi, '')
