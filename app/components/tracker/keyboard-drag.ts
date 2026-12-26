@@ -45,14 +45,21 @@ let pointerLast = false
 /** The mouse or a finger was used last, so a Space is meant to scroll and the focus is not ours to move. */
 export const usedPointerLast = () => pointerLast
 
-export const isRinged = (el: HTMLElement) => el.matches(':focus-visible') || el.hasAttribute('data-ringed')
+/** The ring says the keys act here. Someone who only clicked gets none, whatever they press next. */
+export const isRinged = (el: HTMLElement) => el.hasAttribute('data-ringed')
+
+/** Puts it on what has the focus, until that moves on. */
+export function ring(el: HTMLElement): void {
+	if (isRinged(el)) return
+	el.setAttribute('data-ringed', '')
+	el.addEventListener('blur', () => el.removeAttribute('data-ringed'), { once: true })
+}
 
 /** Safari draws no ring on what a script focuses after a click, and without it nobody knows where a key will land. */
 export function focusRinged(el: HTMLElement): void {
-	el.setAttribute('data-ringed', '')
+	ring(el)
 	el.focus({ preventScroll: true })
-	if (document.activeElement === el) el.addEventListener('blur', () => el.removeAttribute('data-ringed'), { once: true })
-	else el.removeAttribute('data-ringed')
+	if (document.activeElement !== el) el.removeAttribute('data-ringed')
 }
 
 /** Focuses a card, with the ring for someone using the keyboard. */

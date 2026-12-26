@@ -36,6 +36,14 @@ const expectOn = async (page: Page, title: string) => {
 	await expect(card(page, title)).toBeInViewport()
 }
 
+/** Goes to a story the way a hand on the keyboard would, also after a click. It needs one below it. */
+const arriveAt = async (page: Page, title: string) => {
+	await card(page, title).focus()
+	await page.keyboard.press('j')
+	await page.keyboard.press('k')
+	await expectOn(page, title)
+}
+
 const button = (page: Page, title: string, name: string) => card(page, title).getByRole('button', { name, exact: true })
 
 /** What the page saves, in order: [{ type, action, points }] */
@@ -216,9 +224,10 @@ test.describe('Moving around', () => {
 
 	test('the focus stays on its story while others change the board', async ({ page }) => {
 		const { create, update } = await setup(page)
-		await card(page, 'Receipt').focus()
-		await page.keyboard.press('ArrowUp')
-		await page.keyboard.press('ArrowDown')
+		// After a click, as Safari then draws no ring of its own
+		await card(page, 'Refund').getByRole('checkbox', { name: 'Select story' }).click()
+		await page.keyboard.press('j')
+		await page.keyboard.press('j')
 		await expectOn(page, 'Receipt')
 
 		// Others come, go and pass it
@@ -451,8 +460,7 @@ test.describe('Action keys', () => {
 		await expect(card(page, 'Refund')).toHaveCount(0)
 		await expect(announced).toHaveCount(0)
 
-		await card(page, 'Coupon').focus()
-		await page.keyboard.press('Shift')
+		await arriveAt(page, 'Coupon')
 		await page.keyboard.press('r')
 		await page.keyboard.type('Expired')
 		await page.keyboard.press('Enter')
@@ -469,14 +477,58 @@ test.describe('Action keys', () => {
 			// Not with Tab, which passes over buttons in Safari
 			['Coupon', () => card(page, 'Coupon').locator('form').getByRole('button', { name: 'Reject', exact: true }).press('Enter')],
 		] as const) {
-			await card(page, title).focus()
-			await page.keyboard.press('Shift')
+			await arriveAt(page, title)
 			await page.keyboard.press('r')
 			await page.keyboard.type('Expired')
 			await send()
 			await expect(button(page, title, 'Restart story')).toBeVisible()
 			await expect(page.getByText(`Reject story: ${title}`)).toBeAttached()
 		}
+	})
+
+	test('after a click no action key works, whatever else is pressed, until a key has moved to a story', async ({ page }) => {
+		await setup(page)
+		const sent = saves(page)
+		const press = async (...keys: string[]) => {
+			for (const key of keys) await page.keyboard.press(key)
+		}
+		await card(page, 'Refund').click(ON_TITLE)
+		await expect(card(page, 'Refund').getByLabel('Story title')).toBeVisible()
+		// As a hand makes it: Shift goes down first
+		await page.keyboard.down('Shift')
+		await page.keyboard.press('A')
+		await page.keyboard.up('Shift')
+		await press('Shift', 'x', 'Shift+A', 'r', 'Shift+A')
+		await page.waitForTimeout(300)
+		expect(sent).toEqual([])
+		await expect(card(page, 'Refund').getByLabel('Reason for rejecting')).toHaveCount(0)
+		expect(await ringed(page)).toEqual([])
+
+		// The same on a story the keyboard had been on
+		await press('j')
+		await expectOn(page, 'Postcode')
+		await card(page, 'Postcode').click(ON_TITLE)
+		await expect(card(page, 'Postcode').getByLabel('Story title')).toBeVisible()
+		expect(await ringed(page)).toEqual([])
+		await press('Shift', 'x', 'f')
+		await page.waitForTimeout(300)
+		expect(sent).toEqual([])
+
+		await press('j', 'k')
+		await expectOn(page, 'Postcode')
+		await press('f')
+		await expect.poll(() => sent).toEqual(['transition finish'])
+	})
+
+	test('To backlog pressed with the mouse goes on to the next button, with the keys still off', async ({ page }) => {
+		await setup(page)
+		const sent = saves(page)
+		await button(page, 'Apple', 'To backlog').click()
+		await expect(button(page, 'Gift', 'To backlog')).toBeFocused()
+		await page.keyboard.press('Shift')
+		await page.keyboard.press('p')
+		await page.waitForTimeout(300)
+		expect(sent).toEqual(['reorder'])
 	})
 
 	test('a key acts once, on a story that shows the focus, and never while typing', async ({ page }) => {
@@ -915,19 +967,19 @@ test.describe('Cmd+K', () => {
 		await expect(card(page, 'Card form')).toBeVisible()
 
 		// Failing to load them costs the list its projects, not the page
-		await page.route('**/tracker/names.data*', route => route.abort())
+		await page.route('**/tracker/names', route => route.abort())
 		await reloadInPlace(page)
 		await open(page)
 		await expect(option(page, 'All searches')).toBeVisible()
 		await expect(projects).toHaveCount(0)
 		// The next time it asks again
-		await page.unroute('**/tracker/names.data*')
+		await page.unroute('**/tracker/names')
 		await page.keyboard.press('Escape')
 		await open(page)
 		await expect(projects).toHaveCount(2)
 		const guest = await browser.newPage()
 		try {
-			const res = await guest.request.get('/tracker/names.data')
+			const res = await guest.request.get('/tracker/names')
 			expect(await res.text()).not.toContain('Acme')
 		} finally {
 			await guest.close()
@@ -1072,6 +1124,46 @@ test.describe('The list under the search box', () => {
 		expect(await redrawn(() => option(page, 'Copy link').hover())).toBe(0)
 		// That it can tell: closing the list takes the ring off the card
 		expect(await redrawn(() => page.keyboard.press('Escape'))).toBeGreaterThan(0)
+	})
+
+	test('opening the box never costs what is typed, whatever fails to load', async ({ page, context }) => {
+		await signupFreshUser(page)
+		await createProject(page, 'Marketing site')
+		const projectId = await createProject(page, 'Acme web')
+		const typed = page.getByLabel('Add a story to the Icebox')
+		await typed.fill('First')
+		await page.keyboard.press('Enter')
+		await expect(button(page, 'First', 'To backlog')).toBeEnabled()
+		await openBoard(page, projectId)
+		await page.evaluate(() => document.documentElement.setAttribute('data-not-reloaded', 'yes'))
+		await typed.fill('Half a story')
+		const kept = async () => {
+			await page.waitForTimeout(500)
+			await expect(page.locator('html')).toHaveAttribute('data-not-reloaded', 'yes')
+			await expect(typed).toHaveValue('Half a story')
+			await expect(list(page)).toBeVisible()
+			await expect(option(page, /^Marketing site/)).toHaveCount(0)
+		}
+		// Its code or its data gone, as after a deploy, by mouse and by key
+		const names = /tracker[./]names/
+		await page.route(names, route => route.fulfill({ status: 404, body: 'Not found' }))
+		await box(page).click()
+		await kept()
+		await page.keyboard.press('Escape')
+		await cmdK(page)
+		await kept()
+		await page.keyboard.press('Escape')
+		await page.unroute(names)
+
+		await context.setOffline(true)
+		await box(page).click()
+		await kept()
+		await page.keyboard.press('Escape')
+		await context.setOffline(false)
+
+		await cmdK(page)
+		await expect(option(page, /^Marketing site/)).toBeVisible()
+		await expect(typed).toHaveValue('Half a story')
 	})
 
 	test('stays shut while a list in the story is open', async ({ page }) => {

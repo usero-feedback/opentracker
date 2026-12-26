@@ -93,7 +93,7 @@ import { useLiveBoard } from '~/hooks/use-live-board'
 import { cardOf, goTo, useBoardFocus } from '~/components/tracker/use-board-focus'
 import { CommandBox } from '~/components/tracker/CommandBox'
 import type { CommandDeps } from '~/components/tracker/use-command-list'
-import type { ProjectName } from '~/routes/tracker.names'
+import { fetchProjectNames, type ProjectName } from '~/live/project-names'
 import { useWide } from '~/hooks/use-wide'
 import { isCommand } from '~/utils/platform'
 import { usePreloadedRoute } from '~/hooks/use-preloaded-route'
@@ -146,6 +146,7 @@ import { screenReaderInstructions, storyAnnouncements } from '~/components/track
 import {
 	boardKeyboardCodes,
 	focusCard,
+	isRinged,
 	pickUpByKeyboard,
 	refocusMoved,
 	useKeyboardDrag,
@@ -1227,7 +1228,17 @@ function Board() {
 	const [aimedId, setAimedId] = useState<string | null>(null)
 	/** The field someone was typing in, to go back to */
 	const cameFrom = useRef<HTMLElement | null>(null)
-	const projectNames = useFetcher<ProjectName[] | null>()
+	const [projectNames, setProjectNames] = useState<ProjectName[] | null>(null)
+	const isAskingForNames = useRef(false)
+	// Once per board, and again at the next opening if they did not come
+	const askForNames = () => {
+		if (projectNames !== null || isAskingForNames.current) return
+		isAskingForNames.current = true
+		void fetchProjectNames().then(names => {
+			isAskingForNames.current = false
+			setProjectNames(names)
+		})
+	}
 	const navigate = useNavigate()
 	const currentNumbers = useMemo(
 		() => new Set(iterations.flatMap(i => (i.isCurrent ? i.stories.map(s => s.number) : []))),
@@ -1647,8 +1658,9 @@ function Board() {
 		moveStory({ storyId: story.id, from: 'icebox', column: 'current', ...spot })
 		setMoveNote(`Moved ${story.title} to the backlog`)
 		setRevealStoryId(story.id)
-		// By key the focus is on the card, and goes on to the next card
-		if (document.activeElement === movedCard(story.id)) return
+		// By key the focus is on the card, and goes on to the next card. In Safari a click puts it there too
+		const at = movedCard(story.id)
+		if (at && at === document.activeElement && isRinged(at)) return
 		// The card leaves with its button, so focus goes on to the next icebox card on screen, in the column or an epic
 		const onScreen = optimisticIceboxStories.filter(s => storyRefs.current.has(s.id))
 		const index = onScreen.findIndex(s => s.id === story.id)
@@ -1804,7 +1816,7 @@ function Board() {
 		loaded: loadedStories,
 		currentNumbers,
 		openStory: leaving(openLinked),
-		projects: (projectNames.data ?? []).filter(p => p.id !== projectId),
+		projects: (projectNames ?? []).filter(p => p.id !== projectId),
 		openingProject:
 			navigation.state === 'loading' ? (/^\/tracker\/([^/]+)$/.exec(navigation.location.pathname)?.[1] ?? null) : null,
 		// The list stays until the other board is here
@@ -2021,8 +2033,7 @@ function Board() {
 											onHelp={() => setShowSearchHelp(true)}
 											onEnter={from => {
 												setListOpen(true)
-												if (signedIn && !projectNames.data && projectNames.state === 'idle')
-													void projectNames.load('/tracker/names')
+												if (signedIn) askForNames()
 												cameFrom.current = from instanceof HTMLElement && isTypingTarget(from) ? from : null
 												setAimedId(from?.closest<HTMLElement>('[data-card][data-stop]')?.dataset.stop ?? null)
 											}}

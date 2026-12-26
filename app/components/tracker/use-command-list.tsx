@@ -1,7 +1,7 @@
 import { useEffect, useState, type ReactNode, type RefObject } from 'react'
 import { amongClosed, isSearch } from '~/utils/search-query'
 import { storyLink } from '~/utils/story-link'
-import type { ProjectName } from '~/routes/tracker.names'
+import type { ProjectName } from '~/live/project-names'
 import type { SearchRow } from '~/utils/story-search.server'
 import type { BoardViewer } from './BoardAccess'
 import type { BoardSearch } from './BoardSearch'

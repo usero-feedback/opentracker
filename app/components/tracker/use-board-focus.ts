@@ -1,7 +1,7 @@
 import { useEffect, useLayoutEffect, useRef } from 'react'
 import { singleKeysOn } from '~/hooks/use-single-keys'
 import { isCommand } from '~/utils/platform'
-import { focusRinged, isRinged } from './keyboard-drag'
+import { focusRinged, isRinged, ring } from './keyboard-drag'
 import { buttonKeyOf, hasMoved, neighbour, stepFrom, stepOf, type Step, type Stop } from './board-steps'
 
 // Long enough to see where the ring went, and that a second press would not be for the story it was meant for
@@ -97,7 +97,7 @@ interface Focused {
 	el: HTMLElement
 	/** Every story in its list, in order */
 	order: string[]
-	/** The ring showed before this key. Chrome draws it on the first key after a click, too late to have been seen */
+	/** Reached by key, or put there by the board, and not clicked since */
 	isRinged: boolean
 }
 
@@ -157,6 +157,9 @@ export function useBoardFocus({ isDragging, changing, say, copyNumber }: BoardFo
 				return
 			}
 			lost.current = null
+			// Tab, or a script after a key, or React after moving the card it was on
+			const isBack = focused.current?.id === id && focused.current.isRinged
+			if (isBack || el.matches(':focus-visible')) ring(el)
 			focused.current = {
 				id,
 				el,
@@ -165,10 +168,18 @@ export function useBoardFocus({ isDragging, changing, say, copyNumber }: BoardFo
 				isRinged: isRinged(el),
 			}
 		}
+		// The hand is on the mouse now
+		const onPointer = () => {
+			if (!focused.current) return
+			focused.current.isRinged = false
+			focused.current.el.removeAttribute('data-ringed')
+		}
 		document.addEventListener('focusin', onFocus)
+		window.addEventListener('pointerdown', onPointer, true)
 		return () => {
 			letGo()
 			document.removeEventListener('focusin', onFocus)
+			window.removeEventListener('pointerdown', onPointer, true)
 		}
 	}, [])
 
@@ -233,7 +244,6 @@ export function useBoardFocus({ isDragging, changing, say, copyNumber }: BoardFo
 			if (step) movedOn.current = null
 			// Even at the end of a list, or the page would scroll from under it
 			if (step && (move(step) || onStory)) e.preventDefault()
-			if (focused.current) focused.current.isRinged = isRinged(focused.current.el)
 		}
 		// What was pressed came to nothing if they go on; the box that asks why is still part of a reject
 		const forget = (e: Event) => {

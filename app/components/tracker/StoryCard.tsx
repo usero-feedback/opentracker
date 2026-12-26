@@ -265,9 +265,11 @@ export function StoryCard({
 			className={cn(
 				'@container group relative border-b select-none transition-colors duration-150 touch-manipulation',
 				// Clear of the sticky heading when the keyboard scrolls to it
-				'scroll-mt-9 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-blue-400',
-				'data-ringed:outline-2 data-ringed:-outline-offset-2 data-ringed:outline-blue-400',
-				isAimed && 'outline-2 -outline-offset-2 outline-blue-400',
+				'scroll-mt-9',
+				// The browser's own ring can come up on any key after a click; this one is there only when a key would act
+				isAimed
+					? 'outline-2 -outline-offset-2 outline-blue-400'
+					: 'not-data-ringed:outline-none data-ringed:outline-2 data-ringed:-outline-offset-2 data-ringed:outline-blue-400',
 				// Default styling for non-release stories
 				!isRelease && 'border-slate-700/50 bg-slate-800/80 hover:bg-slate-700/80',
 				isRelease && 'bg-blue-900/90 border-blue-700 border-l-4 text-blue-100',
