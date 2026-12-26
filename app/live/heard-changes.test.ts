@@ -1,8 +1,13 @@
 import { describe, expect, it } from 'vitest'
-import { HeardChanges } from './heard-changes'
+import { HeardChanges, type Moment } from './heard-changes'
 import { MAX_NAMED_STORIES } from './messages'
 
 const owes = (stories: string[], upTo: number) => ({ stories, upTo })
+/** Minutes from the start, on a clock that was set by `dateSetBy` and one that stood still for `slept` of them. */
+const later = (minutes: number, { dateSetBy = 0, slept = 0 } = {}): Moment => ({
+	date: Date.UTC(2026, 11, 1) + (minutes + dateSetBy) * 60_000,
+	running: (minutes - slept) * 60_000,
+})
 
 describe('what a board owes', () => {
 	it('is the stories of every change after its own', () => {
@@ -127,12 +132,11 @@ describe('a number below the board’s own', () => {
 	})
 
 	it('or the same as its own, is only an echo just after it loaded', () => {
-		const loadedAt = Date.UTC(2026, 11, 1)
-		const echoed = new HeardChanges(loadedAt)
-		echoed.hear({ n: 50, at: 1, stories: ['a'] }, { lastChange: 50 }, loadedAt + 2_000)
+		const echoed = new HeardChanges(later(0))
+		echoed.hear({ n: 50, at: 1, stories: ['a'] }, { lastChange: 50 }, later(0.1))
 		expect(echoed.owedBy({ lastChange: 50 })).toBeNull()
-		const restored = new HeardChanges(loadedAt)
-		restored.hear({ n: 50, at: 1, stories: ['a'] }, { lastChange: 50 }, loadedAt + 60_000)
+		const restored = new HeardChanges(later(0))
+		restored.hear({ n: 50, at: 1, stories: ['a'] }, { lastChange: 50 }, later(1))
 		expect(restored.owedBy({ lastChange: 50 })).toBe('everything')
 	})
 
@@ -148,11 +152,8 @@ describe('a number below the board’s own', () => {
 })
 
 describe('time alone', () => {
-	const STARTED = Date.UTC(2026, 11, 1)
-	const later = (minutes: number) => STARTED + minutes * 60_000
-
 	it('makes a full load due 15 minutes after the last one started, however often the board was patched since', () => {
-		const heard = new HeardChanges(STARTED)
+		const heard = new HeardChanges(later(0))
 		const page = { lastChange: 41, iteration: 3 }
 		expect(heard.isDue(page, 3, later(14))).toBe(false)
 		heard.hear({ n: 42, stories: ['a'] })
@@ -171,16 +172,26 @@ describe('time alone', () => {
 	})
 
 	it('makes one due when this computer’s clock was set back, once', () => {
-		const heard = new HeardChanges(STARTED)
+		const heard = new HeardChanges(later(0))
 		const board = { lastChange: 41, iteration: 3 }
-		expect(heard.isDue(board, 3, later(-60))).toBe(true)
+		expect(heard.isDue(board, 3, later(1, { dateSetBy: -60 }))).toBe(true)
 		const loaded = { lastChange: 41, iteration: 3 }
-		heard.startLoad(later(-60))(loaded)
-		expect(heard.isDue(loaded, 3, later(-59))).toBe(false)
+		heard.startLoad(later(1, { dateSetBy: -60 }))(loaded)
+		expect(heard.isDue(loaded, 3, later(2, { dateSetBy: -60 }))).toBe(false)
+	})
+
+	it('is 15 minutes though the clock was set back by less than has passed, or the computer slept', () => {
+		const board = { lastChange: 41, iteration: 3 }
+		const setBack = new HeardChanges(later(0))
+		expect(setBack.isDue(board, 3, later(14.9, { dateSetBy: -14 }))).toBe(false)
+		expect(setBack.isDue(board, 3, later(15, { dateSetBy: -14 }))).toBe(true)
+		const slept = new HeardChanges(later(0))
+		expect(slept.isDue(board, 3, later(14.9, { slept: 14 }))).toBe(false)
+		expect(slept.isDue(board, 3, later(15, { slept: 14 }))).toBe(true)
 	})
 
 	it('makes one due when the iteration ends, once', () => {
-		const heard = new HeardChanges(STARTED)
+		const heard = new HeardChanges(later(0))
 		const board = { lastChange: 41, iteration: 3 }
 		expect(heard.isDue(board, 3, later(1))).toBe(false)
 		expect(heard.isDue(board, 4, later(2))).toBe(true)
@@ -191,11 +202,11 @@ describe('time alone', () => {
 	})
 
 	it('makes one due when it ended between the page and its first check', () => {
-		expect(new HeardChanges(STARTED).isDue({ lastChange: 41, iteration: 3 }, 4, later(0))).toBe(true)
+		expect(new HeardChanges(later(0)).isDue({ lastChange: 41, iteration: 3 }, 4, later(0))).toBe(true)
 	})
 
 	it('leaves a check only while nothing else happens', () => {
-		const heard = new HeardChanges(STARTED)
+		const heard = new HeardChanges(later(0))
 		const board = { lastChange: 41 }
 		expect(heard.quietCheck()).toBeNull()
 		heard.isDue(board, 3, later(15))
@@ -208,7 +219,7 @@ describe('time alone', () => {
 	})
 
 	it('leaves none for the end of an iteration, when two boards are meant to differ', () => {
-		const heard = new HeardChanges(STARTED)
+		const heard = new HeardChanges(later(0))
 		heard.isDue({ lastChange: 41, iteration: 3 }, 4, later(20))
 		expect(heard.quietCheck()).toBeNull()
 	})

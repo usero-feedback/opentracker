@@ -17,12 +17,21 @@ const ECHO_WITHIN_MS = 10_000
 /** Far more than one answer may name, and a tab can stay open for weeks */
 const NUMBERS_KEPT = 1_000
 
+/** A moment on two clocks: the date can be set back, and the running one may stop while the computer sleeps. */
+export interface Moment {
+	date: number
+	running: number
+}
+const thisMoment = (): Moment => ({ date: Date.now(), running: performance.now() })
+/** The longer of what the two say has passed. */
+const timeSince = (then: Moment, now: Moment): number => Math.max(now.date - then.date, now.running - then.running)
+
 /** What had been heard when a board's full load started. */
 interface FullLoad {
 	resets: number
 	newest: number
 	numbered: number
-	at: number
+	at: Moment
 }
 
 /**
@@ -45,12 +54,12 @@ export class HeardChanges {
 	/** The page's first board, which came with the page */
 	private readonly first: FullLoad
 
-	constructor(now = Date.now()) {
+	constructor(now = thisMoment()) {
 		this.first = { resets: 0, newest: 0, numbered: 0, at: now }
 	}
 
 	/** `shown` is the board on screen. */
-	hear(message: Heard, shown: object & Numbered = {}, now = Date.now()): void {
+	hear(message: Heard, shown: object & Numbered = {}, now = thisMoment()): void {
 		const { n, at, stories } = message
 		this.events++
 		// A bulk change even when the board says it has it: the project itself is read beside the number, not after it
@@ -64,7 +73,7 @@ export class HeardChanges {
 	}
 
 	/** Whether this number may be new since the count went back, as when the database is restored, and so not say what it seems to. */
-	private isFromLowerDown(n: number, { at }: Heard, shown: object & Numbered, now: number): boolean {
+	private isFromLowerDown(n: number, { at }: Heard, shown: object & Numbered, now: Moment): boolean {
 		const { lastChange = 0 } = shown
 		// Or it only came late: nothing tells the two apart, and only a full load is right for both
 		if (n < lastChange) return true
@@ -72,7 +81,7 @@ export class HeardChanges {
 		const known = this.heard.get(n)
 		if (known) return known.at !== at
 		// The board's own number is the echo of a change it loaded with, but only just after it loaded
-		return n === lastChange && now - this.loadOf(shown).at > ECHO_WITHIN_MS
+		return n === lastChange && timeSince(this.loadOf(shown).at, now) > ECHO_WITHIN_MS
 	}
 
 	/** Something may have been missed that no number will show, or this tab saved something itself. */
@@ -82,7 +91,7 @@ export class HeardChanges {
 	}
 
 	/** Call as a full load starts, and what this returns with the board it brings. */
-	startLoad(now = Date.now()): (board: object & Numbered) => void {
+	startLoad(now = thisMoment()): (board: object & Numbered) => void {
 		const { resets, newest, numbered } = this
 		return board => {
 			this.loads.set(board, { resets, newest, numbered, at: now })
@@ -126,13 +135,13 @@ export class HeardChanges {
 	}
 
 	/** Call every so often: whether time alone now makes this board owe a full load. */
-	isDue(board: object & Numbered, iterationNow: number, now = Date.now()): boolean {
+	isDue(board: object & Numbered, iterationNow: number, now = thisMoment()): boolean {
 		if (this.owedBy(board) === 'everything') return false
 		const hasTurned = iterationNow !== (this.iteration ?? board.iteration ?? iterationNow)
 		this.iteration = iterationNow
-		const age = now - this.loadOf(board).at
-		// Below nothing when this computer's clock was set back, which would put the 15 minutes off by as much
-		if (!hasTurned && age >= 0 && age < FULL_LOAD_EVERY_MS) return false
+		const { at } = this.loadOf(board)
+		const isStale = now.date < at.date || timeSince(at, now) >= FULL_LOAD_EVERY_MS
+		if (!hasTurned && !isStale) return false
 		this.missed()
 		if (!hasTurned) this.check = this.events
 		return true
