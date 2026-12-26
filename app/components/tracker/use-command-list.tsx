@@ -1,6 +1,7 @@
 import { useState, type ReactNode } from 'react'
 import { amongClosed } from '~/utils/search-query'
 import { storyLink } from '~/utils/story-link'
+import type { ProjectName } from '~/routes/tracker.names'
 import type { SearchRow } from '~/utils/story-search.server'
 import type { BoardViewer } from './BoardAccess'
 import type { BoardSearch } from './BoardSearch'
@@ -11,6 +12,7 @@ import type { Label, Story } from './types'
 
 /** The rest are on the results page, one step away. */
 const SHOWN = 6
+const PROJECTS_SHOWN = 5
 
 export interface CommandDeps {
 	viewer: BoardViewer
@@ -25,6 +27,11 @@ export interface CommandDeps {
 	loaded: ReadonlyMap<string, Story>
 	currentNumbers: ReadonlySet<number>
 	openStory: (story: SearchRow) => void
+	/** The person's other projects, the last changed first */
+	projects: readonly ProjectName[]
+	/** The one on its way */
+	openingProject: string | null
+	openProject: (id: string) => void
 	/** Presses the button on the story's card */
 	press: (storyId: string, button: string) => void
 	move: (storyId: string) => void
@@ -74,6 +81,17 @@ export function useCommandList(deps: CommandDeps): Command {
 	]
 	const allSearches: CommandRow = { id: 'searches', label: 'All searches', isQuiet: true, run: deps.showSearches }
 
+	const projectRows = deps.projects
+		.filter(({ name }) => typed === '' || name.toLowerCase().includes(typed.toLowerCase()) || startsWords(name, typed))
+		.slice(0, PROJECTS_SHOWN)
+		.map(({ id, name }) => ({
+			id: `project-${id}`,
+			label: name,
+			aside: deps.openingProject === id ? 'Opening' : 'Project',
+			run: () => deps.openProject(id),
+		}))
+	const projects: CommandSection[] = projectRows.length > 0 ? [{ id: 'projects', name: 'Projects', rows: projectRows }] : []
+
 	const sections: CommandSection[] = []
 	let note: ReactNode = null
 	let status = ''
@@ -95,7 +113,7 @@ export function useCommandList(deps: CommandDeps): Command {
 			})
 			if (addStory) sections.push({ id: 'board', name: 'Board', rows: onBoard.filter(row => row.id === 'add') })
 		}
-		sections.push({ id: 'more', name: 'More', rows: [allSearches] })
+		sections.push(...projects, { id: 'more', name: 'More', rows: [allSearches] })
 	} else {
 		// The page behind shows them already
 		if (search.query === null) {
@@ -155,6 +173,7 @@ export function useCommandList(deps: CommandDeps): Command {
 			...onBoard,
 		].filter(row => startsWords(row.label, typed))
 		if (actions.length > 0) sections.push({ id: 'actions', name: 'Actions', rows: actions })
+		sections.push(...projects)
 	}
 
 	const rows = sections.flatMap(section => (isStale && section.id === 'stories' ? [] : section.rows))

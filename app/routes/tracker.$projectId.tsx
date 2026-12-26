@@ -8,7 +8,18 @@ import type {
 	MetaFunction,
 	ShouldRevalidateFunctionArgs,
 } from 'react-router'
-import { data, Link, redirect, useFetcher, useFetchers, useLoaderData, useNavigation, useParams, useSubmit } from 'react-router'
+import {
+	data,
+	Link,
+	redirect,
+	useFetcher,
+	useFetchers,
+	useLoaderData,
+	useNavigate,
+	useNavigation,
+	useParams,
+	useSubmit,
+} from 'react-router'
 import { useToast } from '~/hooks/use-toast'
 import { ImportResultBanner } from '~/components/ImportResultBanner'
 import { useKeyboardShortcut } from '~/hooks/use-keyboard-shortcut'
@@ -81,6 +92,7 @@ import { useBoardUrl } from '~/hooks/use-board-url'
 import { useLiveBoard } from '~/hooks/use-live-board'
 import { cardOf, goTo, useBoardFocus } from '~/components/tracker/use-board-focus'
 import { useCommandList } from '~/components/tracker/use-command-list'
+import type { ProjectName } from '~/routes/tracker.names'
 import { useWide } from '~/hooks/use-wide'
 import { isCommand } from '~/utils/platform'
 import { usePreloadedRoute } from '~/hooks/use-preloaded-route'
@@ -867,8 +879,13 @@ const UNDER_HEADER = 'scroll-mt-9'
 
 const reorderFetcherKey = (storyId: string) => `reorder-${storyId}`
 
-// Main Tracker Component
+/** Another project is another board, with nothing of this one's left in it. */
 export default function Tracker() {
+	const { projectId } = useParams()
+	return <Board key={projectId} />
+}
+
+function Board() {
 	const board = useLoaderData<typeof loader>()
 	const {
 		currentStories,
@@ -1206,6 +1223,8 @@ export default function Tracker() {
 	const [isListOpen, setListOpen] = useState(false)
 	// The story the box was opened from, which the actions in its list are for
 	const [aimedId, setAimedId] = useState<string | null>(null)
+	const projectNames = useFetcher<ProjectName[]>()
+	const navigate = useNavigate()
 	const currentNumbers = useMemo(
 		() => new Set(iterations.flatMap(i => (i.isCurrent ? i.stories.map(s => s.number) : []))),
 		[iterations],
@@ -1778,6 +1797,11 @@ export default function Tracker() {
 		loaded: loadedStories,
 		currentNumbers,
 		openStory: leaving(openLinked),
+		projects: (projectNames.data ?? []).filter(p => p.id !== projectId),
+		openingProject:
+			navigation.state === 'loading' ? (/^\/tracker\/([^/]+)$/.exec(navigation.location.pathname)?.[1] ?? null) : null,
+		// The list stays until the other board is here
+		openProject: id => void navigate(`/tracker/${id}`),
 		press: leaving(boardFocus.press),
 		move: leaving(storyId => {
 			// After this key or click is done with
@@ -1987,6 +2011,8 @@ export default function Tracker() {
 											command={isWide ? command : null}
 											onEnter={from => {
 												setListOpen(true)
+												if (signedIn && !projectNames.data && projectNames.state === 'idle')
+													void projectNames.load('/tracker/names')
 												setAimedId(from?.closest<HTMLElement>('[data-card][data-stop]')?.dataset.stop ?? null)
 											}}
 											onLeave={focusAimed}

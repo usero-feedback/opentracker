@@ -16,6 +16,7 @@ import { loader as membersLoader } from '~/routes/tracker.$projectId_.members'
 import { loader as searchLoader } from '~/routes/tracker.$projectId_.search'
 import { loader as settingsLoader } from '~/routes/tracker.$projectId_.settings'
 import { loader as projectsLoader } from '~/routes/tracker._index'
+import { loader as namesLoader } from '~/routes/tracker.names'
 import { apiKeyStorageFields } from '~/utils/api-auth.server'
 import { jsonToFormData } from '~/utils/deserialise'
 import { sessionCookie, testContext } from './context'
@@ -144,6 +145,7 @@ describe('trips to the database', () => {
 		['changed stories for the public', [changedLoader], '/tracker/p1/changed?id=p1-s7', false, [6, 16]],
 		['an accepted story changed', [changedLoader], '/tracker/p1/changed?id=p1-s0', true, [4, 16]],
 		['projects', [projectsLoader, rootLoader], '/tracker', true, [6, 21]],
+		['project names', [namesLoader], '/tracker/names', true, [2, 3]],
 		['comments', [commentsLoader], '/tracker/p1/comments?story=p1-s1', true, [3, 9]],
 		['descriptions', [descriptionsLoader], '/tracker/p1/descriptions?story=p1-s1&story=p1-s2', true, [2, 4]],
 		['history', [historyLoader], '/tracker/p1/history?story=p1-s1&moves=1&blockers=1', true, [4, 24]],

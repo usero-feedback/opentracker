@@ -14,10 +14,14 @@ board. Old ids keep working: search the board for `187000109` or `#187000109`, o
 story, accepted ones included. Links to Pivotal stories inside descriptions and comments point at the imported ones, unless you
 untick that before importing.
 
+Work the board from the keyboard: `j` and `k` or the arrows go from story to story, one key presses the button on the story (`s`
+start, `f` finish, `d` deliver, `Shift+A` accept), and Cmd+K (Ctrl+K) finds stories, actions and your other projects. `?` on the
+board lists every key and turns the single ones off.
+
 Press `/` to search the whole project in Pivotal's syntax: `label:billing state:started`, `owner:me -type:chore`,
-`"card payments" includedone:true`. The list is under `?` on the board and in [docs/search.md](docs/search.md); the MCP server and
-the REST API take the same searches. The best match comes first, and `TR-12` or `#12` puts that story on top. People on the
-project can also find a story by a code name in its commits, such as `round_tax`.
+`"card payments" includedone:true`. The list is under All searches in the box and in [docs/search.md](docs/search.md); the MCP
+server and the REST API take the same searches. The best match comes first, and `TR-12` or `#12` puts that story on top. People on
+the project can also find a story by a code name in its commits, such as `round_tax`.
 
 Your data comes back out too. The board sidebar has Export CSV (Pivotal's columns, plus Pivotal Id when stories came from there)
 and Export everything (JSON): every story with its id, comments and full history, which imports back into an identical project.

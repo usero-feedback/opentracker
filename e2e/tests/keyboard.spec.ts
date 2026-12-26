@@ -793,4 +793,78 @@ test.describe('Cmd+K', () => {
 			await guest.close()
 		}
 	})
+	test('goes to another project, with nothing of this one left on its board', async ({ page, browser }) => {
+		await signupFreshUser(page)
+		for (const name of ['Marketing site', 'Card reader app']) await createProject(page, name)
+		await page.getByLabel('Add a story to the Icebox').fill('Screen stays on')
+		await page.keyboard.press('Enter')
+		// Saved, not only shown
+		await expect(button(page, 'Screen stays on', 'To backlog')).toBeEnabled()
+		const reader = new URL(page.url()).pathname
+		const projectId = await createProject(page, 'Acme web')
+		await page.getByLabel('Add a story to the Icebox').fill('Card form')
+		await page.keyboard.press('Enter')
+		// Saved, not only shown
+		await expect(button(page, 'Card form', 'To backlog')).toBeEnabled()
+		await openBoard(page, projectId)
+		let asked = 0
+		page.on('request', r => {
+			if (r.url().includes('/tracker/names')) asked++
+		})
+		await card(page, 'Card form').getByRole('checkbox', { name: 'Select story' }).check()
+		await open(page)
+		// The last changed first, without this one
+		const projects = list(page).getByRole('group', { name: 'Projects' }).getByRole('option')
+		await expect(projects).toHaveText([/Card reader app\s*Project/, /Marketing site\s*Project/])
+		await page.keyboard.type('card')
+		await expect(projects).toHaveText([/Card reader app/])
+		await expect(lit(page)).toHaveText(/Card form/)
+
+		// Slow to come, it says so
+		let release = () => {}
+		const held = new Promise<void>(resolve => (release = resolve))
+		await page.route(`**${reader}.data*`, async route => {
+			await held
+			await route.continue()
+		})
+		await page.keyboard.press('ArrowUp')
+		await page.keyboard.press('Enter')
+		await expect(projects).toHaveText([/Card reader app\s*Opening/])
+		release()
+		await expect(page).toHaveURL(reader)
+		await expect(card(page, 'Screen stays on')).toBeVisible()
+		await expect(page).toHaveTitle('Card reader app · opentracker')
+		await expect(page.getByText('1 story selected')).toHaveCount(0)
+		await expect(list(page)).toHaveCount(0)
+		await expect(box(page)).toHaveValue('')
+		expect(asked).toBe(1)
+
+		// This board's keys and live updates are its own
+		await page.keyboard.press('j')
+		await expectOn(page, 'Screen stays on')
+		const other = await page.context().newPage()
+		await other.goto(reader)
+		await waitForHydration(other)
+		await other.getByLabel('Add a story to the Icebox').fill('From elsewhere')
+		await other.keyboard.press('Enter')
+		await expect(card(page, 'From elsewhere')).toBeVisible()
+		await expectOn(page, 'Screen stays on')
+		await other.close()
+		await page.goBack()
+		await expect(card(page, 'Card form')).toBeVisible()
+
+		// Failing to load them costs the list its projects, not the page
+		await page.route('**/tracker/names.data*', route => route.abort())
+		await reloadInPlace(page)
+		await open(page)
+		await expect(option(page, 'All searches')).toBeVisible()
+		await expect(projects).toHaveCount(0)
+		const guest = await browser.newPage()
+		try {
+			const res = await guest.request.get('/tracker/names.data')
+			expect(await res.text()).not.toContain('Acme')
+		} finally {
+			await guest.close()
+		}
+	})
 })
