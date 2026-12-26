@@ -13,7 +13,9 @@ A page is slow when it asks the database one thing, waits, then asks the next. T
 ## Live updates
 
 An open board hears of a change over its socket, then loads. With `PATCH_BOARDS` in `app/live/patching.ts` it loads only the stories that
-changed. **That constant is off**, so today a board loads everything again. Set it back to `false` to undo all of this at once.
+changed. **That constant is off**, so today a board loads everything again. Once on, setting it back to `false` turns off the patching and the
+drift reports: new pages stop asking, and tabs still open get a 404 from `/changed`, so each of their updates costs that request and then a
+full load. It does not undo the numbers: they, the ids in the messages and the write behind them stay, as all of that runs either way.
 
 The rule: a board is never quietly wrong. Any doubt means a full load.
 
@@ -23,7 +25,8 @@ The rule: a board is never quietly wrong. Any doubt means a full load.
   waiting, as a delete does.
 - **Every change has a number.** After the response `flushProjectChanges` raises the project's `BoardChange.last`, then sends the
   number and the ids. A board loads with `lastChange`, read before its stories, so it has every change up to that one. A gap means it
-  missed something. No number, or no ids, means load everything, which is also what tabs from before the numbers do.
+  missed something. No number, or no ids, means load everything, which is also what tabs from before the numbers do. If raising the number
+  takes over 2 seconds the boards are told without it. It may still land later: nobody was told that number, so the next change shows a gap.
 - **`/tracker/:id/changed?id=…&id=…&story=…`** answers with those stories, and the ones waiting for them, made by the same code as the
   board (`app/utils/board-data.server.ts`). Anything a visitor must not see is left out there, once for both.
 - `mergeBoard` (`app/live/merge-board.ts`) puts the answer into the board, or returns null when only a full load will do. `HeardChanges`
@@ -33,7 +36,8 @@ The rule: a board is never quietly wrong. Any doubt means a full load.
 
 A full load comes instead when:
 
-- a number is missing, a change names no stories or more than 50, or the socket was away;
+- a number is missing, a change is to everything or to more than 50 stories, or the socket was away;
+- a number comes that is below the board's own, or comes again for another change: it was late, or the database was restored;
 - `/changed` fails, takes over 10 seconds, has the wrong shape, or leaves out a story it was asked about (`app/live/fetch-changes.ts`);
 - the answer is for someone else (signed out in another tab, or a new role) or for the next iteration;
 - the page shows Done, Epics or an open epic, or `?story=` names a story the board doesn't have;
@@ -43,9 +47,10 @@ A full load comes instead when:
 
 **Drift.** When the 15-minute load comes and nothing was heard around it, the page compares it with the patched board
 (`app/live/board-drift.ts`). If they differ it posts field names and counts, never what a story says, to `/tracker/:id/drift`, which logs
-`Patched board was wrong` as an error. It takes reports from the project's team alone, two a minute each and ten a minute in all for each
-Worker isolate. What nothing announces shows up there as well: a person's new name or address, a renamed or deleted API key, and old
-Pivotal ids. Boards have those up to 15 minutes late.
+`A patched board was wrong` as an error, always in those words so Sentry keeps one issue, with the project, fields and counts as its cause.
+It takes reports from the project's team alone: two a minute from a person, two for a project and ten in all. Those limits are for each
+Worker isolate; a cap across all of them would need storage. What nothing announces shows up there as well: a person's new name or
+address, a renamed or deleted API key, and old Pivotal ids. Boards have those up to 15 minutes late.
 
 **Trying it.** In a browser test, `patchBoards(context)` (`e2e/utils/fixtures.ts`) turns it on; `VITE_PATCH_BOARDS=1 npm run test:e2e` runs
 every test that way. Both work on a dev server only: a production build leaves out all but the constant. `live-board.spec.ts` and
