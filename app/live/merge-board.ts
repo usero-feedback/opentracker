@@ -76,7 +76,7 @@ export function mergeBoard(board: TrackerLoaderData, changes: BoardChanges, sear
 
 	const linked = linkedIn(board, changes, [...currentStories, ...iceboxStories, ...acceptedStories], link)
 	if (linked === null) return null
-	const { doneCount = board.stats.doneCount, velocityData = board.velocityData, ...velocities } = changes.totals ?? {}
+	const { doneCount = board.stats.doneCount, ...velocities } = changes.totals ?? {}
 	return {
 		...board,
 		...linked,
@@ -91,6 +91,5 @@ export function mergeBoard(board: TrackerLoaderData, changes: BoardChanges, sear
 		labels: changes.labels,
 		stats: { currentCount: currentStories.length, iceboxCount: iceboxStories.length, doneCount },
 		project: { ...board.project, ...velocities },
-		velocityData,
 	}
 }

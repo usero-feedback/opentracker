@@ -1,7 +1,7 @@
 import type { PrismaClient } from '@prisma/client'
 import type { BoardChanges } from '~/components/tracker/types'
 import type { BoardAccess } from './board-access'
-import { boardTotals, cardMaker, counted, linkedFields, type BoardProject } from './board-data.server'
+import { boardTotals, cardMaker, linkedFields, type BoardProject } from './board-data.server'
 import { descriptionOf } from './board-story'
 import { storiesWaitingFor, storyBlockers } from './blockers.server'
 import { readChunks } from './id-chunks'
@@ -29,14 +29,14 @@ export async function loadBoardChanges(
 	const [asked, waitingIds, labels] = await Promise.all([readHere(ids), storiesWaitingFor(prisma, projectId, ids), labelsRead])
 	const alsoChanged = waitingIds.filter(id => !ids.includes(id))
 	const hasAccepted = asked.some(row => row.state === 'accepted')
-	const [stories, blockers, acceptedRows] = await Promise.all([
+	const now = new Date()
+	const [stories, blockers, totals] = await Promise.all([
 		readHere(alsoChanged).then(waiting => toListStories(prisma, [...asked, ...waiting], labelsRead)),
 		storyBlockers(prisma, [...asked.map(row => row.id), ...alsoChanged]),
-		hasAccepted ? trackerDb.getAcceptedPoints() : null,
+		hasAccepted ? boardTotals(prisma, { projectId, project }, now) : null,
 	])
 	const shown = await cardMaker(prisma, { projectId, project, access }, stories, blockers)
 
-	const now = new Date()
 	const calendar = projectCalendar(project)
 	const currentIterationStart = iterationStartDate(calendar, iterationNumberAt(calendar, now))
 	const current = stories.filter(s => isCurrentColumnState(s.state))
@@ -53,7 +53,7 @@ export async function loadBoardChanges(
 		gone: ids.filter(id => !asked.some(row => row.id === id)),
 		descriptions: stories.filter(s => ids.includes(s.id)).map(descriptionOf),
 		labels,
-		totals: acceptedRows && boardTotals(project, counted(acceptedRows, project), calendar, now),
+		totals,
 		linked: linked ? linkedFields(linked, unlisted.includes(linked) ? shown([linked])[0] : null) : null,
 	}
 }

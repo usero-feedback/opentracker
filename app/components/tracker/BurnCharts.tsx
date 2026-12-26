@@ -1,24 +1,18 @@
-import { useEffect, useMemo, useState, type ReactNode } from 'react'
-import { useParams } from 'react-router'
-import { z } from 'zod'
+import { useMemo, type ReactNode } from 'react'
 import { burndownSeries } from '~/utils/burn'
 import type { IterationGroup } from '~/utils/iteration-planning'
 import { iterationStartDate, type IterationCalendar } from '~/utils/iterations'
 import { BurnChart, LineKey, type SeriesVariant } from './BurnChart'
 import type { Story } from './types'
-
-const BurnupResponse = z.object({
-	burnup: z.array(z.object({ iteration: z.number().int(), accepted: z.number(), scope: z.number() })),
-	release: z.object({ title: z.string(), points: z.number() }).nullable(),
-})
-type BurnupData = z.infer<typeof BurnupResponse>
+import type { VelocityReport } from './use-velocity-report'
 
 const shortDate = (date: Date) => date.toLocaleDateString('en-GB', { day: 'numeric', month: 'short', timeZone: 'UTC' })
 const dayDate = (date: Date) =>
 	date.toLocaleDateString('en-GB', { weekday: 'short', day: 'numeric', month: 'short', timeZone: 'UTC' })
 
 interface BurnChartsProps {
-	open: boolean
+	report: VelocityReport
+	onRetry: () => void
 	/** The board's current iteration group, as planned by velocity */
 	currentIteration: IterationGroup<Story> | undefined
 	/** Accepted in the current iteration */
@@ -26,16 +20,16 @@ interface BurnChartsProps {
 	calendar: IterationCalendar
 }
 
-export function BurnCharts({ open, currentIteration, acceptedStories, calendar }: BurnChartsProps) {
+export function BurnCharts({ report, onRetry, currentIteration, acceptedStories, calendar }: BurnChartsProps) {
 	return (
 		<div className='grid min-w-0 gap-10 pt-6 pb-2 md:grid-cols-2 md:gap-8'>
 			<Burndown currentIteration={currentIteration} acceptedStories={acceptedStories} calendar={calendar} />
-			<Burnup open={open} calendar={calendar} />
+			<Burnup report={report} onRetry={onRetry} calendar={calendar} />
 		</div>
 	)
 }
 
-function Burndown({ currentIteration, acceptedStories, calendar }: Omit<BurnChartsProps, 'open'>) {
+function Burndown({ currentIteration, acceptedStories, calendar }: Omit<BurnChartsProps, 'report' | 'onRetry'>) {
 	const burn = useMemo(() => {
 		const now = new Date()
 		const stories = [...(currentIteration?.stories ?? []), ...acceptedStories].map(story => ({
@@ -81,30 +75,8 @@ function Burndown({ currentIteration, acceptedStories, calendar }: Omit<BurnChar
 	)
 }
 
-type BurnupState = { status: 'loading'; data: BurnupData | null } | { status: 'ready'; data: BurnupData } | { status: 'error' }
-
-function Burnup({ open, calendar }: { open: boolean; calendar: IterationCalendar }) {
-	const { projectId } = useParams()
-	const [state, setState] = useState<BurnupState>({ status: 'loading', data: null })
-	const [attempt, setAttempt] = useState(0)
-
-	// Fetched each time the report opens, so it reflects the board as it is now
-	useEffect(() => {
-		if (!open || !projectId) return
-		const controller = new AbortController()
-		setState(prev => ({ status: 'loading', data: prev.status === 'error' ? null : prev.data }))
-		fetch(`/tracker/${projectId}/burnup`, { signal: controller.signal })
-			.then(async response => {
-				const parsed = response.ok ? BurnupResponse.safeParse(await response.json()) : null
-				setState(parsed?.success ? { status: 'ready', data: parsed.data } : { status: 'error' })
-			})
-			.catch(() => {
-				if (!controller.signal.aborted) setState({ status: 'error' })
-			})
-		return () => controller.abort()
-	}, [open, projectId, attempt])
-
-	const data = state.status === 'error' ? null : state.data
+function Burnup({ report, onRetry, calendar }: Pick<BurnChartsProps, 'report' | 'onRetry' | 'calendar'>) {
+	const { status, data } = report
 	const points = data?.burnup ?? []
 	const latest = points.at(-1)
 	// The first point is the baseline, the end of the iteration before the first accept
@@ -141,19 +113,23 @@ function Burnup({ open, calendar }: { open: boolean; calendar: IterationCalendar
 				}}
 				axisStart={first ? shortDate(startOf(first.iteration + 1)) : ''}
 				axisEnd={first ? 'Today' : ''}
-				loading={state.status === 'loading'}
-				empty={state.status === 'error' ? 'Burnup did not load' : isEmpty ? 'Nothing accepted yet' : null}
+				loading={status === 'loading'}
+				empty={status === 'error' ? 'Burnup did not load' : isEmpty ? 'Nothing accepted yet' : null}
 			/>
-			{state.status === 'error' && (
-				<button
-					type='button'
-					onClick={() => setAttempt(a => a + 1)}
-					className='mt-2 rounded text-sm font-medium text-blue-400 hover:text-blue-300 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-400/70'
-				>
-					Try again
-				</button>
-			)}
+			{status === 'error' && <TryAgain onClick={onRetry} />}
 		</Panel>
+	)
+}
+
+export function TryAgain({ onClick }: { onClick: () => void }) {
+	return (
+		<button
+			type='button'
+			onClick={onClick}
+			className='mt-2 rounded text-sm font-medium text-blue-400 hover:text-blue-300 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-400/70'
+		>
+			Try again
+		</button>
 	)
 }
 

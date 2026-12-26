@@ -17,13 +17,6 @@ export interface Story extends Omit<StoredStory, 'description'> {
 /** A story whose description has loaded, so it can be edited. */
 export type DescribedStory = Story & { description: string }
 
-export interface VelocityDataPoint {
-	iteration: number
-	points: number
-	startDate: Date
-	endDate: Date
-}
-
 export interface TrackerLoaderData {
 	currentStories: Story[]
 	iceboxStories: Story[]
@@ -56,6 +49,8 @@ export interface TrackerLoaderData {
 		velocity: number
 		velocityOverride: number | null
 		computedVelocity: number
+		/** Whether an iteration before this one has accepts, so there is an average to report; missing from a server from before the bars moved */
+		measured?: boolean
 		velocityWindow: number
 		/** Days in future iterations */
 		iterationLength: number
@@ -68,7 +63,8 @@ export interface TrackerLoaderData {
 		/** null for the public */
 		memberCount: number | null
 	}
-	velocityData: VelocityDataPoint[]
+	/** Always empty: the report's bars come from /burnup. A tab from before they did can't draw a board without it */
+	velocityData: never[]
 	/** The story named in ?story=, by number even when the link has its id */
 	linkedNumber: number | null
 	/** That story itself when none of the lists above has it: one accepted in an earlier iteration */
@@ -94,10 +90,8 @@ export interface TrackerLoaderData {
 /** The part of a board about the story named in ?story=. */
 export type LinkedFields = Required<Pick<TrackerLoaderData, 'linkedNumber' | 'openDescription' | 'linkedStory' | 'closedStory'>>
 
-/** What a board works out from every story its project ever accepted. */
-export interface BoardTotals extends Pick<TrackerLoaderData, 'velocityData'> {
-	velocity: number
-	computedVelocity: number
+/** What a board says of all the stories its project ever accepted. */
+export interface BoardTotals extends Required<Pick<TrackerLoaderData['project'], 'velocity' | 'computedVelocity' | 'measured'>> {
 	doneCount: number
 }
 

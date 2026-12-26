@@ -6,17 +6,9 @@ import type { BoardAccess } from './board-access'
 import { boardStory, descriptionOf } from './board-story'
 import { sendClosedApart, type StoryBlocker } from './blockers'
 import { withBlockers } from './blockers.server'
-import {
-	acceptedPointsByIteration,
-	iterationEndDate,
-	iterationNumberAt,
-	iterationStartDate,
-	reportedIterations,
-	type IterationCalendar,
-} from './iterations'
-import { CALENDAR_SELECT, countedPoints } from './project-settings'
-import { boardVelocity } from './projected-dates.server'
-import type { Story } from './tracker-db.server'
+import { CALENDAR_SELECT, countedPoints, projectCalendar } from './project-settings'
+import { createTrackerDb, type Story } from './tracker-db.server'
+import { boardVelocity, recentAccepts } from './velocity.server'
 
 // What the board and /changed both do, so nobody gets a story from one that looks different, or says more, than from the other
 
@@ -65,30 +57,23 @@ export async function cardMaker(
 	}
 }
 
-/** What a board shows of all the stories its project ever accepted, from their counted points. */
-export function boardTotals(
-	project: BoardProject,
-	accepted: ReadonlyArray<{ points: number | null; acceptedAt: Date }>,
-	calendar: IterationCalendar,
+/** Velocity and the count beside Done, for the board and /changed. Only Done has read every accept, and passes them. */
+export async function boardTotals(
+	prisma: PrismaClient,
+	{ projectId, project }: { projectId: string; project: BoardProject },
 	now: Date,
-): BoardTotals {
-	const currentIteration = iterationNumberAt(calendar, now)
-	const { computed, velocity } = boardVelocity(project, accepted, calendar, now)
-	// One bar per iteration from the first accept to the current one, empty iterations included
-	const byIteration = acceptedPointsByIteration(accepted, calendar)
-	const firstIteration = Math.min(currentIteration, ...byIteration.keys())
-	const reported = accepted.length > 0 ? reportedIterations(firstIteration, currentIteration) : []
-	return {
-		doneCount: accepted.length,
-		velocity,
-		computedVelocity: computed,
-		velocityData: reported.map(iteration => ({
-			iteration,
-			points: byIteration.get(iteration) ?? 0,
-			startDate: iterationStartDate(calendar, iteration),
-			endDate: iterationEndDate(calendar, iteration),
-		})),
+	everyAccept: Promise<Array<{ type: string; points: number | null; acceptedAt: Date }>> | null = null,
+): Promise<BoardTotals> {
+	if (everyAccept) {
+		const accepted = counted(await everyAccept, project)
+		const { computed, velocity, measured } = boardVelocity(project, accepted, projectCalendar(project), now)
+		return { doneCount: accepted.length, velocity, computedVelocity: computed, measured }
 	}
+	const [doneCount, [{ computed, velocity, measured }]] = await Promise.all([
+		createTrackerDb(prisma, projectId).countAccepted(),
+		recentAccepts(prisma, [{ ...project, id: projectId }], now),
+	])
+	return { doneCount, velocity, computedVelocity: computed, measured }
 }
 
 /** What a board says of the story in ?story=; `card` is that story when none of the board's lists has it. */

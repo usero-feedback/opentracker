@@ -60,6 +60,23 @@ Done adds its newest whole iterations holding at least 200 accepted stories, and
 too big to send whole, but never the current one: the board counts its points from its stories, so every view sends all of those. Before
 this, Done sent every accepted story: 54 queries and 1.2 MB at 1,000 stories, 692 and 23 MB at 20,000.
 
+## Only Done reads every accepted story
+
+Every board load used to read them all, for velocity, the count beside Done, the velocity report's bars and Done's window. Now:
+
+- Velocity comes from `recentAccepts` (`app/utils/velocity.server.ts`), which the board, the projects page, REST and MCP share. It reads
+  the iterations being averaged, and when those start quietly asks whether anything was accepted before them. Accepts with no date are
+  all read, as they count from their last change.
+- The count is `countAccepted`, a `groupBy` answered from the index. Prisma's `count()` goes through each story's row as well.
+- The bars come from `/burnup` with the burnup, when the report opens. The board still sends an empty `velocityData`: a tab from before
+  this crashes without it. With it, that tab's report has no bars until it is reloaded.
+- `?view=done` still reads them all, to know where to stop, and works out the rest from the same rows.
+
+A board with 1,800 of its 2,000 stories accepted gets 323 rows back instead of 2,015. D1 bills rows gone through, and there it saves
+nothing (2,970 against 2,862), because the count still walks the index. It costs the board two more queries and no trip (so three more than
+the table above, with the number of its last change), and `get_plan` and `list_epics` one trip, as they have to know the project's calendar first.
+`app/test/velocity-reads.test.ts` compares every number with one worked out from all the stories, over some 150 kinds of project.
+
 ## Descriptions come after the board
 
 They were more than half of what a board sent, on every load and every live update. In the table above each is 465 characters; with them

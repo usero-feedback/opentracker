@@ -1,7 +1,7 @@
 import type { PrismaClient } from '@prisma/client'
 import { isMemberRole } from '~/utils/board-access'
 import { readChunks } from '~/utils/id-chunks'
-import { projectVelocities } from '~/utils/overview.server'
+import { projectVelocities } from '~/utils/velocity.server'
 import { PROJECT_SELECT, serializeProject } from '../access'
 import { defineTool } from '../types'
 

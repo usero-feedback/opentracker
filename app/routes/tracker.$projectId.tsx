@@ -185,25 +185,29 @@ export const loader = async ({ params, request, context }: LoaderFunctionArgs) =
 		const isThisIteration = (story: Pick<Story, 'acceptedAt' | 'updatedAt'>) =>
 			(story.acceptedAt ?? story.updatedAt) >= currentIterationStart
 		const labelsRead = trackerDb.getAllLabels()
-		const acceptedRead = trackerDb.getAcceptedPoints()
 		const doneLimit = readBoardUrl(url.search).doneLimit
-		// Done waits for the accept dates, to load only its newest iterations
-		const windowRead = wantsDone ? acceptedRead.then(rows => doneWindow(rows, { calendar, now, limit: doneLimit })) : null
+		// Done waits for every accept date, to load only its newest iterations. No other view reads them all
+		const everyAccept = wantsDone ? trackerDb.getAcceptedPoints() : null
+		const windowRead = everyAccept?.then(rows => doneWindow(rows, { calendar, now, limit: doneLimit })) ?? null
 		// Each of these starts at once; a read added after them makes everyone wait for one more trip to the database
-		const [board, window, blockers, acceptedRows, labels, members, viewersTeamSize, epics, epicAccepted] = await Promise.all([
-			windowRead
-				? windowRead.then(({ since, newest }) => trackerDb.getBoardStories(since, labelsRead, newest))
-				: trackerDb.getBoardStories(currentIterationStart, labelsRead),
-			windowRead,
-			projectBlockers(prisma, [projectId]),
-			acceptedRead,
-			labelsRead,
-			// The pickers' list: only people who can change owners get it
-			canEdit(access) ? listMembers(prisma, projectId) : [],
-			access === 'viewer' ? prisma.projectMember.count({ where: { projectId } }) : null,
-			listEpics(prisma, projectId, project, labelsRead),
-			openEpicId === null ? [] : trackerDb.getAcceptedInEpic(openEpicId),
-		])
+		const [board, window, blockers, acceptedRows, totals, labels, members, viewersTeamSize, epics, epicAccepted] =
+			await Promise.all([
+				windowRead
+					? windowRead.then(({ since, newest }) => trackerDb.getBoardStories(since, labelsRead, newest))
+					: trackerDb.getBoardStories(currentIterationStart, labelsRead),
+				windowRead,
+				projectBlockers(prisma, [projectId]),
+				everyAccept,
+				// Done has every row, so its velocity and count come from those
+				boardTotals(prisma, { projectId, project }, now, everyAccept),
+				labelsRead,
+				// The pickers' list: only people who can change owners get it
+				canEdit(access) ? listMembers(prisma, projectId) : [],
+				access === 'viewer' ? prisma.projectMember.count({ where: { projectId } }) : null,
+				listEpics(prisma, projectId, project, labelsRead),
+				openEpicId === null ? [] : trackerDb.getAcceptedInEpic(openEpicId),
+			])
+		const { doneCount, velocity, computedVelocity, measured } = totals
 		const { current: currentStories, icebox: iceboxStories } = board
 		const doneStories = wantsDone ? board.accepted : null
 		const acceptedStories = wantsDone ? board.accepted.filter(isThisIteration) : board.accepted
@@ -212,9 +216,6 @@ export const loader = async ({ params, request, context }: LoaderFunctionArgs) =
 		const unlisted = storyParam && !listed ? await trackerDb.getLinkedStory(storyParam) : undefined
 		const linked = listed ?? unlisted
 		const missingNumber = storyParam && 'number' in storyParam ? storyParam.number : null
-
-		const accepted = counted(acceptedRows, project)
-		const { doneCount, velocity, computedVelocity, velocityData } = boardTotals(project, accepted, calendar, now)
 
 		// A linked story from before the window shows alone, so its iteration needs its points too
 		const linkedDone = window && unlisted?.state === 'accepted' ? unlisted : null
@@ -236,7 +237,7 @@ export const loader = async ({ params, request, context }: LoaderFunctionArgs) =
 				limit: doneLimit,
 				from: window.from,
 				hidden: Math.max(0, window.hidden - (linkedDone ? 1 : 0)),
-				points: pointsOfIterations(accepted, calendar, partial),
+				points: pointsOfIterations(counted(acceptedRows ?? [], project), calendar, partial),
 			},
 			labels,
 			epics,
@@ -247,6 +248,7 @@ export const loader = async ({ params, request, context }: LoaderFunctionArgs) =
 				velocity,
 				velocityOverride: project.velocityOverride,
 				computedVelocity,
+				measured,
 				velocityWindow: project.velocityWindow,
 				iterationLength: currentLength(calendar),
 				calendar,
@@ -257,7 +259,7 @@ export const loader = async ({ params, request, context }: LoaderFunctionArgs) =
 				// The team's size is the team's business
 				memberCount: access === 'public' ? null : (viewersTeamSize ?? members.length),
 			},
-			velocityData,
+			velocityData: [],
 			...linkedFields(linked, unlisted && shown([unlisted])[0]),
 			missingStory:
 				storyParam && !linked
@@ -843,7 +845,6 @@ export default function Tracker() {
 		epicAccepted,
 		stats,
 		project,
-		velocityData,
 		linkedNumber,
 		openDescription,
 		linkedStory,
@@ -2198,7 +2199,8 @@ export default function Tracker() {
 
 					{/* Velocity View Modal */}
 					<VelocityView
-						data={velocityData}
+						board={board}
+						measured={project.measured ?? false}
 						averageVelocity={project.computedVelocity}
 						velocityWindow={project.velocityWindow}
 						targetVelocity={velocity}

@@ -90,6 +90,11 @@ const board = async (who: Who = 'owner') => {
 	if (result instanceof Response) throw new Error(`board got ${result.status}`)
 	return result.data
 }
+const report = async () => {
+	const response = await burnupLoader({ request: request('/burnup', 'owner'), params: { projectId }, context })
+	const body: { bars: Array<{ iteration: number; points: number }>; burnup: Array<{ accepted: number }> } = await response.json()
+	return body
+}
 const boardWrite = (body: Record<string, unknown>) =>
 	boardAction({ request: request('', 'member', body), params: { projectId }, context })
 const status = (result: unknown) =>
@@ -158,7 +163,7 @@ describe('changing the iteration length', () => {
 		const next = iterationStartDate(calendar, 5).getTime() - iterationStartDate(calendar, 4).getTime()
 		expect(next / DAY).toBe(14)
 		expect(after.project.iterationLength).toBe(14)
-		expect(after.velocityData.find(point => point.iteration === 2)?.points).toBe(2)
+		expect((await report()).bars.find(bar => bar.iteration === 2)?.points).toBe(2)
 	})
 
 	it('moves the start day for later iterations and can change again', async () => {
@@ -234,10 +239,8 @@ describe('changing the iteration length', () => {
 		])
 		await prisma.project.update({ where: { id: projectId }, data: { iterationSchedule } })
 		await acceptedStory(2, new Date('2026-01-01T12:00:00Z'))
-		const { velocityData } = await board()
-		expect(velocityData).toHaveLength(MAX_REPORTED_ITERATIONS)
-		const response = await burnupLoader({ request: request('/burnup', 'owner'), params: { projectId }, context })
-		const body: { burnup: Array<{ accepted: number }> } = await response.json()
+		const body = await report()
+		expect(body.bars).toHaveLength(MAX_REPORTED_ITERATIONS)
 		expect(body.burnup).toHaveLength(MAX_REPORTED_ITERATIONS)
 		expect(body.burnup.at(-1)?.accepted).toBe(2)
 	})

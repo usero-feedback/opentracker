@@ -135,14 +135,14 @@ describe('trips to the database', () => {
 
 	it.each<[string, unknown[], string, boolean, [number, number]]>([
 		// One query is the number of the project's last change, in the first trip: a board that has it can later ask for what is newer
-		['board', [boardLoader, rootLoader], '/tracker/p1', true, [4, 24]],
-		['public board', [boardLoader, rootLoader], '/tracker/p1', false, [5, 25]],
-		['board with an epic open', [boardLoader], '/tracker/p1?epic=p1-epic0', true, [5, 33]],
+		['board', [boardLoader, rootLoader], '/tracker/p1', true, [4, 26]],
+		['public board', [boardLoader, rootLoader], '/tracker/p1', false, [5, 27]],
+		['board with an epic open', [boardLoader], '/tracker/p1?epic=p1-epic0', true, [5, 35]],
 		['board on Done', [boardLoader], '/tracker/p1?view=done', true, [5, 23]],
 		// p1-s7 is a blocker, so p1-s1 comes with it; p1-s0 is accepted, so velocity does
 		['changed stories', [changedLoader], '/tracker/p1/changed?id=p1-s7', true, [5, 16]],
 		['changed stories for the public', [changedLoader], '/tracker/p1/changed?id=p1-s7', false, [6, 16]],
-		['an accepted story changed', [changedLoader], '/tracker/p1/changed?id=p1-s0', true, [4, 14]],
+		['an accepted story changed', [changedLoader], '/tracker/p1/changed?id=p1-s0', true, [4, 16]],
 		['projects', [projectsLoader, rootLoader], '/tracker', true, [6, 21]],
 		['comments', [commentsLoader], '/tracker/p1/comments?story=p1-s1', true, [3, 9]],
 		['descriptions', [descriptionsLoader], '/tracker/p1/descriptions?story=p1-s1&story=p1-s2', true, [2, 4]],
@@ -180,8 +180,8 @@ describe('trips to the database', () => {
 		['list_stories', { projectId: 'p1' }, [10, 24]],
 		['get_story', { projectId: 'p1', storyId: 'p1-s1' }, [7, 27]],
 		['my_work', {}, [9, 17]],
-		['get_plan', { projectId: 'p1' }, [8, 15]],
-		['list_epics', { projectId: 'p1' }, [8, 14]],
+		['get_plan', { projectId: 'p1' }, [9, 16]],
+		['list_epics', { projectId: 'p1' }, [9, 15]],
 		['add_comment', { projectId: 'p1', storyId: 'p1-s1', content: 'Done' }, [13, 24]],
 		['update_story', { projectId: 'p1', storyId: 'p1-s13', state: 'started' }, [18, 38]],
 	])('MCP %s', async (name, args, limit) => {

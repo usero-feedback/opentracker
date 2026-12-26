@@ -73,11 +73,11 @@ describe('a changed story', () => {
 	})
 
 	it('brings velocity and the count for Done when it was accepted', () => {
-		const totals = { velocity: 8, computedVelocity: 8, doneCount: 10, velocityData: [] }
+		const totals = { velocity: 8, computedVelocity: 8, measured: true, doneCount: 10 }
 		const merged = mergeBoard(board(), changes({ acceptedStories: [card(7, 'accepted')], totals }), '')
 		expect(numbers(merged?.acceptedStories)).toEqual([7, 6, 5])
 		expect(merged?.stats.doneCount).toBe(10)
-		expect(merged?.project).toEqual({ name: 'Acme', velocity: 8, computedVelocity: 8 })
+		expect(merged?.project).toEqual({ name: 'Acme', velocity: 8, computedVelocity: 8, measured: true })
 	})
 
 	it('leaves the board when it closed, was accepted long ago or is gone', () => {

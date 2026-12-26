@@ -144,8 +144,9 @@ describe('the answer', () => {
 			expect(inOrder(answer[list]), list).toEqual(inOrder(whole[list]))
 		expect(answer.labels).toEqual(whole.labels)
 		expect(answer.unlisted.sort()).toEqual(['open-closed', 'open-old'])
-		const { velocity, computedVelocity } = whole.project
-		expect(answer.totals).toEqual({ velocity, computedVelocity, velocityData: whole.velocityData, doneCount: 2 })
+		const { velocity, computedVelocity, measured } = whole.project
+		expect(answer.totals).toEqual({ velocity, computedVelocity, measured, doneCount: 2 })
+		expect(measured).toBe(true)
 	})
 
 	it.each(STATES.flatMap((state, i) => ([null, 'viewer'] as const).map(who => [state, who, i + 1] as const)))(
