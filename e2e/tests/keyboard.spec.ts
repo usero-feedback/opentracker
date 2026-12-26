@@ -384,7 +384,8 @@ test.describe('Action keys', () => {
 		await page.keyboard.press('s')
 		await expect(button(page, 'Expiry', 'Finish story')).toBeVisible()
 		await expectOn(page, 'Last')
-		// Nothing after it, so the one before
+		// Nothing after it, so the one before. Not too soon after the last, or it would be a double press
+		await page.waitForTimeout(600)
 		await page.keyboard.press('s')
 		await expect(button(page, 'Last', 'Finish story')).toBeVisible()
 		await expectOn(page, 'Reminder')
@@ -784,7 +785,7 @@ test.describe('Cmd+K', () => {
 		await expect(option(page, /^Finish/)).toHaveText('Finish')
 		await page.keyboard.press('Escape')
 		await expect(comment).toHaveValue('Half a thought')
-		await expect(card(page, 'Postcode')).toBeFocused()
+		await expect(comment).toBeFocused()
 
 		await card(page, 'Apple').focus()
 		await open(page)
@@ -825,7 +826,8 @@ test.describe('Cmd+K', () => {
 			await openBoard(guest, projectId)
 			await guest.getByRole('button', { name: 'Search', exact: true }).click()
 			await expect(guest.getByRole('list', { name: 'Example searches' })).toBeVisible()
-			await searchFor(guest, 'gift')
+			await box(guest).fill('gift')
+			await guest.keyboard.press('Enter')
 			await expect(results(guest).getByRole('listitem')).toHaveCount(1)
 			await expect(list(guest)).toHaveCount(0)
 		} finally {
@@ -910,5 +912,244 @@ test.describe('Cmd+K', () => {
 		} finally {
 			await guest.close()
 		}
+	})
+})
+
+test.describe('Quick keys', () => {
+	/** Two presses as a finger makes them, with no wait for the page between. */
+	const twice = async (page: Page, first: string, second = first, gap = 80) => {
+		await page.keyboard.press(first)
+		await page.waitForTimeout(gap)
+		await page.keyboard.press(second)
+		await page.waitForTimeout(700)
+	}
+
+	test('a double press changes one story, not the next one too', async ({ page }) => {
+		const { create } = await setup(page)
+		await create('Coupon', { state: 'delivered', points: 1 })
+		await create('Expiry', { state: 'unstarted', points: 4 })
+		await create('Last', { state: 'unstarted', points: 1 })
+		await expect(card(page, 'Last')).toBeVisible()
+		const sent = saves(page)
+		const delivered = (await titles(page, 'current')).slice(0, 2)
+		expect([...delivered].sort()).toEqual(['Coupon', 'Refund'])
+		await card(page, delivered[0]).focus()
+		await page.keyboard.press('Shift')
+		await twice(page, 'Shift+A')
+		await expect(card(page, delivered[0])).toHaveCount(0)
+		await expect(button(page, delivered[1], 'Accept story')).toBeEnabled()
+		await expectOn(page, delivered[1])
+		expect(sent).toEqual(['transition accept'])
+
+		await card(page, 'Expiry').focus()
+		await page.keyboard.press('Shift')
+		await twice(page, 's')
+		await expect(button(page, 'Expiry', 'Finish story')).toBeEnabled()
+		await expect(button(page, 'Last', 'Start story')).toBeEnabled()
+		await expectOn(page, 'Last')
+		expect(sent).toEqual(['transition accept', 'transition start'])
+		// Once the ring has been there to see, it is the next one's turn
+		await page.keyboard.press('s')
+		await expect(button(page, 'Last', 'Finish story')).toBeVisible()
+	})
+
+	test('f then d in My work does not deliver the next story', async ({ page }) => {
+		const { projectId, create } = await setup(page)
+		await create('Second', { state: 'finished', points: 1, owners: ['me'] })
+		await create('Third', { state: 'started', points: 1 })
+		await create('Fourth', { state: 'started', points: 1 })
+		await openBoard(page, projectId, '?view=mine')
+		const sent = saves(page)
+		const order = await page
+			.locator('[data-lane] [data-card]')
+			.evaluateAll(cards => cards.map(c => (c.getAttribute('aria-label') ?? '').replace('Story: ', '')))
+		expect(order).toContain('Second')
+		const started = order.filter(title => ['Postcode', 'Third', 'Fourth'].includes(title))
+		await card(page, started[started.length - 1]).focus()
+		await page.keyboard.press('Shift')
+		// Late enough for the server's order to have come and moved the cards again
+		await twice(page, 'f', 'd', 250)
+		expect(sent).toEqual(['transition finish'])
+	})
+
+	test('a slow computer can not end the pause before the ring has been seen', async ({ page }) => {
+		const { create } = await setup(page)
+		await create('Expiry', { state: 'unstarted', points: 4 })
+		await create('Last', { state: 'unstarted', points: 1 })
+		await expect(card(page, 'Last')).toBeVisible()
+		const sent = saves(page)
+		await card(page, 'Expiry').focus()
+		await page.keyboard.press('Shift')
+		// The page hangs as the ring moves on, with the second press waiting its turn
+		await page.evaluate(() =>
+			document.addEventListener(
+				'focusin',
+				() => {
+					const until = performance.now() + 900
+					while (performance.now() < until);
+				},
+				{ once: true },
+			),
+		)
+		await Promise.all([page.keyboard.press('s'), page.waitForTimeout(150).then(() => page.keyboard.press('s'))])
+		await page.waitForTimeout(500)
+		await expect(button(page, 'Expiry', 'Finish story')).toBeEnabled()
+		expect(sent).toEqual(['transition start'])
+	})
+
+	test('p, p, p and s, j, s wait for nothing', async ({ page }) => {
+		const { create } = await setup(page)
+		for (const title of ['Expiry', 'Next', 'Last']) await create(title, { state: 'unstarted', points: 1 })
+		await expect(card(page, 'Last')).toBeVisible()
+		const sent = saves(page)
+		await card(page, 'Apple').focus()
+		await page.keyboard.press('Shift')
+		for (const key of ['p', 'p', 'p']) await page.keyboard.press(key)
+		await expect.poll(() => titles(page, 'icebox')).toEqual([])
+		await expect.poll(() => sent).toEqual(['reorder', 'reorder', 'reorder'])
+
+		await expect(button(page, 'Expiry', 'Start story')).toBeEnabled()
+		await card(page, 'Expiry').focus()
+		await page.keyboard.press('Shift')
+		for (const key of ['s', 'j', 's']) {
+			await page.keyboard.press(key)
+			await page.waitForTimeout(80)
+		}
+		await expect(button(page, 'Expiry', 'Finish story')).toBeVisible()
+		await expect(button(page, 'Last', 'Finish story')).toBeVisible()
+		await expect(button(page, 'Next', 'Start story')).toBeVisible()
+	})
+})
+
+test.describe('The list under the search box', () => {
+	const box = (page: Page) => page.getByLabel('Search stories')
+	const list = (page: Page) => page.getByRole('listbox', { name: 'Results' })
+	const option = (page: Page, name: string | RegExp) => list(page).getByRole('option', { name })
+	const cmdK = async (page: Page) => page.keyboard.press(`${await commandKey(page)}+k`)
+
+	test('moving through it redraws no card', async ({ page }) => {
+		await setup(page)
+		await card(page, 'Postcode').focus()
+		// The names of the person's projects come once, and draw the board once
+		const named = page.waitForResponse(/\/tracker\/names/)
+		await cmdK(page)
+		await named
+		await expect(list(page).getByRole('option').first()).toBeVisible()
+		await page.waitForTimeout(300)
+		// React puts a new props object on an element each time it is drawn
+		const redrawn = async (act: () => Promise<void>) => {
+			await page.evaluate(() => {
+				const propsOf = (el: Element) => Object.entries(el).find(([key]) => key.startsWith('__reactProps$'))?.[1]
+				const cards = [...document.querySelectorAll('[data-card]')]
+				const before = new Map(cards.map(c => [c, propsOf(c)]))
+				Object.assign(window, { redrawn: () => cards.filter(c => propsOf(c) !== before.get(c)).length })
+			})
+			await act()
+			return page.evaluate(() => ('redrawn' in window && typeof window.redrawn === 'function' ? Number(window.redrawn()) : -1))
+		}
+		expect(await redrawn(() => page.keyboard.press('ArrowDown'))).toBe(0)
+		expect(await redrawn(() => page.keyboard.press('ArrowDown'))).toBe(0)
+		expect(await redrawn(() => option(page, 'Copy link').hover())).toBe(0)
+		await expect(list(page).locator('[aria-selected="true"]')).toHaveText('Copy link')
+		// That it can tell: closing the list takes the ring off the card
+		expect(await redrawn(() => page.keyboard.press('Escape'))).toBeGreaterThan(0)
+	})
+
+	test('stays shut while a list in the story is open', async ({ page }) => {
+		await setup(page)
+		await card(page, 'Postcode').click(ON_TITLE)
+		await card(page, 'Postcode').getByRole('combobox', { name: 'State', exact: true }).focus()
+		await page.keyboard.press('Enter')
+		await expect(page.getByRole('option', { name: 'Started' })).toBeFocused()
+		await cmdK(page)
+		await page.waitForTimeout(300)
+		await expect(page.locator('form[role="search"] [role="listbox"]')).toHaveCount(0)
+		await expect(page.getByRole('option', { name: 'Started' })).toBeFocused()
+		await page.keyboard.press('Escape')
+		await cmdK(page)
+		await expect(box(page)).toBeFocused()
+		await expect(list(page)).toBeVisible()
+	})
+
+	test('Enter waits for the answer, and more typing calls it off', async ({ page }) => {
+		const { projectId } = await setup(page)
+		let release = () => {}
+		let held = new Promise<void>(resolve => (release = resolve))
+		await page.route(/\/search\.data\?/, async route => {
+			await held
+			await route.continue().catch(() => {})
+		})
+		await box(page).fill('gift')
+		await page.keyboard.press('Enter')
+		await page.waitForTimeout(400)
+		await expect(page).toHaveURL(`/tracker/${projectId}`)
+		await expect(box(page)).toHaveValue('gift')
+		release()
+		await expect(card(page, 'Gift').getByLabel('Story title')).toBeVisible()
+		await expect(page).toHaveURL(/\?story=6$/)
+		await page.keyboard.press('Escape')
+		await expect(page).toHaveURL(`/tracker/${projectId}`)
+
+		// Typed on, or moved in the list, it no longer opens anything by itself
+		held = new Promise<void>(resolve => (release = resolve))
+		await box(page).fill('dark')
+		await page.keyboard.press('Enter')
+		await box(page).fill('apple')
+		release()
+		await expect(option(page, /TR-/)).toHaveText([/Apple/])
+		held = new Promise<void>(resolve => (release = resolve))
+		await box(page).fill('add')
+		await page.keyboard.press('Enter')
+		await page.keyboard.press('ArrowDown')
+		release()
+		await expect(page.locator('form[role="search"] p[role="status"]')).toHaveText('No stories match add')
+		await page.waitForTimeout(200)
+		await expect(page.getByRole('dialog')).toHaveCount(0)
+		await expect(page).toHaveURL(`/tracker/${projectId}`)
+	})
+
+	test('a search that fails keeps the text, says so, and Enter tries again', async ({ page }) => {
+		const { projectId } = await setup(page)
+		await page.route(/\/search\.data\?/, route => route.abort())
+		await box(page).fill('gift')
+		await page.keyboard.press('Enter')
+		const said = page.locator('form[role="search"] p[role="status"]')
+		await expect(said).toHaveText('The search did not work. Try again.')
+		await expect(box(page)).toHaveValue('gift')
+		await expect(page).toHaveURL(`/tracker/${projectId}`)
+		await page.unroute(/\/search\.data\?/)
+		await page.keyboard.press('Enter')
+		await expect(card(page, 'Gift').getByLabel('Story title')).toBeVisible()
+	})
+
+	test('offers no story action over the results page, where it could do nothing', async ({ page }) => {
+		await setup(page)
+		await card(page, 'Postcode').focus()
+		await cmdK(page)
+		await page.keyboard.type('re')
+		await option(page, /^All \d+ stories$/).click()
+		await expect(page.getByRole('region', { name: 'Search results' })).toBeVisible()
+		await box(page).fill('fin')
+		await page.waitForTimeout(500)
+		await expect(option(page, /^Finish/)).toHaveCount(0)
+	})
+
+	test('opens from the reject box and keeps the reason', async ({ page }) => {
+		await setup(page)
+		await card(page, 'Refund').focus()
+		await page.keyboard.press('Shift')
+		await page.keyboard.press('r')
+		const reason = card(page, 'Refund').getByLabel('Reason for rejecting')
+		await page.keyboard.type('Wrong amount')
+		await cmdK(page)
+		await expect(box(page)).toBeFocused()
+		// Its buttons are gone while the reason is asked for
+		await expect(option(page, /^Copy TR-1/)).toBeVisible()
+		await expect(option(page, /^(Accept|Reject)/)).toHaveCount(0)
+		await page.keyboard.press('Escape')
+		await expect(reason).toHaveValue('Wrong amount')
+		await expect(reason).toBeFocused()
+		await page.keyboard.press('Enter')
+		await expect(button(page, 'Refund', 'Restart story')).toBeVisible()
 	})
 })

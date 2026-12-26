@@ -32,7 +32,7 @@ test.describe('Board search', () => {
 		await page.keyboard.press('/')
 		await expect(box(page)).toBeFocused()
 		await page.keyboard.type('card')
-		await page.keyboard.press('Enter')
+		await page.getByRole('option', { name: 'All 3 stories' }).click()
 		await expect(rows(page)).toHaveText([
 			/Card reader.*In Current, started/,
 			/Card design.*In the Icebox$/,
@@ -78,9 +78,10 @@ test.describe('Board search', () => {
 		await expect(card(page, 'Card design').getByLabel('Story title')).toBeVisible()
 		await expect(box(page)).toHaveValue('')
 
-		await searchFor(page, 'invoices')
-		await expect(rows(page)).toHaveText([/Send invoices/])
-		await expect(page).toHaveURL(`${board}?q=invoices`)
+		await box(page).fill('invoices')
+		await page.getByRole('option', { name: /Send invoices/ }).click()
+		await expect(page).toHaveURL(`${board}?story=4`)
+		await expect(card(page, 'Send invoices').getByLabel('Story title')).toBeVisible()
 	})
 
 	test('an answer that comes late never shows under a newer search', async ({ page }) => {

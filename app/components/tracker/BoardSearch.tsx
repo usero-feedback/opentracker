@@ -22,6 +22,8 @@ export interface BoardSearch {
 	type: (text: string) => void
 	/** Searches now, without waiting for a pause in typing */
 	submit: () => void
+	/** Looks for what is in the box now, for the list; again if that failed */
+	lookNow: () => void
 	/** Puts this in the box and searches for it */
 	run: (text: string) => void
 	/** The same, on the results page */
@@ -147,6 +149,11 @@ export function useBoardSearch(
 		},
 		// The same search again is a retry
 		submit: () => (showsPage && text.trim() === query ? ask() : search(text)),
+		lookNow: () => {
+			clearTimeout(timer.current)
+			if (text.trim() !== listed) setListed(text.trim())
+			else if (answer && 'error' in answer) ask()
+		},
 		run: next => {
 			setText(next)
 			opened.current = null
@@ -199,10 +206,8 @@ export function SearchBox({
 			role='search'
 			onSubmit={e => {
 				e.preventDefault()
-				if (command?.isOpen && command.active) return command.active.run()
-				if (search.text.trim() === '' && command) return
+				if (command) return command.submit()
 				search.submit()
-				command?.close()
 				// Puts a phone's keyboard away, so the results show
 				if (window.matchMedia('(pointer: coarse)').matches) inputRef.current?.blur()
 			}}

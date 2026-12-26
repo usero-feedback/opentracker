@@ -97,6 +97,7 @@ export function BoardFrame({ project }: { project: OpeningProject }) {
 									text: '',
 									type: nothing,
 									submit: nothing,
+									lookNow: nothing,
 									run: nothing,
 									showAll: nothing,
 									isSearching: false,

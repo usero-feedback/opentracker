@@ -41,21 +41,24 @@ interface CardRules {
 	estimateBugsAndChores: boolean
 	/** The view keeps its stories in an order of their own */
 	canMove: boolean
+	/** Its card asks why in place of these buttons */
+	isRejecting?: boolean
 }
 
 /** What can be done to a story, in the order of its card's buttons: only what this person could press there. */
 export function storyActions(story: Pick<Story, 'type' | 'state' | 'points' | 'number'>, rules: CardRules): StoryAction[] {
-	const { readOnly, pointValues, estimateBugsAndChores, canMove } = rules
+	const { readOnly, pointValues, estimateBugsAndChores, canMove, isRejecting = false } = rules
 	// Not saved yet, so there is nothing to change or link to
 	if (story.number === 0) return []
 	const buttons: StoryAction[] = []
 	if (!readOnly) {
 		const next = getStateButton(story)
 		if (story.state === 'delivered') {
-			buttons.push(
-				{ id: 'accept', label: 'Accept', button: 'Shift+a', keys: ['Shift', 'a'] },
-				{ id: 'reject', label: 'Reject', button: 'r', keys: ['r'] },
-			)
+			if (!isRejecting)
+				buttons.push(
+					{ id: 'accept', label: 'Accept', button: 'Shift+a', keys: ['Shift', 'a'] },
+					{ id: 'reject', label: 'Reject', button: 'r', keys: ['r'] },
+				)
 		} else if (needsEstimate(story, estimateBugsAndChores)) {
 			for (const points of pointValues) {
 				buttons.push({ id: `points-${points}`, label: `Estimate ${points}`, button: String(points), keys: [String(points)] })

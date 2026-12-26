@@ -15,6 +15,7 @@ function page(query: string, answer: FoundStories): string {
 				text: query,
 				type: nothing,
 				submit: nothing,
+				lookNow: nothing,
 				run: nothing,
 				showAll: nothing,
 				clear: nothing,

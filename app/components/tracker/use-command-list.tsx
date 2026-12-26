@@ -1,10 +1,11 @@
-import { useState, type ReactNode } from 'react'
-import { amongClosed } from '~/utils/search-query'
+import { useEffect, useState, type ReactNode } from 'react'
+import { amongClosed, isSearch } from '~/utils/search-query'
 import { storyLink } from '~/utils/story-link'
 import type { ProjectName } from '~/routes/tracker.names'
 import type { SearchRow } from '~/utils/story-search.server'
 import type { BoardViewer } from './BoardAccess'
 import type { BoardSearch } from './BoardSearch'
+import type { FoundStories } from '~/routes/tracker.$projectId_.search'
 import type { Command } from './CommandList'
 import { countOf, guessed, placeOf, startsWords, storyActions, type CommandRow, type CommandSection } from './command-rows'
 import { searchExamples } from './SearchHelp'
@@ -24,6 +25,8 @@ export interface CommandDeps {
 	/** The story the keyboard was on when the box was opened */
 	aimed: Story | null
 	canMove: boolean
+	/** Its card is asking why it was rejected */
+	isRejecting: boolean
 	loaded: ReadonlyMap<string, Story>
 	currentNumbers: ReadonlySet<number>
 	openStory: (story: SearchRow) => void
@@ -46,7 +49,7 @@ export interface CommandDeps {
 
 /** What the list under the search box holds: with nothing typed what can be done now, else what was found. */
 export function useCommandList(deps: CommandDeps): Command {
-	const { search, isOpen, labels, aimed, canMove, loaded, currentNumbers } = deps
+	const { search, isOpen, labels, aimed, canMove, isRejecting, loaded, currentNumbers } = deps
 	const { readOnly, onTeam, pointValues, estimateBugsAndChores } = deps.viewer
 	const typed = search.text.trim()
 	// undefined until someone chooses, so the first story found is lit by itself
@@ -56,7 +59,12 @@ export function useCommandList(deps: CommandDeps): Command {
 		setPickedFor(typed)
 		setPicked(undefined)
 	}
-	const setActive = (id: string | null) => setPicked(id)
+	/** Enter came before the answer to this; old is a failed one it asked again for */
+	const [waiting, setWaiting] = useState<{ text: string; old: FoundStories | null } | null>(null)
+	const setActive = (id: string | null) => {
+		setPicked(id)
+		setWaiting(null)
+	}
 
 	const doOn = (story: Story, { id, button }: { id: string; button?: string }) => {
 		const name = `TR-${story.number}`
@@ -66,7 +74,7 @@ export function useCommandList(deps: CommandDeps): Command {
 		else deps.copy(storyLink(window.location.href, story.number), `Copied the link to ${name}`)
 	}
 	const onStory: CommandRow[] = aimed
-		? storyActions(aimed, { readOnly, pointValues, estimateBugsAndChores, canMove }).map(action => ({
+		? storyActions(aimed, { readOnly, pointValues, estimateBugsAndChores, canMove, isRejecting }).map(action => ({
 				id: `${action.id}-${aimed.id}`,
 				label: action.label,
 				keys: action.keys,
@@ -177,7 +185,26 @@ export function useCommandList(deps: CommandDeps): Command {
 	}
 
 	const rows = sections.flatMap(section => (isStale && section.id === 'stories' ? [] : section.rows))
+	// Only a story is lit by itself; an action has to be chosen
 	const active = picked === undefined ? first : (rows.find(row => row.id === picked) ?? null)
+
+	const submit = () => {
+		if (isOpen && active) return active.run()
+		if (typed === '') return
+		if (search.query === null && isSearch(typed) && (answer === null || 'error' in answer)) {
+			setWaiting({ text: typed, old: answer })
+			return search.lookNow()
+		}
+		search.submit()
+		deps.onOpen(false)
+	}
+	useEffect(() => {
+		if (!waiting) return
+		if (!isOpen || typed !== waiting.text) return setWaiting(null)
+		if (answer === null || answer === waiting.old) return
+		setWaiting(null)
+		if (!('error' in answer)) submit()
+	})
 	return {
 		isOpen: isOpen && (sections.length > 0 || note !== null),
 		sections,
@@ -187,7 +214,7 @@ export function useCommandList(deps: CommandDeps): Command {
 		active,
 		setActive,
 		open: () => deps.onOpen(true),
-		close: () => deps.onOpen(false),
+		submit,
 		step: by => {
 			if (rows.length === 0) return
 			const at = active ? rows.indexOf(active) : by === 1 ? -1 : 0

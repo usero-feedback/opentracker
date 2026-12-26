@@ -15,12 +15,13 @@ export interface Command {
 	status: string
 	/** The stories are what was found before the last few letters */
 	isStale: boolean
-	/** The row Enter runs; null searches instead */
+	/** The row Enter runs; with none, it shows the results page */
 	active: CommandRow | null
 	setActive: (id: string | null) => void
 	step: (by: 1 | -1) => void
 	open: () => void
-	close: () => void
+	/** Enter */
+	submit: () => void
 }
 
 const optionId = (listId: string, rowId: string) => `${listId}-${rowId}`

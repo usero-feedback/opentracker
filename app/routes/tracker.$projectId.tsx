@@ -22,7 +22,7 @@ import {
 } from 'react-router'
 import { useToast } from '~/hooks/use-toast'
 import { ImportResultBanner } from '~/components/ImportResultBanner'
-import { useKeyboardShortcut } from '~/hooks/use-keyboard-shortcut'
+import { isTypingTarget, useKeyboardShortcut } from '~/hooks/use-keyboard-shortcut'
 import {
 	DndContext,
 	DragOverlay,
@@ -91,7 +91,8 @@ import { fillPivotalIdsLater } from '~/utils/pivotal-id.server'
 import { useBoardUrl } from '~/hooks/use-board-url'
 import { useLiveBoard } from '~/hooks/use-live-board'
 import { cardOf, goTo, useBoardFocus } from '~/components/tracker/use-board-focus'
-import { useCommandList } from '~/components/tracker/use-command-list'
+import { CommandBox } from '~/components/tracker/CommandBox'
+import type { CommandDeps } from '~/components/tracker/use-command-list'
 import type { ProjectName } from '~/routes/tracker.names'
 import { useWide } from '~/hooks/use-wide'
 import { isCommand } from '~/utils/platform'
@@ -130,7 +131,7 @@ import {
 } from '~/components/tracker'
 import { Wordmark } from '~/components/Wordmark'
 import { DoneView } from '~/components/tracker/DoneView'
-import { SearchBox, SearchResults, useBoardSearch } from '~/components/tracker/BoardSearch'
+import { SearchResults, useBoardSearch } from '~/components/tracker/BoardSearch'
 import { SearchHelpDialog } from '~/components/tracker/SearchHelp'
 import { HoldTyping } from '~/components/tracker/HoldTyping'
 import { useBoardDescriptions, wantedOf } from '~/components/tracker/use-description'
@@ -1224,6 +1225,8 @@ function Board() {
 	const [isListOpen, setListOpen] = useState(false)
 	// The story the box was opened from, which the actions in its list are for
 	const [aimedId, setAimedId] = useState<string | null>(null)
+	/** The field someone was typing in, to go back to */
+	const cameFrom = useRef<HTMLElement | null>(null)
 	const projectNames = useFetcher<ProjectName[] | null>()
 	const navigate = useNavigate()
 	const currentNumbers = useMemo(
@@ -1787,13 +1790,17 @@ function Board() {
 			behindDialog.current = aimedId
 			open()
 		})
-	const command = useCommandList({
+	const isRejecting =
+		isListOpen && aimedId !== null && cardOf(aimedId)?.querySelector('[aria-label="Reason for rejecting"]') != null
+	const commandList: CommandDeps = {
 		viewer,
 		search,
 		isOpen: isListOpen,
 		onOpen: setListOpen,
 		labels,
-		aimed: (isListOpen && aimedId !== null && loadedStories.get(aimedId)) || null,
+		// Under the results page there is no card to do it to
+		aimed: (isListOpen && search.query === null && aimedId !== null && loadedStories.get(aimedId)) || null,
+		isRejecting,
 		canMove: activeView === 'current' || activeView === 'icebox',
 		loaded: loadedStories,
 		currentNumbers,
@@ -1819,18 +1826,22 @@ function Board() {
 			search.showAll(query)
 			setListOpen(false)
 		},
-	})
+	}
 	useEffect(() => {
 		const onKeyDown = (e: KeyboardEvent) => {
 			if (!isCommand(e, 'k') || !searchRef.current) return
 			// The browser's own Ctrl+K goes to its address bar
 			e.preventDefault()
-			if (e.repeat || document.querySelector('[role="dialog"][data-state="open"]')) return
+			// Nor while a list is open to choose from, which would take the focus back
+			const isBusy =
+				'[role="dialog"][data-state="open"], [role="combobox"][aria-expanded="true"]:not([aria-label="Search stories"])'
+			if (e.repeat || document.querySelector(isBusy)) return
 			openSearch()
 			setListOpen(true)
 		}
-		window.addEventListener('keydown', onKeyDown)
-		return () => window.removeEventListener('keydown', onKeyDown)
+		// Before the reject box, which keeps its keys from the card
+		window.addEventListener('keydown', onKeyDown, true)
+		return () => window.removeEventListener('keydown', onKeyDown, true)
 	}, [])
 
 	const iceboxWindow = windowList(optimisticIceboxStories, iceboxLimit, s => addedIds.has(s.id))
@@ -1999,24 +2010,27 @@ function Board() {
 										)}
 									</div>
 									{!projectIsEmpty && (
-										<SearchBox
-											search={search}
+										<CommandBox
+											list={commandList}
+											hasList={isWide}
 											inputRef={searchRef}
-											labels={labels}
 											open={searchOpen}
 											onOpenChange={isOpen => {
 												setSearchOpen(isOpen)
 												if (!isOpen) setListOpen(false)
 											}}
 											onHelp={() => setShowSearchHelp(true)}
-											command={isWide ? command : null}
 											onEnter={from => {
 												setListOpen(true)
 												if (signedIn && !projectNames.data && projectNames.state === 'idle')
 													void projectNames.load('/tracker/names')
+												cameFrom.current = from instanceof HTMLElement && isTypingTarget(from) ? from : null
 												setAimedId(from?.closest<HTMLElement>('[data-card][data-stop]')?.dataset.stop ?? null)
 											}}
-											onLeave={focusAimed}
+											onLeave={() => {
+												if (cameFrom.current?.isConnected) cameFrom.current.focus()
+												else focusAimed()
+											}}
 										/>
 									)}
 								</div>

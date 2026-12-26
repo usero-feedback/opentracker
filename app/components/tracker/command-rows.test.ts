@@ -31,6 +31,10 @@ describe('storyActions', () => {
 		expect(labels(story('unscheduled', null, 'bug'), { ...member, estimateBugsAndChores: true })[0]).toBe('Estimate 0')
 	})
 
+	it('leave out the buttons a card hides while it asks why', () => {
+		expect(labels(story('delivered'), { ...member, isRejecting: true })).toEqual(['Move', ...COPIES])
+	})
+
 	it('are only the ones that change nothing for a viewer', () => {
 		for (const state of ['unscheduled', 'started', 'delivered'] as const) {
 			expect(labels(story(state, null), { ...member, readOnly: true })).toEqual(COPIES)
