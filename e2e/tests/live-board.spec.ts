@@ -857,6 +857,73 @@ test.describe('A patched board', () => {
 		expect(loads).toMatchObject({ changed: [[id], [id]], full: 0 })
 	})
 
+	// As every open tab is once patching is turned off: the full load then lands whatever the person is in the middle of
+	const refuseWhenReleased = async (page: Page) => {
+		const asked = Promise.withResolvers<void>()
+		const held = Promise.withResolvers<void>()
+		await page.route(/\/changed\.data/, async route => {
+			asked.resolve()
+			await held.promise
+			await route.fulfill({ status: 404, body: 'Not found' })
+		})
+		return { asked: asked.promise, release: held.resolve }
+	}
+
+	test('goes on with a mouse drag when it is refused in the middle of it', async ({ page }) => {
+		const { projectId, key } = await setup(page, 'Refused drag')
+		for (const title of ['Upper', 'Middle', 'Lower']) await mcp(page, key, 'create_story', { projectId, title })
+		await openBoard(page, projectId)
+		const loads = watchLoads(page, projectId)
+		const refusal = await refuseWhenReleased(page)
+		await mcp(page, key, 'create_story', { projectId, title: 'From elsewhere' })
+		await refusal.asked
+
+		const [from, to] = await Promise.all([story(page, 'Upper').boundingBox(), story(page, 'Lower').boundingBox()])
+		if (!from || !to) throw new Error('No card to drag')
+		await page.mouse.move(from.x + 20, from.y + from.height / 2)
+		await page.mouse.down()
+		await page.mouse.move(from.x + 20, from.y + from.height / 2 + 12, { steps: 3 })
+		await page.mouse.move(to.x + to.width / 2, to.y + to.height * 0.8, { steps: 10 })
+		const said = page.locator('[id^="DndLiveRegion"]')
+		await expect(said).toContainText('Lower')
+		refusal.release()
+		await expect(story(page, 'From elsewhere')).toBeVisible({ timeout: 5_000 })
+		expect(loads.full).toBe(1)
+		// Still held: nothing has been dropped or saved
+		await expect(said).not.toContainText(/cancelled|dropped/i)
+		await page.mouse.move(to.x + to.width / 2, to.y + to.height * 0.8 + 1)
+		const saved = boardActionSaved(page, 'reorder')
+		await page.mouse.up()
+		await saved
+		await settle(page)
+		const cards = page.locator('[data-column="icebox-column"] [data-story-number]').getByRole('button', { name: /^Story: / })
+		const order = await cards.evaluateAll(all => all.map(card => card.getAttribute('aria-label')))
+		expect(order).toEqual(['Story: Middle', 'Story: Lower', 'Story: Upper', 'Story: From elsewhere'])
+	})
+
+	test('keeps a draft that is not saved when it is refused', async ({ page }) => {
+		const { projectId, key } = await setup(page, 'Refused draft')
+		const id = await mcp(page, key, 'create_story', { projectId, title: 'Shared', description: 'As it was' })
+		await openBoard(page, projectId)
+		await story(page, 'Shared').click(ON_TITLE)
+		await page.getByRole('button', { name: 'Edit description' }).click()
+		const description = page.getByRole('textbox', { name: 'Description' })
+		const loads = watchLoads(page, projectId)
+		const refusal = await refuseWhenReleased(page)
+		await description.fill('Mine, not')
+		await mcp(page, key, 'update_story', { projectId, storyId: id, title: 'Renamed', description: 'Theirs, saved' })
+		await refusal.asked
+		await description.press('End')
+		await page.keyboard.type(' saved')
+		refusal.release()
+		await expect(page.getByLabel('Story title')).toHaveValue('Renamed', { timeout: 5_000 })
+		await expect(description).toHaveValue('Mine, not saved')
+		await expect(description).toBeFocused()
+		await expect(page.getByRole('group', { name: 'Description draft' })).toContainText('Theirs, saved')
+		await settle(page)
+		expect(loads).toMatchObject({ changed: [[id]], full: 1 })
+	})
+
 	test('shows a visitor only what changed, without a name in it', async ({ page, browser }) => {
 		const { projectId, key } = await setup(page, 'Visitor')
 		await page.goto(`/tracker/${projectId}`)

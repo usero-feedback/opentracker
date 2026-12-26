@@ -129,6 +129,39 @@ describe('when the number is slow to be raised', () => {
 		expect(heard.owedBy(board)).toBe('everything')
 		await slow.client.$disconnect()
 	})
+
+	it('does so for two slow changes at once, in whichever order their numbers land', async () => {
+		await change(['before'])
+		const held: Array<() => void> = []
+		const slow = countingClient(test.db, sql =>
+			sql.includes('BoardChange') ? new Promise<void>(resolve => held.push(resolve)) : Promise.resolve(),
+		)
+		const requests = ['first', 'second'].map(story => {
+			const request = newRequest(slow.db)
+			projectChanged(getPrisma({ context: request.context }), projectId, [story])
+			flushProjectChanges(request.context)
+			return request
+		})
+		await vi.waitFor(() => expect(told).toHaveLength(3), { timeout: 4_000 })
+		expect(told.slice(1).map(t => t.change)).toEqual([undefined, undefined])
+
+		// Boards that load before either number lands, between the two, and after both
+		const boards = [await lastChange(prisma, projectId)]
+		for (const [i, release] of [...held].reverse().entries()) {
+			release()
+			await vi.waitFor(async () => expect(await lastChange(prisma, projectId)).toBe(i + 2))
+			boards.push(await lastChange(prisma, projectId))
+		}
+		await Promise.all(requests.map(({ settled }) => settled()))
+		expect(boards).toEqual([1, 2, 3])
+		await change(['after'])
+		expect(told.at(-1)?.change).toEqual({ n: 4, stories: ['after'] })
+		const heard = new HeardChanges()
+		heard.hear({ n: 4, stories: ['after'] })
+		const owed = boards.map(n => heard.owedBy({ lastChange: n }))
+		expect(owed).toEqual(['everything', 'everything', { stories: ['after'], upTo: 4 }])
+		await slow.client.$disconnect()
+	})
 })
 
 describe('when the number can’t be raised', () => {
