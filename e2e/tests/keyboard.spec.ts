@@ -21,13 +21,13 @@ const titles = (page: Page, column: 'current' | 'icebox') =>
 	page
 		.locator(`[data-column="${column}-column"] [data-card]`)
 		.evaluateAll(cards => cards.map(c => (c.getAttribute('aria-label') ?? '').replace('Story: ', '')))
-// The ring is what says where the keys will land
+// The ring is what says where the keys will land. Solid: a dashed line is only where the focus is
 const ringed = (page: Page) =>
 	page
 		.locator('[data-card]')
 		.evaluateAll(cards =>
 			cards
-				.filter(c => getComputedStyle(c).outlineStyle !== 'none')
+				.filter(c => getComputedStyle(c).outlineStyle === 'solid')
 				.map(c => (c.getAttribute('aria-label') ?? '').replace('Story: ', '')),
 		)
 const expectOn = async (page: Page, title: string) => {
@@ -1469,6 +1469,36 @@ test.describe('What arms a story', () => {
 				expect(sent, name).toEqual([])
 				await expect(card(page, 'Refund')).toBeVisible()
 			})
+	})
+
+	test('the focus without the ring has a mark of its own, and a click alone has none', async ({ page }) => {
+		const { projectId, update } = await setup(page)
+		await update('Reminder', { state: 'accepted' })
+		await openBoard(page, projectId)
+		await page.getByRole('button', { name: 'Show 1 accepted story' }).click()
+		const marked = (title: string) =>
+			card(page, title).evaluate(c => {
+				const { outlineStyle, outlineWidth } = getComputedStyle(c)
+				return outlineStyle === 'none' ? 'none' : `${outlineStyle} ${outlineWidth}`
+			})
+		// Accepted, delivered, started and in the icebox
+		for (const title of ['Reminder', 'Refund', 'Postcode', 'Apple']) {
+			// Reached by neither key nor mouse, as a screen reader may do it
+			await page.evaluate(() => {
+				if (document.activeElement instanceof HTMLElement) document.activeElement.blur()
+			})
+			await page.mouse.click(1000, 700)
+			await page.keyboard.press('Shift')
+			await card(page, title).evaluate(c => c.focus())
+			if (await card(page, title).evaluate(c => c.matches(':focus-visible')))
+				expect(await marked(title), title).toBe('dashed 1px')
+			expect(await ringed(page), title).toEqual([])
+			await arriveAt(page, title)
+			expect(await marked(title), title).toBe('solid 2px')
+		}
+		await card(page, 'Postcode').click(ON_TITLE)
+		await expect(card(page, 'Postcode').getByLabel('Story title')).toBeVisible()
+		await expect.poll(() => marked('Postcode')).toBe('none')
 	})
 
 	const byKey: Record<string, (page: Page) => Promise<unknown>> = {
