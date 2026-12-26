@@ -20,8 +20,6 @@ export class HoldView extends Component<HoldViewProps, object, Held> {
 		const scroller = scrollerOf(above)
 		if (!scroller) return null
 		const view = scroller.getBoundingClientRect()
-		// Hidden under the results page, where nothing has a place to keep
-		if (view.height === 0) return null
 		// Still in view, it is what they are reading
 		if (above.getBoundingClientRect().bottom > view.top) return null
 		const el = [...scroller.querySelectorAll('[data-card]')].find(card => card.getBoundingClientRect().top >= view.top)
