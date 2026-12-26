@@ -25,6 +25,25 @@ async function countChange(prisma: PrismaClient, projectId: string): Promise<num
 	}
 }
 
+// Boards hear by then, whatever the database does
+const COUNT_WITHIN_MS = 2_000
+
+/**
+ * The number, or null when it takes too long. One raised after that was never told, so the next change shows every board a gap;
+ * and a board that loads in full now starts after the write itself.
+ */
+async function countInTime(counted: Promise<number | null>): Promise<number | null> {
+	let timer: ReturnType<typeof setTimeout> | undefined
+	const late = new Promise<null>(resolve => {
+		timer = setTimeout(() => resolve(null), COUNT_WITHIN_MS)
+	})
+	try {
+		return await Promise.race([counted, late])
+	} finally {
+		clearTimeout(timer)
+	}
+}
+
 /** After the response, via waitUntil so no save waits for it: one number and one message for each project the request changed. */
 export function flushProjectChanges(context: AppLoadContext): void {
 	const { env, ctx } = context.cloudflare
@@ -32,7 +51,9 @@ export function flushProjectChanges(context: AppLoadContext): void {
 	context.liveChanges.clear()
 	for (const [projectId, stories] of changes) {
 		const announce = async () => {
-			const n = await countChange(getPrisma({ context }), projectId)
+			const counted = countChange(getPrisma({ context }), projectId)
+			ctx.waitUntil(counted)
+			const n = await countInTime(counted)
 			const isBulk = stories === 'everything' || stories.size > MAX_NAMED_STORIES
 			await notifyProject(env, projectId, n === null ? undefined : { n, stories: isBulk ? 'everything' : [...stories] })
 		}

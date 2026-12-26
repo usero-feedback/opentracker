@@ -2,6 +2,7 @@ import type { PrismaClient } from '@prisma/client'
 import type { AppLoadContext } from 'react-router'
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import { flushProjectChanges, lastChange } from '~/live/announce.server'
+import { HeardChanges } from '~/live/heard-changes'
 import { MAX_NAMED_STORIES, type NumberedChange } from '~/live/messages'
 import { projectChanged } from '~/live/notify.server'
 import { getPrisma } from '~/utils/db.server'
@@ -99,6 +100,34 @@ describe('numbering changes', () => {
 		expect(told).toEqual([])
 		await settled()
 		expect(told).toHaveLength(1)
+	})
+})
+
+describe('when the number is slow to be raised', () => {
+	it('tells the boards without it, and one raised later leaves a gap for the next change to show', async () => {
+		await change(['before'])
+		const held = { release: () => {} }
+		const slow = countingClient(test.db, sql =>
+			sql.includes('BoardChange') ? new Promise<void>(resolve => (held.release = resolve)) : Promise.resolve(),
+		)
+		const { context, settled } = newRequest(slow.db)
+		projectChanged(getPrisma({ context }), projectId, ['slow'])
+		flushProjectChanges(context)
+		await vi.waitFor(() => expect(told).toHaveLength(2), { timeout: 4_000 })
+		expect(told[1].change).toBeUndefined()
+
+		// A board that loaded in full before the number landed, then hears the next change
+		const board = { lastChange: await lastChange(prisma, projectId) }
+		expect(board.lastChange).toBe(1)
+		held.release()
+		await settled()
+		await change(['after'])
+		expect(told).toHaveLength(3)
+		expect(told[2].change).toEqual({ n: 3, stories: ['after'] })
+		const heard = new HeardChanges()
+		heard.hear({ ...told[2].change, stories: ['after'] })
+		expect(heard.owedBy(board)).toBe('everything')
+		await slow.client.$disconnect()
 	})
 })
 
