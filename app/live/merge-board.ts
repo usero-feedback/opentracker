@@ -30,7 +30,9 @@ function withoutGone(story: Story, gone: ReadonlySet<string>): Story {
 /** What the board at this address says of the story in ?story=; null when only the server can tell. */
 function linkedIn(
 	board: TrackerLoaderData,
-	{ linked, unlisted }: BoardChanges,
+	{ linked }: BoardChanges,
+	/** The stories the answer speaks for, and those of them that have left the project */
+	{ replaced, gone }: Record<'replaced' | 'gone', ReadonlySet<string>>,
 	lists: readonly Story[],
 	link: ReturnType<typeof readBoardUrl>['story'],
 ): LinkedFields | null {
@@ -47,8 +49,14 @@ function linkedIn(
 		}
 	}
 	const apart = linkedStory ?? closedStory
-	if (apart === null || !namesStory(link)(apart) || unlisted.includes(apart.id)) return null
-	return { linkedNumber: apart.number, openDescription, linkedStory, closedStory }
+	// Changed, and the answer above says nothing of it: deleted, or in another project now
+	if (apart === null || !namesStory(link)(apart) || replaced.has(apart.id)) return null
+	return {
+		linkedNumber: apart.number,
+		openDescription,
+		linkedStory: linkedStory && withoutGone(linkedStory, gone),
+		closedStory: closedStory && withoutGone(closedStory, gone),
+	}
 }
 
 /** Whether a board can be patched at this address: these views show accepted stories and progress that a board doesn't have. */
@@ -92,7 +100,7 @@ export function mergeBoard(board: TrackerLoaderData, changes: BoardChanges, sear
 	const iceboxStories = merged(board.iceboxStories, changes.iceboxStories, comparePosition)
 	const acceptedStories = merged(board.acceptedStories, changes.acceptedStories, newestAcceptFirst)
 
-	const linked = linkedIn(board, changes, [...currentStories, ...iceboxStories, ...acceptedStories], link)
+	const linked = linkedIn(board, changes, { replaced, gone }, [...currentStories, ...iceboxStories, ...acceptedStories], link)
 	if (linked === null) return null
 	const { doneCount = board.stats.doneCount, ...velocities } = changes.totals ?? {}
 	return {
