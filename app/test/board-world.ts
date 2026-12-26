@@ -136,10 +136,13 @@ export async function createWorld(prisma: PrismaClient, db: unknown, random: () 
 		})
 		for (const name of ['ui', 'api', 'docs']) await prisma.label.create({ data: { id: `${projectId}-${name}`, projectId, name } })
 		await prisma.epic.create({ data: { projectId, labelId: `${projectId}-ui`, position: 1 } })
+		// Accepted together, changed together, owned from the same moment and two to a position, as an import can leave them
+		const together = new Date()
+		const isTied = (n: number) => n % 3 === 0
 		for (let n = 1; n <= size; n++) {
-			const state = STATES[n % STATES.length]
+			const state = isTied(n) && n > 12 && n % 2 ? 'accepted' : STATES[n % STATES.length]
 			// Every other accepted one from before this iteration, so on no list
-			const acceptedAt = state === 'accepted' ? new Date(Date.now() - (n % 2 ? 0.5 : 12) * DAY - n * 1000) : null
+			const acceptedAt = state === 'accepted' ? new Date(together.getTime() - (n % 2 ? 0.5 : 12) * DAY) : null
 			await prisma.story.create({
 				data: {
 					id: `${projectId}-s${n}`,
@@ -151,14 +154,15 @@ export async function createWorld(prisma: PrismaClient, db: unknown, random: () 
 					state,
 					points: pick([null, 1, 2]),
 					iteration: state === 'unscheduled' ? null : 5,
-					position: n,
+					position: Math.ceil(n / 2),
 					acceptedAt,
+					updatedAt: together,
 					startedAt: state === 'started' ? new Date() : null,
 					startedByKeyId: state === 'started' ? key.id : null,
 					requestedById: pick([ana, bo, dee]).id,
 					proofUrl: chance(0.3) ? 'https://github.com/acme/web/pull/1' : null,
 					labels: { create: some(['ui', 'api', 'docs']).map(name => ({ labelId: `${projectId}-${name}` })) },
-					owners: { create: some([ana, bo, dee], 2).map(person => ({ userId: person.id })) },
+					owners: { create: some([dee, bo, ana]).map(person => ({ userId: person.id, createdAt: together })) },
 					comments: { create: [{ content: 'Hi', authorId: bo.id }] },
 				},
 			})
@@ -509,13 +513,15 @@ export async function createWorld(prisma: PrismaClient, db: unknown, random: () 
 		},
 		'import stories': async () => {
 			const { nextStoryNumber } = await prisma.project.findUniqueOrThrow({ where: { id: 'main' } })
-			await prisma.project.update({ where: { id: 'main' }, data: { nextStoryNumber: nextStoryNumber + 1 } })
-			const story = {
-				number: nextStoryNumber,
+			await prisma.project.update({ where: { id: 'main' }, data: { nextStoryNumber: nextStoryNumber + 2 } })
+			const state = pick(['unscheduled', 'accepted', 'accepted'])
+			// Alike in all but their numbers, as an import can leave them
+			const stories = [nextStoryNumber + 1, nextStoryNumber].map(number => ({
+				number,
 				title: words('Imported'),
 				description: '',
 				type: 'feature',
-				state: pick(['unscheduled', 'accepted']),
+				state,
 				points: 1,
 				priority: false,
 				position: nextStoryNumber,
@@ -524,9 +530,15 @@ export async function createWorld(prisma: PrismaClient, db: unknown, random: () 
 				acceptedAt: null,
 				labels: ['api', words('old')],
 				comments: [],
-			}
-			return () => importInto({ type: 'stories', stories: [story] })
+			}))
+			return () => importInto({ type: 'stories', stories })
 		},
+		// Moves no date, so a story that shares both with another goes on sharing them
+		'comment on an accepted story': withTool(
+			'add_comment',
+			async ({ id }) => ({ storyId: id, content: words('Shipped') }),
+			isAccepted,
+		),
 		'import blockers': async pickStory => {
 			const [a, b] = [await pickStory(), await pickStory()]
 			return a && b ? () => importInto({ type: 'blockers', blockers: [{ story: a.number, blockedBy: b.number }] }) : null
