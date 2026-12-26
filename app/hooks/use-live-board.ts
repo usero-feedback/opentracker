@@ -4,11 +4,15 @@ import type { TrackerLoaderData } from '~/components/tracker/types'
 import { boardCache } from '~/live/board-cache'
 import { boardActivity, PendingReload } from '~/live/board-reload'
 import { earlyBoards } from '~/live/early-boards'
+import { heardByProject } from '~/live/heard-changes'
 import { connectLive } from '~/live/live-socket'
-import { liveSocketPath } from '~/live/messages'
+import { liveSocketPath, type LiveMessage } from '~/live/messages'
+import { isPatching } from '~/live/patching'
+import { iterationNumberAt } from '~/utils/iterations'
 
 const DEBOUNCE_MS = 300
 const PING_MS = 30_000
+const CLOCK_MS = 30_000
 
 // "Offline" only means no internet: a board served from this machine still answers
 function serverAnswers(): Promise<boolean> {
@@ -38,6 +42,7 @@ export function useLiveBoard(loaderData: TrackerLoaderData, { paused }: { paused
 	const busy = paused || activity.busy
 
 	const [reload] = useState(() => new PendingReload())
+	const [patching] = useState(isPatching)
 	const timer = useRef<ReturnType<typeof setTimeout> | null>(null)
 	const busyRef = useRef(busy)
 	const revalidate = useRef(revalidator.revalidate)
@@ -46,10 +51,16 @@ export function useLiveBoard(loaderData: TrackerLoaderData, { paused }: { paused
 		revalidate.current = revalidator.revalidate
 	})
 
+	// The board itself says what it lacks when boards are patched; a load that failed or was dropped is owed either way
+	const owesReload = useCallback(
+		() => reload.pending || (patching && projectId !== undefined && heardByProject.of(projectId).owedBy(shown.current) !== null),
+		[reload, patching, projectId],
+	)
+
 	const flushSoon = useCallback(() => {
 		if (timer.current !== null) clearTimeout(timer.current)
 		// A hidden tab keeps the change pending and reloads once when it's back
-		const ready = () => reload.pending && !busyRef.current && !document.hidden
+		const ready = () => owesReload() && !busyRef.current && !document.hidden
 		timer.current = setTimeout(
 			async () => {
 				timer.current = null
@@ -62,12 +73,17 @@ export function useLiveBoard(loaderData: TrackerLoaderData, { paused }: { paused
 			},
 			Math.max(DEBOUNCE_MS, boardCache.retryIn()),
 		)
-	}, [reload])
+	}, [reload, owesReload])
 
-	const markChanged = useCallback(() => {
-		reload.changed()
-		flushSoon()
-	}, [reload, flushSoon])
+	const markChanged = useCallback(
+		(message: LiveMessage | null) => {
+			if (!patching || !projectId) reload.changed()
+			else if (message) heardByProject.of(projectId).hear(message)
+			else heardByProject.of(projectId).missed()
+			flushSoon()
+		},
+		[reload, patching, projectId, flushSoon],
+	)
 
 	const wasLoading = useRef(false)
 	const loadsSeen = useRef(boardCache.loads)
@@ -80,8 +96,13 @@ export function useLiveBoard(loaderData: TrackerLoaderData, { paused }: { paused
 	}, [loading, loaderData, reload])
 
 	useEffect(() => {
-		if (!busy && reload.pending) flushSoon()
-	}, [busy, reload, flushSoon])
+		if (!busy && owesReload()) flushSoon()
+	}, [busy, owesReload, flushSoon])
+
+	// A board can come without a change being heard since, and still lack one
+	useEffect(() => {
+		if (patching && owesReload()) flushSoon()
+	}, [patching, loaderData, owesReload, flushSoon])
 
 	useEffect(() => {
 		if (!projectId) return
@@ -91,14 +112,14 @@ export function useLiveBoard(loaderData: TrackerLoaderData, { paused }: { paused
 		const ping = setInterval(socket.ping, PING_MS)
 		const onVisible = () => {
 			if (document.visibilityState !== 'visible') return
-			if (reload.pending) flushSoon()
+			if (owesReload()) flushSoon()
 			socket.reconnectNow()
 		}
 		const onOnline = () => {
 			boardCache.retryNow()
 			socket.replace()
 			// A revoked socket is never replaced, so nothing else would run the reload it asked for
-			if (reload.pending) flushSoon()
+			if (owesReload()) flushSoon()
 		}
 		window.addEventListener('online', onOnline)
 		document.addEventListener('visibilitychange', onVisible)
@@ -109,7 +130,29 @@ export function useLiveBoard(loaderData: TrackerLoaderData, { paused }: { paused
 			document.removeEventListener('visibilitychange', onVisible)
 			socket.stop()
 		}
-	}, [projectId, markChanged, flushSoon, reload])
+	}, [projectId, markChanged, flushSoon, owesReload])
+
+	// A patched board loads in full every 15 minutes, and when an iteration ends, whatever it has heard
+	useEffect(() => {
+		if (!patching || !projectId) return
+		const check = () => {
+			const iteration = iterationNumberAt(shown.current.project.calendar, new Date())
+			if (heardByProject.of(projectId).isDue(shown.current, iteration)) flushSoon()
+		}
+		check()
+		const clock = setInterval(check, CLOCK_MS)
+		// A computer that slept, or a hidden tab whose timers were held back
+		document.addEventListener('visibilitychange', check)
+		return () => {
+			clearInterval(clock)
+			document.removeEventListener('visibilitychange', check)
+		}
+	}, [patching, projectId, flushSoon])
+
+	// The next visit starts with a new board, and nothing heard
+	useEffect(() => {
+		if (patching && projectId) return () => heardByProject.leave(projectId)
+	}, [patching, projectId])
 
 	useEffect(
 		() => () => {

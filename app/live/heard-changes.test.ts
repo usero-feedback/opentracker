@@ -75,7 +75,98 @@ describe('what a board owes', () => {
 	})
 })
 
+describe('never loads for ever', () => {
+	it('when the server stops numbering changes: one full load settles each', () => {
+		const heard = new HeardChanges()
+		heard.hear({ n: 7, stories: ['a'] })
+		const unnumbered = {}
+		heard.startLoad()(unnumbered)
+		expect(heard.owedBy(unnumbered)).toBeNull()
+		heard.hear({ n: 8, stories: ['a'] })
+		expect(heard.owedBy(unnumbered)).toBe('everything')
+	})
+
+	it('when the numbers go back, as after restoring a database, and follows them from there', () => {
+		const heard = new HeardChanges()
+		heard.hear({ n: 50, stories: ['a'] })
+		const restored = { lastChange: 10 }
+		heard.startLoad()(restored)
+		expect(heard.owedBy(restored)).toBe('everything')
+		const again = { lastChange: 10 }
+		heard.startLoad()(again)
+		expect(heard.owedBy(again)).toBeNull()
+		heard.hear({ n: 11, stories: ['b'] })
+		expect(heard.owedBy(again)).toEqual(owes(['b'], 11))
+	})
+})
+
+describe('time alone', () => {
+	const STARTED = Date.UTC(2026, 11, 1)
+	const later = (minutes: number) => STARTED + minutes * 60_000
+
+	it('makes a full load due 15 minutes after the last one started, however often the board was patched since', () => {
+		const heard = new HeardChanges(STARTED)
+		const page = { lastChange: 41, iteration: 3 }
+		expect(heard.isDue(page, 3, later(14))).toBe(false)
+		heard.hear({ n: 42, stories: ['a'] })
+		const merged = heard.caughtUp(page, { ...page }, 42)
+		expect(heard.isDue(merged, 3, later(14.9))).toBe(false)
+		expect(heard.isDue(merged, 3, later(15))).toBe(true)
+		expect(heard.owedBy(merged)).toBe('everything')
+		// Not again while that load is on its way, or it would never be enough
+		const hasLoaded = heard.startLoad(later(15))
+		expect(heard.isDue(merged, 3, later(16))).toBe(false)
+		const loaded = { lastChange: 42, iteration: 3 }
+		hasLoaded(loaded)
+		expect(heard.owedBy(loaded)).toBeNull()
+		expect(heard.isDue(loaded, 3, later(29))).toBe(false)
+		expect(heard.isDue(loaded, 3, later(30))).toBe(true)
+	})
+
+	it('makes one due when the iteration ends, once', () => {
+		const heard = new HeardChanges(STARTED)
+		const board = { lastChange: 41, iteration: 3 }
+		expect(heard.isDue(board, 3, later(1))).toBe(false)
+		expect(heard.isDue(board, 4, later(2))).toBe(true)
+		// This computer's clock is ahead: the server still says 3
+		const loaded = { lastChange: 41, iteration: 3 }
+		heard.startLoad(later(2))(loaded)
+		expect(heard.isDue(loaded, 4, later(3))).toBe(false)
+	})
+
+	it('makes one due when it ended between the page and its first check', () => {
+		expect(new HeardChanges(STARTED).isDue({ lastChange: 41, iteration: 3 }, 4, later(0))).toBe(true)
+	})
+
+	it('leaves a check only while nothing else happens', () => {
+		const heard = new HeardChanges(STARTED)
+		const board = { lastChange: 41 }
+		expect(heard.quietCheck()).toBeNull()
+		heard.isDue(board, 3, later(15))
+		const check = heard.quietCheck()
+		expect(check).not.toBeNull()
+		heard.startLoad(later(15))({ lastChange: 41 })
+		expect(heard.quietCheck()).toBe(check)
+		heard.hear({ n: 42, stories: ['a'] })
+		expect(heard.quietCheck()).toBeNull()
+	})
+
+	it('leaves none for the end of an iteration, when two boards are meant to differ', () => {
+		const heard = new HeardChanges(STARTED)
+		heard.isDue({ lastChange: 41, iteration: 3 }, 4, later(20))
+		expect(heard.quietCheck()).toBeNull()
+	})
+})
+
 describe('a board that caught up', () => {
+	it('is known as patched, and one that loaded in full is not', () => {
+		const heard = new HeardChanges()
+		const board = { lastChange: 41 }
+		const loaded = { lastChange: 42 }
+		heard.startLoad()(loaded)
+		expect([board, heard.caughtUp(board, { ...board }, 42), loaded].map(b => heard.isPatched(b))).toEqual([false, true, false])
+	})
+
 	it('owes only what came after what it asked for', () => {
 		const heard = new HeardChanges()
 		const board = { lastChange: 41, name: 'Acme' }

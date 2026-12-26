@@ -85,7 +85,12 @@ export interface TrackerLoaderData {
 	signedIn: boolean
 	/** The number of the project's last change before this was read, so it has that one and all before it; missing from a server from before they had numbers */
 	lastChange?: number
+	/** The iteration it was when this was read; missing from a server from before boards were patched */
+	iteration?: number
 }
+
+/** Whose board it is. */
+export type BoardReader = Pick<TrackerLoaderData, 'access' | 'signedIn'> & { userId: string | null }
 
 /** The part of a board about the story named in ?story=. */
 export type LinkedFields = Required<Pick<TrackerLoaderData, 'linkedNumber' | 'openDescription' | 'linkedStory' | 'closedStory'>>
@@ -107,4 +112,7 @@ export interface BoardChanges extends Pick<TrackerLoaderData, 'currentStories' |
 	totals: BoardTotals | null
 	/** Only when the story in ?story= is one of these */
 	linked: LinkedFields | null
+	/** Who asked and when: a board loaded for someone else, or in an iteration that has ended, can't take these */
+	reader: BoardReader
+	iteration: number
 }

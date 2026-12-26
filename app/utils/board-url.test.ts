@@ -96,6 +96,15 @@ describe('needsBoardLoad', () => {
 		expect(needs('?view=done', '?view=done&story=7')).toBe(false)
 	})
 
+	it('loads Epics for a patched board, whose progress is from before its patches, and nothing else more', () => {
+		const at = (search: string) => new URL(`https://x.test/tracker/p1${search}`)
+		const needsPatched = (from: string, to: string) => needsBoardLoad(at(from), at(to), () => true, true)
+		expect(needs('', '?view=epics')).toBe(false)
+		expect(needsPatched('', '?view=epics')).toBe(true)
+		expect(needsPatched('', '?view=icebox')).toBe(false)
+		expect(needsPatched('', '?story=7')).toBe(false)
+	})
+
 	it('loads for Done, an epic, or a story the board doesn’t have', () => {
 		expect(needs('', '?view=done')).toBe(true)
 		expect(needs('?epic=e1', '?epic=e2')).toBe(true)

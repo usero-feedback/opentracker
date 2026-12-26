@@ -3,6 +3,7 @@ import type { PrismaClient } from '@prisma/client'
 import type { AppLoadContext } from 'react-router'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import type { BoardChanges, Story, TrackerLoaderData } from '~/components/tracker/types'
+import { mergeBoard } from '~/live/merge-board'
 import { MAX_NAMED_STORIES } from '~/live/messages'
 import { loader as boardLoader } from '~/routes/tracker.$projectId'
 import { loader } from '~/routes/tracker.$projectId_.changed'
@@ -147,6 +148,10 @@ describe('the answer', () => {
 		const { velocity, computedVelocity, measured } = whole.project
 		expect(answer.totals).toEqual({ velocity, computedVelocity, measured, doneCount: 2 })
 		expect(measured).toBe(true)
+		// Else the page would take it for someone else's, or for another iteration's, and load everything each time
+		const { access, signedIn, me, iteration } = whole
+		expect(answer).toMatchObject({ reader: { access, signedIn, userId: me?.userId ?? null }, iteration })
+		expect(mergeBoard(whole, answer, '')).not.toBeNull()
 	})
 
 	it.each(STATES.flatMap((state, i) => ([null, 'viewer'] as const).map(who => [state, who, i + 1] as const)))(

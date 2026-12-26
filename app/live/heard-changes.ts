@@ -5,44 +5,83 @@ export type Owed = { stories: string[]; upTo: number } | 'everything' | null
 
 interface Numbered {
 	lastChange?: number
+	iteration?: number
+}
+
+/** The longest a mistake in a patched board can last. */
+export const FULL_LOAD_EVERY_MS = 15 * 60_000
+/** Far more than one answer may name, and a tab can stay open for weeks */
+const NUMBERS_KEPT = 1_000
+
+/** What had been heard when a board's full load started. */
+interface FullLoad {
+	resets: number
+	newest: number
+	numbered: number
+	at: number
 }
 
 /**
  * What a tab has heard about its project. Each board says itself, in lastChange, which change it is up to; this says what it lacks.
- * Anything out of the ordinary is owed as everything, so a full load. No page uses it yet: docs/PERFORMANCE.md, "Live updates".
+ * Anything out of the ordinary is owed as everything, so a full load: docs/PERFORMANCE.md, "Live updates".
  */
 export class HeardChanges {
 	private heard = new Map<number, readonly string[]>()
 	private newest = 0
 	/** How often something happened that only a full load puts right */
 	private resets = 0
-	/** What `resets` was when each board's full load started; 0 for the page's first */
-	private loadedAt = new WeakMap<object, number>()
+	/** Messages with a number, and everything that happened */
+	private numbered = 0
+	private events = 0
+	private loads = new WeakMap<object, FullLoad>()
+	private patched = new WeakSet<object>()
+	private iteration: number | undefined
+	/** What `events` was when only time had made a full load due */
+	private check: number | null = null
+	/** The page's first board, which came with the page */
+	private readonly first: FullLoad
+
+	constructor(now = Date.now()) {
+		this.first = { resets: 0, newest: 0, numbered: 0, at: now }
+	}
 
 	hear({ n, stories }: Pick<LiveMessage, 'n' | 'stories'>): void {
+		this.events++
 		// A bulk change even when the board says it has it: the project itself is read beside the number, not after it
 		if (n === undefined || stories === undefined) this.resets++
 		if (n === undefined) return
+		this.numbered++
 		this.newest = Math.max(this.newest, n)
 		if (stories) this.heard.set(n, stories)
+		this.heard.delete(n - NUMBERS_KEPT)
 	}
 
-	/** Something may have been missed that no number will show. */
+	/** Something may have been missed that no number will show, or this tab saved something itself. */
 	missed(): void {
+		this.events++
 		this.resets++
 	}
 
 	/** Call as a full load starts, and what this returns with the board it brings. */
-	startLoad(): (board: object) => void {
-		const { resets } = this
-		return board => void this.loadedAt.set(board, resets)
+	startLoad(now = Date.now()): (board: object & Numbered) => void {
+		const { resets, newest, numbered } = this
+		return board => {
+			this.loads.set(board, { resets, newest, numbered, at: now })
+			// The count went back, as when the database is restored. What was heard means nothing now, so once more in full
+			if (board.lastChange !== undefined && board.lastChange < newest) {
+				this.heard.clear()
+				this.newest = 0
+				this.missed()
+			}
+		}
 	}
 
-	owedBy(board: Numbered): Owed {
-		if ((this.loadedAt.get(board) ?? 0) < this.resets) return 'everything'
+	owedBy(board: object & Numbered): Owed {
+		const load = this.loadOf(board)
+		if (load.resets < this.resets) return 'everything'
 		const { lastChange } = board
 		// From a server that doesn't number them
-		if (lastChange === undefined) return this.newest > 0 ? 'everything' : null
+		if (lastChange === undefined) return this.numbered > load.numbered ? 'everything' : null
 		if (this.newest <= lastChange) return null
 		const stories = new Set<string>()
 		for (let n = lastChange + 1; n <= this.newest; n++) {
@@ -57,7 +96,52 @@ export class HeardChanges {
 	/** The board `merged` made out of `before` and the answer to what that one owed. */
 	caughtUp<Board extends object>(before: object, merged: Board, upTo: number): Board & { lastChange: number } {
 		const board = { ...merged, lastChange: upTo }
-		this.loadedAt.set(board, this.loadedAt.get(before) ?? 0)
+		this.loads.set(board, this.loadOf(before))
+		this.patched.add(board)
 		return board
 	}
+
+	/** Whether this board was made from an earlier one, so its epics still have that one's progress. */
+	isPatched(board: object): boolean {
+		return this.patched.has(board)
+	}
+
+	/** Call every so often: whether time alone now makes this board owe a full load. */
+	isDue(board: object & Numbered, iterationNow: number, now = Date.now()): boolean {
+		if (this.owedBy(board) === 'everything') return false
+		const hasTurned = iterationNow !== (this.iteration ?? board.iteration ?? iterationNow)
+		this.iteration = iterationNow
+		if (!hasTurned && now - this.loadOf(board).at < FULL_LOAD_EVERY_MS) return false
+		this.missed()
+		if (!hasTurned) this.check = this.events
+		return true
+	}
+
+	/** Something for the full load that time made due, the same as long as nothing else has happened; null for any other load. */
+	quietCheck(): number | null {
+		return this.check === this.events ? this.check : null
+	}
+
+	private loadOf(board: object): FullLoad {
+		return this.loads.get(board) ?? this.first
+	}
 }
+
+/** What has been heard of each project on screen. Only ever filled in the browser. */
+export class HeardByProject {
+	private projects = new Map<string, HeardChanges>()
+
+	of(projectId: string): HeardChanges {
+		const known = this.projects.get(projectId)
+		if (known) return known
+		const heard = new HeardChanges()
+		this.projects.set(projectId, heard)
+		return heard
+	}
+
+	leave(projectId: string): void {
+		this.projects.delete(projectId)
+	}
+}
+
+export const heardByProject = new HeardByProject()

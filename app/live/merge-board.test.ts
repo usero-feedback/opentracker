@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import type { BoardChanges, LinkedFields, Story, TrackerLoaderData } from '~/components/tracker/types'
 import type { StoryState } from '~/utils/tracker-db.server'
-import { mergeBoard } from './merge-board'
+import { canPatch, mergeBoard } from './merge-board'
 
 // board-changes.test.ts holds merged boards to fresh ones; these are the cases with a reason of their own
 
@@ -37,6 +37,10 @@ const board = (more: Partial<TrackerLoaderData> = {}) =>
 		linkedStory: null,
 		closedStory: null,
 		missingStory: null,
+		access: 'member',
+		signedIn: true,
+		me: { userId: 'ana', email: 'ana@example.com', name: null, initials: 'A' },
+		iteration: 3,
 		...more,
 	}) as unknown as TrackerLoaderData
 
@@ -50,6 +54,8 @@ const changes = (more: Partial<BoardChanges> = {}): BoardChanges => ({
 	labels: [],
 	totals: null,
 	linked: null,
+	reader: { access: 'member', userId: 'ana', signedIn: true },
+	iteration: 3,
 	...more,
 })
 
@@ -130,12 +136,45 @@ describe('a full load is needed', () => {
 		expect(mergeBoard(board(), changes(answer), '')).toBeNull()
 	})
 
+	it.each<[string, Partial<BoardChanges>]>([
+		['someone who signed out in another tab', { reader: { access: 'public', userId: null, signedIn: false } }],
+		['someone else', { reader: { access: 'member', userId: 'bo', signedIn: true } }],
+		['another role', { reader: { access: 'viewer', userId: 'ana', signedIn: true } }],
+		['the next iteration', { iteration: 4 }],
+	])('when the answer is for %s', (_, answer) => {
+		expect(mergeBoard(board(), changes({ currentStories: [card(2)], ...answer }), '')).toBeNull()
+	})
+
+	it('for a board that doesn’t say which iteration it is from', () => {
+		expect(mergeBoard(board({ iteration: undefined }), changes(), '')).toBeNull()
+	})
+
 	it('when the open story is gone, to say so', () => {
 		expect(mergeBoard(board({ linkedNumber: 1 }), changes({ gone: ['s1'] }), '?story=1')).toBeNull()
 	})
 
 	it('when the open story is nowhere it has', () => {
 		expect(mergeBoard(board(), changes(), '?story=77')).toBeNull()
+	})
+})
+
+describe('asking what changed', () => {
+	it.each([
+		['', true],
+		['?view=icebox', true],
+		['?view=mine&story=2', true],
+		['?story=s6', true],
+		['?story=77', false],
+		['?view=done', false],
+		['?view=epics', false],
+		['?epic=e1', false],
+	])('at %s is worth it: %s', (search, isWorthIt) => {
+		expect(canPatch(board(), search)).toBe(isWorthIt)
+	})
+
+	it('is worth it with an old or closed story open on its own', () => {
+		expect(canPatch(board({ linkedStory: card(77, 'accepted') }), '?story=77')).toBe(true)
+		expect(canPatch(board({ closedStory: card(78, 'closed') }), '?story=78')).toBe(true)
 	})
 })
 

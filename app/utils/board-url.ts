@@ -76,10 +76,11 @@ export function viewForStory({ view }: BoardUrl, story: { state: StoryState }, i
 	return view === 'icebox' && story.state === 'unscheduled' ? 'icebox' : 'current'
 }
 
-/** Moving around one board only loads what it doesn't already have. */
-export function needsBoardLoad(from: URL, to: URL, hasStory: (param: StoryParam) => boolean): boolean {
+/** Moving around one board only loads what it doesn't already have. A patched one has the epics' progress from before its patches. */
+export function needsBoardLoad(from: URL, to: URL, hasStory: (param: StoryParam) => boolean, isPatched = false): boolean {
 	const before = readBoardUrl(from.search)
 	const after = readBoardUrl(to.search)
+	if (isPatched && after.view === 'epics') return true
 	if (after.view === 'done' && (before.view !== 'done' || after.doneLimit > before.doneLimit)) return true
 	if (after.epicId !== null && after.epicId !== before.epicId) return true
 	return after.story !== null && !hasStory(after.story)

@@ -1,8 +1,10 @@
 // A board kept up to date from live messages and /changed must equal one loaded afresh, for everyone, whatever is done to the project.
 // Each run is random. A failure names its seed and the change behind it: SEED=123 npx vitest run app/test/board-changes.test.ts
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
-import type { Story, TrackerLoaderData } from '~/components/tracker/types'
+import type { BoardChanges, Story, TrackerLoaderData } from '~/components/tracker/types'
+import { driftBetween } from '~/live/board-drift'
 import { HeardChanges } from '~/live/heard-changes'
+import { loadBoard } from '~/live/load-board'
 import { mergeBoard } from '~/live/merge-board'
 import type { LiveMessage } from '~/live/messages'
 import { MCP_TOOLS } from '~/mcp/registry'
@@ -12,6 +14,20 @@ import { createFarDb } from './far-db'
 
 // The AWS SDK doesn't load under vitest; email is unconfigured here anyway
 vi.mock('@aws-sdk/client-ses', () => ({ SESClient: class {}, SendEmailCommand: class {} }))
+
+/** What /changed says to each load under way. */
+const asked = vi.hoisted(() => new WeakMap<AbortSignal, (search: string, ids: readonly string[]) => Promise<BoardChanges>>())
+vi.mock(import('~/live/fetch-changes'), async importOriginal => {
+	const { wholeAnswer } = await importOriginal()
+	return {
+		wholeAnswer,
+		fetchChanges: async (_, search, ids, signal) => {
+			const changes = wholeAnswer(await asked.get(signal)?.(search, ids), ids)
+			if (!changes) throw new Error('The page would refuse this answer')
+			return changes
+		},
+	}
+})
 
 const SEED = Number(process.env.SEED ?? Date.now() % 1_000_000)
 const CHANGES = Number(process.env.CHANGES ?? 300)
@@ -93,6 +109,8 @@ function differences(patched: TrackerLoaderData, fresh: TrackerLoaderData): stri
 function expectSame(board: TrackerLoaderData, fresh: TrackerLoaderData, at: string): void {
 	expect(differences(board, fresh), at).toEqual([])
 	expect(comparable(board, board), at).toEqual(comparable(fresh, board))
+	// What the page itself would report
+	expect(driftBetween({ ...board, lastChange: fresh.lastChange }, fresh), at).toBeNull()
 }
 
 const messageFor = (told: Array<{ projectId: string; message: LiveMessage }>, projectId: string) =>
@@ -284,22 +302,28 @@ class Tab {
 		if (message) this.heard.hear(message)
 	}
 
+	/** As the page's own clientLoader does, but the server answers when the test says so. */
 	private startLoad(): boolean {
-		const before = this.shown
-		const owed = this.heard.owedBy(before)
-		if (owed === null) return false
-		const hasLoaded = this.heard.startLoad()
+		const { heard, search, shown, who, world } = this
+		if (heard.owedBy(shown) === null) return false
+		const { signal } = new AbortController()
+		const reached = Promise.withResolvers<void>()
+		asked.set(signal, async (search, ids) => {
+			await reached.promise
+			return world.ask('main', who, search, ids)
+		})
+		let isFull = false
 		const loadFully = async () => {
-			const board = await loaded(this.world, this.who, this.search)
-			hasLoaded(board)
-			return board
+			isFull = true
+			await reached.promise
+			return loaded(world, who, search)
 		}
+		const board = loadBoard({ projectId: 'main', search, signal, heard, shown, loadFully, keepDescriptions: () => {} })
 		const answer = async () => {
-			if (owed === 'everything') return loadFully()
-			const merged = mergeBoard(before, await this.world.ask('main', this.who, this.search, owed.stories), this.search)
-			if (!merged) return loadFully()
-			this.patches++
-			return this.heard.caughtUp(before, merged, owed.upTo)
+			reached.resolve()
+			const answered = await board
+			if (!isFull) this.patches++
+			return answered
 		}
 		this.loads.push({ order: ++this.started, answer })
 		return true

@@ -1,4 +1,4 @@
-import type { BoardChanges, LinkedFields, Story, TrackerLoaderData } from '~/components/tracker/types'
+import type { BoardChanges, BoardReader, LinkedFields, Story, TrackerLoaderData } from '~/components/tracker/types'
 import { readBoardUrl } from '~/utils/board-url'
 import { namesStory } from '~/utils/story-link'
 import { comparePosition } from '~/utils/story-position'
@@ -50,15 +50,32 @@ function linkedIn(
 	return { linkedNumber: apart.number, openDescription, linkedStory, closedStory }
 }
 
+/** Whether a board can be patched at this address: these views show accepted stories and progress that a board doesn't have. */
+function isPatchable(search: string): boolean {
+	const { view, epicId } = readBoardUrl(search)
+	return view !== 'done' && view !== 'epics' && epicId === null
+}
+
+/** Whether it is worth asking what changed for this address, or a full load will be needed anyway. */
+export function canPatch(board: TrackerLoaderData, search: string): boolean {
+	const { story } = readBoardUrl(search)
+	const { currentStories, iceboxStories, acceptedStories, linkedStory, closedStory } = board
+	const cards = [...currentStories, ...iceboxStories, ...acceptedStories, linkedStory, closedStory]
+	return isPatchable(search) && (story === null || cards.some(card => card && namesStory(story)(card)))
+}
+
+/** Someone may have signed in or out in another tab, or been given another role. */
+const isSameReader = ({ access, signedIn, me }: TrackerLoaderData, reader: BoardReader): boolean =>
+	access === reader.access && signedIn === reader.signedIn && (me?.userId ?? null) === reader.userId
+
 /**
  * The board after these changes, as a full load of this address would give it, but for the epics' progress, which it can't work out.
  * Null when only a full load will do. Lists are always new arrays, changed stories new objects, and every other story the same one:
  * the page tells by that what changed.
  */
 export function mergeBoard(board: TrackerLoaderData, changes: BoardChanges, search: string): TrackerLoaderData | null {
-	const { view, epicId, story: link } = readBoardUrl(search)
-	// These show accepted stories and progress that a board doesn't have
-	if (view === 'done' || view === 'epics' || epicId !== null) return null
+	const { story: link } = readBoardUrl(search)
+	if (!isPatchable(search) || !isSameReader(board, changes.reader) || changes.iteration !== board.iteration) return null
 
 	const gone = new Set(changes.gone)
 	const listed = [changes.currentStories, changes.iceboxStories, changes.acceptedStories]

@@ -82,7 +82,11 @@ import { useLiveBoard } from '~/hooks/use-live-board'
 import { usePreloadedRoute } from '~/hooks/use-preloaded-route'
 import { boardCache } from '~/live/board-cache'
 import { earlyBoards } from '~/live/early-boards'
+import { openDescriptions, type StoryDescription } from '~/live/descriptions'
 import { boardAt } from '~/live/fetch-board'
+import { heardByProject } from '~/live/heard-changes'
+import { loadBoard } from '~/live/load-board'
+import { isPatching } from '~/live/patching'
 import { projectChanged, revokeViewersLater } from '~/live/notify.server'
 import { lastChange } from '~/live/announce.server'
 import { proofUrlArg } from '~/utils/proof-url'
@@ -271,6 +275,7 @@ export const loader = async ({ params, request, context }: LoaderFunctionArgs) =
 			readOnly: !canEdit(access),
 			signedIn: user !== null,
 			lastChange: project.lastChange,
+			iteration: currentIteration,
 		})
 	} catch (error) {
 		throw new Response(error instanceof Error ? error.message : 'Failed to load tracker data', { status: 503 })
@@ -280,9 +285,20 @@ export const loader = async ({ params, request, context }: LoaderFunctionArgs) =
 // A reload that fails keeps the board on screen, and useLiveBoard tries again; only the first load can show the error page
 export const clientLoader = ({ params, request, serverLoader }: ClientLoaderFunctionArgs) => {
 	const { pathname, search } = new URL(request.url)
-	const fetchBoard = async () =>
-		(await earlyBoards.take(pathname, board => boardAt(board, search))) ?? serverLoader<typeof loader>()
-	return boardCache.load(params.projectId, request.signal, fetchBoard, pathname + search)
+	const { projectId = '' } = params
+	const { signal } = request
+	const loadFully = () => serverLoader<typeof loader>()
+	const takeEarly = () => earlyBoards.take(pathname, board => boardAt(board, search))
+	const fetchBoard = async () => {
+		if (!isPatching()) return (await takeEarly()) ?? loadFully()
+		const shown = boardCache.current(projectId)
+		// One from before the click can be from before the change that this load is for
+		const early = shown ? null : await takeEarly()
+		if (early) return early
+		const keepDescriptions = (texts: StoryDescription[]) => openDescriptions.get(projectId)?.keep(...texts)
+		return loadBoard({ projectId, search, signal, heard: heardByProject.of(projectId), shown, loadFully, keepDescriptions })
+	}
+	return boardCache.load(params.projectId, signal, fetchBoard, pathname + search)
 }
 
 // Opening and closing stories and most views need nothing new from the server
@@ -299,7 +315,8 @@ export const shouldRevalidate = ({
 	const stories = [...board.currentStories, ...board.iceboxStories, ...board.acceptedStories]
 	const accepted = [...(board.doneStories ?? []), ...(board.epicAccepted?.stories ?? [])]
 	const closed = board.closedStory ? [board.closedStory] : []
-	return needsBoardLoad(currentUrl, nextUrl, param => [...stories, ...accepted, ...closed].some(namesStory(param)))
+	const isPatched = isPatching() && heardByProject.of(nextParams.projectId ?? '').isPatched(board)
+	return needsBoardLoad(currentUrl, nextUrl, param => [...stories, ...accepted, ...closed].some(namesStory(param)), isPatched)
 }
 
 // Saves only. A read sent as an action cancels an earlier save's reload when it lands, so reads get a loader route
@@ -486,7 +503,14 @@ function dropRefusal(reason: 'missing' | 'accepted' | 'closed' | 'elsewhere' | '
 export const ACTION_INTENTS = ActionSchema.options.map(option => option.shape.type.value)
 
 // Every board save passes through here, so one place shows a failure
-export const clientAction = ({ request, serverAction }: ClientActionFunctionArgs) => runBoardAction(request, serverAction)
+export const clientAction = async ({ params, request, serverAction }: ClientActionFunctionArgs) => {
+	try {
+		return await runBoardAction(request, serverAction)
+	} finally {
+		// Your own save loads the board in full, even if its reload is dropped or its message never comes
+		if (isPatching() && params.projectId) heardByProject.of(params.projectId).missed()
+	}
+}
 
 // Action
 export const action = async ({ params, request, context }: ActionFunctionArgs) => {

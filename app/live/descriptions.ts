@@ -25,6 +25,9 @@ export async function fetchDescriptions(projectId: string, ids: readonly string[
 	return Answer.parse(await res.json()).descriptions
 }
 
+/** Each open board's, by project, for a load that brings some along with it. */
+export const openDescriptions = new Map<string, Descriptions>()
+
 /** The descriptions a board has loaded so far, as the board itself is sent without them. Only ever filled in the browser. */
 export class Descriptions {
 	private kept = new Map<string, StoryDescription>()

@@ -57,6 +57,18 @@ describe('connectLive', () => {
 		expect(onChanged).toHaveBeenCalledTimes(1)
 	})
 
+	it('passes on what a change says of itself, and null for a gap nobody can describe', () => {
+		const onChanged = vi.fn()
+		connectLive('ws://board/live', onChanged)
+		latest().open()
+		latest().onmessage?.({ data: '{"type":"changed","at":1,"n":42,"stories":["a"]}' })
+		latest().onmessage?.({ data: 'pong' })
+		latest().drop()
+		vi.advanceTimersByTime(30_000)
+		latest().open()
+		expect(onChanged.mock.calls).toEqual([[{ type: 'changed', at: 1, n: 42, stories: ['a'] }], [null]])
+	})
+
 	it('catches up on the first open when the board was loaded before it, once', () => {
 		const onChanged = vi.fn()
 		connectLive('ws://board/live', onChanged, { missed: true })

@@ -1,5 +1,5 @@
 import { createContext, useContext, useEffect, useMemo, useSyncExternalStore, type RefObject } from 'react'
-import { Descriptions, fetchDescriptions, type StoryDescription, type Wanted } from '~/live/descriptions'
+import { Descriptions, fetchDescriptions, openDescriptions, type StoryDescription, type Wanted } from '~/live/descriptions'
 import { savesData } from '~/utils/saves-data'
 import type { Story } from './types'
 
@@ -50,7 +50,13 @@ export function useBoardDescriptions(projectId: string, opened: StoryDescription
 	useEffect(() => {
 		if (opened) store.keep(opened)
 	}, [store, opened])
-	useEffect(() => () => store.stop(), [store])
+	useEffect(() => {
+		openDescriptions.set(projectId, store)
+		return () => {
+			store.stop()
+			if (openDescriptions.get(projectId) === store) openDescriptions.delete(projectId)
+		}
+	}, [projectId, store])
 	return useMemo(() => ({ store, opened, watch }), [store, opened, watch])
 }
 

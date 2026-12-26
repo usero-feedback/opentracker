@@ -18,7 +18,7 @@ export async function loadBoardChanges(
 	ids: readonly string[],
 	/** The story the board has open */
 	link: StoryParam | null,
-): Promise<BoardChanges> {
+): Promise<Omit<BoardChanges, 'reader'>> {
 	const trackerDb = createTrackerDb(prisma, projectId)
 	const labelsRead = trackerDb.getAllLabels()
 	// By id alone: with the project in the query too, SQLite reads every story in it
@@ -38,7 +38,8 @@ export async function loadBoardChanges(
 	const shown = await cardMaker(prisma, { projectId, project, access }, stories, blockers)
 
 	const calendar = projectCalendar(project)
-	const currentIterationStart = iterationStartDate(calendar, iterationNumberAt(calendar, now))
+	const iteration = iterationNumberAt(calendar, now)
+	const currentIterationStart = iterationStartDate(calendar, iteration)
 	const current = stories.filter(s => isCurrentColumnState(s.state))
 	const icebox = stories.filter(s => s.state === 'unscheduled')
 	const accepted = stories.filter(s => s.state === 'accepted' && (s.acceptedAt ?? s.updatedAt) >= currentIterationStart)
@@ -55,5 +56,6 @@ export async function loadBoardChanges(
 		labels,
 		totals,
 		linked: linked ? linkedFields(linked, unlisted.includes(linked) ? shown([linked])[0] : null) : null,
+		iteration,
 	}
 }

@@ -1,4 +1,4 @@
-import { CLOSE_REVOKED, LIVE_PING, parseLiveMessage, reconnectDelay } from './messages'
+import { CLOSE_REVOKED, LIVE_PING, parseLiveMessage, reconnectDelay, type LiveMessage } from './messages'
 
 export interface LiveSocket {
 	ping(): void
@@ -13,10 +13,14 @@ export interface LiveSocket {
 const REFUSED_LIMIT = 2
 
 /**
- * Keeps a socket to the board open; onChanged also runs when a new one opens after a gap, for changes missed in it.
- * A board loaded a while before it opened starts with such a gap: missed.
+ * Keeps a socket to the board open; onChanged also runs when a new one opens after a gap, for changes missed in it. It gets the
+ * message, or null when anything may have changed. A board loaded a while before it opened starts with such a gap: missed.
  */
-export function connectLive(url: string | URL, onChanged: () => void, { missed = false } = {}): LiveSocket {
+export function connectLive(
+	url: string | URL,
+	onChanged: (message: LiveMessage | null) => void,
+	{ missed = false } = {},
+): LiveSocket {
 	let socket: WebSocket | null = null
 	let retry: ReturnType<typeof setTimeout> | null = null
 	let attempt = 0
@@ -31,22 +35,23 @@ export function connectLive(url: string | URL, onChanged: () => void, { missed =
 		ws.onopen = () => {
 			attempt = 0
 			refused = 0
-			if (missed) onChanged()
+			if (missed) onChanged(null)
 			missed = false
 		}
 		ws.onmessage = event => {
-			if (parseLiveMessage(event.data)?.type === 'changed') onChanged()
+			const message = parseLiveMessage(event.data)
+			if (message) onChanged(message)
 		}
 		ws.onclose = event => {
 			socket = null
 			// Access was taken away: one reload shows it, and there is nothing to reconnect to
 			if (event.code === CLOSE_REVOKED) {
 				ended = true
-				return onChanged()
+				return onChanged(null)
 			}
 			missed = true
 			// Access taken away while this board was disconnected looks like this; a reload tells
-			if (attempt > 0 && ++refused === REFUSED_LIMIT) onChanged()
+			if (attempt > 0 && ++refused === REFUSED_LIMIT) onChanged(null)
 			retry = setTimeout(connect, reconnectDelay(attempt++))
 		}
 	}

@@ -12,8 +12,10 @@ A page is slow when it asks the database one thing, waits, then asks the next. T
 
 ## Live updates
 
-An open board hears of a change over its socket, then loads. Today it loads everything again. What follows is there so it can load only
-the stories that changed; no page uses `/changed` yet.
+An open board hears of a change over its socket, then loads. With `PATCH_BOARDS` in `app/live/patching.ts` it loads only the stories that
+changed. **That constant is off**, so today a board loads everything again. Set it back to `false` to undo all of this at once.
+
+The rule: a board is never quietly wrong. Any doubt means a full load.
 
 - **Every write names its stories.** Call `projectChanged(prisma, projectId, stories)` before the write: the ids of the stories whose own
   cards change, `'everything'` for more than that (settings, members, epics, velocity, a story leaving accepted), or `[]` when only a
@@ -26,6 +28,28 @@ the stories that changed; no page uses `/changed` yet.
   board (`app/utils/board-data.server.ts`). Anything a visitor must not see is left out there, once for both.
 - `mergeBoard` (`app/live/merge-board.ts`) puts the answer into the board, or returns null when only a full load will do. `HeardChanges`
   (`app/live/heard-changes.ts`) works out what a board still has to ask for.
+- **The board's `clientLoader` decides** (`app/live/load-board.ts`): `/changed` when the board on screen owes named stories, else everything.
+  The descriptions that come along go into the board's store before the cards draw.
+
+A full load comes instead when:
+
+- a number is missing, a change names no stories or more than 50, or the socket was away;
+- `/changed` fails, takes over 10 seconds, has the wrong shape, or leaves out a story it was asked about (`app/live/fetch-changes.ts`);
+- the answer is for someone else (signed out in another tab, or a new role) or for the next iteration;
+- the page shows Done, Epics or an open epic, or `?story=` names a story the board doesn't have;
+- an accepted story stops being one, or the open story is gone;
+- this tab saved something. Opening Epics on a patched board loads it too, as a patch leaves their progress as it was;
+- 15 minutes have passed since the last full load, or the iteration has ended by this computer's clock.
+
+**Drift.** When the 15-minute load comes and nothing was heard around it, the page compares it with the patched board
+(`app/live/board-drift.ts`). If they differ it posts field names and counts, never what a story says, to `/tracker/:id/drift`, which logs
+`Patched board was wrong` as an error. It takes reports from the project's team alone, two a minute each and ten a minute in all for each
+Worker isolate. What nothing announces shows up there as well: a person's new name or address, a renamed or deleted API key, and old
+Pivotal ids. Boards have those up to 15 minutes late.
+
+**Trying it.** In a browser test, `patchBoards(context)` (`e2e/utils/fixtures.ts`) turns it on; `VITE_PATCH_BOARDS=1 npm run test:e2e` runs
+every test that way. Both work on a dev server only: a production build leaves out all but the constant. `live-board.spec.ts` and
+`realtime-stress.spec.ts` run their tests both ways.
 
 `app/test/board-changes.test.ts` makes 300 random changes through the board, MCP, REST, GitHub, imports, members and settings, and holds
 each merged board to a fresh load, for an owner, a viewer and a visitor. A write that names too little fails there, with the change and the
