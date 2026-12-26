@@ -12,6 +12,8 @@ type Heard = Partial<Pick<LiveMessage, 'n' | 'at' | 'stories'>>
 
 /** The longest a mistake in a patched board can last. */
 export const FULL_LOAD_EVERY_MS = 15 * 60_000
+/** How long after a board started loading the message of a change it already has can still come */
+const ECHO_WITHIN_MS = 10_000
 /** Far more than one answer may name, and a tab can stay open for weeks */
 const NUMBERS_KEPT = 1_000
 
@@ -48,20 +50,29 @@ export class HeardChanges {
 	}
 
 	/** `shown` is the board on screen. */
-	hear({ n, at, stories }: Heard, shown: Numbered = {}): void {
+	hear(message: Heard, shown: object & Numbered = {}, now = Date.now()): void {
+		const { n, at, stories } = message
 		this.events++
 		// A bulk change even when the board says it has it: the project itself is read beside the number, not after it
 		if (n === undefined || stories === undefined) this.resets++
 		if (n === undefined) return
-		// Late, or new since a restored database counts from lower down: only a full load is right for both
-		const isBehind = n < (shown.lastChange ?? 0)
-		// The same number at another time is another change, so the count went back
-		const known = this.heard.get(n)
-		if (isBehind || (known && known.at !== at)) this.resets++
+		if (this.isFromLowerDown(n, message, shown, now)) this.resets++
 		this.numbered++
 		this.newest = Math.max(this.newest, n)
 		this.heard.set(n, { at, stories })
 		this.heard.delete(n - NUMBERS_KEPT)
+	}
+
+	/** Whether this number may be new since the count went back, as when the database is restored, and so not say what it seems to. */
+	private isFromLowerDown(n: number, { at }: Heard, shown: object & Numbered, now: number): boolean {
+		const { lastChange = 0 } = shown
+		// Or it only came late: nothing tells the two apart, and only a full load is right for both
+		if (n < lastChange) return true
+		// The same number at another time is another change
+		const known = this.heard.get(n)
+		if (known) return known.at !== at
+		// The board's own number is the echo of a change it loaded with, but only just after it loaded
+		return n === lastChange && now - this.loadOf(shown).at > ECHO_WITHIN_MS
 	}
 
 	/** Something may have been missed that no number will show, or this tab saved something itself. */

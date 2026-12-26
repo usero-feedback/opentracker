@@ -126,6 +126,16 @@ describe('a number below the board’s own', () => {
 		expect(heard.owedBy(settle(heard, 43))).toBeNull()
 	})
 
+	it('or the same as its own, is only an echo just after it loaded', () => {
+		const loadedAt = Date.UTC(2026, 11, 1)
+		const echoed = new HeardChanges(loadedAt)
+		echoed.hear({ n: 50, at: 1, stories: ['a'] }, { lastChange: 50 }, loadedAt + 2_000)
+		expect(echoed.owedBy({ lastChange: 50 })).toBeNull()
+		const restored = new HeardChanges(loadedAt)
+		restored.hear({ n: 50, at: 1, stories: ['a'] }, { lastChange: 50 }, loadedAt + 60_000)
+		expect(restored.owedBy({ lastChange: 50 })).toBe('everything')
+	})
+
 	it('isn’t needed to see a restore when a number comes round again, but the same message twice is nothing', () => {
 		const heard = new HeardChanges()
 		const board = { lastChange: 42 }
