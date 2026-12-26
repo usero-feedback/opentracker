@@ -4,6 +4,8 @@ import { isCommand } from '~/utils/platform'
 import { focusRinged, isRinged } from './keyboard-drag'
 import { buttonKeyOf, hasMoved, neighbour, stepFrom, stepOf, type Step, type Stop } from './board-steps'
 
+// Long enough to see where the ring went, and that a second press would not be for the story it was meant for
+const SEEN_MS = 400
 const BY_HAND = ['wheel', 'touchmove', 'pointerdown']
 // The sticky heading over a list
 const HEADING = 36
@@ -62,10 +64,18 @@ export function pressOn(card: HTMLElement, key: string): HTMLButtonElement | nul
 }
 
 let letGo = () => {}
+// Moved by the board, not by the person
+let isOurs = false
+
+function focusOurs(card: HTMLElement): void {
+	isOurs = true
+	focusRinged(card)
+	isOurs = false
+}
 
 export function goTo(card: HTMLElement): void {
 	letGo()
-	focusRinged(card)
+	focusOurs(card)
 	card.scrollIntoView({ block: 'nearest' })
 	letGo = keepInView(card)
 }
@@ -113,12 +123,16 @@ export function useBoardFocus({ isDragging, changing, say, copyNumber }: BoardFo
 	/** Waits for the stories a "Show more" brings */
 	const waiting = useRef<string | null>(null)
 	const changed = useRef<ReadonlySet<string>>(new Set())
+	/** The ring moved on after this key. Until it has been seen there, another press is still meant for the last story */
+	const movedOn = useRef<{ key: string; seenAt: number } | null>(null)
+	const lastKey = useRef('')
 	/** What was pressed, to say once it has gone through */
 	const pressed = useRef<{ id: string; label: string } | null>(null)
 	const latest = useRef({ isDragging, say, copyNumber })
 	latest.current = { isDragging, say, copyNumber }
 
 	const pressButton = (card: HTMLElement, id: string, title: string, key: string): boolean => {
+		lastKey.current = key
 		const button = pressOn(card, key)
 		const label = button?.getAttribute('aria-label')
 		if (label) pressed.current = { id, label: `${label}: ${title}` }
@@ -136,6 +150,8 @@ export function useBoardFocus({ isDragging, changing, say, copyNumber }: BoardFo
 			letGo = () => {}
 			const el = e.target
 			const id = el instanceof HTMLElement && idOf(el)
+			// Not when React puts it back on the same story after moving its card
+			if (!isOurs && id !== focused.current?.id) movedOn.current = null
 			if (!id) {
 				focused.current = null
 				return
@@ -201,7 +217,11 @@ export function useBoardFocus({ isDragging, changing, say, copyNumber }: BoardFo
 			if (latest.current.isDragging) return
 			const onStory = focused.current?.isRinged === true && document.activeElement === focused.current.el
 			const button = onStory && singleKeysOn() ? buttonKeyOf(e) : null
-			if (button && press(button)) e.preventDefault()
+			// By when it was pressed: a slow page can get to it late. To backlog again and again is meant
+			const { key: movedBy = '', seenAt = 0 } = movedOn.current ?? {}
+			const isTooSoon = e.timeStamp < seenAt && !(button === 'p' && movedBy === 'p')
+			if (button && isTooSoon) e.preventDefault()
+			else if (button && press(button)) e.preventDefault()
 			if (onStory && !e.repeat && isCommand(e, 'c') && document.getSelection()?.isCollapsed !== false) {
 				const number = focused.current?.el.dataset.card
 				if (number && number !== '0') {
@@ -210,6 +230,7 @@ export function useBoardFocus({ isDragging, changing, say, copyNumber }: BoardFo
 				}
 			}
 			const step = stepOf(e, { onStory, singleKeys: singleKeysOn() })
+			if (step) movedOn.current = null
 			// Even at the end of a list, or the page would scroll from under it
 			if (step && (move(step) || onStory)) e.preventDefault()
 			if (focused.current) focused.current.isRinged = isRinged(focused.current.el)
@@ -266,13 +287,23 @@ export function useBoardFocus({ isDragging, changing, say, copyNumber }: BoardFo
 			// Moved from here, so on to the next one
 			const next = neighbour(was.order, was.id, id => cardOf(id) !== null)
 			const to = next === null ? card : cardOf(next)
+			if (to && to !== card) {
+				const moved = { key: lastKey.current, seenAt: Infinity }
+				movedOn.current = moved
+				// Two frames on, the first has been drawn
+				requestAnimationFrame(() =>
+					requestAnimationFrame(() => {
+						moved.seenAt = performance.now() + SEEN_MS
+					}),
+				)
+			}
 			if (to) return goTo(to)
 		}
 		if (!isLeft) {
 			focused.current = { ...was, order }
 			return
 		}
-		if (card) return focusRinged(card)
+		if (card) return focusOurs(card)
 		focused.current = null
 		lost.current = was
 		latest.current.say(`${was.title} is no longer here`)
