@@ -147,6 +147,7 @@ describe('trips to the database', () => {
 		['comments', [commentsLoader], '/tracker/p1/comments?story=p1-s1', true, [3, 9]],
 		['descriptions', [descriptionsLoader], '/tracker/p1/descriptions?story=p1-s1&story=p1-s2', true, [2, 4]],
 		['history', [historyLoader], '/tracker/p1/history?story=p1-s1&moves=1&blockers=1', true, [4, 24]],
+		// Two of the queries rank what it finds: in the title, then with the description; one more when a label has the word
 		['search', [searchLoader], '/tracker/p1/search?q=Story&closed=1', true, [3, 9]],
 		// The titles, then the same search with a word swapped
 		['search with a typo', [searchLoader], '/tracker/p1/search?q=Storey&closed=1&near=1', true, [6, 16]],
@@ -181,7 +182,9 @@ describe('trips to the database', () => {
 	it.each<[string, Record<string, unknown>, [number, number]]>([
 		['list_projects', {}, [5, 8]],
 		['list_stories', { projectId: 'p1' }, [10, 24]],
+		// Finds which stories, then reads them whole
 		['list_stories, a search', { projectId: 'p1', query: 'Story' }, [11, 25]],
+		// The titles, then a second search
 		['list_stories, a typo', { projectId: 'p1', query: 'Storey' }, [14, 32]],
 		// First asks whether a story it leaves out has the word
 		['list_stories, a typo in one state', { projectId: 'p1', query: 'Storey', state: 'started' }, [14, 28]],
