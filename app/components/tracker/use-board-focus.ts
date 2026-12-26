@@ -77,7 +77,9 @@ interface BoardFocus {
  * Moves the keyboard from story to story, presses their buttons, and keeps it on the same one as the board changes around it.
  * A story someone else takes away leaves nothing focused, so the next key can't land on its neighbour.
  */
-export function useBoardFocus({ isDragging, changing, say, copyNumber }: BoardFocus): void {
+export function useBoardFocus({ isDragging, changing, say, copyNumber }: BoardFocus): {
+	press: (storyId: string, key: string) => void
+} {
 	const focused = useRef<Focused | null>(null)
 	const lost = useRef<Focused | null>(null)
 	/** Waits for the stories a "Show more" brings */
@@ -87,6 +89,17 @@ export function useBoardFocus({ isDragging, changing, say, copyNumber }: BoardFo
 	const pressed = useRef<{ id: string; label: string } | null>(null)
 	const latest = useRef({ isDragging, say, copyNumber })
 	latest.current = { isDragging, say, copyNumber }
+
+	const pressButton = (card: HTMLElement, id: string, title: string, key: string): boolean => {
+		const button = pressOn(card, key)
+		const label = button?.getAttribute('aria-label')
+		if (label) pressed.current = { id, label: `${label}: ${title}` }
+		// Nothing on the board shows this one before it is saved
+		if (label && button?.closest('[aria-label="Estimate"]')) latest.current.say(`${label}: ${title}`)
+		return button !== null
+	}
+	const latestPress = useRef(pressButton)
+	latestPress.current = pressButton
 
 	useEffect(() => {
 		const onFocus = (e: FocusEvent) => {
@@ -148,12 +161,7 @@ export function useBoardFocus({ isDragging, changing, say, copyNumber }: BoardFo
 				on.el.scrollIntoView({ block: 'nearest' })
 				return true
 			}
-			const button = pressOn(on.el, key)
-			const label = button?.getAttribute('aria-label')
-			if (label) pressed.current = { id: on.id, label: `${label}: ${on.title}` }
-			// Nothing on the board shows this one before it is saved
-			if (label && button?.closest('[aria-label="Estimate"]')) latest.current.say(`${label}: ${on.title}`)
-			return button !== null
+			return latestPress.current(on.el, on.id, on.title, key)
 		}
 		const onKeyDown = (e: KeyboardEvent) => {
 			waiting.current = null
@@ -218,4 +226,13 @@ export function useBoardFocus({ isDragging, changing, say, copyNumber }: BoardFo
 		lost.current = was
 		latest.current.say(`${was.title} is no longer here`)
 	})
+
+	return {
+		press: (storyId, key) => {
+			const card = cardOf(storyId)
+			if (!card) return
+			goTo(card)
+			pressButton(card, storyId, focused.current?.title ?? '', key)
+		},
+	}
 }

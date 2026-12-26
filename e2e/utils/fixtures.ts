@@ -70,6 +70,13 @@ export async function reloadInPlace(page: Page): Promise<void> {
 	await waitForHydration(page)
 }
 
+// Shows the results page for a search: Enter before the list under the box has an answer to open
+export async function searchFor(page: Page, text: string): Promise<void> {
+	const box = page.getByLabel('Search stories')
+	await box.fill(text)
+	await box.press('Enter')
+}
+
 // Opens the board and waits for its live socket; the handshake finishes just after the socket is created
 export async function openBoard(page: Page, projectId: string, search = ''): Promise<void> {
 	const socket = page.waitForEvent('websocket', ws => ws.url().endsWith(`/tracker/${projectId}/live`))

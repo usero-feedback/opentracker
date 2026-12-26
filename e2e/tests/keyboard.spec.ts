@@ -9,6 +9,7 @@ import {
 	openBoard,
 	PROJECT_URL,
 	reloadInPlace,
+	searchFor,
 	signupFreshUser,
 	waitForHydration,
 } from '../utils/fixtures'
@@ -519,6 +520,275 @@ test.describe('Action keys', () => {
 			const dialog = guest.getByRole('dialog', { name: 'Keyboard shortcuts' })
 			await expect(dialog.getByRole('term')).toHaveCount(7)
 			await expect(dialog).not.toContainText('Accept')
+		} finally {
+			await guest.close()
+		}
+	})
+})
+
+test.describe('Cmd+K', () => {
+	const box = (page: Page) => page.getByLabel('Search stories')
+	const list = (page: Page) => page.getByRole('listbox', { name: 'Results' })
+	const option = (page: Page, name: string | RegExp) => list(page).getByRole('option', { name })
+	const lit = (page: Page) => list(page).locator('[aria-selected="true"]')
+	const open = async (page: Page) => {
+		await page.keyboard.press(`${await commandKey(page)}+k`)
+		await expect(box(page)).toBeFocused()
+	}
+	const results = (page: Page) => page.getByRole('region', { name: 'Search results' })
+
+	test('does to the focused story what its card can, and Esc goes back to it', async ({ page }) => {
+		await setup(page)
+		const sent = saves(page)
+		await page.keyboard.press('j')
+		await page.keyboard.press('j')
+		await open(page)
+		// The ring stays on the story it is about
+		expect(await ringed(page)).toEqual(['Postcode'])
+		await expect(list(page).getByRole('group', { name: 'TR-2 Postcode' }).getByRole('option')).toHaveText([
+			/^Finish\s*f$/,
+			/^Move\s*Space$/,
+			/^Copy TR-2/,
+			/^Copy link$/,
+		])
+		// Nothing is lit until chosen, so Enter alone does nothing
+		await expect(lit(page)).toHaveCount(0)
+		await page.keyboard.press('Enter')
+		await expect(list(page)).toBeVisible()
+		await page.keyboard.press('Escape')
+		await expect(list(page)).toHaveCount(0)
+		await expectOn(page, 'Postcode')
+		expect(sent).toEqual([])
+
+		await open(page)
+		await page.keyboard.press('ArrowDown')
+		await expect(lit(page)).toHaveText(/^Finish/)
+		await page.keyboard.press('Enter')
+		await expect(button(page, 'Postcode', 'Deliver story')).toBeEnabled()
+		await expect(list(page)).toHaveCount(0)
+		await expectOn(page, 'Postcode')
+
+		// Typed, with the story named beside it; a click works too
+		await open(page)
+		await page.keyboard.type('deliv')
+		await expect(option(page, /^Deliver/)).toHaveText(/TR-2 Postcode\s*d$/)
+		await option(page, /^Deliver/).click()
+		await expect(button(page, 'Postcode', 'Accept story')).toBeEnabled()
+		await expect(box(page)).toHaveValue('')
+		expect(sent).toEqual(['transition finish', 'transition deliver'])
+	})
+
+	test('has every key of every card', async ({ page }) => {
+		const { create } = await setup(page)
+		await create('Checked', { state: 'finished', points: 1 })
+		await create('Sent back', { state: 'rejected', points: 1 })
+		await create('A bug', { type: 'bug' })
+		await expect(card(page, 'A bug')).toBeVisible()
+		for (const title of ['Refund', 'Postcode', 'Checked', 'Sent back', 'Receipt', 'Apple', 'A bug']) {
+			await card(page, title).focus()
+			const keys = await card(page, title)
+				.locator('[data-key]')
+				.evaluateAll(buttons => buttons.map(b => b.getAttribute('data-key') ?? ''))
+			expect(keys.length).toBeGreaterThan(0)
+			await open(page)
+			const listed = await list(page)
+				.getByRole('option')
+				.evaluateAll(rows => rows.map(row => [...row.querySelectorAll('kbd')].map(k => k.textContent).join('+')))
+			expect(listed).toEqual(expect.arrayContaining(keys))
+			await page.keyboard.press('Escape')
+		}
+		await open(page)
+		await page.keyboard.type('add')
+		await expect(option(page, /^Add a story/)).toHaveText(/a$/)
+		await page.keyboard.press('Escape')
+		await page.keyboard.type('keyb')
+		await option(page, /^Keyboard shortcuts/).click()
+		await expect(page.getByRole('dialog', { name: 'Keyboard shortcuts' })).toBeVisible()
+	})
+
+	test('finds stories in a list with the board still there, and all of them one step away', async ({ page }) => {
+		const { projectId, update, create } = await setup(page)
+		for (let n = 1; n <= 8; n++) await create(`Refund part ${n}`)
+		await update('Dark', { title: 'Refund by post', state: 'accepted' })
+		const board = `/tracker/${projectId}`
+		await open(page)
+		await page.keyboard.type('refund')
+		await expect(option(page, /TR-/)).toHaveCount(6)
+		await expect(lit(page)).toHaveText(/TR-1\s*Refund\s*Current, delivered/)
+		await expect(option(page, 'All 9 stories')).toBeVisible()
+		await expect(option(page, '1 accepted story')).toBeVisible()
+		await expect(page).toHaveURL(board)
+		await expect(card(page, 'Reminder')).toBeVisible()
+		await expect(results(page)).toHaveCount(0)
+
+		// Enter opens the one lit
+		await page.keyboard.press('Enter')
+		await expect(card(page, 'Refund').getByLabel('Story title')).toBeVisible()
+		await expect(page).toHaveURL(`${board}?story=1`)
+		await expect(card(page, 'Refund')).toBeFocused()
+		await expect(box(page)).toHaveValue('')
+		await page.keyboard.press('Escape')
+
+		await open(page)
+		await page.keyboard.type('refund')
+		await option(page, 'All 9 stories').click()
+		await expect(page).toHaveURL(`${board}?q=refund`)
+		await expect(results(page).getByRole('listitem')).toHaveCount(9)
+		await expect(list(page)).toHaveCount(0)
+		await page.goBack()
+		await expect(page).toHaveURL(board)
+
+		await box(page).fill('refund post')
+		await expect(option(page, '1 accepted story')).toBeVisible()
+		await expect(option(page, /TR-/)).toHaveCount(0)
+		await option(page, '1 accepted story').click()
+		await expect(results(page).getByRole('listitem')).toHaveText([/Refund by post.*In Done/])
+	})
+
+	test('says when it is guessing, in the list and on the page, and opens no guess unasked', async ({ page }) => {
+		const { projectId, create } = await setup(page)
+		await create('Reciept template')
+		await create('Receipts by email')
+		await openBoard(page, projectId)
+		await open(page)
+		await page.keyboard.type('recepit')
+		const said = 'Nothing for recepit. Showing receipt.'
+		await expect(page.locator('form[role="search"] p[role="status"]')).toHaveText(said)
+		await expect(option(page, /TR-/)).toHaveText([/Receipt/, /Receipts by email/])
+		await expect(lit(page)).toHaveCount(0)
+		await page.keyboard.press('Enter')
+		await expect(page).toHaveURL(/\?q=recepit$/)
+		await expect(results(page).getByRole('status')).toHaveText(said)
+		await expect(results(page).getByRole('listitem')).toHaveCount(2)
+
+		await openBoard(page, projectId)
+		await box(page).fill('recepit')
+		await option(page, 'All 2 stories').click()
+		await expect(page).toHaveURL(/\?q=receipt$/)
+		await expect(results(page).getByRole('status')).toHaveText('2 stories')
+
+		await openBoard(page, projectId)
+		await box(page).fill('zzzz')
+		await expect(page.locator('form[role="search"] p[role="status"]')).toHaveText('No stories match zzzz')
+	})
+
+	test('asks once for a run of typing, and shows no answer to anything else', async ({ page }) => {
+		await setup(page)
+		const asked: string[] = []
+		let release = () => {}
+		const held = new Promise<void>(resolve => (release = resolve))
+		await page.route(/\/search\.data\?/, async route => {
+			const query = new URL(route.request().url()).searchParams
+			expect(query.get('closed')).toBe('1')
+			expect(query.get('near')).toBe('1')
+			asked.push(query.get('q') ?? '')
+			if (query.get('q') === 'refund') await held
+			await route.continue().catch(() => {})
+		})
+		await open(page)
+		await page.keyboard.type('refund', { delay: 30 })
+		await expect.poll(() => asked).toEqual(['refund'])
+		await box(page).fill('gift')
+		await expect(option(page, /TR-/)).toHaveText([/Gift/])
+		release()
+		await page.waitForTimeout(500)
+		await expect(option(page, /TR-/)).toHaveText([/Gift/])
+		expect(asked).toEqual(['refund', 'gift'])
+
+		// Typed on, the last answer is dimmed and can't be opened
+		await page.route(/\/search\.data\?.*q=dark/, () => {})
+		await box(page).fill('dark')
+		await expect(list(page).getByRole('group', { includeHidden: true, name: 'Stories' })).toHaveAttribute('inert')
+		await expect(lit(page)).toHaveCount(0)
+	})
+
+	test('the keys that compose a character leave the list alone', async ({ page }) => {
+		const { projectId } = await setup(page)
+		await box(page).fill('gift')
+		await expect(lit(page)).toHaveText(/Gift/)
+		await box(page).evaluate(el => {
+			for (const init of [{ isComposing: true }, { keyCode: 229 }])
+				for (const key of ['ArrowDown', 'Escape'])
+					el.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true, ...init }))
+		})
+		await expect(lit(page)).toHaveText(/Gift/)
+		await expect(box(page)).toHaveValue('gift')
+		await expect(page).toHaveURL(`/tracker/${projectId}`)
+	})
+
+	test('does nothing to a story that someone else changes first', async ({ page }) => {
+		const { update } = await setup(page)
+		const sent = saves(page)
+		await card(page, 'Postcode').focus()
+		await open(page)
+		await page.keyboard.press('ArrowDown')
+		await expect(lit(page)).toHaveText(/^Finish/)
+		await update('Postcode', { state: 'finished' })
+		await expect(option(page, /^Deliver/)).toBeVisible()
+		await expect(lit(page)).toHaveCount(0)
+		await page.keyboard.press('Enter')
+		await update('Postcode', { state: 'closed' })
+		await expect(option(page, /^Deliver/)).toHaveCount(0)
+		await page.keyboard.press('Enter')
+		await page.waitForTimeout(300)
+		expect(sent).toEqual([])
+	})
+
+	test('works from a field with single keys off, moves a story, and leaves the open one open', async ({ page }) => {
+		await setup(page)
+		await page.evaluate(() => localStorage.setItem('single-keys', 'off'))
+		await card(page, 'Postcode').click(ON_TITLE)
+		const comment = card(page, 'Postcode').getByLabel('New comment')
+		await comment.fill('Half a thought')
+		await open(page)
+		// Keys that are off aren't shown
+		await expect(option(page, /^Finish/)).toHaveText('Finish')
+		await page.keyboard.press('Escape')
+		await expect(comment).toHaveValue('Half a thought')
+		await expect(card(page, 'Postcode')).toBeFocused()
+
+		await card(page, 'Apple').focus()
+		await open(page)
+		await page.keyboard.type('move')
+		await expect(option(page, /^Move/)).toBeVisible()
+		await page.keyboard.press('ArrowUp')
+		await page.keyboard.press('Enter')
+		const said = page.locator('[id^="DndLiveRegion"]').first()
+		await expect(said).toHaveText('Picked up Apple.')
+		await page.waitForTimeout(50)
+		await page.keyboard.press('ArrowDown')
+		await page.keyboard.press('Space')
+		await expect.poll(() => titles(page, 'icebox')).toEqual(['Gift', 'Apple', 'Dark'])
+		await expectOn(page, 'Apple')
+	})
+
+	test('offers a visitor nothing they can not do, and a phone keeps its page', async ({ page, browser }) => {
+		const { projectId } = await setup(page)
+		await page.getByRole('button', { name: /^Sharing/ }).click()
+		await page.getByRole('switch', { name: 'Public project' }).click()
+		await expect(page.getByRole('textbox', { name: 'Public link' })).toBeVisible()
+		const guest = await browser.newPage()
+		try {
+			await openBoard(guest, projectId)
+			await open(guest)
+			await expect(list(guest).getByRole('option')).toHaveText([/state:started/, /type:bug/, /is:blocked/, 'All searches'])
+			await guest.keyboard.press('Escape')
+			await guest.keyboard.press('j')
+			await open(guest)
+			await expect(list(guest).getByRole('option')).toHaveText([/^Copy TR-1/, 'Copy link', 'All searches'])
+			for (const typed of ['accept', 'add', 'move', 'start']) {
+				await box(guest).fill(typed)
+				await expect(guest.locator('form[role="search"] p[role="status"]')).toHaveText(`No stories match ${typed}`)
+				await expect(list(guest).getByRole('option')).toHaveCount(0)
+			}
+
+			await guest.setViewportSize({ width: 390, height: 844 })
+			await openBoard(guest, projectId)
+			await guest.getByRole('button', { name: 'Search', exact: true }).click()
+			await expect(guest.getByRole('list', { name: 'Example searches' })).toBeVisible()
+			await searchFor(guest, 'gift')
+			await expect(results(guest).getByRole('listitem')).toHaveCount(1)
+			await expect(list(guest)).toHaveCount(0)
 		} finally {
 			await guest.close()
 		}

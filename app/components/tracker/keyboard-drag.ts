@@ -45,6 +45,12 @@ let pointerLast = false
 /** The mouse or a finger was used last, so a Space is meant to scroll and the focus is not ours to move. */
 export const usedPointerLast = () => pointerLast
 
+/** Picks up a card as Space on it would, however that was asked for. */
+export function pickUpByKeyboard(card: HTMLElement): void {
+	pointerLast = false
+	card.dispatchEvent(new KeyboardEvent('keydown', { key: ' ', code: KeyboardCode.Space, bubbles: true, cancelable: true }))
+}
+
 /** Puts a story picked up by keyboard back once the person goes on to anything else. */
 export function useKeyboardDragCancel(moving: boolean) {
 	useEffect(() => {

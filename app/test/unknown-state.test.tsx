@@ -68,6 +68,8 @@ describe('a story in a state this version does not know', () => {
 					type: nothing,
 					submit: nothing,
 					run: nothing,
+					showAll: nothing,
+					isSearching: true,
 					clear: nothing,
 					query: '#1',
 					answer,

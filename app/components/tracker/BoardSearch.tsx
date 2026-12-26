@@ -1,11 +1,13 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type RefObject } from 'react'
+import { useCallback, useEffect, useId, useMemo, useRef, useState, type RefObject } from 'react'
 import { useFetcher, useParams } from 'react-router'
 import { Search, X } from 'lucide-react'
 import type { FoundStories } from '~/routes/tracker.$projectId_.search'
-import { matchesShortcut } from '~/hooks/use-keyboard-shortcut'
+import { isComposing, matchesShortcut } from '~/hooks/use-keyboard-shortcut'
 import { cn } from '~/lib/utils'
 import { isSearch, parseSearch, SEARCH_MAX } from '~/utils/search-query'
 import type { SearchRow } from '~/utils/story-search.server'
+import { CommandList, comboboxProps, type Command } from './CommandList'
+import { guessed } from './command-rows'
 import { stateLook } from './constants'
 import { SearchExamples } from './SearchHelp'
 import { foundIn, titleShows } from './search-match'
@@ -14,7 +16,7 @@ import type { Label, Story } from './types'
 
 const TYPING_MS = 250
 
-interface BoardSearch {
+export interface BoardSearch {
 	/** What is in the box */
 	text: string
 	type: (text: string) => void
@@ -22,9 +24,13 @@ interface BoardSearch {
 	submit: () => void
 	/** Puts this in the box and searches for it */
 	run: (text: string) => void
+	/** The same, on the results page */
+	showAll: (text: string) => void
 	clear: () => void
-	/** The search on screen; null shows the board */
+	/** The search whose results page is on screen; null shows the board */
 	query: string | null
+	/** There is something to look for, there or in the list under the box */
+	isSearching: boolean
 	/** null until the server has answered this query */
 	answer: FoundStories | null
 	/** What the last search of this run found, to show dimmed until there is an answer */
@@ -33,10 +39,20 @@ interface BoardSearch {
 	opened: RefObject<string | null>
 }
 
-/** The board's search box: the query lives in the URL, a pause behind what is typed. */
-export function useBoardSearch(query: string, setQuery: (query: string) => void, openStory: number | null): BoardSearch {
+/**
+ * The board's search box, a pause behind what is typed. The query lives in the URL, which shows the results page.
+ * With room for a list under the box, what is typed is only looked for, until that page is asked for.
+ */
+export function useBoardSearch(
+	query: string,
+	setQuery: (query: string) => void,
+	openStory: number | null,
+	hasList: boolean,
+): BoardSearch {
 	const { projectId } = useParams()
 	const [text, setText] = useState(query)
+	/** What the list looks for */
+	const [listed, setListed] = useState('')
 	const timer = useRef<ReturnType<typeof setTimeout>>(undefined)
 	const sent = useRef(query)
 	useEffect(() => () => clearTimeout(timer.current), [])
@@ -46,6 +62,7 @@ export function useBoardSearch(query: string, setQuery: (query: string) => void,
 		sent.current = query
 		clearTimeout(timer.current)
 		setText(query)
+		setListed('')
 	}, [query])
 
 	// A story opened mid-typing stays open: what was typed is dropped, not searched for over it
@@ -55,32 +72,44 @@ export function useBoardSearch(query: string, setQuery: (query: string) => void,
 		if (openStory === null) return
 		clearTimeout(timer.current)
 		setText(latestQuery.current)
+		setListed('')
 	}, [openStory])
 
 	const search = (next: string) => {
 		clearTimeout(timer.current)
 		sent.current = next.trim()
+		setListed('')
 		setQuery(next.trim())
+	}
+	// Once its page is open, typing on changes that
+	const isListing = hasList && !isSearch(query)
+	const look = (next: string) => {
+		if (!isListing) return search(next)
+		clearTimeout(timer.current)
+		setListed(next.trim())
 	}
 
 	const fetcher = useFetcher<FoundStories>()
 	const load = useRef(fetcher.load)
 	load.current = fetcher.load
-	const searching = isSearch(query)
+	const showsPage = isSearch(query)
+	const asked = showsPage ? query : listed
+	const searching = isSearch(asked)
 	const ask = useCallback(
-		() => void load.current(`/tracker/${projectId}/search?${new URLSearchParams({ q: query, closed: '1' }).toString()}`),
-		[projectId, query],
+		() =>
+			void load.current(`/tracker/${projectId}/search?${new URLSearchParams({ q: asked, closed: '1', near: '1' }).toString()}`),
+		[projectId, asked],
 	)
 	useEffect(() => {
 		if (searching) ask()
 	}, [searching, ask])
 	// A board left in another tab may have changed since
 	useEffect(() => {
-		if (!searching) return
+		if (!showsPage) return
 		const onVisible = () => document.visibilityState === 'visible' && ask()
 		document.addEventListener('visibilitychange', onVisible)
 		return () => document.removeEventListener('visibilitychange', onVisible)
-	}, [searching, ask])
+	}, [showsPage, ask])
 	// A new search starts clean, not over what an earlier one found
 	const [spent, setSpent] = useState<FoundStories | undefined>(undefined)
 	useEffect(() => {
@@ -95,16 +124,16 @@ export function useBoardSearch(query: string, setQuery: (query: string) => void,
 	const escape = useRef(clear)
 	escape.current = clear
 	useEffect(() => {
-		if (!searching) return
+		if (!showsPage) return
 		const onKeyDown = (e: KeyboardEvent) => {
 			if (matchesShortcut(e, 'Escape')) escape.current()
 		}
 		window.addEventListener('keydown', onKeyDown)
 		return () => window.removeEventListener('keydown', onKeyDown)
-	}, [searching])
+	}, [showsPage])
 	const opened = useRef<string | null>(null)
 
-	const answer = text.trim() === query && fetcher.data?.query === query ? fetcher.data : null
+	const answer = text.trim() === asked && fetcher.data?.query === asked ? fetcher.data : null
 	const previous = fetcher.data && fetcher.data !== spent && 'rows' in fetcher.data ? fetcher.data : null
 
 	return {
@@ -114,17 +143,23 @@ export function useBoardSearch(query: string, setQuery: (query: string) => void,
 			opened.current = null
 			clearTimeout(timer.current)
 			if (next.trim() === '') search('')
-			else timer.current = setTimeout(() => search(next), TYPING_MS)
+			else timer.current = setTimeout(() => look(next), TYPING_MS)
 		},
 		// The same search again is a retry
-		submit: () => (searching && text.trim() === query ? ask() : search(text)),
+		submit: () => (showsPage && text.trim() === query ? ask() : search(text)),
 		run: next => {
+			setText(next)
+			opened.current = null
+			look(next)
+		},
+		showAll: next => {
 			setText(next)
 			opened.current = null
 			search(next)
 		},
 		clear,
-		query: searching ? query : null,
+		query: showsPage ? query : null,
+		isSearching: searching,
 		answer,
 		previous,
 		opened,
@@ -138,6 +173,9 @@ export function SearchBox({
 	open,
 	onOpenChange,
 	onHelp,
+	command,
+	onEnter,
+	onLeave,
 }: {
 	search: BoardSearch
 	inputRef: RefObject<HTMLInputElement | null>
@@ -146,21 +184,36 @@ export function SearchBox({
 	open: boolean
 	onOpenChange: (open: boolean) => void
 	onHelp: () => void
+	/** The list under the box; none on a phone */
+	command?: Command | null
+	/** The box got the focus, from here. Not on a phone */
+	onEnter?: (from: Element | null) => void
+	/** Esc in an empty box */
+	onLeave?: () => void
 }) {
 	const [focused, setFocused] = useState(false)
+	const listId = useId()
 	const isShown = open || search.text !== ''
 	return (
 		<form
 			role='search'
 			onSubmit={e => {
 				e.preventDefault()
+				if (command?.isOpen && command.active) return command.active.run()
+				if (search.text.trim() === '' && command) return
 				search.submit()
+				command?.close()
 				// Puts a phone's keyboard away, so the results show
 				if (window.matchMedia('(pointer: coarse)').matches) inputRef.current?.blur()
 			}}
-			onFocus={() => setFocused(true)}
+			onFocus={e => {
+				setFocused(true)
+				if (command && !e.currentTarget.contains(e.relatedTarget)) onEnter?.(e.relatedTarget)
+			}}
 			onBlur={e => {
 				if (e.currentTarget.contains(e.relatedTarget)) return
+				// The window went to the back, and the box still has the focus in it
+				if (command && document.activeElement === e.target) return
 				setFocused(false)
 				onOpenChange(false)
 			}}
@@ -184,11 +237,24 @@ export function SearchBox({
 					placeholder='Search all stories'
 					aria-label='Search stories'
 					value={search.text}
-					onChange={e => search.type(e.target.value)}
+					onChange={e => {
+						command?.open()
+						search.type(e.target.value)
+					}}
+					onClick={command?.open}
+					{...(command && comboboxProps(listId, command))}
 					onKeyDown={e => {
-						if (e.key !== 'Escape' || e.nativeEvent.isComposing) return
-						if (search.text === '') e.currentTarget.blur()
-						else search.clear()
+						if (isComposing(e.nativeEvent)) return
+						if (command?.isOpen && (e.key === 'ArrowDown' || e.key === 'ArrowUp')) {
+							e.preventDefault()
+							return command.step(e.key === 'ArrowDown' ? 1 : -1)
+						}
+						if (e.key !== 'Escape') return
+						// Not for the story open behind the list too
+						if (command) e.preventDefault()
+						if (search.text !== '') return search.clear()
+						e.currentTarget.blur()
+						if (command) onLeave?.()
 					}}
 					className='w-full rounded border border-field bg-slate-800 py-1 pl-7 pr-2 text-base text-slate-200 placeholder:text-slate-500 focus:border-slate-300 focus:outline-none md:text-xs'
 				/>
@@ -210,7 +276,8 @@ export function SearchBox({
 					<X className='h-4 w-4' />
 				</button>
 			)}
-			{focused && search.text === '' && (
+			{command?.isOpen && <CommandList id={listId} command={command} />}
+			{!command && focused && search.text === '' && (
 				<SearchExamples
 					labels={labels}
 					onPick={search.run}
@@ -244,12 +311,12 @@ export function SearchResults({
 	/** Stories in the iteration under way; the rest of the column is the backlog */
 	currentNumbers: ReadonlySet<number>
 	onOpen: (story: SearchRow) => void
-	onIncludeDone: () => void
-	onOnlyClosed: () => void
+	onIncludeDone: (query: string) => void
+	onOnlyClosed: (query: string) => void
 	onHelp: () => void
 }) {
 	const { answer, previous, opened } = search
-	const { id, root } = parseSearch(query)
+	const { id } = parseSearch(query)
 	const placeOf = (story: SearchRow) => {
 		if (story.state === 'accepted') return 'Done'
 		if (story.state === 'unscheduled') return 'the Icebox'
@@ -269,15 +336,19 @@ export function SearchResults({
 		const place = foundIn(root, { ...live, description: descriptionOf(live) })
 		return place && (place === 'elsewhere' ? 'found outside its title' : `found in ${place}`)
 	}
-	const found = answer && 'rows' in answer ? answer : null
-	const shown = found ?? (answer === null && previous && 'rows' in previous ? previous : null)
+	const exact = answer && 'rows' in answer ? answer : null
+	const near = exact?.near && exact.near.rows.length > 0 ? exact.near : null
+	// Guesses, when there is nothing else, each explained by the search that found it
+	const found = useMemo(() => (near ? { ...near, named: [], near: null } : exact), [near, exact])
+	const old = answer === null && previous && 'rows' in previous ? previous : null
+	const shown = found ?? (old?.near && old.near.rows.length > 0 ? { ...old.near, named: [] } : old)
+	const { root } = useMemo(() => parseSearch(near?.query ?? query), [near, query])
 	const foundElsewhere = useMemo(() => {
-		const { root } = parseSearch(query)
 		return (found?.rows ?? []).flatMap(row => {
 			const live = loaded.get(row.id)
 			return live && !titleShows(root, live.title) ? [live] : []
 		})
-	}, [found, loaded, query])
+	}, [found, loaded, root])
 	const descriptionOf = useDescriptionsOf(foundElsewhere)
 	const acceptedToo = found?.acceptedToo ?? 0
 	// A server from before stories could close sends none
@@ -292,8 +363,18 @@ export function SearchResults({
 				<p role='status'>
 					{answer === null && <span className='save-mark-saving'>Searching</span>}
 					{answer && 'error' in answer && <span className='text-red-300'>{answer.error}</span>}
-					{found && found.total > 0 && stories(found.total)}
-					{found && found.total > found.rows.length && `, the first ${found.rows.length} shown`}
+					{near && (
+						<>
+							Nothing for {guessed(near.replaced).typed}. Showing{' '}
+							<span className='text-slate-200 wrap-anywhere'>{guessed(near.replaced).searched}</span>.
+						</>
+					)}
+					{found && !near && found.total > 0 && stories(found.total)}
+					{found &&
+						found.total > found.rows.length &&
+						(near
+							? ` The first ${found.rows.length} of ${found.total.toLocaleString('en')}.`
+							: `, the first ${found.rows.length} shown`)}
 					{found && found.total === 0 && (
 						<>
 							{acceptedToo > 0 && closedToo > 0
@@ -310,7 +391,7 @@ export function SearchResults({
 				{acceptedToo > 0 && (
 					<button
 						type='button'
-						onClick={onIncludeDone}
+						onClick={() => onIncludeDone(near?.query ?? query)}
 						className='rounded font-semibold text-emerald-400 hover:text-emerald-300 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-slate-400'
 					>
 						Show {acceptedToo.toLocaleString('en')} accepted {acceptedToo === 1 ? 'story' : 'stories'}
@@ -320,7 +401,7 @@ export function SearchResults({
 				{closedToo > 0 && (
 					<button
 						type='button'
-						onClick={onOnlyClosed}
+						onClick={() => onOnlyClosed(near?.query ?? query)}
 						className='rounded font-semibold text-slate-300 hover:text-slate-100 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-slate-400'
 					>
 						Show {closedToo.toLocaleString('en')} closed {closedToo === 1 ? 'story' : 'stories'}

@@ -1,5 +1,5 @@
 import { expect, test, type Page } from '@playwright/test'
-import { clipboardText, PROJECT_URL, signupFreshUser, useFreshClientIp, waitForHydration } from '../utils/fixtures'
+import { clipboardText, PROJECT_URL, signupFreshUser, useFreshClientIp, waitForHydration, searchFor } from '../utils/fixtures'
 
 const link = (id: number) => `https://www.pivotaltracker.com/story/show/${id}`
 
@@ -63,7 +63,7 @@ test.describe('Old Pivotal ids', () => {
 		await page.goto(board)
 		await waitForHydration(page)
 		await expect(payments).toHaveCount(0)
-		await page.getByRole('textbox', { name: 'Search stories' }).fill('#187000101')
+		await searchFor(page, '#187000101')
 		const found = page.getByRole('list', { name: 'Stories found' }).getByRole('button')
 		await expect(found).toHaveCount(1)
 		await expect(found).toContainText('Take card payments')
@@ -76,7 +76,7 @@ test.describe('Old Pivotal ids', () => {
 		// The story it names leads the one whose comment held the old link
 		await page.goto(board)
 		await waitForHydration(page)
-		await page.getByRole('textbox', { name: 'Search stories' }).fill('187000103')
+		await searchFor(page, '187000103')
 		await expect(found.first()).toContainText('Was Pivotal 187000103, now in the Icebox')
 
 		await page.goto('/pivotal/187000101')

@@ -8,7 +8,7 @@ import { jsonToFormData } from '~/utils/deserialise'
 import { blockedBy, blockedText } from '~/utils/blockers'
 import { labelChip } from '~/utils/label-colors'
 import { isSettled } from '~/utils/story-position'
-import { useBoardPeople, useBoardViewer } from './BoardAccess'
+import { useAimedStory, useBoardPeople, useBoardViewer } from './BoardAccess'
 import { OwnerStack, useShownOwners } from './OwnerStack'
 import { BlockedMark, confirmAcceptBlocked, useBlocked } from './Blocked'
 import { EpicMark } from './EpicMark'
@@ -159,6 +159,7 @@ export function StoryCard({
 	to,
 }: StoryCardProps) {
 	const viewer = useBoardViewer()
+	const isAimed = useAimedStory() === story.id && !isDragOverlay
 	const { estimateBugsAndChores } = viewer
 	const readOnly = viewer.readOnly || to !== undefined
 	const meId = useBoardPeople().me?.userId ?? null
@@ -265,6 +266,7 @@ export function StoryCard({
 				'@container group relative border-b select-none transition-colors duration-150 touch-manipulation',
 				// Clear of the sticky heading when the keyboard scrolls to it
 				'scroll-mt-9 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-blue-400',
+				isAimed && 'outline-2 -outline-offset-2 outline-blue-400',
 				// Default styling for non-release stories
 				!isRelease && 'border-slate-700/50 bg-slate-800/80 hover:bg-slate-700/80',
 				isRelease && 'bg-blue-900/90 border-blue-700 border-l-4 text-blue-100',

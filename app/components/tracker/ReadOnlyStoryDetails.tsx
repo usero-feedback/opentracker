@@ -33,7 +33,7 @@ export function ReadOnlyStoryDetails({ story, onClose }: { story: Story; onClose
 
 	useEffect(() => {
 		const onKeyDown = (e: KeyboardEvent) => {
-			if (e.key === 'Escape' && !inDialog(e.target)) onClose()
+			if (e.key === 'Escape' && !e.defaultPrevented && !inDialog(e.target)) onClose()
 		}
 		document.addEventListener('keydown', onKeyDown)
 		return () => document.removeEventListener('keydown', onKeyDown)

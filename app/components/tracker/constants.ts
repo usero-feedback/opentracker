@@ -105,7 +105,7 @@ export function canTransition(state: StoryState, action: string): boolean {
 
 // Get the next action button configuration for a story
 // Issue #3: Show Start button for unscheduled stories
-export function getStateButton(story: Story): {
+export function getStateButton(story: Pick<Story, 'state'>): {
 	label: string
 	action: string
 	key: string

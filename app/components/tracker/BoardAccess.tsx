@@ -71,6 +71,13 @@ export function BoardDataProvider({
 	)
 }
 
+/** The story what is picked under the search box will act on, while that list is open. */
+const AimedStoryContext = createContext<string | null>(null)
+
+export const AimedStoryProvider = AimedStoryContext.Provider
+
+export const useAimedStory = (): string | null => useContext(AimedStoryContext)
+
 export function useBoardStories(): BoardStories {
 	return useContext(BoardStoriesContext)
 }

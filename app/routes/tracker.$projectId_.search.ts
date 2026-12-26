@@ -10,7 +10,10 @@ const ROWS = 200
 const SEARCHES_PER_MINUTE = 60
 
 /** The query comes back with the answer, so an old answer is never shown for a newer search. */
-export type FoundStories = { query: string } & (SearchPage | { error: string })
+export type FoundStories = { query: string } & (FoundPage | { error: string })
+
+/** near is missing from a server from before there were guesses. */
+type FoundPage = Omit<SearchPage, 'near'> & Partial<Pick<SearchPage, 'near'>>
 
 const queryIn = (request: Request) => new URL(request.url).searchParams.get('q')?.trim() ?? ''
 

@@ -16,9 +16,9 @@ interface Shortcut {
 	changesBoard?: boolean
 }
 
-const ANYWHERE = (mod: string): Shortcut[] => [
+const ANYWHERE = (mod: string, readOnly: boolean): Shortcut[] => [
 	{ keys: [{ only: 'j' }, { only: 'k' }], label: 'Next, previous story' },
-	{ keys: [{ only: '/' }], label: 'Search' },
+	{ keys: [{ only: '/' }], or: [mod, 'K'], label: readOnly ? 'Search' : 'Search and actions' },
 	{ keys: [{ only: 'a' }], label: 'Add a story', changesBoard: true },
 	{ keys: [mod, 'Enter'], label: 'Save a story or comment', changesBoard: true },
 	{ keys: ['Esc'], label: 'Close' },
@@ -116,7 +116,7 @@ export function ShortcutsDialog({
 					<DialogTitle className='text-base text-slate-100'>Keyboard shortcuts</DialogTitle>
 				</DialogHeader>
 				<div className='grid gap-x-10 gap-y-6 sm:grid-cols-2'>
-					<Shortcuts title='Anywhere' list={allowed(ANYWHERE(mod))} singleKeys={singleKeys} />
+					<Shortcuts title='Anywhere' list={allowed(ANYWHERE(mod, readOnly))} singleKeys={singleKeys} />
 					<Shortcuts title='On a story' list={allowed(ON_A_STORY(mod, pointValues))} singleKeys={singleKeys} />
 				</div>
 				<div className='flex items-center justify-between border-t border-slate-700 pt-4 text-xs text-slate-300'>

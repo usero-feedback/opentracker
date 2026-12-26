@@ -7,6 +7,7 @@ import {
 	mcp,
 	signupFreshUser,
 	waitForHydration,
+	searchFor,
 } from '../utils/fixtures'
 
 type StoryType = 'Feature' | 'Bug' | 'Chore'
@@ -277,8 +278,8 @@ test.describe('Tracker board', () => {
 			await addStory(page, second)
 			await addStory(page, other)
 
-			const search = page.getByRole('textbox', { name: 'Search stories' })
-			await search.fill(term)
+			const search = page.getByLabel('Search stories')
+			await searchFor(page, term)
 			const found = page.getByRole('list', { name: 'Stories found' }).getByRole('listitem')
 			await expect(found).toHaveText([new RegExp(first), new RegExp(second)])
 			await expect(story(page, other)).toBeHidden()
@@ -411,7 +412,7 @@ test.describe('Tracker board', () => {
 			// The focus is back on the list, and the board's own shortcuts still work from there
 			await expect(state).toBeFocused()
 			await page.keyboard.press('/')
-			await expect(page.getByRole('textbox', { name: 'Search stories' })).toBeFocused()
+			await expect(page.getByLabel('Search stories')).toBeFocused()
 		})
 
 		test('dragging across the title selects text instead of dragging the card', async ({ page }) => {

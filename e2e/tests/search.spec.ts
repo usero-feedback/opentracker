@@ -1,10 +1,10 @@
 import { expect, test, type Page } from '@playwright/test'
 import { z } from 'zod'
-import { createApiKey, createProject, mcp, reloadInPlace, signupFreshUser, waitForHydration } from '../utils/fixtures'
+import { createApiKey, createProject, mcp, reloadInPlace, signupFreshUser, waitForHydration, searchFor } from '../utils/fixtures'
 
 const Created = z.object({ id: z.string(), number: z.number() })
 
-const box = (page: Page) => page.getByRole('textbox', { name: 'Search stories' })
+const box = (page: Page) => page.getByLabel('Search stories')
 const results = (page: Page) => page.getByRole('region', { name: 'Search results' })
 const rows = (page: Page) => results(page).getByRole('listitem')
 const card = (page: Page, title: string) => page.getByRole('button', { name: `Story: ${title}` })
@@ -32,6 +32,7 @@ test.describe('Board search', () => {
 		await page.keyboard.press('/')
 		await expect(box(page)).toBeFocused()
 		await page.keyboard.type('card')
+		await page.keyboard.press('Enter')
 		await expect(rows(page)).toHaveText([
 			/Card reader.*In Current, started/,
 			/Card design.*In the Icebox$/,
@@ -77,7 +78,7 @@ test.describe('Board search', () => {
 		await expect(card(page, 'Card design').getByLabel('Story title')).toBeVisible()
 		await expect(box(page)).toHaveValue('')
 
-		await box(page).fill('invoices')
+		await searchFor(page, 'invoices')
 		await expect(rows(page)).toHaveText([/Send invoices/])
 		await expect(page).toHaveURL(`${board}?q=invoices`)
 	})
@@ -92,7 +93,7 @@ test.describe('Board search', () => {
 			await route.continue().catch(() => {})
 		})
 		const asked = page.waitForRequest(/\/search\.data\?.*q=invoices/)
-		await box(page).fill('invoices')
+		await searchFor(page, 'invoices')
 		await asked
 		await expect(results(page).getByRole('status')).toHaveText('Searching')
 
@@ -122,18 +123,18 @@ test.describe('Board search', () => {
 
 	test('offers a few searches in the empty box, and the rest one step away', async ({ page }) => {
 		await setup(page)
-		const examples = page.getByRole('list', { name: 'Example searches' })
+		const examples = page.getByRole('group', { name: 'Example searches' })
 		await expect(examples).toHaveCount(0)
 		await page.keyboard.press('/')
-		await expect(examples.getByRole('button')).toHaveCount(3)
-		await examples.getByRole('button', { name: 'mywork:' }).click()
+		await expect(examples.getByRole('option')).toHaveCount(3)
+		await examples.getByRole('option', { name: 'mywork:' }).click()
 		await expect(examples).toHaveCount(0)
 		await expect(box(page)).toHaveValue('mywork:')
-		await expect(rows(page)).toHaveText([/Card reader/])
+		await expect(page.getByRole('group', { name: 'Stories' }).getByRole('option')).toHaveText([/Card reader/])
 
 		await page.getByRole('button', { name: 'Clear search' }).click()
 		await box(page).focus()
-		await page.getByRole('button', { name: 'All searches' }).click()
+		await page.getByRole('option', { name: 'All searches' }).click()
 		await expect(page.getByRole('dialog', { name: 'Search' }).getByText('includedone:true')).toBeVisible()
 		await page.keyboard.press('Escape')
 		await expect(page.getByRole('dialog', { name: 'Search' })).toBeHidden()
@@ -143,7 +144,7 @@ test.describe('Board search', () => {
 
 	test('a result follows a change made elsewhere', async ({ page }) => {
 		const board = await setup(page)
-		await box(page).fill('design')
+		await searchFor(page, 'design')
 		await expect(rows(page)).toHaveText([/Card design.*In the Icebox/])
 		const other = await page.context().newPage()
 		await other.goto(`${board}?story=3`)
