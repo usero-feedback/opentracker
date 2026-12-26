@@ -22,6 +22,12 @@ function serverAnswers(): Promise<boolean> {
 	)
 }
 
+/** Whether Back or Forward opened this page. It says so for as long as the page is open. */
+const isFromHistory = (): boolean =>
+	performance
+		.getEntriesByType('navigation')
+		.some(entry => entry instanceof PerformanceNavigationTiming && entry.type === 'back_forward')
+
 /** Reloads the board when its project changes anywhere, waiting out drags (paused), in-flight saves and hidden tabs. */
 export function useLiveBoard(loaderData: TrackerLoaderData, { paused }: { paused: boolean }): void {
 	const { projectId } = useParams()
@@ -138,6 +144,12 @@ export function useLiveBoard(loaderData: TrackerLoaderData, { paused }: { paused
 		const check = () => {
 			const iteration = iterationNumberAt(shown.current.project.calendar, new Date())
 			if (heardByProject.of(projectId).isDue(shown.current, iteration)) flushSoon()
+		}
+		const heard = heardByProject.of(projectId)
+		// Rebuilt from HTML the browser stored, however long ago
+		if (isFromHistory() && heard.cameWithPage(shown.current)) {
+			heard.missed()
+			flushSoon()
 		}
 		check()
 		const clock = setInterval(check, CLOCK_MS)

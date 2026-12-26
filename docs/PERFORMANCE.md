@@ -47,6 +47,7 @@ A full load comes instead when:
 - the answer is for someone else (signed out in another tab, or a new role) or for the next iteration;
 - the page shows Done, Epics or an open epic, or `?story=` names a story the board doesn't have;
 - an accepted story stops being one, or the open story is gone;
+- Back or Forward opened the page, as the browser can rebuild it from HTML it stored long ago;
 - this tab saved something. Opening Epics on a patched board loads it too, as a patch leaves their progress as it was;
 - 15 minutes have passed since the last full load, by the date or by a clock nobody can set back, or the iteration has ended by the date.
 

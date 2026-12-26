@@ -151,6 +151,13 @@ describe('a number below the board’s own', () => {
 	})
 })
 
+it('tells the board that came with the page from one loaded since, which is new even on a page that Back rebuilt', () => {
+	const heard = new HeardChanges()
+	const loaded = { lastChange: 45 }
+	heard.startLoad()(loaded)
+	expect([heard.cameWithPage({ lastChange: 41 }), heard.cameWithPage(loaded)]).toEqual([true, false])
+})
+
 describe('time alone', () => {
 	it('makes a full load due 15 minutes after the last one started, however often the board was patched since', () => {
 		const heard = new HeardChanges(later(0))

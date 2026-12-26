@@ -90,6 +90,11 @@ export class HeardChanges {
 		this.resets++
 	}
 
+	/** Whether this board came in the page's own HTML, and not from a load since. */
+	cameWithPage(board: object): boolean {
+		return !this.loads.has(board)
+	}
+
 	/** Call as a full load starts, and what this returns with the board it brings. */
 	startLoad(now = thisMoment()): (board: object & Numbered) => void {
 		const { resets, newest, numbered } = this
