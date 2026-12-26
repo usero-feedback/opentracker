@@ -191,9 +191,12 @@ test.describe('Moving around', () => {
 		await page.keyboard.press('?')
 		const dialog = page.getByRole('dialog', { name: 'Keyboard shortcuts' })
 		await expect(dialog).toBeVisible()
-		await page.keyboard.press('j')
-		await page.keyboard.press('Enter')
-		await expect(dialog).toBeVisible()
+		const open = page.locator('[role="dialog"][data-state="open"]')
+		for (const key of ['j', 'a', '/', 'Enter']) {
+			await page.keyboard.press(key)
+			await expect(open).toHaveCount(1)
+		}
+		await expect(dialog).toBeFocused()
 		await expect(dialog.getByRole('switch')).toBeChecked()
 	})
 
