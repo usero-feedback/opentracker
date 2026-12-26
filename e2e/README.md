@@ -79,5 +79,7 @@ Test user credentials are available in `utils/fixtures.ts`:
 - Playwright's WebKit hangs on the 64th browser context of one launch, so `test:e2e:webkit` runs the suite in three shards. If
   WebKit tests start timing out on a blank page, add a shard
 - WebKit's offline mode blocks requests but not WebSockets, and it drops `Secure` cookies on `http://localhost`
+- WebKit 26 misses a class change when the class's rule holds a nested one. The dev server's CSS is nested and the built CSS
+  isn't, so a test that needs it runs against the build only: serve that and set `PLAYWRIGHT_BASE_URL`
 - Read the clipboard with `clipboardText()`: only Chromium knows the clipboard permissions
 - Screenshots and test reports will be generated in `playwright-report/` and `test-results/` directories

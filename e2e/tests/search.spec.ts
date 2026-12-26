@@ -155,7 +155,9 @@ test.describe('Board search', () => {
 		await expect(rows(page)).toHaveText([/Card artwork.*In (Current|the Backlog)/])
 	})
 
-	test("works on a phone, over the board's top bar", async ({ page }) => {
+	test("works on a phone, over the board's top bar", async ({ page, browserName }) => {
+		// Safari never sees the dev server's CSS; on the built one this passes in WebKit too
+		test.skip(browserName === 'webkit' && !process.env.PLAYWRIGHT_BASE_URL, "WebKit misses class changes in the dev server's CSS")
 		await page.setViewportSize({ width: 375, height: 667 })
 		const board = await setup(page)
 		const openSearch = page.getByRole('button', { name: 'Search', exact: true })
