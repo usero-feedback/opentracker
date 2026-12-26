@@ -25,10 +25,16 @@ const ANYWHERE = (mod: string): Shortcut[] => [
 	{ keys: [{ only: '?' }], label: 'These shortcuts' },
 ]
 
-const ON_A_STORY: Shortcut[] = [
+const ON_A_STORY = (mod: string, points: readonly number[]): Shortcut[] => [
 	{ keys: ['←', '↑', '↓', '→'], label: 'Go to another' },
 	{ keys: ['Enter'], label: 'Open or close' },
+	{ keys: [{ only: 's' }, { only: 'f' }, { only: 'd' }], label: 'Start, finish, deliver', changesBoard: true },
+	{ keys: [{ only: 'Shift' }, { only: 'a' }], label: 'Accept', changesBoard: true },
+	{ keys: [{ only: 'r' }], label: 'Reject', changesBoard: true },
+	{ keys: points.map(p => ({ only: String(p) })), label: 'Estimate', changesBoard: true },
+	{ keys: [{ only: 'p' }], label: 'To backlog', changesBoard: true },
 	{ keys: ['Space'], label: 'Pick up, arrows to move', changesBoard: true },
+	{ keys: [mod, 'C'], label: 'Copy its number' },
 ]
 
 export function Kbd({ isOff, children }: { isOff?: boolean; children: string }) {
@@ -89,9 +95,10 @@ export function ShortcutsDialog({
 	onOpenChange: (open: boolean) => void
 	onCloseAutoFocus: (event: Event) => void
 }) {
-	const { readOnly } = useBoardViewer()
+	const { readOnly, pointValues } = useBoardViewer()
 	const singleKeys = useSingleKeys()
 	const switchLabel = useId()
+	const mod = commandKey()
 	const allowed = (list: Shortcut[]) => list.filter(s => !readOnly || !s.changesBoard)
 	return (
 		<Dialog open={open} onOpenChange={onOpenChange}>
@@ -109,8 +116,8 @@ export function ShortcutsDialog({
 					<DialogTitle className='text-base text-slate-100'>Keyboard shortcuts</DialogTitle>
 				</DialogHeader>
 				<div className='grid gap-x-10 gap-y-6 sm:grid-cols-2'>
-					<Shortcuts title='Anywhere' list={allowed(ANYWHERE(commandKey()))} singleKeys={singleKeys} />
-					<Shortcuts title='On a story' list={allowed(ON_A_STORY)} singleKeys={singleKeys} />
+					<Shortcuts title='Anywhere' list={allowed(ANYWHERE(mod))} singleKeys={singleKeys} />
+					<Shortcuts title='On a story' list={allowed(ON_A_STORY(mod, pointValues))} singleKeys={singleKeys} />
 				</div>
 				<div className='flex items-center justify-between border-t border-slate-700 pt-4 text-xs text-slate-300'>
 					<span id={switchLabel}>Single-key shortcuts</span>

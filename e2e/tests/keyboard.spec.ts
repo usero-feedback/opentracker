@@ -1,6 +1,7 @@
 import { expect, test, type Page } from '@playwright/test'
 import { z } from 'zod'
 import {
+	clipboardText,
 	createApiKey,
 	createProject,
 	mcp,
@@ -33,6 +34,25 @@ const expectOn = async (page: Page, title: string) => {
 	await expect.poll(() => ringed(page)).toEqual([title])
 	await expect(card(page, title)).toBeInViewport()
 }
+
+const button = (page: Page, title: string, name: string) => card(page, title).getByRole('button', { name, exact: true })
+
+/** What the page saves, in order: [{ type, action, points }] */
+function saves(page: Page) {
+	const sent: string[] = []
+	page.on('request', r => {
+		if (r.method() !== 'POST') return
+		const json = new URLSearchParams(r.postData() ?? '').get('json')
+		if (json === null) return
+		const { type, action, points } = Save.parse(JSON.parse(json))
+		sent.push([type, action, points].filter(Boolean).join(' '))
+	})
+	return sent
+}
+const Save = z.object({ type: z.string(), action: z.string().optional(), points: z.string().optional() })
+
+/** The page goes by what the browser says it runs on, which here may not be this machine. */
+const commandKey = (page: Page) => page.evaluate(() => (/Mac/.test(navigator.userAgent) ? 'Meta' : 'Control'))
 
 /** Current: Refund (delivered), Postcode (started), Receipt, Reminder. Icebox: Apple, Gift, Dark. */
 async function setup(page: Page) {
@@ -303,5 +323,204 @@ test.describe('Moving around', () => {
 		await expect(results.first()).toBeFocused()
 		await page.keyboard.press('ArrowDown')
 		await expect(results.nth(1)).toBeFocused()
+	})
+})
+
+test.describe('Action keys', () => {
+	test('press the button on the card, and go on to the next story when it leaves', async ({ page }) => {
+		await setup(page)
+		const sent = saves(page)
+		await card(page, 'Refund').focus()
+		await page.keyboard.press('ArrowDown')
+		await page.keyboard.press('f')
+		await expect(button(page, 'Postcode', 'Deliver story')).toBeVisible()
+		// Changed where it stands, so the keys stay on it
+		await expectOn(page, 'Postcode')
+		await expect(button(page, 'Postcode', 'Deliver story')).toBeEnabled()
+		await page.keyboard.press('d')
+		await expect(button(page, 'Postcode', 'Accept story')).toBeEnabled()
+		await expect(page.getByText('Deliver story: Postcode')).toBeAttached()
+		await expectOn(page, 'Postcode')
+		// Where the server put it, which the keys followed
+		const order = await titles(page, 'current')
+		const next = order[order.indexOf('Postcode') + 1]
+		await page.keyboard.press('Shift+A')
+		await expect(card(page, 'Postcode')).toHaveCount(0)
+		await expectOn(page, next)
+		await card(page, 'Receipt').focus()
+
+		// Already next in line, so starting it moves nothing
+		await page.keyboard.press('s')
+		await expect(button(page, 'Receipt', 'Finish story')).toBeEnabled()
+		await expectOn(page, 'Receipt')
+		await expect.poll(() => sent).toEqual(['transition finish', 'transition deliver', 'transition accept', 'transition start'])
+		await expect(page.getByRole('dialog')).toHaveCount(0)
+	})
+
+	test('starting a story from further down sends it up, and the keys go on from where it was', async ({ page }) => {
+		const { create } = await setup(page)
+		await create('Expiry', { state: 'unstarted', points: 4 })
+		await create('Last', { state: 'unstarted', points: 1 })
+		await expect(card(page, 'Last')).toBeVisible()
+		await card(page, 'Reminder').focus()
+		await page.keyboard.press('ArrowDown')
+		await expectOn(page, 'Expiry')
+		await page.keyboard.press('s')
+		await expect(button(page, 'Expiry', 'Finish story')).toBeVisible()
+		await expectOn(page, 'Last')
+		// Nothing after it, so the one before
+		await page.keyboard.press('s')
+		await expect(button(page, 'Last', 'Finish story')).toBeVisible()
+		await expectOn(page, 'Reminder')
+	})
+
+	test('digits estimate, p sends to the backlog', async ({ page }) => {
+		await setup(page)
+		const sent = saves(page)
+		await card(page, 'Apple').focus()
+		await page.keyboard.press('ArrowUp')
+		// Not on this project's scale, and Start isn't there before an estimate
+		for (const key of ['3', '9', 's']) await page.keyboard.press(key)
+		await page.keyboard.press('2')
+		await expect(button(page, 'Apple', 'Start story')).toBeVisible()
+		await expectOn(page, 'Apple')
+		expect(sent).toEqual(['update 2'])
+		await page.keyboard.press('p')
+		await expect.poll(() => titles(page, 'icebox')).toEqual(['Gift', 'Dark'])
+		expect(await titles(page, 'current')).toContain('Apple')
+		await expectOn(page, 'Gift')
+		await page.keyboard.press('p')
+		await expectOn(page, 'Dark')
+		// The last one has no next, so the keys go with it
+		await page.keyboard.press('p')
+		await expect.poll(() => titles(page, 'icebox')).toEqual([])
+		await expect(card(page, 'Dark')).toBeFocused()
+	})
+
+	test('r asks for a reason, Esc goes back to the story, Enter rejects it', async ({ page }) => {
+		await setup(page)
+		const sent = saves(page)
+		await card(page, 'Refund').focus()
+		await page.keyboard.press('ArrowUp')
+		await page.keyboard.press('r')
+		const reason = card(page, 'Refund').getByLabel('Reason for rejecting')
+		await expect(reason).toBeFocused()
+		await expect(reason).toHaveValue('')
+		await page.keyboard.type('fads')
+		await page.keyboard.press('Escape')
+		await expectOn(page, 'Refund')
+		await page.keyboard.press('r')
+		await page.keyboard.type('Wrong amount')
+		await page.keyboard.press('Enter')
+		await expect(button(page, 'Refund', 'Restart story')).toBeEnabled()
+		await expectOn(page, 'Refund')
+		await page.keyboard.press('s')
+		await expect(button(page, 'Refund', 'Finish story')).toBeVisible()
+		expect(sent).toEqual(['transition reject', 'transition restart'])
+	})
+
+	test('a key acts once, on a story that shows the focus, and never while typing', async ({ page }) => {
+		const { update } = await setup(page)
+		const sent = saves(page)
+		// Clicked with the mouse: no ring, so nothing to press on
+		await card(page, 'Postcode').click(ON_TITLE)
+		await expect(card(page, 'Postcode').getByLabel('Story title')).toBeVisible()
+		await page.keyboard.press('f')
+		// In its fields and lists
+		await card(page, 'Postcode').getByLabel('New comment').focus()
+		await page.keyboard.type('fsdr2pA')
+		await expect(card(page, 'Postcode').getByLabel('New comment')).toHaveValue('fsdr2pA')
+		await card(page, 'Postcode').getByLabel('New comment').fill('')
+		await card(page, 'Postcode').getByRole('combobox', { name: 'State', exact: true }).focus()
+		for (const key of ['f', 'd', 'Shift+A']) await page.keyboard.press(key)
+		// On a button of the card, which has the focus instead
+		await card(page, 'Postcode').getByRole('checkbox', { name: 'Select story' }).focus()
+		await page.keyboard.press('f')
+		await button(page, 'Postcode', 'Collapse story').focus()
+		await page.keyboard.press('f')
+		await page.keyboard.press('Escape')
+		await expectOn(page, 'Postcode')
+
+		for (const keys of ['Meta+f', 'Control+f', 'Alt+f', 'Shift+F', 'd', 'r', 'Shift+A', '2', 'p', 's'])
+			await page.keyboard.press(keys)
+		await card(page, 'Postcode').evaluate(el => {
+			for (const init of [{ isComposing: true }, { keyCode: 229 }, { repeat: true }])
+				el.dispatchEvent(new KeyboardEvent('keydown', { key: 'f', code: 'KeyF', bubbles: true, ...init }))
+		})
+		await page.waitForTimeout(300)
+		expect(sent).toEqual([])
+		await expectOn(page, 'Postcode')
+
+		// Held down, or pressed again before the save is back
+		await page.keyboard.down('f')
+		await page.keyboard.down('f')
+		await page.keyboard.down('f')
+		await page.keyboard.up('f')
+		await expect(button(page, 'Postcode', 'Deliver story')).toBeEnabled()
+		expect(sent).toEqual(['transition finish'])
+
+		// Taken away by someone else, so there is nothing to press on
+		await update('Postcode', { state: 'closed' })
+		await expect(card(page, 'Postcode')).toHaveCount(0)
+		for (const key of ['s', 'f', 'd', 'Shift+A', 'r', '2', 'p']) await page.keyboard.press(key)
+		await page.waitForTimeout(300)
+		expect(sent).toEqual(['transition finish'])
+	})
+
+	test('a story scrolled out of view is shown first, and pressed by the next key', async ({ page }) => {
+		const { create } = await setup(page)
+		for (let n = 1; n <= 25; n++) await create(`Task ${n}`, { state: 'unstarted', points: 1 })
+		await expect(card(page, 'Task 25')).toBeVisible()
+		const sent = saves(page)
+		await card(page, 'Refund').focus()
+		await page.keyboard.press('ArrowDown')
+		await card(page, 'Task 25').scrollIntoViewIfNeeded()
+		await expect(card(page, 'Postcode')).not.toBeInViewport()
+		await page.keyboard.press('f')
+		await expect(card(page, 'Postcode')).toBeInViewport()
+		await page.waitForTimeout(200)
+		expect(sent).toEqual([])
+		await page.keyboard.press('f')
+		await expect(button(page, 'Postcode', 'Deliver story')).toBeVisible()
+		expect(sent).toEqual(['transition finish'])
+	})
+
+	test('none of them work with single keys off, and Cmd+C copies the number', async ({ page }) => {
+		await setup(page)
+		const sent = saves(page)
+		await page.evaluate(() => localStorage.setItem('single-keys', 'off'))
+		await card(page, 'Refund').focus()
+		await page.keyboard.press('ArrowDown')
+		await page.keyboard.press('f')
+		await page.keyboard.press(`${await commandKey(page)}+c`)
+		await expect(page.locator('li[data-state="open"]').filter({ hasText: 'Copied TR-2' })).toBeVisible()
+		expect(await clipboardText(page)).toBe('TR-2')
+		expect(sent).toEqual([])
+	})
+
+	test('a visitor has none of them', async ({ page, browser }) => {
+		const { projectId } = await setup(page)
+		await page.getByRole('button', { name: /^Sharing/ }).click()
+		await page.getByRole('switch', { name: 'Public project' }).click()
+		await expect(page.getByRole('textbox', { name: 'Public link' })).toBeVisible()
+		const guest = await browser.newPage()
+		try {
+			await openBoard(guest, projectId)
+			const sent = saves(guest)
+			await guest.keyboard.press('j')
+			await guest.keyboard.press('j')
+			await expectOn(guest, 'Postcode')
+			for (const key of ['s', 'f', 'd', 'Shift+A', 'r', '2', 'p', 'a']) await guest.keyboard.press(key)
+			await guest.waitForTimeout(300)
+			expect(sent).toEqual([])
+			await expectOn(guest, 'Postcode')
+			await expect(guest.getByRole('dialog')).toHaveCount(0)
+			await guest.keyboard.press('?')
+			const dialog = guest.getByRole('dialog', { name: 'Keyboard shortcuts' })
+			await expect(dialog.getByRole('term')).toHaveCount(7)
+			await expect(dialog).not.toContainText('Accept')
+		} finally {
+			await guest.close()
+		}
 	})
 })

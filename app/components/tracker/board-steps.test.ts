@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { KeyPress } from '~/hooks/use-keyboard-shortcut'
-import { hasMoved, neighbour, stepFrom, stepOf, type Stop } from './board-steps'
+import { buttonKeyOf, hasMoved, neighbour, stepFrom, stepOf, type Stop } from './board-steps'
 
 const press = (key: string, mods: Partial<KeyPress> = {}): KeyPress => ({
 	key,
@@ -48,6 +48,36 @@ describe('stepOf', () => {
 		]) {
 			expect(stepOf(press('j', mods), onStory)).toBeNull()
 			expect(stepOf(press('ArrowDown', mods), onStory)).toBeNull()
+		}
+	})
+})
+
+describe('buttonKeyOf', () => {
+	it('is one letter or digit, and Shift+A to accept', () => {
+		for (const key of ['s', 'f', 'd', 'r', 'p', '0', '8']) expect(buttonKeyOf(press(key))).toBe(key)
+		expect(buttonKeyOf(press('A', { shiftKey: true }))).toBe('Shift+a')
+		// a adds a story, also with Caps Lock on
+		expect(buttonKeyOf(press('a'))).toBeNull()
+		expect(buttonKeyOf(press('A'))).toBeNull()
+		expect(buttonKeyOf(press('S'))).toBe('s')
+		expect(buttonKeyOf(press('S', { shiftKey: true }))).toBeNull()
+		// Digits take Shift on a French keyboard
+		expect(buttonKeyOf(press('2', { shiftKey: true }))).toBe('2')
+		for (const key of ['x', 'Enter', ' ', 'z', '?']) expect(buttonKeyOf(press(key))).toBeNull()
+	})
+
+	it('counts a held key once, and never with another key held or while composing', () => {
+		for (const mods of [
+			{ repeat: true },
+			{ metaKey: true },
+			{ ctrlKey: true },
+			{ altKey: true },
+			{ defaultPrevented: true },
+			{ isComposing: true },
+			{ keyCode: 229 },
+		]) {
+			expect(buttonKeyOf(press('s', mods))).toBeNull()
+			expect(buttonKeyOf(press('A', { shiftKey: true, ...mods }))).toBeNull()
 		}
 	})
 })

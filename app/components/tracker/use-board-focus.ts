@@ -1,6 +1,7 @@
 import { useEffect, useLayoutEffect, useRef } from 'react'
 import { singleKeysOn } from '~/hooks/use-single-keys'
-import { hasMoved, neighbour, stepFrom, stepOf, type Step, type Stop } from './board-steps'
+import { isCommand } from '~/utils/platform'
+import { buttonKeyOf, hasMoved, neighbour, stepFrom, stepOf, type Step, type Stop } from './board-steps'
 
 // The sticky heading over a list
 const HEADING = 36
@@ -19,6 +20,21 @@ const idsIn = (lane: Element | null | undefined): string[] => (lane ? stopsIn(la
 export const cardOf = (storyId: string): HTMLElement | null => {
 	const card = document.querySelector<HTMLElement>(`[data-lane] [data-stop="${CSS.escape(storyId)}"]`)
 	return card && isShown(card) ? card : null
+}
+
+/** On screen, below its list's sticky heading. */
+function isInView(card: HTMLElement): boolean {
+	const { top, bottom } = card.getBoundingClientRect()
+	const list = card.closest('[data-lane]')?.getBoundingClientRect()
+	return list !== undefined && bottom > list.top + HEADING && top < Math.min(list.bottom, window.innerHeight)
+}
+
+/** Presses the button on a story that has this key, if it is there to press. */
+export function pressOn(card: HTMLElement, key: string): HTMLButtonElement | null {
+	const button = card.querySelector<HTMLButtonElement>(`button[data-key="${CSS.escape(key)}"]:not(:disabled)`)
+	if (!button || !isShown(button)) return null
+	button.click()
+	return button
 }
 
 export function goTo(card: HTMLElement): void {
@@ -54,20 +70,23 @@ interface BoardFocus {
 	changing: readonly string[]
 	/** For a screen reader */
 	say: (note: string) => void
+	copyNumber: (storyNumber: string) => void
 }
 
 /**
- * Moves the keyboard from story to story, and keeps it on the same one as the board changes around it.
+ * Moves the keyboard from story to story, presses their buttons, and keeps it on the same one as the board changes around it.
  * A story someone else takes away leaves nothing focused, so the next key can't land on its neighbour.
  */
-export function useBoardFocus({ isDragging, changing, say }: BoardFocus): void {
+export function useBoardFocus({ isDragging, changing, say, copyNumber }: BoardFocus): void {
 	const focused = useRef<Focused | null>(null)
 	const lost = useRef<Focused | null>(null)
 	/** Waits for the stories a "Show more" brings */
 	const waiting = useRef<string | null>(null)
 	const changed = useRef<ReadonlySet<string>>(new Set())
-	const dragging = useRef(isDragging)
-	dragging.current = isDragging
+	/** What was pressed, to say once it has gone through */
+	const pressed = useRef<{ id: string; label: string } | null>(null)
+	const latest = useRef({ isDragging, say, copyNumber })
+	latest.current = { isDragging, say, copyNumber }
 
 	useEffect(() => {
 		const onFocus = (e: FocusEvent) => {
@@ -121,10 +140,34 @@ export function useBoardFocus({ isDragging, changing, say }: BoardFocus): void {
 			if (card) goTo(card)
 			return card !== null
 		}
+		const press = (key: string): boolean => {
+			const on = focused.current
+			if (!on) return false
+			if (!isInView(on.el)) {
+				// Scrolled away: shown first, and pressed by the next key
+				on.el.scrollIntoView({ block: 'nearest' })
+				return true
+			}
+			const button = pressOn(on.el, key)
+			const label = button?.getAttribute('aria-label')
+			if (label) pressed.current = { id: on.id, label: `${label}: ${on.title}` }
+			// Nothing on the board shows this one before it is saved
+			if (label && button?.closest('[aria-label="Estimate"]')) latest.current.say(`${label}: ${on.title}`)
+			return button !== null
+		}
 		const onKeyDown = (e: KeyboardEvent) => {
 			waiting.current = null
-			if (dragging.current) return
+			if (latest.current.isDragging) return
 			const onStory = focused.current?.isRinged === true && document.activeElement === focused.current.el
+			const button = onStory && singleKeysOn() ? buttonKeyOf(e) : null
+			if (button && press(button)) e.preventDefault()
+			if (onStory && !e.repeat && isCommand(e, 'c') && document.getSelection()?.isCollapsed !== false) {
+				const number = focused.current?.el.dataset.card
+				if (number && number !== '0') {
+					e.preventDefault()
+					latest.current.copyNumber(number)
+				}
+			}
 			const step = stepOf(e, { onStory, singleKeys: singleKeysOn() })
 			// Even at the end of a list, or the page would scroll from under it
 			if (step && (move(step) || onStory)) e.preventDefault()
@@ -134,12 +177,14 @@ export function useBoardFocus({ isDragging, changing, say }: BoardFocus): void {
 		return () => window.removeEventListener('keydown', onKeyDown)
 	}, [])
 
-	const latestSay = useRef(say)
-	latestSay.current = say
 	// After every change to the board, before it is painted
 	useLayoutEffect(() => {
 		const isNew = changing.filter(id => !changed.current.has(id))
 		changed.current = new Set(changing)
+		if (pressed.current && isNew.includes(pressed.current.id)) {
+			latest.current.say(pressed.current.label)
+			pressed.current = null
+		}
 		if (waiting.current) {
 			const from = cardOf(waiting.current)
 			const lane = from?.closest('[data-lane]')
@@ -171,6 +216,6 @@ export function useBoardFocus({ isDragging, changing, say }: BoardFocus): void {
 		if (card) return card.focus({ preventScroll: true })
 		focused.current = null
 		lost.current = was
-		latestSay.current(`${was.title} is no longer here`)
+		latest.current.say(`${was.title} is no longer here`)
 	})
 }

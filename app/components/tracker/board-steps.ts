@@ -18,6 +18,15 @@ export function stepOf(e: KeyPress, { onStory, singleKeys }: { onStory: boolean;
 	return onStory ? (ARROWS[key] ?? null) : null
 }
 
+/** The button a key presses, by its data-key. A held key counts once, and only a digit may need Shift to type. */
+export function buttonKeyOf(e: KeyPress): string | null {
+	if (e.repeat || !isPlainKey(e)) return null
+	const key = keyOf(e)
+	if (/^\d$/.test(key)) return key
+	if (e.shiftKey) return key === 'a' ? 'Shift+a' : null
+	return ['s', 'f', 'd', 'r', 'p'].includes(key) ? key : null
+}
+
 /** Something to stop at: a story, or the button that shows more of them. */
 export interface Stop {
 	/** null for that button */

@@ -238,7 +238,7 @@ export function StoryCard({
 		}
 		if (e.key === 'Enter' || e.key === ' ') {
 			e.preventDefault()
-			handleCardClick()
+			if (!e.repeat) handleCardClick()
 		}
 	}
 
@@ -418,6 +418,7 @@ export function StoryCard({
 										if (confirmAcceptBlocked(blocking)) handleStateTransition('accept')
 									}}
 									disabled={busy}
+									data-key='Shift+a'
 									className='px-3 py-1.5 text-xs font-medium rounded bg-accept hover:bg-accept-hover text-white transition-colors'
 									aria-label='Accept story'
 								>
@@ -426,6 +427,7 @@ export function StoryCard({
 								<button
 									onClick={() => setRejecting(true)}
 									disabled={busy}
+									data-key='r'
 									className='px-3 py-1.5 text-xs font-medium rounded bg-red-600 hover:bg-red-500 text-white transition-colors'
 									aria-label='Reject story'
 								>
@@ -438,6 +440,7 @@ export function StoryCard({
 							<button
 								onClick={() => handleStateTransition(stateButton.action)}
 								disabled={busy}
+								data-key={stateButton.key}
 								className={cn(
 									'px-3 py-1.5 text-xs font-medium rounded transition-colors',
 									stateButton.variant === 'start' && 'bg-slate-600 hover:bg-slate-500 text-white',
@@ -455,6 +458,7 @@ export function StoryCard({
 							<button
 								type='button'
 								data-plan
+								data-key='p'
 								onClick={() => onPlan(story)}
 								// Not until the server has the new story
 								disabled={busy || story.number === 0}
@@ -484,11 +488,16 @@ export function StoryCard({
 
 			{rejecting && story.state === 'delivered' && !readOnly && (
 				<RejectReason
+					// The box goes, so the keyboard is back on the card
 					onReject={reason => {
+						cardRef.current?.focus({ preventScroll: true })
 						setRejecting(false)
 						handleStateTransition('reject', reason)
 					}}
-					onCancel={() => setRejecting(false)}
+					onCancel={() => {
+						cardRef.current?.focus({ preventScroll: true })
+						setRejecting(false)
+					}}
 				/>
 			)}
 

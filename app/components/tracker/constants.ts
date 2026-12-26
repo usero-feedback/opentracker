@@ -105,21 +105,24 @@ export function canTransition(state: StoryState, action: string): boolean {
 
 // Get the next action button configuration for a story
 // Issue #3: Show Start button for unscheduled stories
-export function getStateButton(
-	story: Story,
-): { label: string; action: string; variant: 'accept' | 'reject' | 'deliver' | 'finish' | 'start' | 'restart' } | null {
+export function getStateButton(story: Story): {
+	label: string
+	action: string
+	key: string
+	variant: 'accept' | 'reject' | 'deliver' | 'finish' | 'start' | 'restart'
+} | null {
 	switch (story.state) {
 		case 'unscheduled':
 		case 'unstarted':
-			return { label: 'Start', action: 'start', variant: 'start' }
+			return { label: 'Start', action: 'start', key: 's', variant: 'start' }
 		case 'started':
-			return { label: 'Finish', action: 'finish', variant: 'finish' }
+			return { label: 'Finish', action: 'finish', key: 'f', variant: 'finish' }
 		case 'finished':
-			return { label: 'Deliver', action: 'deliver', variant: 'deliver' }
+			return { label: 'Deliver', action: 'deliver', key: 'd', variant: 'deliver' }
 		case 'delivered':
 			return null // Shows Accept/Reject buttons instead
 		case 'rejected':
-			return { label: 'Restart', action: 'restart', variant: 'restart' }
+			return { label: 'Restart', action: 'restart', key: 's', variant: 'restart' }
 		case 'accepted':
 		case 'closed':
 			return null

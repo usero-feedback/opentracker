@@ -1610,6 +1610,8 @@ export default function Tracker() {
 		moveStory({ storyId: story.id, from: 'icebox', column: 'current', ...spot })
 		setMoveNote(`Moved ${story.title} to the backlog`)
 		setRevealStoryId(story.id)
+		// By key the focus is on the card, and goes on to the next card
+		if (document.activeElement === movedCard(story.id)) return
 		// The card leaves with its button, so focus goes on to the next icebox card on screen, in the column or an epic
 		const onScreen = optimisticIceboxStories.filter(s => storyRefs.current.has(s.id))
 		const index = onScreen.findIndex(s => s.id === story.id)
@@ -1719,10 +1721,17 @@ export default function Tracker() {
 		[],
 	)
 
+	const copyText = (text: string, title: string) =>
+		void navigator.clipboard.writeText(text).then(
+			() => toast({ title }),
+			() =>
+				toast({ title: 'Failed to copy', description: 'Could not access clipboard. Please try again.', variant: 'destructive' }),
+		)
 	useBoardFocus({
 		isDragging: activeStory !== null || draggingEpic,
 		changing: [...pendingTransitions, ...pendingReorders].map(p => p.storyId),
 		say: setMoveNote,
+		copyNumber: number => copyText(`TR-${number}`, `Copied TR-${number}`),
 	})
 
 	const iceboxWindow = windowList(optimisticIceboxStories, iceboxLimit, s => addedIds.has(s.id))
