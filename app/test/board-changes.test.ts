@@ -1,6 +1,6 @@
 // A board kept up to date from live messages and /changed must equal one loaded afresh, for everyone, whatever is done to the project.
 // Each run is random. A failure names its seed and the change behind it: SEED=123 npx vitest run app/test/board-changes.test.ts
-import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { BoardChanges, Story, TrackerLoaderData } from '~/components/tracker/types'
 import { driftBetween } from '~/live/board-drift'
 import { HeardChanges } from '~/live/heard-changes'
@@ -52,6 +52,7 @@ let next = seeded(SEED)
 const random = () => next()
 // Its own sequence for each test, so one of them alone goes as it does among the others
 beforeEach(() => void (next = seeded(SEED)))
+afterEach(() => void vi.useRealTimers())
 beforeAll(() => {
 	// Drops land at a random spot between their neighbours
 	vi.spyOn(Math, 'random').mockImplementation(random)
@@ -128,91 +129,100 @@ const messageFor = (told: Array<{ projectId: string; message: LiveMessage }>, pr
 	told.filter(t => t.projectId === projectId).map(t => t.message)
 
 describe(`random changes, SEED=${SEED}`, () => {
-	it('leave every board as a fresh load has it, from the stories each change names', { timeout: 600_000 }, async () => {
-		const { prisma, db } = openDb()
-		const world = await createWorld(prisma, db, random)
-		const boards = await Promise.all(
-			READERS.map(async ([projectId, who]) => ({
-				projectId,
-				who,
-				search: '',
-				/** Its address changed since what it shows was loaded */
-				hasMoved: false,
-				shown: await world.load(projectId, who, ''),
-			})),
-		)
-		const landed = new Set<string>()
-		const patched = new Set<string>()
-		const deck = shuffled(world.kinds)
-
-		for (let i = 0; i < CHANGES; i++) {
-			// A private board shows a visitor nothing, so it doesn't stay one for long
-			const isPrivate = boards.some(b => b.shown === null)
-			const kind = isPrivate && world.chance(0.5) ? 'board setPublic' : deck.next().value
-			const { landed: isLanded, told } = await world.change(kind)
-			if (isLanded) landed.add(kind)
-
-			await Promise.all(
-				boards.map(async board => {
-					const { projectId, who, shown: before } = board
-					const at = `SEED=${SEED} change ${i}, ${kind}: ${projectId}${board.search} for ${who ?? 'a visitor'}`
-					const messages = messageFor(told, projectId)
-					const names = messages.map(m => (m.n === undefined ? undefined : m.stories))
-					const fresh = await world.load(projectId, who, board.search)
-					if (messages.length === 0 && !board.hasMoved) {
-						expect(before === null, `${at} came or went, and nobody was told`).toBe(fresh === null)
-						if (before && fresh) expectSame(before, fresh, `${at}, and nobody was told`)
-						return
-					}
-					board.shown = fresh
-					board.hasMoved = false
-					if (before === null || fresh === null || names.includes(undefined)) return
-					const ids = [...new Set(names.flatMap(stories => stories ?? []))]
-					const changes = await world.ask(projectId, who, board.search, ids)
-					if (!changes) throw new Error('/changed is turned off')
-					const merged = mergeBoard(before, changes, board.search)
-					if (merged === null) return
-					if (messages.length > 0) patched.add(kind)
-
-					expectSame(merged, fresh, `${at} names ${ids.join(', ') || 'no story'}`)
-					// The page tells by the objects what changed
-					const { linkedStory = null, closedStory = null } = changes.linked ?? {}
-					const answered = new Set(cardsOf({ ...merged, ...changes, linkedStory, closedStory }).map(s => s.id))
-					expect(merged.currentStories, at).not.toBe(before.currentStories)
-					const old = new Map(cardsOf(before).map(s => [s.id, s]))
-					for (const card of cardsOf(merged))
-						expect(card === old.get(card.id), `${at}, #${card.number} is the same object`).toBe(!answered.has(card.id))
-					board.shown = merged
-				}),
+	// With the clock stopped everything done shares one time, so only a last sort key can order it
+	it.each([
+		['as time goes on', false],
+		['with the clock stopped', true],
+	])(
+		'leave every board as a fresh load has it, from the stories each change names, %s',
+		{ timeout: 600_000 },
+		async (_, isStopped) => {
+			if (isStopped) vi.useFakeTimers({ toFake: ['Date'] })
+			const { prisma, db } = openDb()
+			const world = await createWorld(prisma, db, random)
+			const boards = await Promise.all(
+				READERS.map(async ([projectId, who]) => ({
+					projectId,
+					who,
+					search: '',
+					/** Its address changed since what it shows was loaded */
+					hasMoved: false,
+					shown: await world.load(projectId, who, ''),
+				})),
 			)
+			const landed = new Set<string>()
+			const patched = new Set<string>()
+			const deck = shuffled(world.kinds)
 
-			if (world.chance(0.2)) {
-				// Opening a story, or another view, loads nothing: the next answer has to bring the board to its new address
-				const board = world.pick(boards)
-				const cards = board.shown ? cardsOf(board.shown) : []
-				const story = cards.length > 0 ? world.pick(cards) : null
-				const isOpening = story !== null && world.chance(0.6)
-				board.search = isOpening ? `?story=${world.chance(0.5) ? story.number : story.id}` : world.pick(SEARCHES)
-				if (world.chance(0.3)) board.search = `?story=${1 + Math.floor(random() * 27)}`
-				board.hasMoved = world.chance(0.5)
-				if (!board.hasMoved) board.shown = await world.load(board.projectId, board.who, board.search)
+			for (let i = 0; i < CHANGES; i++) {
+				// A private board shows a visitor nothing, so it doesn't stay one for long
+				const isPrivate = boards.some(b => b.shown === null)
+				const kind = isPrivate && world.chance(0.5) ? 'board setPublic' : deck.next().value
+				const { landed: isLanded, told } = await world.change(kind)
+				if (isLanded) landed.add(kind)
+
+				await Promise.all(
+					boards.map(async board => {
+						const { projectId, who, shown: before } = board
+						const at = `SEED=${SEED} change ${i}, ${kind}: ${projectId}${board.search} for ${who ?? 'a visitor'}`
+						const messages = messageFor(told, projectId)
+						const names = messages.map(m => (m.n === undefined ? undefined : m.stories))
+						const fresh = await world.load(projectId, who, board.search)
+						if (messages.length === 0 && !board.hasMoved) {
+							expect(before === null, `${at} came or went, and nobody was told`).toBe(fresh === null)
+							if (before && fresh) expectSame(before, fresh, `${at}, and nobody was told`)
+							return
+						}
+						board.shown = fresh
+						board.hasMoved = false
+						if (before === null || fresh === null || names.includes(undefined)) return
+						const ids = [...new Set(names.flatMap(stories => stories ?? []))]
+						const changes = await world.ask(projectId, who, board.search, ids)
+						if (!changes) throw new Error('/changed is turned off')
+						const merged = mergeBoard(before, changes, board.search)
+						if (merged === null) return
+						if (messages.length > 0) patched.add(kind)
+
+						expectSame(merged, fresh, `${at} names ${ids.join(', ') || 'no story'}`)
+						// The page tells by the objects what changed
+						const { linkedStory = null, closedStory = null } = changes.linked ?? {}
+						const answered = new Set(cardsOf({ ...merged, ...changes, linkedStory, closedStory }).map(s => s.id))
+						expect(merged.currentStories, at).not.toBe(before.currentStories)
+						const old = new Map(cardsOf(before).map(s => [s.id, s]))
+						for (const card of cardsOf(merged))
+							expect(card === old.get(card.id), `${at}, #${card.number} is the same object`).toBe(!answered.has(card.id))
+						board.shown = merged
+					}),
+				)
+
+				if (world.chance(0.2)) {
+					// Opening a story, or another view, loads nothing: the next answer has to bring the board to its new address
+					const board = world.pick(boards)
+					const cards = board.shown ? cardsOf(board.shown) : []
+					const story = cards.length > 0 ? world.pick(cards) : null
+					const isOpening = story !== null && world.chance(0.6)
+					board.search = isOpening ? `?story=${world.chance(0.5) ? story.number : story.id}` : world.pick(SEARCHES)
+					if (world.chance(0.3)) board.search = `?story=${1 + Math.floor(random() * 27)}`
+					board.hasMoved = world.chance(0.5)
+					if (!board.hasMoved) board.shown = await world.load(board.projectId, board.who, board.search)
+				}
 			}
-		}
 
-		if (CHANGES < 200) return
-		const writers = MCP_TOOLS.filter(t => !t.readOnly).map(t => `MCP ${t.name}`)
-		const needed = [...world.kinds, ...writers, ...ACTION_INTENTS.map(intent => `board ${intent}`)]
-		expect(
-			needed.filter(kind => !landed.has(kind)),
-			'kinds of change that never went through',
-		).toEqual([])
-		const bulk =
-			/setVelocity|setPublic|epic|update_project|create_project|private or public|member|settings|import|taken back|accepted story (deleted|moved)|one position/i
-		expect(
-			world.kinds.filter(kind => !bulk.test(kind) && !patched.has(kind)),
-			'kinds that only ever reloaded',
-		).toEqual([])
-	})
+			if (CHANGES < 200) return
+			const writers = MCP_TOOLS.filter(t => !t.readOnly).map(t => `MCP ${t.name}`)
+			const needed = [...world.kinds, ...writers, ...ACTION_INTENTS.map(intent => `board ${intent}`)]
+			expect(
+				needed.filter(kind => !landed.has(kind)),
+				'kinds of change that never went through',
+			).toEqual([])
+			const bulk =
+				/setVelocity|setPublic|epic|update_project|create_project|private or public|member|settings|import|taken back|accepted story (deleted|moved)|one position/i
+			expect(
+				world.kinds.filter(kind => !bulk.test(kind) && !patched.has(kind)),
+				'kinds that only ever reloaded',
+			).toEqual([])
+		},
+	)
 
 	it(
 		'leave them right when messages are lost, doubled or swapped, and loads finish in any order',
