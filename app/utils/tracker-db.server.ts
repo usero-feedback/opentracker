@@ -391,7 +391,12 @@ async function withRelations(
 	const label = { id: true, name: true, color: true } as const
 	const [links, projectLabels, owners, keys] = await Promise.all([
 		readChunks(ids, chunk =>
-			prisma.storyLabel.findMany({ where: { storyId: { in: chunk } }, select: { storyId: true, labelId: true } }),
+			prisma.storyLabel.findMany({
+				where: { storyId: { in: chunk } },
+				// One order whichever stories are read together. It is the primary key's own, so nothing is sorted
+				orderBy: [{ storyId: 'asc' }, { labelId: 'asc' }],
+				select: { storyId: true, labelId: true },
+			}),
 		),
 		labelsRead ??
 			readChunks(distinct(rows.map(r => r.projectId)), chunk =>
@@ -400,7 +405,7 @@ async function withRelations(
 		readChunks(ids, chunk =>
 			prisma.storyOwner.findMany({
 				where: { storyId: { in: chunk } },
-				orderBy: { createdAt: 'asc' },
+				orderBy: [{ createdAt: 'asc' }, { userId: 'asc' }],
 				select: { storyId: true, userId: true },
 			}),
 		),
@@ -587,7 +592,7 @@ export function createTrackerDb(
 			if (!epic) return []
 			const stories = await prisma.story.findMany({
 				where: { projectId, state: 'accepted', labels: { some: { labelId: epic.labelId } } },
-				orderBy: [{ acceptedAt: 'desc' }, { updatedAt: 'desc' }],
+				orderBy: [{ acceptedAt: 'desc' }, { updatedAt: 'desc' }, { number: 'desc' }],
 			})
 			return toListStories(prisma, stories)
 		},
