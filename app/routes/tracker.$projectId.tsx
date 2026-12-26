@@ -144,6 +144,7 @@ import { AddStoryRow } from '~/components/tracker/AddStoryRow'
 import { screenReaderInstructions, storyAnnouncements } from '~/components/tracker/dnd-announcements'
 import {
 	boardKeyboardCodes,
+	focusCard,
 	pickUpByKeyboard,
 	refocusMoved,
 	useKeyboardDrag,
@@ -1329,7 +1330,7 @@ function Board() {
 		const card = document.querySelector(`[data-story-number="${scrollToStory.number}"]`)
 		if (!card) return
 		const still = !scrollToStory.smooth || window.matchMedia('(prefers-reduced-motion: reduce)').matches
-		if (scrollToStory.focus) card.querySelector<HTMLElement>('[data-card]')?.focus({ preventScroll: true })
+		if (scrollToStory.focus) focusCard(card.querySelector<HTMLElement>('[data-card]'))
 		if (scrollToStory.flash) lightUp(card.querySelector('[data-card]')?.firstElementChild)
 		requestAnimationFrame(() => card.scrollIntoView({ behavior: still ? 'auto' : 'smooth', block: 'start' }))
 		// The rest of Done lands above it, so scroll again once that has loaded
@@ -1349,7 +1350,7 @@ function Board() {
 		if (search.query !== null && !card) document.querySelector<HTMLElement>('[aria-label="Search results"]')?.focus()
 		// A long story shrinks to one line, so follow it, but not if they had scrolled on to others
 		if (inView) (card?.closest('[data-story-number]') ?? card)?.scrollIntoView({ block: 'nearest' })
-		if (document.activeElement === document.body) card?.focus({ preventScroll: true })
+		if (document.activeElement === document.body) focusCard(card)
 	}, [expandedStoryNumber])
 
 	// With the lists it was reopened from, which don't show it yet
@@ -1370,7 +1371,7 @@ function Board() {
 			setSelectedStories(prev => new Set([...prev].filter(id => id !== storyId)))
 			setJustClosed(prev => new Map(prev).set(storyId, { number, closedAt, isViewed: false }))
 			if (next && hadFocus) {
-				next.focus({ preventScroll: true })
+				focusCard(next)
 				// Once the closed card is gone from above it
 				requestAnimationFrame(() => next.scrollIntoView({ block: 'nearest' }))
 			}
@@ -1592,7 +1593,7 @@ function Board() {
 		behindDialog.current = null
 		if (!card) return
 		event.preventDefault()
-		card.focus()
+		focusCard(card)
 	}
 
 	const handleDragStart = (event: DragStartEvent) => {

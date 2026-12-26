@@ -21,7 +21,7 @@ import { RejectReason } from './RejectReason'
 import { ReleaseDates } from './ReleaseDates'
 import { SaveMark } from './SaveMark'
 import { DraftNote } from './DraftNote'
-import { usedPointerLast } from './keyboard-drag'
+import { focusCard, usedPointerLast } from './keyboard-drag'
 import { useKeptFocus } from './open-fields'
 import { useDescriptionInView } from './use-description'
 import { fieldFetcherKey, useAutosaveField } from './use-autosave-field'
@@ -266,6 +266,7 @@ export function StoryCard({
 				'@container group relative border-b select-none transition-colors duration-150 touch-manipulation',
 				// Clear of the sticky heading when the keyboard scrolls to it
 				'scroll-mt-9 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-blue-400',
+				'data-ringed:outline-2 data-ringed:-outline-offset-2 data-ringed:outline-blue-400',
 				isAimed && 'outline-2 -outline-offset-2 outline-blue-400',
 				// Default styling for non-release stories
 				!isRelease && 'border-slate-700/50 bg-slate-800/80 hover:bg-slate-700/80',
@@ -492,12 +493,12 @@ export function StoryCard({
 				<RejectReason
 					// The box goes, so the keyboard is back on the card
 					onReject={reason => {
-						cardRef.current?.focus({ preventScroll: true })
+						focusCard(cardRef.current)
 						setRejecting(false)
 						handleStateTransition('reject', reason)
 					}}
 					onCancel={() => {
-						cardRef.current?.focus({ preventScroll: true })
+						focusCard(cardRef.current)
 						setRejecting(false)
 					}}
 				/>

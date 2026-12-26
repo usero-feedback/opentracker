@@ -45,6 +45,22 @@ let pointerLast = false
 /** The mouse or a finger was used last, so a Space is meant to scroll and the focus is not ours to move. */
 export const usedPointerLast = () => pointerLast
 
+export const isRinged = (el: HTMLElement) => el.matches(':focus-visible') || el.hasAttribute('data-ringed')
+
+/** Safari draws no ring on what a script focuses after a click, and without it nobody knows where a key will land. */
+export function focusRinged(el: HTMLElement): void {
+	el.setAttribute('data-ringed', '')
+	el.focus({ preventScroll: true })
+	if (document.activeElement === el) el.addEventListener('blur', () => el.removeAttribute('data-ringed'), { once: true })
+	else el.removeAttribute('data-ringed')
+}
+
+/** Focuses a card, with the ring for someone using the keyboard. */
+export function focusCard(card: HTMLElement | null | undefined): void {
+	if (pointerLast) card?.focus({ preventScroll: true })
+	else if (card) focusRinged(card)
+}
+
 /** Picks up a card as Space on it would, however that was asked for. */
 export function pickUpByKeyboard(card: HTMLElement): void {
 	pointerLast = false
@@ -86,8 +102,11 @@ export function useKeyboardDragCancel(moving: boolean) {
 export function refocusMoved(find: () => HTMLElement | null | undefined, onDialog?: () => void) {
 	if (pointerLast) return
 	requestAnimationFrame(() => {
-		if (document.activeElement === document.body) find()?.focus()
-		else if (document.activeElement?.closest('[role="dialog"]')) onDialog?.()
+		const el = document.activeElement === document.body ? find() : null
+		if (el) {
+			focusRinged(el)
+			el.scrollIntoView({ block: 'nearest' })
+		} else if (document.activeElement?.closest('[role="dialog"]')) onDialog?.()
 	})
 }
 

@@ -40,7 +40,7 @@ import { ShowMore } from './ShowMore'
 import type { Story } from './types'
 
 const iconButton =
-	'inline-flex h-8 w-8 shrink-0 items-center justify-center rounded text-slate-500 transition-colors hover:bg-slate-700 hover:text-slate-200 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-slate-400'
+	'inline-flex h-8 w-8 shrink-0 items-center justify-center rounded text-slate-500 transition-colors hover:bg-slate-700 hover:text-slate-200 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-slate-400 data-ringed:ring-1 data-ringed:ring-slate-400'
 
 const epicInstructions = {
 	draggable: 'To move an epic, press space or enter. Use the arrow keys to move it, space or enter to drop it, escape to cancel.',

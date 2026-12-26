@@ -445,7 +445,7 @@ export function SearchResults({
 										opened.current = row.id
 										onOpen(story)
 									}}
-									className='flex w-full items-baseline gap-2 px-3 py-2.5 text-left transition-colors hover:bg-slate-800 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-slate-400'
+									className='flex w-full items-baseline gap-2 px-3 py-2.5 text-left transition-colors hover:bg-slate-800 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-slate-400 data-ringed:ring-1 data-ringed:ring-inset data-ringed:ring-slate-400'
 								>
 									<span className='shrink-0 font-mono text-xs text-slate-400'>TR-{row.number}</span>
 									<span className='min-w-0 flex-1'>

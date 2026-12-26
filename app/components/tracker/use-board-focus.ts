@@ -1,8 +1,10 @@
 import { useEffect, useLayoutEffect, useRef } from 'react'
 import { singleKeysOn } from '~/hooks/use-single-keys'
 import { isCommand } from '~/utils/platform'
+import { focusRinged, isRinged } from './keyboard-drag'
 import { buttonKeyOf, hasMoved, neighbour, stepFrom, stepOf, type Step, type Stop } from './board-steps'
 
+const BY_HAND = ['wheel', 'touchmove', 'pointerdown']
 // The sticky heading over a list
 const HEADING = 36
 
@@ -29,6 +31,28 @@ function isInView(card: HTMLElement): boolean {
 	return list !== undefined && bottom > list.top + HEADING && top < Math.min(list.bottom, window.innerHeight)
 }
 
+/**
+ * Brings the focused story back when what is above it grows, as an open story does while it loads. Safari would leave it pushed
+ * out of view. Once someone scrolls by hand, the page is theirs.
+ */
+function keepInView(card: HTMLElement): () => void {
+	const lane = card.closest('[data-lane]')
+	if (!lane) return () => {}
+	const sizes = new ResizeObserver(() => card.isConnected && card.scrollIntoView({ block: 'nearest' }))
+	for (const child of lane.children) sizes.observe(child)
+	const stop = () => {
+		sizes.disconnect()
+		for (const type of BY_HAND) window.removeEventListener(type, stop, true)
+		window.removeEventListener('keydown', onKey, true)
+	}
+	const onKey = (e: KeyboardEvent) => {
+		if (['PageUp', 'PageDown', 'Home', 'End'].includes(e.key)) stop()
+	}
+	for (const type of BY_HAND) window.addEventListener(type, stop, { capture: true, passive: true })
+	window.addEventListener('keydown', onKey, true)
+	return stop
+}
+
 /** Presses the button on a story that has this key, if it is there to press. */
 export function pressOn(card: HTMLElement, key: string): HTMLButtonElement | null {
 	const button = card.querySelector<HTMLButtonElement>(`button[data-key="${CSS.escape(key)}"]:not(:disabled)`)
@@ -38,7 +62,7 @@ export function pressOn(card: HTMLElement, key: string): HTMLButtonElement | nul
 }
 
 export function goTo(card: HTMLElement): void {
-	card.focus({ preventScroll: true })
+	focusRinged(card)
 	card.scrollIntoView({ block: 'nearest' })
 }
 
@@ -102,8 +126,11 @@ export function useBoardFocus({ isDragging, changing, say, copyNumber }: BoardFo
 	latestPress.current = pressButton
 
 	useEffect(() => {
+		let letGo = () => {}
 		const onFocus = (e: FocusEvent) => {
 			waiting.current = null
+			letGo()
+			letGo = () => {}
 			const el = e.target
 			const id = el instanceof HTMLElement && idOf(el)
 			if (!id) {
@@ -116,11 +143,16 @@ export function useBoardFocus({ isDragging, changing, say, copyNumber }: BoardFo
 				el,
 				title: (el.getAttribute('aria-label') ?? '').replace(/^(Story:|Open|Close) /, ''),
 				order: idsIn(el.closest('[data-lane]')),
-				isRinged: el.matches(':focus-visible'),
+				isRinged: isRinged(el),
 			}
+			// Not for the mouse, whose click can focus a story half in view
+			if (focused.current.isRinged) letGo = keepInView(el)
 		}
 		document.addEventListener('focusin', onFocus)
-		return () => document.removeEventListener('focusin', onFocus)
+		return () => {
+			letGo()
+			document.removeEventListener('focusin', onFocus)
+		}
 	}, [])
 
 	useEffect(() => {
@@ -179,7 +211,7 @@ export function useBoardFocus({ isDragging, changing, say, copyNumber }: BoardFo
 			const step = stepOf(e, { onStory, singleKeys: singleKeysOn() })
 			// Even at the end of a list, or the page would scroll from under it
 			if (step && (move(step) || onStory)) e.preventDefault()
-			if (focused.current) focused.current.isRinged = focused.current.el.matches(':focus-visible')
+			if (focused.current) focused.current.isRinged = isRinged(focused.current.el)
 		}
 		window.addEventListener('keydown', onKeyDown)
 		return () => window.removeEventListener('keydown', onKeyDown)
@@ -221,7 +253,7 @@ export function useBoardFocus({ isDragging, changing, say, copyNumber }: BoardFo
 			focused.current = { ...was, order }
 			return
 		}
-		if (card) return card.focus({ preventScroll: true })
+		if (card) return was.isRinged ? focusRinged(card) : card.focus({ preventScroll: true })
 		focused.current = null
 		lost.current = was
 		latest.current.say(`${was.title} is no longer here`)
