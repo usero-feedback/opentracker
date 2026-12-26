@@ -4,7 +4,7 @@ import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } 
 import { z } from 'zod'
 import { servesPatches } from '~/live/patching'
 import { resetToolCallRateLimit } from '~/mcp/rateLimit'
-import { action } from '~/routes/tracker.$projectId_.drift'
+import { action, loader } from '~/routes/tracker.$projectId_.drift'
 import { jsonToFormData } from '~/utils/deserialise'
 import { sendToSentry } from '~/utils/sentryUtils'
 import { sessionCookie, testContext } from './context'
@@ -134,6 +134,11 @@ describe('a report', () => {
 		for (let i = 0; i < 11; i++) sent.push(await send(`member${i}`, REPORT, { projectId: `project${i}` }))
 		expect(sent).toEqual([...Array<number>(10).fill(204), 429])
 		expect(logged).toHaveBeenCalledTimes(10)
+	})
+
+	it('can only be sent: opening the address finds nothing, and logs nothing', () => {
+		expect(loader().status).toBe(404)
+		expect(logged).not.toHaveBeenCalled()
 	})
 
 	it('is not taken at all while boards aren’t patched', async () => {

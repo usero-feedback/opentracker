@@ -17,6 +17,9 @@ const MESSAGE = 'A patched board was wrong'
 
 const refuse = (status: number) => new Response(null, { status })
 
+// Without this, opening the address is an error to React Router, which anyone could fill Sentry with
+export const loader = () => refuse(404)
+
 // A patched board that a full load proved wrong: field names and counts, logged as an error so it reaches Sentry
 export const action = async ({ params, request, context }: ActionFunctionArgs): Promise<Response> => {
 	const projectId = params.projectId
