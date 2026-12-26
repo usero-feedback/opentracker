@@ -78,7 +78,7 @@ export function useLiveBoard(loaderData: TrackerLoaderData, { paused }: { paused
 	const markChanged = useCallback(
 		(message: LiveMessage | null) => {
 			if (!patching || !projectId) reload.changed()
-			else if (message) heardByProject.of(projectId).hear(message)
+			else if (message) heardByProject.of(projectId).hear(message, shown.current)
 			else heardByProject.of(projectId).missed()
 			flushSoon()
 		},

@@ -299,7 +299,7 @@ class Tab {
 
 	private hearNext(): void {
 		const message = this.coming.shift()
-		if (message) this.heard.hear(message)
+		if (message) this.heard.hear(message, this.shown)
 	}
 
 	/** As the page's own clientLoader does, but the server answers when the test says so. */
@@ -307,20 +307,21 @@ class Tab {
 		const { heard, search, shown, who, world } = this
 		if (heard.owedBy(shown) === null) return false
 		const { signal } = new AbortController()
-		const reached = Promise.withResolvers<void>()
+		let reach = () => {}
+		const reached = new Promise<void>(resolve => (reach = resolve))
 		asked.set(signal, async (search, ids) => {
-			await reached.promise
+			await reached
 			return world.ask('main', who, search, ids)
 		})
 		let isFull = false
 		const loadFully = async () => {
 			isFull = true
-			await reached.promise
+			await reached
 			return loaded(world, who, search)
 		}
 		const board = loadBoard({ projectId: 'main', search, signal, heard, shown, loadFully, keepDescriptions: () => {} })
 		const answer = async () => {
-			reached.resolve()
+			reach()
 			const answered = await board
 			if (!isFull) this.patches++
 			return answered

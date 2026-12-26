@@ -100,6 +100,43 @@ describe('never loads for ever', () => {
 	})
 })
 
+describe('a number below the board’s own', () => {
+	const settle = (heard: HeardChanges, lastChange: number) => {
+		const loaded = { lastChange }
+		heard.startLoad()(loaded)
+		return loaded
+	}
+
+	it('can’t hide a change made since a restore: each is owed in full until the numbers agree', () => {
+		const heard = new HeardChanges()
+		const board = { lastChange: 50 }
+		heard.hear({ n: 11, at: 1, stories: ['a'] }, board)
+		expect(heard.owedBy(board)).toBe('everything')
+		const loaded = settle(heard, 11)
+		expect(heard.owedBy(loaded)).toBeNull()
+		heard.hear({ n: 12, at: 2, stories: ['b'] }, loaded)
+		expect(heard.owedBy(loaded)).toEqual(owes(['b'], 12))
+	})
+
+	it('that only came late costs one full load, not more', () => {
+		const heard = new HeardChanges()
+		const board = { lastChange: 43 }
+		heard.hear({ n: 42, at: 1, stories: ['a'] }, board)
+		expect(heard.owedBy(board)).toBe('everything')
+		expect(heard.owedBy(settle(heard, 43))).toBeNull()
+	})
+
+	it('isn’t needed to see a restore when a number comes round again, but the same message twice is nothing', () => {
+		const heard = new HeardChanges()
+		const board = { lastChange: 42 }
+		heard.hear({ n: 42, at: 1, stories: ['a'] }, board)
+		heard.hear({ n: 42, at: 1, stories: ['a'] }, board)
+		expect(heard.owedBy(board)).toBeNull()
+		heard.hear({ n: 42, at: 9, stories: ['b'] }, board)
+		expect(heard.owedBy(board)).toBe('everything')
+	})
+})
+
 describe('time alone', () => {
 	const STARTED = Date.UTC(2026, 11, 1)
 	const later = (minutes: number) => STARTED + minutes * 60_000
@@ -121,6 +158,15 @@ describe('time alone', () => {
 		expect(heard.owedBy(loaded)).toBeNull()
 		expect(heard.isDue(loaded, 3, later(29))).toBe(false)
 		expect(heard.isDue(loaded, 3, later(30))).toBe(true)
+	})
+
+	it('makes one due when this computer’s clock was set back, once', () => {
+		const heard = new HeardChanges(STARTED)
+		const board = { lastChange: 41, iteration: 3 }
+		expect(heard.isDue(board, 3, later(-60))).toBe(true)
+		const loaded = { lastChange: 41, iteration: 3 }
+		heard.startLoad(later(-60))(loaded)
+		expect(heard.isDue(loaded, 3, later(-59))).toBe(false)
 	})
 
 	it('makes one due when the iteration ends, once', () => {

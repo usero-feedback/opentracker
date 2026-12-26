@@ -8,6 +8,8 @@ interface Numbered {
 	iteration?: number
 }
 
+type Heard = Partial<Pick<LiveMessage, 'n' | 'at' | 'stories'>>
+
 /** The longest a mistake in a patched board can last. */
 export const FULL_LOAD_EVERY_MS = 15 * 60_000
 /** Far more than one answer may name, and a tab can stay open for weeks */
@@ -26,7 +28,7 @@ interface FullLoad {
  * Anything out of the ordinary is owed as everything, so a full load: docs/PERFORMANCE.md, "Live updates".
  */
 export class HeardChanges {
-	private heard = new Map<number, readonly string[]>()
+	private heard = new Map<number, Pick<Heard, 'at' | 'stories'>>()
 	private newest = 0
 	/** How often something happened that only a full load puts right */
 	private resets = 0
@@ -45,14 +47,20 @@ export class HeardChanges {
 		this.first = { resets: 0, newest: 0, numbered: 0, at: now }
 	}
 
-	hear({ n, stories }: Pick<LiveMessage, 'n' | 'stories'>): void {
+	/** `shown` is the board on screen. */
+	hear({ n, at, stories }: Heard, shown: Numbered = {}): void {
 		this.events++
 		// A bulk change even when the board says it has it: the project itself is read beside the number, not after it
 		if (n === undefined || stories === undefined) this.resets++
 		if (n === undefined) return
+		// Late, or new since a restored database counts from lower down: only a full load is right for both
+		const isBehind = n < (shown.lastChange ?? 0)
+		// The same number at another time is another change, so the count went back
+		const known = this.heard.get(n)
+		if (isBehind || (known && known.at !== at)) this.resets++
 		this.numbered++
 		this.newest = Math.max(this.newest, n)
-		if (stories) this.heard.set(n, stories)
+		this.heard.set(n, { at, stories })
 		this.heard.delete(n - NUMBERS_KEPT)
 	}
 
@@ -85,7 +93,7 @@ export class HeardChanges {
 		if (this.newest <= lastChange) return null
 		const stories = new Set<string>()
 		for (let n = lastChange + 1; n <= this.newest; n++) {
-			const named: ChangedStories = this.heard.get(n) ?? 'everything'
+			const named: ChangedStories = this.heard.get(n)?.stories ?? 'everything'
 			if (named === 'everything') return named
 			for (const id of named) stories.add(id)
 			if (stories.size > MAX_NAMED_STORIES) return 'everything'
@@ -111,7 +119,9 @@ export class HeardChanges {
 		if (this.owedBy(board) === 'everything') return false
 		const hasTurned = iterationNow !== (this.iteration ?? board.iteration ?? iterationNow)
 		this.iteration = iterationNow
-		if (!hasTurned && now - this.loadOf(board).at < FULL_LOAD_EVERY_MS) return false
+		const age = now - this.loadOf(board).at
+		// Below nothing when this computer's clock was set back, which would put the 15 minutes off by as much
+		if (!hasTurned && age >= 0 && age < FULL_LOAD_EVERY_MS) return false
 		this.missed()
 		if (!hasTurned) this.check = this.events
 		return true
