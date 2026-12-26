@@ -542,7 +542,8 @@ test.describe('Action keys', () => {
 		expect(sent).toEqual([])
 		await page.keyboard.press('f')
 		await expect(button(page, 'Postcode', 'Deliver story')).toBeVisible()
-		expect(sent).toEqual(['transition finish'])
+		// Drawn before it is sent
+		await expect.poll(() => sent).toEqual(['transition finish'])
 	})
 
 	test('none of them work with single keys off, and Cmd+C copies the number', async ({ page }) => {
