@@ -922,6 +922,37 @@ test.describe('A patched board', () => {
 		await expect(page.getByRole('group', { name: 'Description draft' })).toContainText('Theirs, saved')
 		await settle(page)
 		expect(loads).toMatchObject({ changed: [[id]], full: 1 })
+
+		// And it can still be saved over theirs, which the server then has
+		const saved = boardActionSaved(page, 'update')
+		await page.getByRole('group', { name: 'Description draft' }).getByRole('button', { name: 'Save draft' }).click()
+		await saved
+		const now = SavedStory.parse(await mcpResult(page, key, 'get_story', { projectId, storyId: id }))
+		expect(now).toMatchObject({ title: 'Renamed', description: 'Mine, not saved' })
+		await expect(page.getByRole('group', { name: 'Description draft' })).toHaveCount(0)
+	})
+
+	test('loads in full when Back rebuilds the page from what the browser stored', async ({ page }) => {
+		const { projectId, key } = await setup(page, 'Back')
+		await openBoard(page, projectId)
+		const loads = watchLoads(page, projectId)
+		await settle(page)
+		// Opened by its address it is new, so there is nothing to load
+		expect(loads.full).toBe(0)
+
+		await page.goto('/profile')
+		await mcp(page, key, 'create_story', { projectId, title: 'While away' })
+		await page.goBack()
+		await waitForHydration(page)
+		const stored = await page.evaluate(() =>
+			performance
+				.getEntriesByType('navigation')
+				.map(entry => (entry instanceof PerformanceNavigationTiming ? [entry.type, entry.transferSize] : [])),
+		)
+		expect(stored, 'the browser used its stored page').toEqual([['back_forward', 0]])
+		await expect(story(page, 'While away')).toBeVisible({ timeout: 5_000 })
+		await settle(page)
+		expect(loads).toMatchObject({ changed: [], full: 1 })
 	})
 
 	test('shows a visitor only what changed, without a name in it', async ({ page, browser }) => {
