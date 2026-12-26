@@ -14,7 +14,8 @@ A page is slow when it asks the database one thing, waits, then asks the next. T
 
 An open board hears of a change over its socket, then loads. With `PATCH_BOARDS` in `app/live/patching.ts` it loads only the stories that
 changed. That constant is `'nobody'`, `'everyone'` or a list of project ids, and the page, `/changed` and the drift report all go by it.
-**It is `'nobody'` now**, so a board loads everything again.
+**It is `'nobody'` now**, so a board loads everything again. On a public project it holds for visitors as well: their boards are patched too,
+but never send drift reports, so a mistake that only visitors see goes unreported.
 
 Setting it back turns off the patching and the drift reports: new pages stop asking, and tabs still open get a 404 from `/changed`, so each of
 their updates costs that request and then a full load. It does not undo the numbers: they, the ids in the messages and the write behind them
@@ -47,7 +48,7 @@ A full load comes instead when:
 - the page shows Done, Epics or an open epic, or `?story=` names a story the board doesn't have;
 - an accepted story stops being one, or the open story is gone;
 - this tab saved something. Opening Epics on a patched board loads it too, as a patch leaves their progress as it was;
-- 15 minutes have passed since the last full load, or the iteration has ended by this computer's clock.
+- 15 minutes have passed since the last full load, by the date or by a clock nobody can set back, or the iteration has ended by the date.
 
 **Drift.** When the 15-minute load comes and nothing was heard around it, the page compares it with the patched board
 (`app/live/board-drift.ts`). If they differ it posts field names and counts, never what a story says, to `/tracker/:id/drift`, which logs
