@@ -61,9 +61,13 @@ export function pressOn(card: HTMLElement, key: string): HTMLButtonElement | nul
 	return button
 }
 
+let letGo = () => {}
+
 export function goTo(card: HTMLElement): void {
+	letGo()
 	focusRinged(card)
 	card.scrollIntoView({ block: 'nearest' })
+	letGo = keepInView(card)
 }
 
 /** The first one in view, where the keyboard starts from nothing. */
@@ -126,7 +130,6 @@ export function useBoardFocus({ isDragging, changing, say, copyNumber }: BoardFo
 	latestPress.current = pressButton
 
 	useEffect(() => {
-		let letGo = () => {}
 		const onFocus = (e: FocusEvent) => {
 			waiting.current = null
 			letGo()
@@ -145,8 +148,6 @@ export function useBoardFocus({ isDragging, changing, say, copyNumber }: BoardFo
 				order: idsIn(el.closest('[data-lane]')),
 				isRinged: isRinged(el),
 			}
-			// Not for the mouse, whose click can focus a story half in view
-			if (focused.current.isRinged) letGo = keepInView(el)
 		}
 		document.addEventListener('focusin', onFocus)
 		return () => {
