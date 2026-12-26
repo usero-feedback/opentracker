@@ -394,6 +394,37 @@ describe('the best match first', () => {
 		expect(found.ok && found.rows.map(r => r.number)).toEqual([2, 1, 5, 4])
 	})
 
+	it('ranks up to 1,000 accepted matches, and lists more than that newest first', async () => {
+		const { id } = await prisma.project.create({ data: { name: 'Many', userId: users.ana.id, pivotalIdsFrom: null } })
+		// The oldest has it in the title, so only ranking brings it to the top
+		const add = (from: number, to: number) =>
+			prisma.story.createMany({
+				data: Array.from({ length: to - from + 1 }, (_, i) => ({
+					projectId: id,
+					number: from + i,
+					title: from + i === 1 ? 'Gecko' : 'Other',
+					description: 'gecko',
+					type: 'bug',
+					state: 'accepted',
+					acceptedAt: day(from + i),
+				})),
+			})
+		const pages = async () => {
+			const paged: number[] = []
+			for (let offset = 0; offset < 1001; offset += 300) {
+				const found = await searchStories(prisma, id, 'gecko includedone:true', who, { limit: 300, offset })
+				if (!found.ok) throw new Error(found.error)
+				paged.push(...found.rows.map(r => r.number))
+			}
+			return paged
+		}
+		const newestFirst = (newest: number, oldest: number) => Array.from({ length: newest - oldest + 1 }, (_, i) => newest - i)
+		await add(1, 1000)
+		expect(await pages()).toEqual([1, ...newestFirst(1000, 2)])
+		await add(1001, 1001)
+		expect(await pages()).toEqual(newestFirst(1001, 1))
+	}, 30_000)
+
 	it('never lists a story without the real _, even with too many to rank by it', async () => {
 		const { id } = await prisma.project.create({ data: { name: 'Wilder', userId: users.ana.id, pivotalIdsFrom: null } })
 		// Over 20 with it in the title and over 20 that only look like it there, of which all but 45 have it below
@@ -530,6 +561,59 @@ describe('when nothing matches', () => {
 		const who = { access: 'owner', userId: users.ana.id } as const
 		const found = await searchStories(prisma, id, 'blocks', who, { limit: 5, nearLimit: 5 })
 		expect(found).toMatchObject({ total: 0, near: { query: 'blocked', total: 1 } })
+	})
+
+	it('shows stories with the whole word before those with it inside another', async () => {
+		const { id } = await prisma.project.create({ data: { name: 'Whole', userId: users.ana.id, pivotalIdsFrom: null } })
+		const titles = ['Update the logo', 'Updated twice', 'Pick a date', 'Validate it', 'Other', 'Date: now']
+		for (const [from, state] of [
+			[1, 'unstarted'],
+			[11, 'accepted'],
+		] as const) {
+			await prisma.story.createMany({
+				data: titles.map((title, i) => ({
+					projectId: id,
+					number: from + i,
+					position: i,
+					title,
+					// Whole, but only here, so after every title
+					description: title === 'Other' ? 'a date' : '',
+					state,
+					type: 'bug',
+					acceptedAt: state === 'accepted' ? day(20 - i) : null,
+				})),
+			})
+		}
+		const who = { access: 'owner', userId: users.ana.id } as const
+		const near = async (query: string, nearLimit: number) => {
+			const found = await searchStories(prisma, id, query, who, { limit: 50, nearLimit })
+			return found.ok ? found.near?.rows.map(r => r.number) : null
+		}
+		expect(await near('dates', 50)).toEqual([3, 6, 1, 2, 4, 5])
+		expect(await near('dates', 2)).toEqual([3, 6])
+		expect(await near('dates state:accepted', 50)).toEqual([13, 16, 11, 12, 14, 15])
+		expect(await near('dates state:accepted', 2)).toEqual([13, 16])
+	})
+
+	it('looks for near words at the start of a title, after a space and after a mark', async () => {
+		const { id } = await prisma.project.create({ data: { name: 'Starts', userId: users.ana.id, pivotalIdsFrom: null } })
+		const story = await prisma.story.create({ data: { projectId: id, number: 1, title: '', state: 'started', type: 'bug' } })
+		const who = { access: 'owner', userId: users.ana.id } as const
+		for (const title of [
+			'Keyboard',
+			'The keyboard',
+			'New (keyboard)',
+			'[Keyboard] new',
+			'A "keyboard"',
+			"'Keyboard'",
+			'on-keyboard',
+			'Mouse/keyboard',
+		]) {
+			await prisma.story.update({ where: { id: story.id }, data: { title } })
+			expect(await searchStories(prisma, id, 'keybord', who, { limit: 5, nearLimit: 5 }), title).toMatchObject({
+				near: { query: 'keyboard' },
+			})
+		}
 	})
 
 	it('counts what else the near search leaves out', async () => {

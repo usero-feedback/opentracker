@@ -37,6 +37,15 @@ export function looseTerms({ root, places }: SearchQuery): TextTerm[] {
 	)
 }
 
+/** Tells the titles that have all these words by themselves, not only inside others: "date" and not "update". */
+export function wholeWords(words: readonly string[]): (title: string) => boolean {
+	const patterns = words.map(word => new RegExp(`(?<![\\p{L}\\p{M}\\p{N}_])${word}(?![\\p{L}\\p{M}\\p{N}_])`, 'u'))
+	return title => {
+		const text = title.normalize('NFC').toLowerCase()
+		return patterns.every(pattern => pattern.test(text))
+	}
+}
+
 /** What a near word starts with too, so the database can leave out most titles. */
 export const firstLetters = (word: string): string => [...word].slice(0, 2).join('')
 
@@ -71,8 +80,8 @@ const plain = (word: string) =>
 		.replace(/[\u0300-\u036f]/g, '')
 		.normalize('NFC')
 
-/** Letters added, dropped, changed or swapped with the next to get from one to the other. */
-export function editsBetween(a: string, b: string): number {
+/** Letters added, dropped, changed or swapped with the next to get from one to the other; `change` is what changing one counts as. */
+export function editsBetween(a: string, b: string, change = 1): number {
 	const [from, to] = [[...a], [...b]]
 	let before: number[] = []
 	let last = [0, ...to.map((_, i) => i + 1)]
@@ -80,7 +89,7 @@ export function editsBetween(a: string, b: string): number {
 		const row = [i]
 		for (let j = 1; j <= to.length; j++) {
 			const isSame = from[i - 1] === to[j - 1]
-			let edits = Math.min(last[j] + 1, row[j - 1] + 1, last[j - 1] + (isSame ? 0 : 1))
+			let edits = Math.min(last[j] + 1, row[j - 1] + 1, last[j - 1] + (isSame ? 0 : change))
 			if (i > 1 && j > 1 && from[i - 1] === to[j - 2] && from[i - 2] === to[j - 1]) edits = Math.min(edits, before[j - 2] + 1)
 			row.push(edits)
 		}
@@ -92,15 +101,19 @@ export function editsBetween(a: string, b: string): number {
 
 const sameLetters = (a: string, b: string) => [...a].sort().join('') === [...b].sort().join('')
 
+const undoubled = (word: string) => word.replace(/(.)\1+/gu, '$1')
+
 /** How many slips make one the other; null when it is likelier another word. */
 function slipsBetween(a: string, b: string): number | null {
 	const [shorter, longer] = [lengthOf(a), lengthOf(b)].sort((x, y) => x - y)
-	const most = shorter >= LONG ? 2 : 1
-	if (shorter < SHORTEST_MISSPELT || longer - shorter > most) return null
+	if (shorter < SHORTEST_MISSPELT || longer - shorter > 2) return null
 	const edits = editsBetween(a, b)
-	if (edits > most) return null
+	const isSameLetters = sameLetters(a, b)
 	// In a shorter word a letter may be missing, extra or swapped with the next, not changed
-	return shorter < LONG && shorter === longer && !sameLetters(a, b) ? null : edits
+	if (edits < 2) return shorter < LONG && shorter === longer && !isSameLetters ? null : edits
+	if (edits > 2 || shorter < LONG || editsBetween(a, b, 3) > 2) return null
+	// Two slips with none changed: one of them a swap, or both a doubled letter. Any other two letters make "conversion" "conversation"
+	return longer - shorter === 1 || isSameLetters || undoubled(a) === undoubled(b) ? edits : null
 }
 
 /** How near a title's word is to the typed one, lower is nearer: accents, then another form, then a slip. Null when it isn't. */

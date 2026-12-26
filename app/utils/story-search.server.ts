@@ -4,7 +4,7 @@ import { openBlocker } from './blockers.server'
 import { seesNames, type BoardAccess } from './board-access'
 import { readChunks } from './id-chunks'
 import { MY_WORK_STATES } from './my-work'
-import { firstLetters, looseTerms, nearSwaps, swapTerms, type Replaced } from './near-words'
+import { firstLetters, looseTerms, nearSwaps, swapTerms, wholeWords, type Replaced } from './near-words'
 import { emailInitials, matchesMember, type Called } from './owners'
 import { emailName } from './person-name'
 import { loadTeam } from './team-names.server'
@@ -81,6 +81,8 @@ const MAX_NEAR_WORDS = 4
 const MAX_SWAPS = 2
 // The newest that share a word's first letters. Comparing them is CPU time, which a Worker has little of
 const MAX_NEAR_TITLES = 1000
+// What a word in a title mostly follows; LIKE has no word boundary
+const BEFORE_WORDS = [' ', '(', '[', '"', "'", '-', '/']
 
 const NOTHING: Where = { id: { in: [] } }
 const ROW = { id: true, number: true, title: true, state: true, position: true } as const
@@ -459,6 +461,8 @@ interface SearchOptions {
 	state?: StoryState
 	limit: number
 	offset?: number
+	/** Titles that go before others with an equally good match */
+	isFirst?: (title: string) => boolean
 }
 
 /** One page of the stories in a project that match a search, for the board, MCP and REST; the caller has checked access. */
@@ -512,7 +516,12 @@ async function findNear(
 	if (query.includeDone) states.push('accepted')
 	if (query.includeClosed) states.push('closed')
 	const like = (term: TextTerm): Where =>
-		holds(likePatterns(firstLetters(term.text)), (contains): Where => ({ title: { contains } }))
+		holds(
+			likePatterns(firstLetters(term.text)),
+			(start): Where => ({
+				OR: [{ title: { startsWith: start } }, ...BEFORE_WORDS.map(before => ({ title: { contains: before + start } }))],
+			}),
+		)
 	const listed: Where[] = [
 		{ projectId, state: state ?? { in: states } },
 		filter ?? {},
@@ -532,7 +541,9 @@ async function findNear(
 	if (replaced.length === 0) return null
 	const searched = swapTerms(query, swapped, replaced)
 	if (searched.length > SEARCH_MAX) return null
-	const found = await findStories(prisma, projectId, parseSearch(searched), who, options)
+	// A guess at "date" is a poor one if all it shows first is "update"
+	const isFirst = wholeWords(replaced.map(swap => swap.searched))
+	const found = await findStories(prisma, projectId, parseSearch(searched), who, { ...options, isFirst })
 	if (!found.ok || found.total === 0) return null
 	const { rows, total, acceptedToo, closedToo } = found
 	return { query: searched, replaced, rows, total, acceptedToo, closedToo }
@@ -545,7 +556,7 @@ async function findStories(
 	projectId: string,
 	query: SearchQuery,
 	who: Searcher,
-	{ filter = {}, state, limit, offset = 0 }: SearchOptions,
+	{ filter = {}, state, limit, offset = 0, isFirst }: SearchOptions,
 ): Promise<Page | { ok: false; error: string }> {
 	if (query.root === null && !query.includeDone)
 		return { ok: true, rows: [], total: 0, named: [], acceptedToo: 0, closedToo: 0, names: null }
@@ -608,13 +619,15 @@ async function findStories(
 			return [id, rank === -1 ? ranks.length : rank]
 		}),
 	)
-	const inBoardOrder = [
+	// Sorting keeps the order of equals
+	const firstOnes = <T extends { title: string }>(stories: T[]): T[] =>
+		isFirst ? [...stories].sort((a, b) => Number(isFirst(b.title)) - Number(isFirst(a.title))) : stories
+	const inBoardOrder = firstOnes([
 		...openRows.filter(s => s.state !== 'unscheduled').sort(compareCurrentOrder),
 		...openRows.filter(s => s.state === 'unscheduled').sort(comparePosition),
-	]
+	])
 	const head = [
 		...rowsOf(leadRows).sort((a, b) => lead.indexOf(a.id) - lead.indexOf(b.id)),
-		// Sorting keeps the order of equals
 		...inBoardOrder.sort((a, b) => (rankOf.get(a.id) ?? 0) - (rankOf.get(b.id) ?? 0)),
 	]
 	// Where each kind starts is known from the counts, so their pages are read together
@@ -630,7 +643,9 @@ async function findStories(
 		const byReach = await Promise.all(
 			[...ranked.map(reach => matchesIn(reach, 'comment')), matches].map(async reach => {
 				const found = shownWhere(settled, reach)
-				return found ? prisma.story.findMany({ where: found, select: ROW, orderBy, take: skip + take }) : []
+				if (!found) return []
+				// All of them when some go first, which can be any
+				return firstOnes(await prisma.story.findMany({ where: found, select: ROW, orderBy, take: isFirst ? total : skip + take }))
 			}),
 		)
 		// A Map keeps the place each story was first found in

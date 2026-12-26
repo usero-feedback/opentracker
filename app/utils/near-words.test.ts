@@ -105,7 +105,9 @@ describe('what is searched instead', () => {
 		['lable', ['Label colours'], 'label'],
 		// Two slips, or a changed letter, only in a long word
 		['notificatoins', ['Notifications'], 'notifications'],
-		['authentification', ['Authentication'], 'authentication'],
+		['acomodation', ['Accommodation'], 'accommodation'],
+		['notifcatoin', ['Notification'], 'notification'],
+		['cofnigurtaion', ['Configuration'], 'configuration'],
 		['definately', ['Definitely later'], 'definitely'],
 		// Another form
 		['blocking', ['Two stories are blocked'], 'blocked'],
@@ -133,6 +135,10 @@ describe('what is searched instead', () => {
 		['card', 'Cart page'],
 		['import', 'Export everything'],
 		['order', 'Border colour'],
+		['production', 'Protection from bots'],
+		['conversion', 'Conversation view'],
+		['transaction', 'Translation of emails'],
+		['reversed', 'Reserved seats'],
 		['bloker', 'Broken link'],
 		// Too far for a word this short
 		['bloker', 'Blocked by the bank'],
