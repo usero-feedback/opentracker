@@ -1,5 +1,6 @@
 import { closestCorners, KeyboardCode, type CollisionDetection, type KeyboardCoordinateGetter, type Over } from '@dnd-kit/core'
 import { useEffect, useRef } from 'react'
+import { isComposing, isPlainKey, keyOf } from '~/hooks/use-keyboard-shortcut'
 
 export interface DropCard {
 	id: string
@@ -45,7 +46,20 @@ let pointerLast = false
 /** The mouse or a finger was used last, so a Space is meant to scroll and the focus is not ours to move. */
 export const usedPointerLast = () => pointerLast
 
-/** The ring says the keys act here. Someone who only clicked gets none, whatever they press next. */
+let movedByKey = false
+
+/** What moves or gives back the focus. Not Shift or Cmd by themselves, nor Cmd+Tab, which leaves the window. */
+function movesFocus(e: KeyboardEvent): boolean {
+	if (isComposing(e)) return false
+	if (e.key === 'Tab') return !e.metaKey && !e.ctrlKey
+	if (['Enter', 'Escape', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'].includes(e.key)) return true
+	return isPlainKey(e) && ['j', 'k'].includes(keyOf(e))
+}
+
+/** The last step anywhere was a key, with no press of the mouse since. */
+export const cameByKey = () => movedByKey
+
+/** The ring says the keys act here. It is only for someone who came by key: a stray one after a click must do nothing. */
 export const isRinged = (el: HTMLElement) => el.hasAttribute('data-ringed')
 
 /** Puts it on what has the focus, until that moves on. */
@@ -55,17 +69,17 @@ export function ring(el: HTMLElement): void {
 	el.addEventListener('blur', () => el.removeAttribute('data-ringed'), { once: true })
 }
 
-/** Safari draws no ring on what a script focuses after a click, and without it nobody knows where a key will land. */
 export function focusRinged(el: HTMLElement): void {
 	ring(el)
 	el.focus({ preventScroll: true })
 	if (document.activeElement !== el) el.removeAttribute('data-ringed')
 }
 
-/** Focuses a card, with the ring for someone using the keyboard. */
+/** Focuses a card, with the ring for someone who came by key. */
 export function focusCard(card: HTMLElement | null | undefined): void {
-	if (pointerLast) card?.focus({ preventScroll: true })
-	else if (card) focusRinged(card)
+	if (!card) return
+	if (movedByKey) focusRinged(card)
+	else card.focus({ preventScroll: true })
 }
 
 /** Picks up a card as Space on it would, however that was asked for. */
@@ -79,8 +93,10 @@ export function useKeyboardDragCancel(moving: boolean) {
 	useEffect(() => {
 		const onPointer = () => {
 			pointerLast = true
+			movedByKey = false
 		}
 		const onKey = (event: KeyboardEvent) => {
+			if (event.isTrusted && movesFocus(event)) movedByKey = true
 			// Not the Escape sent below, which no one pressed
 			if (event.isTrusted && event.code !== KeyboardCode.Space) pointerLast = false
 		}
@@ -111,7 +127,7 @@ export function refocusMoved(find: () => HTMLElement | null | undefined, onDialo
 	requestAnimationFrame(() => {
 		const el = document.activeElement === document.body ? find() : null
 		if (el) {
-			focusRinged(el)
+			focusCard(el)
 			el.scrollIntoView({ block: 'nearest' })
 		} else if (document.activeElement?.closest('[role="dialog"]')) onDialog?.()
 	})

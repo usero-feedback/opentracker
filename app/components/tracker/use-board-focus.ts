@@ -1,7 +1,7 @@
 import { useEffect, useLayoutEffect, useRef } from 'react'
 import { singleKeysOn } from '~/hooks/use-single-keys'
 import { isCommand } from '~/utils/platform'
-import { focusRinged, isRinged, ring } from './keyboard-drag'
+import { cameByKey, focusCard, focusRinged, isRinged, ring } from './keyboard-drag'
 import { buttonKeyOf, hasMoved, neighbour, stepFrom, stepOf, type Step, type Stop } from './board-steps'
 
 // Long enough to see where the ring went, and that a second press would not be for the story it was meant for
@@ -67,15 +67,15 @@ let letGo = () => {}
 // Moved by the board, not by the person
 let isOurs = false
 
-function focusOurs(card: HTMLElement): void {
+function focusOurs(card: HTMLElement, focus = focusRinged): void {
 	isOurs = true
-	focusRinged(card)
+	focus(card)
 	isOurs = false
 }
 
 export function goTo(card: HTMLElement): void {
 	letGo()
-	focusOurs(card)
+	focusOurs(card, focusCard)
 	card.scrollIntoView({ block: 'nearest' })
 	letGo = keepInView(card)
 }
@@ -157,9 +157,10 @@ export function useBoardFocus({ isDragging, changing, say, copyNumber }: BoardFo
 				return
 			}
 			lost.current = null
-			// Tab, or a script after a key, or React after moving the card it was on
-			const isBack = focused.current?.id === id && focused.current.isRinged
-			if (isBack || el.matches(':focus-visible')) ring(el)
+			// Back on the same story, as with its window or after React moved its card, it keeps what it had. Never the browser's
+			// own :focus-visible, which says yes after typing in a field and a click
+			const was = focused.current
+			if (was?.id === id ? was.isRinged : !isOurs && cameByKey()) ring(el)
 			focused.current = {
 				id,
 				el,

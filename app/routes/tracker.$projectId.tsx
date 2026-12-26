@@ -1140,11 +1140,19 @@ function Board() {
 	// Velocity report view state
 	const [showVelocityView, setShowVelocityView] = useState(false)
 
+	// A dialog opened mid-move or by key from a story gives the focus back to nothing by itself
+	const behindDialog = useRef<string | null>(null)
+	const rememberStory = () => {
+		const at = document.activeElement
+		if (at instanceof HTMLElement && at.dataset.stop && isRinged(at)) behindDialog.current = at.dataset.stop
+	}
 	// Pivotal's keys: a adds a story, / searches, ? lists them all
 	useKeyboardShortcut(
 		'a',
 		useCallback(() => {
-			if (!readOnly) setAddStoryTo({ column: 'icebox', title: '' })
+			if (readOnly) return
+			rememberStory()
+			setAddStoryTo({ column: 'icebox', title: '' })
 		}, [readOnly]),
 	)
 	const [showShortcuts, setShowShortcuts] = useState(false)
@@ -1159,7 +1167,10 @@ function Board() {
 	}
 	useKeyboardShortcut(
 		'?',
-		useCallback(() => setShowShortcuts(true), []),
+		useCallback(() => {
+			rememberStory()
+			setShowShortcuts(true)
+		}, []),
 	)
 	const searchRef = useRef<HTMLInputElement>(null)
 	useKeyboardShortcut(
@@ -1600,8 +1611,6 @@ function Board() {
 				() => (behindDialog.current = storyId),
 			)
 	}
-	// A dialog opened mid-move gives the focus back to nothing, as the card was hidden then
-	const behindDialog = useRef<string | null>(null)
 	const focusBehindDialog = (event: Event) => {
 		const card = behindDialog.current === null ? null : cardOf(behindDialog.current)
 		behindDialog.current = null
