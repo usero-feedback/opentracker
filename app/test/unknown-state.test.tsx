@@ -59,7 +59,7 @@ describe('a story in a state this version does not know', () => {
 
 	it('draws as a search result and as a blocker', () => {
 		const row = { id: 'parked', number: 1, title: 'From later', state: later }
-		const answer = { query: '#1', rows: [row], total: 1, named: ['parked'], acceptedToo: 0, closedToo: 0 }
+		const answer = { query: '#1', rows: [row], total: 1, named: ['parked'], acceptedToo: 0, closedToo: 0, near: null }
 		const nothing = () => undefined
 		const results = renderToStaticMarkup(
 			<SearchResults
