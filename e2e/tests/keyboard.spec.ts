@@ -361,6 +361,17 @@ test.describe('Action keys', () => {
 		await expect(page.getByRole('dialog')).toHaveCount(0)
 	})
 
+	test('a button pressed with the mouse moves no focus and draws no ring', async ({ page }) => {
+		await setup(page)
+		await button(page, 'Reminder', 'Start story').click()
+		await expect(button(page, 'Reminder', 'Finish story')).toBeEnabled()
+		await button(page, 'Refund', 'Accept story').click()
+		await expect(card(page, 'Refund')).toHaveCount(0)
+		await page.waitForTimeout(300)
+		expect(await ringed(page)).toEqual([])
+		await expect(page.getByText('is no longer here')).toHaveCount(0)
+	})
+
 	test('starting a story from further down sends it up, and the keys go on from where it was', async ({ page }) => {
 		const { create } = await setup(page)
 		await create('Expiry', { state: 'unstarted', points: 4 })

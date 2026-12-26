@@ -241,9 +241,15 @@ export function useBoardFocus({ isDragging, changing, say, copyNumber }: BoardFo
 			focused.current = null
 			return
 		}
+		// Only clicked: in Safari a click on a story's button focuses the story, and that is no reason to go anywhere
+		if (isLeft && !was.isRinged) {
+			focused.current = null
+			lost.current = was
+			return
+		}
 		const card = isLeft ? cardOf(was.id) : was.el
 		const order = idsIn((card ?? was.el).closest('[data-lane]'))
-		if (isNew.includes(was.id) && hasMoved(was.order, order, was.id)) {
+		if (was.isRinged && isNew.includes(was.id) && hasMoved(was.order, order, was.id)) {
 			// Moved from here, so on to the next one
 			const next = neighbour(was.order, was.id, id => cardOf(id) !== null)
 			const to = next === null ? card : cardOf(next)
@@ -253,7 +259,7 @@ export function useBoardFocus({ isDragging, changing, say, copyNumber }: BoardFo
 			focused.current = { ...was, order }
 			return
 		}
-		if (card) return was.isRinged ? focusRinged(card) : card.focus({ preventScroll: true })
+		if (card) return focusRinged(card)
 		focused.current = null
 		lost.current = was
 		latest.current.say(`${was.title} is no longer here`)
