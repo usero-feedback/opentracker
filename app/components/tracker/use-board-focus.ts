@@ -214,8 +214,20 @@ export function useBoardFocus({ isDragging, changing, say, copyNumber }: BoardFo
 			if (step && (move(step) || onStory)) e.preventDefault()
 			if (focused.current) focused.current.isRinged = isRinged(focused.current.el)
 		}
+		// What was pressed came to nothing if they go on; only typing a reason to reject is still part of it
+		const forget = (e: Event) => {
+			const isReason = e.target instanceof Element && e.target.closest('[aria-label="Reason for rejecting"]') !== null
+			if (e instanceof KeyboardEvent && isReason && e.key !== 'Escape') return
+			pressed.current = null
+		}
+		window.addEventListener('keydown', forget, true)
+		window.addEventListener('pointerdown', forget, true)
 		window.addEventListener('keydown', onKeyDown)
-		return () => window.removeEventListener('keydown', onKeyDown)
+		return () => {
+			window.removeEventListener('keydown', forget, true)
+			window.removeEventListener('pointerdown', forget, true)
+			window.removeEventListener('keydown', onKeyDown)
+		}
 	}, [])
 
 	// After every change to the board, before it is painted

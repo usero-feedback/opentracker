@@ -22,13 +22,13 @@ export const loader = async ({ request, context }: LoaderFunctionArgs): Promise<
 	return user ? memberships.map(m => m.project) : []
 }
 
-// Without them the list only lacks projects; thrown, it would replace the board with the error page
-export const clientLoader = async ({ request, serverLoader }: ClientLoaderFunctionArgs): Promise<ProjectName[]> => {
+// null when they did not load, so the next opening asks again; thrown, it would replace the board with the error page
+export const clientLoader = async ({ request, serverLoader }: ClientLoaderFunctionArgs): Promise<ProjectName[] | null> => {
 	try {
 		return await serverLoader<typeof loader>()
 	} catch (error) {
 		if (request.signal.aborted) throw error
-		return []
+		return null
 	}
 }
 

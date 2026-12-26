@@ -207,10 +207,11 @@ test.describe('Moving around', () => {
 		expect(await ringed(page)).toEqual([])
 		await page.keyboard.press('ArrowDown')
 		await expect(card(page, 'Receipt')).not.toBeFocused()
-		// The ring has come up, so the next one moves
-		if ((await ringed(page)).length === 0) return
-		await page.keyboard.press('ArrowDown')
+		// Once a key has moved the focus, the arrows do too
+		await page.keyboard.press('j')
 		await expectOn(page, 'Receipt')
+		await page.keyboard.press('ArrowDown')
+		await expectOn(page, 'Reminder')
 	})
 
 	test('the focus stays on its story while others change the board', async ({ page }) => {
@@ -432,6 +433,30 @@ test.describe('Action keys', () => {
 		await page.keyboard.press('s')
 		await expect(button(page, 'Refund', 'Finish story')).toBeVisible()
 		expect(sent).toEqual(['transition reject', 'transition restart'])
+	})
+
+	test('a reject is announced once it is sent, and never for what is done instead', async ({ page }) => {
+		const { create } = await setup(page)
+		await create('Coupon', { state: 'delivered', points: 1 })
+		await expect(card(page, 'Coupon')).toBeVisible()
+		const announced = page.getByText(/^Reject story: /)
+		await card(page, 'Refund').focus()
+		await page.keyboard.press('ArrowDown')
+		await page.keyboard.press('k')
+		await expectOn(page, 'Refund')
+		await page.keyboard.press('r')
+		await page.keyboard.press('Escape')
+		await button(page, 'Refund', 'Accept story').click()
+		await expect(card(page, 'Refund')).toHaveCount(0)
+		await expect(announced).toHaveCount(0)
+
+		await card(page, 'Coupon').focus()
+		await page.keyboard.press('Shift')
+		await page.keyboard.press('r')
+		await page.keyboard.type('Expired')
+		await page.keyboard.press('Enter')
+		await expect(button(page, 'Coupon', 'Restart story')).toBeVisible()
+		await expect(page.getByText('Reject story: Coupon')).toBeAttached()
 	})
 
 	test('a key acts once, on a story that shows the focus, and never while typing', async ({ page }) => {
@@ -873,6 +898,11 @@ test.describe('Cmd+K', () => {
 		await open(page)
 		await expect(option(page, 'All searches')).toBeVisible()
 		await expect(projects).toHaveCount(0)
+		// The next time it asks again
+		await page.unroute('**/tracker/names.data*')
+		await page.keyboard.press('Escape')
+		await open(page)
+		await expect(projects).toHaveCount(2)
 		const guest = await browser.newPage()
 		try {
 			const res = await guest.request.get('/tracker/names.data')

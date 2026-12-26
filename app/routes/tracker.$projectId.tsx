@@ -1224,7 +1224,7 @@ function Board() {
 	const [isListOpen, setListOpen] = useState(false)
 	// The story the box was opened from, which the actions in its list are for
 	const [aimedId, setAimedId] = useState<string | null>(null)
-	const projectNames = useFetcher<ProjectName[]>()
+	const projectNames = useFetcher<ProjectName[] | null>()
 	const navigate = useNavigate()
 	const currentNumbers = useMemo(
 		() => new Set(iterations.flatMap(i => (i.isCurrent ? i.stories.map(s => s.number) : []))),
