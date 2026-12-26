@@ -2,7 +2,7 @@ import { Component } from 'react'
 
 type Held = { field: Element; top: number } | null
 
-export function scrollerOf(el: Element): Element | null {
+function scrollerOf(el: Element): Element | null {
 	for (let at = el.parentElement; at; at = at.parentElement) {
 		const { overflowY } = getComputedStyle(at)
 		if (overflowY === 'auto' || overflowY === 'scroll') return at

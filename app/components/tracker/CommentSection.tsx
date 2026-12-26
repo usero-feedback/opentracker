@@ -9,7 +9,6 @@ import { nameTooltip } from '~/utils/person-name'
 import { afterSending, clearDraft, readDraft, writeDraft } from '~/utils/story-drafts'
 import { useBoardPeople, useBoardViewer } from './BoardAccess'
 import { HoldTyping } from './HoldTyping'
-import { HoldView } from './HoldView'
 import { useKeptFocus } from './open-fields'
 import { useCommentFetcher } from './use-comment-fetcher'
 import { useComments } from './use-comments'
@@ -118,12 +117,10 @@ export function CommentSection({ storyId, state: storyState, comments: initialCo
 	}
 
 	const displayCount = comments?.length ?? commentCount
-	const section = useRef<HTMLDivElement>(null)
 
 	return (
-		<div ref={section} className='px-3 py-3 border-t border-slate-700'>
+		<div className='px-3 py-3 border-t border-slate-700'>
 			<HoldTyping />
-			<HoldView above={section} />
 			{/* Section Header */}
 			<button
 				type='button'

@@ -244,30 +244,6 @@ test.describe('Back', () => {
 		await expect(story(page, 'Filler 39')).toBeInViewport()
 	})
 
-	test('comments that come late leave the stories someone has scrolled on to where they are', async ({ page }) => {
-		const { projectId, create } = await setup(page)
-		await create('Top')
-		for (let i = 0; i < 40; i++) await create(`Filler ${i}`)
-		let release = () => {}
-		const held = new Promise<void>(resolve => (release = resolve))
-		await page.route(/\/comments\.data/, async route => {
-			await held
-			await route.continue()
-		})
-		await openBoard(page, projectId)
-		await story(page, 'Top').click()
-		await expect(page.getByText('Loading comments...')).toBeVisible()
-		const last = story(page, 'Filler 39')
-		const scroller = page.locator('.overflow-y-auto').filter({ has: page.locator('[data-column="icebox-column"]') })
-		await scroller.evaluate(el => el.scrollTo(0, el.scrollHeight))
-		await expect(last).toBeInViewport()
-		const before = await last.boundingBox()
-		release()
-		await expect(page.getByText('No comments yet')).toBeAttached()
-		await page.waitForTimeout(300)
-		expect(Math.abs(((await last.boundingBox())?.y ?? 0) - (before?.y ?? -999))).toBeLessThanOrEqual(1)
-	})
-
 	test('from a story opened in My work goes back to My work, and a reload keeps both', async ({ page }) => {
 		const { projectId, create } = await setup(page)
 		await create('Mine', { state: 'started' })
