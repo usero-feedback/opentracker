@@ -154,7 +154,18 @@ describe(`random changes, SEED=${SEED}`, () => {
 			const patched = new Set<string>()
 			const deck = shuffled(world.kinds)
 
-			for (let i = 0; i < CHANGES; i++) {
+			const writers = MCP_TOOLS.filter(t => !t.readOnly).map(t => `MCP ${t.name}`)
+			const needed = [...world.kinds, ...writers, ...ACTION_INTENTS.map(intent => `board ${intent}`)]
+			const bulk =
+				/setVelocity|setPublic|epic|update_project|create_project|private or public|member|settings|import|taken back|accepted story (deleted|moved)|one position/i
+			const missing = () => ({
+				'never went through': needed.filter(kind => !landed.has(kind)),
+				'only ever reloaded': world.kinds.filter(kind => !bulk.test(kind) && !patched.has(kind)),
+			})
+			// Some kinds need a story that is accepted or closed, and there may be none each time their turn comes
+			const isShort = () => CHANGES >= 200 && Object.values(missing()).some(kinds => kinds.length > 0)
+
+			for (let i = 0; i < CHANGES || (isShort() && i < 3 * CHANGES); i++) {
 				// A private board shows a visitor nothing, so it doesn't stay one for long
 				const isPrivate = boards.some(b => b.shown === null)
 				const kind = isPrivate && world.chance(0.5) ? 'board setPublic' : deck.next().value
@@ -208,19 +219,7 @@ describe(`random changes, SEED=${SEED}`, () => {
 				}
 			}
 
-			if (CHANGES < 200) return
-			const writers = MCP_TOOLS.filter(t => !t.readOnly).map(t => `MCP ${t.name}`)
-			const needed = [...world.kinds, ...writers, ...ACTION_INTENTS.map(intent => `board ${intent}`)]
-			expect(
-				needed.filter(kind => !landed.has(kind)),
-				'kinds of change that never went through',
-			).toEqual([])
-			const bulk =
-				/setVelocity|setPublic|epic|update_project|create_project|private or public|member|settings|import|taken back|accepted story (deleted|moved)|one position/i
-			expect(
-				world.kinds.filter(kind => !bulk.test(kind) && !patched.has(kind)),
-				'kinds that only ever reloaded',
-			).toEqual([])
+			if (isShort()) expect(missing(), 'kinds of change').toEqual({ 'never went through': [], 'only ever reloaded': [] })
 		},
 	)
 
