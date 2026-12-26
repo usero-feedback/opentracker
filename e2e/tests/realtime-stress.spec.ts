@@ -1,6 +1,6 @@
 import { test, expect, type Locator, type Page } from '@playwright/test'
 import { z } from 'zod'
-import { boardActionSaved, createProject, isBoardLoad, signupFreshUser, waitForHydration } from '../utils/fixtures'
+import { boardActionSaved, createProject, isBoardLoad, patchBoards, signupFreshUser, waitForHydration } from '../utils/fixtures'
 
 // Regressions from the multi-user stress run (docs/pm/tasks/realtime-stress.md)
 
@@ -49,7 +49,12 @@ async function setup(page: Page, name: string): Promise<{ projectId: string; key
 	return { projectId, key: await createApiKey(page) }
 }
 
-test.describe('Realtime with several boards and agents', () => {
+// The same whether a board loads everything again or only the stories that changed: app/live/patching.ts
+const realtime = (isPatching: boolean) => () => {
+	test.beforeEach(async ({ context }) => {
+		if (isPatching) await patchBoards(context)
+	})
+
 	test('a title being typed survives an agent finishing the story, which moves it to another iteration', async ({ page }) => {
 		const { projectId, key } = await setup(page, 'Typing')
 		// Velocity 10: five 2-point stories fill this iteration, so the target starts in the next one
@@ -198,6 +203,7 @@ test.describe('Realtime with several boards and agents', () => {
 		}
 		await setPublic(true)
 		const context = await browser.newContext({ baseURL: test.info().project.use.baseURL })
+		if (isPatching) await patchBoards(context)
 		try {
 			const guest = await context.newPage()
 			await openBoard(guest, projectId)
@@ -227,4 +233,7 @@ test.describe('Realtime with several boards and agents', () => {
 		await page.waitForTimeout(1_000)
 		expect(reloads).toBe(0)
 	})
-})
+}
+
+test.describe('Realtime with several boards and agents', realtime(false))
+test.describe('Realtime with several boards and agents, patched', realtime(true))

@@ -1,5 +1,6 @@
-import { expect, type Locator, type Page, type Request } from '@playwright/test'
+import { expect, type BrowserContext, type Locator, type Page, type Request } from '@playwright/test'
 import { z } from 'zod'
+import { PATCH_FLAG } from '../../app/live/patching'
 
 // Shared account, created by global-setup. It accumulates projects across runs, so use
 // signupFreshUser() for anything that needs a clean slate.
@@ -23,6 +24,10 @@ const isPageLoad = (r: Request): boolean => r.method() === 'GET' && r.url().incl
 
 // The same, leaving out a reload of just the session
 export const isBoardLoad = (r: Request): boolean => isPageLoad(r) && new URL(r.url()).searchParams.get('_routes') !== 'root'
+
+// Boards opened from here on fetch only what others changed. Works on a dev server alone: app/live/patching.ts
+export const patchBoards = (context: BrowserContext): Promise<void> =>
+	context.addInitScript(flag => void Reflect.set(window, flag, true), PATCH_FLAG)
 
 // Where to click a card to open it: the middle of an unestimated icebox card is its buttons
 export const ON_TITLE = { position: { x: 70, y: 16 } }

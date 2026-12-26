@@ -8,6 +8,7 @@ import {
 	isBoardLoad,
 	isCommentsLoad,
 	ON_TITLE,
+	patchBoards,
 	signupFreshUser,
 	waitForHydration,
 } from '../utils/fixtures'
@@ -88,13 +89,74 @@ async function muteLiveSocket(page: Page): Promise<void> {
 	await page.routeWebSocket(/\/live$/, () => {})
 }
 
-async function signedOutPage(browser: Browser) {
+async function signedOutPage(browser: Browser, { isPatching = false } = {}) {
 	const context = await browser.newContext({ baseURL: test.info().project.use.baseURL })
+	if (isPatching) await patchBoards(context)
 	return { page: await context.newPage(), close: () => context.close() }
 }
 
-test.describe('Live board', () => {
-	// Boards still reload in full, so nothing on screen would show it if the numbers stopped working
+interface Loads {
+	/** The stories each /changed asked for */
+	changed: string[][]
+	full: number
+	descriptions: number
+}
+
+// What a board asks the server for from here on
+function watchLoads(page: Page, projectId: string): Loads {
+	const loads: Loads = { changed: [], full: 0, descriptions: 0 }
+	page.on('request', request => {
+		const { pathname, searchParams } = new URL(request.url())
+		if (request.method() !== 'GET') return
+		if (pathname === `/tracker/${projectId}/changed.data`) loads.changed.push(searchParams.getAll('id'))
+		if (pathname === `/tracker/${projectId}.data`) loads.full++
+		if (pathname === `/tracker/${projectId}/descriptions`) loads.descriptions++
+	})
+	return loads
+}
+
+// Long enough for anything still owed to be asked for
+const settle = (page: Page) => page.waitForTimeout(1_200)
+
+// A live socket whose messages can be lost and whose line can be cut
+async function shakySocket(page: Page) {
+	const line = { isLosing: false, isDown: false, lost: 0, cut: () => {} }
+	await page.routeWebSocket(/\/live$/, ws => {
+		if (line.isDown) return void ws.close()
+		const server = ws.connectToServer()
+		server.onMessage(message => {
+			if (line.isLosing && message !== 'pong') line.lost++
+			else ws.send(message)
+		})
+		line.cut = () => {
+			void server.close()
+			void ws.close()
+		}
+	})
+	return line
+}
+
+// A save from somewhere else that has no MCP tool
+async function saveElsewhere(page: Page, projectId: string, save: Record<string, unknown>): Promise<void> {
+	const saved = await page.request.post(`/tracker/${projectId}`, { form: { json: JSON.stringify(save) } })
+	expect(saved.ok()).toBe(true)
+}
+
+async function setHidden(page: Page, hidden: boolean): Promise<void> {
+	await page.evaluate(value => {
+		Object.defineProperty(document, 'hidden', { value, configurable: true })
+		Object.defineProperty(document, 'visibilityState', { value: value ? 'hidden' : 'visible', configurable: true })
+		document.dispatchEvent(new Event('visibilitychange'))
+	}, hidden)
+}
+
+// The same whether a board loads everything again or only the stories that changed: app/live/patching.ts
+const liveBoard = (isPatching: boolean) => () => {
+	test.beforeEach(async ({ context }) => {
+		if (isPatching) await patchBoards(context)
+	})
+
+	// Nothing on a board that reloads in full would show it if the numbers stopped working
 	test('every change has the next number and names its stories, and /changed answers with those alone', async ({ page }) => {
 		await signupFreshUser(page)
 		const projectId = await createProject(page, `Numbered ${Date.now()}`)
@@ -137,7 +199,7 @@ test.describe('Live board', () => {
 		const key = await createApiKey(page)
 
 		const other = await page.context().newPage()
-		const guest = await signedOutPage(browser)
+		const guest = await signedOutPage(browser, { isPatching })
 		const sentToGuest: Promise<string>[] = []
 		guest.page.on('response', r => {
 			if (r.url().includes('.data')) sentToGuest.push(r.text().catch(() => ''))
@@ -559,5 +621,324 @@ test.describe('Live board', () => {
 		} finally {
 			await guest.close()
 		}
+	})
+}
+
+test.describe('Live board', liveBoard(false))
+test.describe('Live board, patched', liveBoard(true))
+
+test('a board never asks for what changed alone while that is turned off', async ({ page }) => {
+	await signupFreshUser(page)
+	const projectId = await createProject(page, `Not patched ${Date.now()}`)
+	const key = await createApiKey(page)
+	await openBoard(page, projectId)
+	const loads = watchLoads(page, projectId)
+	await mcp(page, key, 'create_story', { projectId, title: 'Filed elsewhere' })
+	await expect(story(page, 'Filed elsewhere')).toBeVisible({ timeout: 5_000 })
+	await settle(page)
+	expect(loads).toMatchObject({ changed: [], full: 1 })
+})
+
+test.describe('A patched board', () => {
+	const setup = async (page: Page, name: string) => {
+		await patchBoards(page.context())
+		await signupFreshUser(page)
+		const projectId = await createProject(page, `${name} ${Date.now()}`)
+		return { projectId, key: await createApiKey(page) }
+	}
+
+	test('asks for only the story someone else changed, with its description, and shows it', async ({ page }) => {
+		const { projectId, key } = await setup(page, 'One story')
+		await mcp(page, key, 'create_story', { projectId, title: 'Left alone' })
+		const id = await mcp(page, key, 'create_story', { projectId, title: 'Before', description: 'Old words' })
+		await openBoard(page, projectId)
+		await settle(page)
+		const loads = watchLoads(page, projectId)
+
+		await mcp(page, key, 'update_story', { projectId, storyId: id, title: 'After', description: 'New words', state: 'started' })
+		await expect(page.locator('[data-column="current-column"]').getByRole('button', { name: 'Story: After' })).toBeVisible({
+			timeout: 5_000,
+		})
+		await expect(story(page, 'Before')).toHaveCount(0)
+		await expect(story(page, 'Left alone')).toBeVisible()
+		await settle(page)
+		expect(loads).toEqual({ changed: [[id]], full: 0, descriptions: 0 })
+		await story(page, 'After').click(ON_TITLE)
+		await expect(page.getByText('New words')).toBeVisible()
+		expect(loads.descriptions).toBe(0)
+		await expectNotReloaded(page)
+	})
+
+	test('loads in full once a lost message shows as a gap, and has both changes', async ({ page }) => {
+		const { projectId, key } = await setup(page, 'Lost message')
+		const line = await shakySocket(page)
+		await openBoard(page, projectId)
+		const loads = watchLoads(page, projectId)
+		line.isLosing = true
+		await mcp(page, key, 'create_story', { projectId, title: 'Never heard of' })
+		await expect.poll(() => line.lost).toBe(1)
+		line.isLosing = false
+		await settle(page)
+		await expect(story(page, 'Never heard of')).toHaveCount(0)
+
+		await mcp(page, key, 'create_story', { projectId, title: 'Heard of' })
+		await expect(story(page, 'Heard of')).toBeVisible({ timeout: 5_000 })
+		await expect(story(page, 'Never heard of')).toBeVisible()
+		await settle(page)
+		expect(loads).toMatchObject({ changed: [], full: 1 })
+	})
+
+	test('loads in full when its socket comes back, then goes on with single stories', async ({ page }) => {
+		const { projectId, key } = await setup(page, 'Reconnect')
+		const line = await shakySocket(page)
+		await openBoard(page, projectId)
+		const loads = watchLoads(page, projectId)
+		line.isDown = true
+		line.cut()
+		await mcp(page, key, 'create_story', { projectId, title: 'While it was down' })
+		line.isDown = false
+		await expect(story(page, 'While it was down')).toBeVisible({ timeout: 15_000 })
+		await settle(page)
+		expect(loads.changed).toEqual([])
+		expect(loads.full).toBeGreaterThan(0)
+
+		const { full } = loads
+		const id = await mcp(page, key, 'create_story', { projectId, title: 'Once it was back' })
+		await expect(story(page, 'Once it was back')).toBeVisible({ timeout: 5_000 })
+		await settle(page)
+		expect(loads).toMatchObject({ changed: [[id]], full })
+	})
+
+	const failures: Array<[string, (route: Route) => Promise<void>]> = [
+		['a server error', route => route.fulfill({ status: 500, body: 'No' })],
+		['a missing page, as from an older server', route => route.fulfill({ status: 404, body: 'Not found' })],
+		['no answer', route => route.abort()],
+		['a page of HTML', route => route.fulfill({ status: 200, contentType: 'text/html', body: '<!DOCTYPE html><p>Sign in' })],
+		[
+			'an answer about no story',
+			async route => {
+				const url = new URL(route.request().url())
+				url.searchParams.delete('id')
+				await route.fulfill({ response: await route.fetch({ url: url.href }) })
+			},
+		],
+	]
+	for (const [what, answer] of failures)
+		test(`loads in full when asking what changed gets ${what}`, async ({ page }) => {
+			const { projectId, key } = await setup(page, 'Failed')
+			await openBoard(page, projectId)
+			const loads = watchLoads(page, projectId)
+			await page.route(/\/changed\.data/, answer)
+			const id = await mcp(page, key, 'create_story', { projectId, title: 'Shown anyway' })
+			await expect(story(page, 'Shown anyway')).toBeVisible({ timeout: 10_000 })
+			await settle(page)
+			expect(loads).toMatchObject({ changed: [[id]], full: 1 })
+			await expect(page.locator('li[data-state="open"]')).toHaveCount(0)
+		})
+
+	test('says so when the open story is deleted elsewhere', async ({ page }) => {
+		const { projectId, key } = await setup(page, 'Deleted')
+		const id = await mcp(page, key, 'create_story', { projectId, title: 'Going' })
+		await openBoard(page, projectId)
+		await story(page, 'Going').click(ON_TITLE)
+		await expect(page.getByText('No comments yet')).toBeVisible()
+		const loads = watchLoads(page, projectId)
+		await saveElsewhere(page, projectId, { type: 'delete', storyId: id })
+		await expect(page.getByText('TR-1 was deleted or moved to another project.')).toBeVisible({ timeout: 5_000 })
+		await expect(story(page, 'Going')).toHaveCount(0)
+		expect(loads.full).toBe(1)
+	})
+
+	test('follows a story that is closed, reopened, accepted and taken back', async ({ page }) => {
+		const { projectId, key } = await setup(page, 'There and back')
+		const id = await mcp(page, key, 'create_story', {
+			projectId,
+			title: 'Traveller',
+			type: 'feature',
+			points: 2,
+			state: 'started',
+		})
+		await openBoard(page, projectId)
+		const loads = watchLoads(page, projectId)
+		const done = page.getByRole('button', { name: /^Done/ }).first()
+		const inColumn = (column: string) =>
+			page.locator(`[data-column="${column}-column"]`).getByRole('button', { name: 'Story: Traveller' })
+		const set = (state: string) => mcp(page, key, 'update_story', { projectId, storyId: id, state })
+
+		await set('closed')
+		await expect(story(page, 'Traveller')).toHaveCount(0, { timeout: 5_000 })
+		await set('unscheduled')
+		await expect(inColumn('icebox')).toBeVisible({ timeout: 5_000 })
+		await set('accepted')
+		await expect(inColumn('icebox')).toHaveCount(0, { timeout: 5_000 })
+		await expect(done).toContainText('1')
+		await settle(page)
+		expect(loads).toMatchObject({ changed: [[id], [id], [id]], full: 0 })
+
+		// Velocity and Done stop counting it, so this is more than one story
+		await set('started')
+		await expect(inColumn('current')).toBeVisible({ timeout: 5_000 })
+		await expect(done).not.toContainText('1')
+		await settle(page)
+		expect(loads).toMatchObject({ changed: [[id], [id], [id]], full: 1 })
+	})
+
+	test('asks once, for everything it heard while hidden', async ({ page }) => {
+		const { projectId, key } = await setup(page, 'Hidden')
+		await openBoard(page, projectId)
+		const loads = watchLoads(page, projectId)
+		await setHidden(page, true)
+		const first = await mcp(page, key, 'create_story', { projectId, title: 'First while hidden' })
+		const second = await mcp(page, key, 'create_story', { projectId, title: 'Second while hidden' })
+		await settle(page)
+		expect(loads).toMatchObject({ changed: [], full: 0 })
+		await setHidden(page, false)
+		await expect(story(page, 'First while hidden')).toBeVisible({ timeout: 5_000 })
+		await expect(story(page, 'Second while hidden')).toBeVisible()
+		await settle(page)
+		expect(loads).toMatchObject({ changed: [[first, second]], full: 0 })
+	})
+
+	test('waits for a drag to end, whether it is cancelled or dropped', async ({ page }) => {
+		const { projectId, key } = await setup(page, 'Dragging')
+		for (const title of ['Upper', 'Lower']) await mcp(page, key, 'create_story', { projectId, title })
+		await openBoard(page, projectId)
+		const loads = watchLoads(page, projectId)
+		const said = page.locator('[id^="DndLiveRegion"]')
+		const pickUp = async () => {
+			await story(page, 'Upper').focus()
+			await page.keyboard.press('Shift')
+			await page.keyboard.press('Space')
+			await expect(said).toHaveText('Picked up Upper.')
+		}
+
+		await pickUp()
+		const first = await mcp(page, key, 'create_story', { projectId, title: 'During the first drag' })
+		await settle(page)
+		expect(loads).toMatchObject({ changed: [], full: 0 })
+		await page.keyboard.press('Escape')
+		await expect(story(page, 'During the first drag')).toBeVisible({ timeout: 5_000 })
+		expect(loads).toMatchObject({ changed: [[first]], full: 0 })
+
+		await pickUp()
+		await page.keyboard.press('ArrowDown')
+		await mcp(page, key, 'create_story', { projectId, title: 'During the second drag' })
+		await settle(page)
+		expect(loads).toMatchObject({ changed: [[first]], full: 0 })
+		const saved = boardActionSaved(page, 'reorder')
+		await page.keyboard.press('Space')
+		await saved
+		await expect(story(page, 'During the second drag')).toBeVisible({ timeout: 5_000 })
+		// Your own save still loads everything
+		await expect.poll(() => loads.full).toBeGreaterThan(0)
+		await settle(page)
+		const titles = page.locator('[data-column="icebox-column"] [data-story-number]').getByRole('button', { name: /^Story: / })
+		const order = await titles.evaluateAll(cards => cards.map(card => card.getAttribute('aria-label')))
+		expect(order.indexOf('Story: Lower')).toBeLessThan(order.indexOf('Story: Upper'))
+	})
+
+	test('keeps a draft that is not saved, and shows what someone else saved under it', async ({ page }) => {
+		const { projectId, key } = await setup(page, 'Draft')
+		const id = await mcp(page, key, 'create_story', { projectId, title: 'Shared', description: 'As it was' })
+		await openBoard(page, projectId)
+		await story(page, 'Shared').click(ON_TITLE)
+		await page.getByRole('button', { name: 'Edit description' }).click()
+		const description = page.getByRole('textbox', { name: 'Description' })
+		await description.fill('Mine, not saved')
+		const loads = watchLoads(page, projectId)
+		await mcp(page, key, 'update_story', { projectId, storyId: id, title: 'Renamed under it' })
+		await expect(page.getByLabel('Story title')).toHaveValue('Renamed under it', { timeout: 5_000 })
+		await expect(description).toHaveValue('Mine, not saved')
+		await expect(description).toBeFocused()
+
+		await mcp(page, key, 'update_story', { projectId, storyId: id, description: 'Theirs, saved' })
+		await expect(page.getByRole('group', { name: 'Description draft' })).toContainText('Theirs, saved', { timeout: 5_000 })
+		await expect(description).toHaveValue('Mine, not saved')
+		expect(loads).toMatchObject({ changed: [[id], [id]], full: 0 })
+	})
+
+	test('shows a visitor only what changed, without a name in it', async ({ page, browser }) => {
+		const { projectId, key } = await setup(page, 'Visitor')
+		await page.goto(`/tracker/${projectId}`)
+		await waitForHydration(page)
+		await setPublic(page)
+		const guest = await signedOutPage(browser, { isPatching: true })
+		try {
+			await openBoard(guest.page, projectId)
+			const loads = watchLoads(guest.page, projectId)
+			const answered = guest.page.waitForResponse(r => r.url().includes('/changed.data'))
+			const id = await mcp(page, key, 'create_story', { projectId, title: 'In the open', state: 'started' })
+			await expect(story(guest.page, 'In the open').getByTestId('started-by')).toContainText('agent', { timeout: 5_000 })
+			const answer = await (await answered).text()
+			expect(answer).toContain('In the open')
+			expect(answer).not.toMatch(/Claude Code|test\.leantracker\.app/)
+			await settle(guest.page)
+			expect(loads).toMatchObject({ changed: [[id]], full: 0 })
+		} finally {
+			await guest.close()
+		}
+	})
+
+	test('loads the board when Epics opens, so their progress has the changes', async ({ page }) => {
+		const { projectId, key } = await setup(page, 'Epics')
+		await mcp(page, key, 'create_epic', { projectId, name: 'Launch' })
+		const id = await mcp(page, key, 'create_story', { projectId, title: 'Part of it', labels: ['Launch'] })
+		await openBoard(page, projectId)
+		const loads = watchLoads(page, projectId)
+		await mcp(page, key, 'update_story', { projectId, storyId: id, state: 'started' })
+		await expect(page.locator('[data-column="current-column"]').getByRole('button', { name: 'Story: Part of it' })).toBeVisible({
+			timeout: 5_000,
+		})
+		expect(loads).toMatchObject({ changed: [[id]], full: 0 })
+		const openView = (name: RegExp) => page.getByRole('button', { name }).filter({ visible: true }).first().click()
+		await openView(/^Epics/)
+		await expect(page.getByRole('listitem', { name: 'Launch', exact: true })).toContainText('1 in progress')
+		expect(loads.full).toBe(1)
+		// That one was loaded in full, so it has nothing to catch up on
+		await openView(/^Board/)
+		await openView(/^Epics/)
+		await settle(page)
+		expect(loads.full).toBe(1)
+	})
+
+	test('loads in full after 15 minutes, which puts a wrong board right and reports it without a word of what it says', async ({
+		page,
+	}) => {
+		const { projectId, key } = await setup(page, 'Clock')
+		await page.clock.install()
+		await openBoard(page, projectId)
+		const loads = watchLoads(page, projectId)
+		await page.route(/\/changed\.data/, async route => {
+			const response = await route.fetch()
+			await route.fulfill({ response, body: (await response.text()).replaceAll('Right title', 'Wrong title') })
+		})
+		await mcp(page, key, 'create_story', { projectId, title: 'Right title' })
+		await expect(story(page, 'Wrong title')).toBeVisible({ timeout: 5_000 })
+		expect(loads.full).toBe(0)
+
+		const reported = page.waitForResponse(r => r.url().endsWith(`/tracker/${projectId}/drift`))
+		await page.clock.fastForward('15:00')
+		await expect(story(page, 'Right title')).toBeVisible({ timeout: 5_000 })
+		await expect(story(page, 'Wrong title')).toHaveCount(0)
+		expect(loads.full).toBe(1)
+		await page.clock.fastForward('00:11')
+		const report = await reported
+		expect(report.status()).toBe(204)
+		const sent = report.request().postData() ?? ''
+		expect(sent).toContain('{"fields":["story.title"],"changed":1,"extra":0,"missing":0}')
+		expect(sent).not.toMatch(/(Right|Wrong) title/)
+	})
+
+	test('loads in full when the iteration ends', async ({ page }) => {
+		const { projectId, key } = await setup(page, 'Rollover')
+		await mcp(page, key, 'create_story', { projectId, title: 'Still here' })
+		await page.clock.install()
+		await openBoard(page, projectId)
+		// The time a load takes, but not 15 minutes: only the date changes
+		await page.clock.setSystemTime(new Date(Date.now() + 8 * 24 * 60 * 60 * 1000))
+		const loads = watchLoads(page, projectId)
+		await page.clock.runFor(31_000)
+		await expect.poll(() => loads.full, { timeout: 5_000 }).toBe(1)
+		await expect(story(page, 'Still here')).toBeVisible()
 	})
 })
