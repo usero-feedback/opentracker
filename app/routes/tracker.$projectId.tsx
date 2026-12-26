@@ -290,7 +290,7 @@ export const clientLoader = ({ params, request, serverLoader }: ClientLoaderFunc
 	const loadFully = () => serverLoader<typeof loader>()
 	const takeEarly = () => earlyBoards.take(pathname, board => boardAt(board, search))
 	const fetchBoard = async () => {
-		if (!isPatching()) return (await takeEarly()) ?? loadFully()
+		if (!isPatching(projectId)) return (await takeEarly()) ?? loadFully()
 		const shown = boardCache.current(projectId)
 		// One from before the click can be from before the change that this load is for
 		const early = shown ? null : await takeEarly()
@@ -315,7 +315,8 @@ export const shouldRevalidate = ({
 	const stories = [...board.currentStories, ...board.iceboxStories, ...board.acceptedStories]
 	const accepted = [...(board.doneStories ?? []), ...(board.epicAccepted?.stories ?? [])]
 	const closed = board.closedStory ? [board.closedStory] : []
-	const isPatched = isPatching() && heardByProject.of(nextParams.projectId ?? '').isPatched(board)
+	const { projectId = '' } = nextParams
+	const isPatched = isPatching(projectId) && heardByProject.of(projectId).isPatched(board)
 	return needsBoardLoad(currentUrl, nextUrl, param => [...stories, ...accepted, ...closed].some(namesStory(param)), isPatched)
 }
 
@@ -508,7 +509,7 @@ export const clientAction = async ({ params, request, serverAction }: ClientActi
 		return await runBoardAction(request, serverAction)
 	} finally {
 		// Your own save loads the board in full, even if its reload is dropped or its message never comes
-		if (isPatching() && params.projectId) heardByProject.of(params.projectId).missed()
+		if (params.projectId && isPatching(params.projectId)) heardByProject.of(params.projectId).missed()
 	}
 }
 

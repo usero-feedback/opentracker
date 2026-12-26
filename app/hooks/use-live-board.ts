@@ -42,7 +42,7 @@ export function useLiveBoard(loaderData: TrackerLoaderData, { paused }: { paused
 	const busy = paused || activity.busy
 
 	const [reload] = useState(() => new PendingReload())
-	const [patching] = useState(isPatching)
+	const patching = projectId !== undefined && isPatching(projectId)
 	const timer = useRef<ReturnType<typeof setTimeout> | null>(null)
 	const busyRef = useRef(busy)
 	const revalidate = useRef(revalidator.revalidate)

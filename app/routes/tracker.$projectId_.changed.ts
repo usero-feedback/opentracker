@@ -13,11 +13,11 @@ import { parseStoryParam } from '~/utils/story-link'
 export const headers: HeadersFunction = () => ({ 'Cache-Control': 'no-store' })
 
 export const loader = async ({ params, request, context }: LoaderFunctionArgs): Promise<BoardChanges> => {
-	if (!servesPatches()) throw new Response('Not found', { status: 404 })
 	const projectId = params.projectId
+	if (!projectId || !servesPatches(projectId)) throw new Response('Not found', { status: 404 })
 	const search = new URL(request.url).searchParams
 	const ids = [...new Set(search.getAll('id'))]
-	if (!projectId || ids.length > MAX_NAMED_STORIES) throw new Response('Bad request', { status: 400 })
+	if (ids.length > MAX_NAMED_STORIES) throw new Response('Bad request', { status: 400 })
 
 	const { prisma, user, project, access } = await openBoard(request, context, projectId, prisma =>
 		readBoardProject(prisma, projectId),

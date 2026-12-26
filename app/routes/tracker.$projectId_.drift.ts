@@ -20,7 +20,7 @@ const refuse = (status: number) => new Response(null, { status })
 // A patched board that a full load proved wrong: field names and counts, logged as an error so it reaches Sentry
 export const action = async ({ params, request, context }: ActionFunctionArgs): Promise<Response> => {
 	const projectId = params.projectId
-	if (!projectId || !servesPatches()) return refuse(404)
+	if (!projectId || !servesPatches(projectId)) return refuse(404)
 	if (request.method !== 'POST') return refuse(405)
 	// Before any of it is read; one that doesn't say its size is refused too
 	const size = Number(request.headers.get('Content-Length') ?? NaN)
