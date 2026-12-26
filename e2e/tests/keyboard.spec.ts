@@ -1193,6 +1193,39 @@ test.describe('The list under the search box', () => {
 		}
 	})
 
+	test('a click on another project calls off the Enter that waits', async ({ page }) => {
+		await signupFreshUser(page)
+		const other = await createProject(page, 'Marketing site')
+		const projectId = await createProject(page, 'Acme web')
+		await page.getByLabel('Add a story to the Icebox').fill('Market stall')
+		await page.keyboard.press('Enter')
+		await expect(button(page, 'Market stall', 'To backlog')).toBeEnabled()
+		await openBoard(page, projectId)
+		const hold = async (url: RegExp) => {
+			let release = () => {}
+			const held = new Promise<void>(resolve => (release = resolve))
+			await page.route(url, async route => {
+				await held
+				await route.continue().catch(() => {})
+			})
+			return () => release()
+		}
+		const answer = await hold(/\/search\.data\?/)
+		const board = await hold(new RegExp(`/tracker/${other}\\.data`))
+		await box(page).fill('mark')
+		await expect(option(page, /^Marketing site/)).toBeVisible()
+		await page.keyboard.press('Enter')
+		await option(page, /^Marketing site/).click()
+		await expect(option(page, /^Marketing site/)).toHaveText(/Opening$/)
+		answer()
+		await expect(option(page, /Market stall/)).toBeVisible()
+		await page.waitForTimeout(400)
+		await expect(page).toHaveURL(`/tracker/${projectId}`)
+		await expect(card(page, 'Market stall').getByLabel('Story title')).toHaveCount(0)
+		board()
+		await expect(page).toHaveURL(`/tracker/${other}`)
+	})
+
 	test('a search that fails keeps the text, says so, and Enter tries again', async ({ page }) => {
 		const { projectId } = await setup(page)
 		await page.route(/\/search\.data\?/, route => route.abort())

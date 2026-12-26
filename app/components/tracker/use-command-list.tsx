@@ -220,6 +220,11 @@ export function useCommandList(deps: CommandDeps, inputRef: RefObject<HTMLInputE
 		active,
 		open: () => deps.onOpen(true),
 		submit,
+		choose: row => {
+			// The list can stay up after it, as while another project opens
+			setWaiting(null)
+			row.run()
+		},
 		step: by => {
 			if (rows.length === 0) return
 			const at = active ? rows.indexOf(active) : by === 1 ? -1 : 0

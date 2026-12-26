@@ -18,6 +18,8 @@ export interface Command {
 	/** The row Enter runs; with none, it shows the results page */
 	active: CommandRow | null
 	step: (by: 1 | -1) => void
+	/** A click on a row */
+	choose: (row: CommandRow) => void
 	open: () => void
 	/** Enter */
 	submit: () => void
@@ -34,7 +36,7 @@ export const comboboxProps = (listId: string, { isOpen, active }: Command) => ({
 	'aria-activedescendant': isOpen && active ? optionId(listId, active.id) : undefined,
 })
 
-function Row({ row, listId, isActive }: { row: CommandRow; listId: string; isActive: boolean }) {
+function Row({ row, listId, isActive, onChoose }: { row: CommandRow; listId: string; isActive: boolean; onChoose: () => void }) {
 	const singleKeys = useSingleKeys()
 	const ref = useRef<HTMLDivElement>(null)
 	useEffect(() => {
@@ -49,7 +51,7 @@ function Row({ row, listId, isActive }: { row: CommandRow; listId: string; isAct
 			id={optionId(listId, row.id)}
 			role='option'
 			aria-selected={isActive}
-			onClick={row.run}
+			onClick={onChoose}
 			className={cn(
 				'flex h-8 cursor-pointer items-center justify-between gap-4 rounded px-2.5 text-xs',
 				// The mouse only shades a row: lit, a nudge would choose what Enter does
@@ -82,7 +84,7 @@ function Row({ row, listId, isActive }: { row: CommandRow; listId: string; isAct
 
 /** Under the search box: the stories found, then what can be done and where to go. */
 export function CommandList({ id, command }: { id: string; command: Command }) {
-	const { sections, note, status, isStale, active } = command
+	const { sections, note, status, isStale, active, choose } = command
 	return (
 		<div
 			// Keeps the focus in the box, so a click here doesn't close this first
@@ -116,7 +118,7 @@ export function CommandList({ id, command }: { id: string; command: Command }) {
 							</div>
 						)}
 						{section.rows.map(row => (
-							<Row key={row.id} row={row} listId={id} isActive={row === active} />
+							<Row key={row.id} row={row} listId={id} isActive={row === active} onChoose={() => choose(row)} />
 						))}
 					</div>
 				))}
