@@ -9,7 +9,8 @@ label's name too, then the description, then comments. Ties are in board order: 
 only (`label:billing state:started`), `name:` words or exclusions is all ties, so it is in board order.
 
 Accepted stories, when asked for, come after every open one, and closed ones after those, however well they match. Each of the two
-is ranked the same way, with the newest accepted or last changed first in a tie.
+is ranked the same way, with the newest accepted or last changed first in a tie. When more than 1,000 of one match, those are only
+newest first.
 
 | Type                             | Finds                                                                                                 |
 | -------------------------------- | ----------------------------------------------------------------------------------------------------- |
@@ -54,19 +55,23 @@ is ranked the same way, with the newest accepted or last changed first in a tie.
 ## When nothing matches
 
 If no story matches, accepted and closed ones included, a word may be swapped for one from a title: another form of it (blocks,
-blocked, blocking), or a near spelling (bloker, keybord). The answer to that search comes back in `near`, apart from the results,
-with the search that was run and the words that were swapped. Running `near.query` gives the same stories.
+blocked, blocking), or a near spelling (bloker for blocker, keybord). The answer to that search comes back in `near`, apart from the
+results, with the search that was run and the words that were swapped. Running `near.query` gives the same stories. MCP and REST
+always look for it with `query`; the board's `/tracker/:projectId/search` only with `near=1` in the address.
 
+- A word is swapped only when no story in the project has it: not in a title, description, comment or label, in any state, whatever
+  the rest of the search leaves out. A visitor's search goes by what a visitor can find, and never lets on that there is more.
 - Only plain words of four letters or more are swapped. Never a quoted phrase, an excluded word, a keyword's value, a word in an
   `OR`, a number, or a code name such as `round_tax` or `roundTax`. Nor one in Chinese, Japanese, Thai and other scripts written
-  without spaces. A search with more than eight such words is left alone.
-- One letter may be wrong, missing, extra or swapped with the next in a word of five letters, two from six letters on if the first
-  two are right. In four letters only a swap counts ("fomr"), as most are one letter from another word. Accents don't count.
-- A word that some title has is not misspelt, so only its other forms are tried.
-- Another form comes before a spelling, and the form most titles have before the rest. One word is searched for, so "caching" may show
-  "cached" and not "caches".
-- Words come only from stories the search would list. If only an accepted or closed story has a near word, nothing is said unless the
-  search asks for those. `near` has its own counts of the accepted and closed stories it leaves out.
+  without spaces. A search with more than four such words, or more than two that no story has, is left alone.
+- Both words start with the same two letters and have at least four. When in doubt, nothing is offered.
+- Another form is the same word with a different `s`, `es`, `ies`, `ed` or `ing`. "news" is not a form of "new", nor "settings" of "set".
+- In a spelling of five to seven letters, one may be missing, extra, doubled or swapped with the next, but not changed: "price" is
+  not "prize". From eight letters on, two may be wrong in any way. Accents don't count.
+- The nearest word wins, another form before a spelling. One word is searched for, so "caching" may show "cached" and not "caches".
+- Words come only from stories the search would list, from the newest 1,000 titles that have the word's first two letters. If only an
+  accepted or closed story has a near word, nothing is offered unless the search asks for those. `near` has its own counts of the
+  accepted and closed stories it leaves out.
 - `search` in MCP and REST has no near matches.
 
 `app/utils/near-words.ts` picks the words.
@@ -78,6 +83,11 @@ with both and has no fixed ceiling. A word few stories have reads nearly every s
 excluded can read the comments again, up to 8 times, and a word with `%` or `_` once more. Measured locally with 20,000 stories and
 30,000 comments: 2,500 rows for a label and a state, 70,000 for one rare word, and 500,000 for the widest search allowed. Twice the
 comments is nearly twice that. D1's free plan reads 5 million rows a day.
+
+A search with a word in it sends two or three more queries to rank what it finds. Looking for a near match is a second search, plus one
+read of up to 1,000 titles, plus a lookup per word when the search has more than that word. Through MCP that is about 32 queries for a
+typo, and Cloudflare's free plan allows 50 a request. Comparing the titles takes about 1 ms of the 10 ms of CPU time the free plan
+gives a request; the queries themselves take more, and how much in a Worker isn't measured.
 
 Each person gets 60 searches a minute on the board, and each address when signed out; the count is per Worker isolate.
 

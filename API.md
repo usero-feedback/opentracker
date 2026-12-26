@@ -122,18 +122,19 @@ curl -G https://tracker.usero.io/api/projects/clxyz123abc/stories \
   -H "Authorization: Bearer YOUR_API_KEY"
 ```
 
-When a `query` matches nothing at all, `stories` is empty and `near` may have what a close word finds. It is null when there were
-matches or nothing was close. It holds the first 10; for all of them, send `near.query` as `query`. Shortened here: the answer has
-its other fields too, and each story is whole.
+When a `query` matches nothing, `stories` is empty and `near` may have what a close word finds. A word is only swapped when no
+story in the project has it, so `near` is null when there were matches, when nothing was close, and when a story with the word was
+left out by its state or your other parameters. It holds the first 10; for all of them, send `near.query` as `query`. Shortened
+here: the answer has its other fields too, and each story is whole.
 
 ```json
 {
 	"stories": [],
 	"totalCount": 0,
 	"near": {
-		"query": "blocked",
-		"replaced": [{ "typed": "bloker", "searched": "blocked" }],
-		"stories": [{ "number": 42, "title": "Blocked by the bank" }],
+		"query": "blocker",
+		"replaced": [{ "typed": "bloker", "searched": "blocker" }],
+		"stories": [{ "number": 42, "title": "Name the blocker on a card" }],
 		"totalCount": 1,
 		"acceptedNotShown": 0,
 		"closedNotShown": 0

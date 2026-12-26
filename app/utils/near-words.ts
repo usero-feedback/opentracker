@@ -1,70 +1,67 @@
-import { cleanSearch, withoutStars, type SearchNode } from './search-query'
+import type { SearchQuery, TextTerm } from './search-query'
 
-/** A word that found nothing, and the word from a title that was searched for instead. */
+/** A word no story has, and the word from a title that was searched for instead. */
 export interface Replaced {
 	typed: string
 	searched: string
 }
 
-export interface TitleRead {
-	title: string
-	/** The rest of the search allows this story, so a word from its title will find it */
-	fits: boolean
-}
-
-// More than a title someone pasted; each one is compared with every title
-const MAX_WORDS = 8
-// Per word, the closest first
-const MAX_CHOICES = 8
-const SHORTEST_TYPED = 4
-const SHORTEST_IN_TITLE = 3
+const SHORTEST = 4
+// Shorter than this, one letter usually makes another word: form and from
+const SHORTEST_MISSPELT = 5
+// Shorter than this, so do two letters, or one changed: invite and invoice, price and prize
+const LONG = 8
 
 // No spaces between words, so what a title splits into aren't words
 const UNSPACED =
 	/[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Thai}\p{Script=Lao}\p{Script=Khmer}\p{Script=Myanmar}]/u
 // A digit or _ makes it a number, a version or a code name
 const PLAIN_WORD = /^\p{L}[\p{L}\p{M}]*$/u
-const TITLE_WORDS = /[\p{L}\p{M}\p{N}_]+/gu
 // roundTax, but not GITHUB or Stripe
 const CAMEL_CASE = /\p{Ll}\p{Lu}/u
 
 const lengthOf = (word: string) => [...word].length
 
-/** The words of a search that may be swapped: typed bare, and needed by the whole of it. Never a phrase, keyword, exclusion, OR, number or code name. */
-export function looseWords(root: SearchNode | null): string[] {
+/** The words of a search that may be swapped: typed bare, and needed by the whole of it. Never in a phrase, keyword, exclusion or OR. */
+export function looseTerms({ root, places }: SearchQuery): TextTerm[] {
 	const nodes = root?.kind === 'and' ? root.nodes : root ? [root] : []
-	const words = nodes.flatMap(node =>
+	return nodes.flatMap(node =>
 		node.kind === 'text' &&
-		node.in === 'anywhere' &&
-		!node.quoted &&
+		places.has(node) &&
 		PLAIN_WORD.test(node.text) &&
 		!CAMEL_CASE.test(node.text) &&
 		!UNSPACED.test(node.text) &&
-		lengthOf(node.text) >= SHORTEST_TYPED
-			? [node.text]
+		lengthOf(node.text) >= SHORTEST
+			? [node]
 			: [],
 	)
-	const unique = [...new Set(words)]
-	return unique.length > MAX_WORDS ? [] : unique
 }
 
-/** What English forms of a word share: block, blocks, blocked and blocking are one. Not a word itself, only for comparing. */
-export function wordRoot(word: string): string {
-	if (!/^[a-z]+$/.test(word)) return word
-	let root = word
-	const drop = (ending: RegExp, put = '') => {
-		const left = root.replace(ending, put)
-		// "string" and "red" have no ending to drop
-		if (left !== root && left.length >= 3 && /[aeiouy]/.test(left)) root = left
+/** What a near word starts with too, so the database can leave out most titles. */
+export const firstLetters = (word: string): string => [...word].slice(0, 2).join('')
+
+/** The words this one may be a form of, itself included: "blocked" of "block". Four letters or more, or "news" would be a form of "new". */
+function basesOf(word: string): string[] {
+	if (!/^[a-z]+$/.test(word)) return [word]
+	const bases = [word]
+	if (/ie[sd]$/.test(word)) bases.push(`${word.slice(0, -3)}y`)
+	if (/[^siu]s$/.test(word)) bases.push(word.slice(0, -1))
+	if (/(?:[sxzo]|ch|sh)es$/.test(word)) bases.push(word.slice(0, -2))
+	const stem = /^(.+)(?:(?<!e)ed|ing)$/.exec(word)?.[1]
+	if (stem) {
+		// "staring" is from "stare": "star" would double its r
+		const isShort = /^[^aeiou]*[aeiou][^aeiouwxy]$/.test(stem)
+		bases.push(`${stem}e`)
+		if (!isShort) bases.push(stem)
+		if (/([^aeiou])\1$/.test(stem)) bases.push(stem.slice(0, -1))
 	}
-	if (/ie[sd]$/.test(root)) drop(/ie[sd]$/, 'y')
-	else {
-		if (!/(?:ss|us|is)$/.test(root)) drop(/s$/)
-		if (!/eed$/.test(root)) drop(/(?:ing|ed)$/)
-	}
-	drop(/e$/)
-	drop(/([^aeiou])\1$/, '$1')
-	return root.replace(/y$/, 'i')
+	return bases.filter(base => base.length >= SHORTEST)
+}
+
+/** Whether both are the same word with another ending: blocks, blocked and blocking. */
+export function areForms(a: string, b: string): boolean {
+	const bases = basesOf(a)
+	return basesOf(b).some(base => bases.includes(base))
 }
 
 /** Without accents, which many people leave out. */
@@ -74,13 +71,11 @@ const plain = (word: string) =>
 		.replace(/[\u0300-\u036f]/g, '')
 		.normalize('NFC')
 
-/** Letters added, dropped, changed or swapped with the next to get from one to the other; more than `most` is Infinity. */
-export function editsBetween(a: string, b: string, most: number): number {
+/** Letters added, dropped, changed or swapped with the next to get from one to the other. */
+export function editsBetween(a: string, b: string): number {
 	const [from, to] = [[...a], [...b]]
-	if (Math.abs(from.length - to.length) > most) return Infinity
 	let before: number[] = []
-	let last = to.map((_, i) => i + 1)
-	last.unshift(0)
+	let last = [0, ...to.map((_, i) => i + 1)]
 	for (let i = 1; i <= from.length; i++) {
 		const row = [i]
 		for (let j = 1; j <= to.length; j++) {
@@ -89,98 +84,85 @@ export function editsBetween(a: string, b: string, most: number): number {
 			if (i > 1 && j > 1 && from[i - 1] === to[j - 2] && from[i - 2] === to[j - 1]) edits = Math.min(edits, before[j - 2] + 1)
 			row.push(edits)
 		}
-		if (Math.min(...row) > most) return Infinity
 		before = last
 		last = row
 	}
-	const edits = last[to.length]
-	return edits > most ? Infinity : edits
+	return last[to.length]
 }
 
-/** How far a title's word is from the typed one as a misspelling; Infinity when it is likelier another word. */
-function misspelt(typed: string, word: string): number {
-	const shorter = Math.min(lengthOf(typed), lengthOf(word))
-	if (shorter < 4) return Infinity
-	// Four letters are mostly one letter from some other word, so only two swapped ones count: "fomr"
-	if (shorter === 4)
-		return lengthOf(typed) === lengthOf(word) && [...typed].sort().join() === [...word].sort().join()
-			? editsBetween(typed, word, 1)
-			: Infinity
-	if (shorter === 5) return editsBetween(typed, word, 1)
-	const edits = editsBetween(typed, word, 2)
-	// Two edits at the start make another word: import and export
-	return edits === 2 && [...typed].slice(0, 2).join('') !== [...word].slice(0, 2).join('') ? Infinity : edits
+const sameLetters = (a: string, b: string) => [...a].sort().join('') === [...b].sort().join('')
+
+/** How many slips make one the other; null when it is likelier another word. */
+function slipsBetween(a: string, b: string): number | null {
+	const [shorter, longer] = [lengthOf(a), lengthOf(b)].sort((x, y) => x - y)
+	const most = shorter >= LONG ? 2 : 1
+	if (shorter < SHORTEST_MISSPELT || longer - shorter > most) return null
+	const edits = editsBetween(a, b)
+	if (edits > most) return null
+	// In a shorter word a letter may be missing, extra or swapped with the next, not changed
+	return shorter < LONG && shorter === longer && !sameLetters(a, b) ? null : edits
 }
 
-function sharedStart(a: string, b: string): number {
-	let at = 0
-	while (at < a.length && a[at] === b[at]) at++
-	return at
+/** How near a title's word is to the typed one, lower is nearer: accents, then another form, then a slip. Null when it isn't. */
+export function nearness(typed: string, word: string): number | null {
+	if (firstLetters(typed) !== firstLetters(word) || lengthOf(word) < SHORTEST) return null
+	// Too far for any ending or slip, before anything is compared
+	if (Math.abs(typed.length - word.length) > 4) return null
+	const [a, b] = [plain(typed), plain(word)]
+	if (a === b) return 0
+	if (areForms(typed, word)) return 10 + editsBetween(typed, word)
+	const slips = slipsBetween(a, b)
+	return slips === null ? null : 100 + slips
 }
 
-/** The words of these titles that could stand in for a typed one, best first: another form of it, then the nearest spelling. */
-function choicesFor(typed: string, words: ReadonlySet<string>, titles: readonly string[]): string[] {
-	const wanted = typed.toLowerCase()
-	const [root, bare] = [wordRoot(wanted), plain(wanted)]
-	// A word some title has is no misspelling, only missing from the stories that fit the rest
-	const isKnown = titles.some(title => title.includes(wanted))
-	const near = [...words].flatMap(word => {
-		// Holding the typed word, it would have been found by it
-		if (word.includes(wanted)) return []
-		if (wordRoot(word) === root || plain(word) === bare) return [{ word, edits: 0 }]
-		const edits = isKnown ? Infinity : misspelt(bare, plain(word))
-		return edits === Infinity ? [] : [{ word, edits }]
+/** Swaps for these words from the one title that has something near each; empty when none does. */
+export function nearSwaps(typed: readonly string[], titles: readonly string[]): Replaced[] {
+	const wanted = typed.map(word => {
+		const lower = word.toLowerCase()
+		return {
+			typed: word,
+			lower,
+			// Only words with the same first letters, so most of a title is never compared
+			inTitle: new RegExp(`(?<![\\p{L}\\p{M}\\p{N}_])${firstLetters(lower)}[\\p{L}\\p{M}\\p{N}_]*`, 'gu'),
+			seen: new Map<string, number | null>(),
+		}
 	})
-	const closest = near
-		.map(choice => ({ ...choice, start: choice.edits === 0 ? 0 : sharedStart(wanted, choice.word) }))
-		.sort((a, b) => a.edits - b.edits || b.start - a.start || a.word.length - b.word.length || (a.word < b.word ? -1 : 1))
-		.slice(0, MAX_CHOICES)
-		// As the search will count them: "block" is in "blocked" too
-		.map(choice => ({ ...choice, stories: titles.filter(title => title.includes(choice.word)).length }))
-	return closest.sort((a, b) => a.edits - b.edits || b.start - a.start || b.stories - a.stories).map(({ word }) => word)
-}
-
-/** The words to swap in a search that found nothing; empty when no title comes near. */
-export function nearSwaps(typed: readonly string[], read: readonly TitleRead[]): Replaced[] {
-	const titles = read.map(({ title, fits }) => ({ title: title.normalize('NFC').toLowerCase(), fits }))
-	const fitting = titles.flatMap(({ title, fits }) => (fits ? [title] : []))
-	const everyTitle = titles.map(({ title }) => title)
-	const words = new Set(
-		fitting.flatMap(title =>
-			(title.match(TITLE_WORDS) ?? []).filter(
-				word => PLAIN_WORD.test(word) && !UNSPACED.test(word) && lengthOf(word) >= SHORTEST_IN_TITLE,
-			),
-		),
-	)
-	const wanted = typed.map(word => ({ typed: word, lower: word.toLowerCase(), choices: choicesFor(word, words, everyTitle) }))
-
-	// The title that has every word, or one near it, with the fewest and nearest swaps
-	let best: { swaps: Replaced[]; cost: number; key: string } | null = null
-	for (const title of fitting) {
+	let best: { swaps: Replaced[]; far: number; key: string } | null = null
+	for (const title of titles) {
+		const text = title.normalize('NFC').toLowerCase()
 		const swaps: Replaced[] = []
-		let cost = 0
-		const hasAll = wanted.every(word => {
-			if (title.includes(word.lower)) return true
-			const at = word.choices.findIndex(choice => title.includes(choice))
-			if (at === -1) return false
-			swaps.push({ typed: word.typed, searched: word.choices[at] })
-			cost += 100 + at
-			return true
-		})
-		if (!hasAll || swaps.length === 0) continue
+		let far = 0
+		for (const { typed, lower, inTitle, seen } of wanted) {
+			let nearest: { word: string; far: number } | null = null
+			for (const word of text.match(inTitle) ?? []) {
+				let away = seen.get(word)
+				if (away === undefined) {
+					away = PLAIN_WORD.test(word) && !UNSPACED.test(word) ? nearness(lower, word) : null
+					seen.set(word, away)
+				}
+				if (away === null) continue
+				if (nearest === null || away < nearest.far || (away === nearest.far && word < nearest.word)) nearest = { word, far: away }
+			}
+			if (nearest === null) break
+			swaps.push({ typed, searched: nearest.word })
+			far += nearest.far
+		}
+		if (swaps.length < wanted.length) continue
 		const key = swaps.map(swap => swap.searched).join(' ')
-		if (best === null || cost < best.cost || (cost === best.cost && key < best.key)) best = { swaps, cost, key }
+		if (best === null || far < best.far || (far === best.far && key < best.key)) best = { swaps, far, key }
 	}
-	if (best) return best.swaps
-
-	// Some words may be in descriptions or comments, so swap only those no title has
-	return wanted.flatMap(({ typed, lower, choices }) =>
-		choices.length > 0 && !everyTitle.some(title => title.includes(lower)) ? [{ typed, searched: choices[0] }] : [],
-	)
+	return best?.swaps ?? []
 }
 
-/** The search with those words swapped, wherever they stand by themselves, and everything else as it was typed. */
-export function swapWords(input: string, swaps: readonly Replaced[]): string {
+/** The search as typed, with other words where these terms stand. */
+export function swapTerms({ text, places }: SearchQuery, terms: readonly TextTerm[], swaps: readonly Replaced[]): string {
 	const to = new Map(swaps.map(({ typed, searched }) => [typed, searched]))
-	return cleanSearch(input).replace(/"[^"]*(?:"|$)|[^\s()"]+/g, piece => to.get(withoutStars(piece)) ?? piece)
+	const spots = terms.flatMap(term => {
+		const [place, searched] = [places.get(term), to.get(term.text)]
+		return place && searched !== undefined ? [{ ...place, searched }] : []
+	})
+	// From the end, so the places before stay right
+	return spots
+		.sort((a, b) => b.from - a.from)
+		.reduce((whole, { from, to, searched }) => whole.slice(0, from) + searched + whole.slice(to), text)
 }

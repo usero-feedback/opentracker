@@ -1,13 +1,14 @@
 import { describe, expect, it } from 'vitest'
-import { editsBetween, looseWords, nearSwaps, swapWords, wordRoot } from './near-words'
+import { areForms, editsBetween, looseTerms, nearSwaps, swapTerms } from './near-words'
 import { parseSearch } from './search-query'
 
-const loose = (query: string) => looseWords(parseSearch(query).root)
-const fits = (...titles: string[]) => titles.map(title => ({ title, fits: true }))
-/** The search tried instead, or null. */
+const loose = (query: string) => looseTerms(parseSearch(query)).map(term => term.text)
+/** The search tried instead when no story has any of its words, or null. */
 const instead = (query: string, ...titles: string[]) => {
-	const swaps = nearSwaps(loose(query), fits(...titles))
-	return swaps.length === 0 ? null : swapWords(query, swaps)
+	const parsed = parseSearch(query)
+	const terms = looseTerms(parsed)
+	const swaps = nearSwaps([...new Set(terms.map(term => term.text))], titles)
+	return swaps.length === 0 ? null : swapTerms(parsed, terms, swaps)
 }
 
 describe('words that may be swapped', () => {
@@ -23,7 +24,6 @@ describe('words that may be swapped', () => {
 		['"bloker', []],
 		['-bloker', []],
 		['-(bloker keybord)', []],
-		['-(-bloker OR x)', []],
 		['name:bloker', []],
 		['label:bloker', []],
 		['bloker OR keybord', []],
@@ -45,115 +45,120 @@ describe('words that may be swapped', () => {
 		['ใบแจ้งหนี้', []],
 		['😀😀😀😀', []],
 	])('%s', (query, words) => expect(loose(query)).toEqual(words))
-
-	it('are none in a search longer than a title', () => {
-		expect(loose('alpha bravo charlie delta echo foxtrot golf hotel')).toHaveLength(8)
-		expect(loose('alpha bravo charlie delta echo foxtrot golf hotel india')).toEqual([])
-	})
 })
 
 describe('forms of a word', () => {
 	it.each([
 		['block', 'blocks', 'blocked', 'blocking'],
 		['cache', 'caches', 'cached', 'caching'],
-		['stop', 'stops', 'stopped', 'stopping'],
+		['stopped', 'stops', 'stopping'],
 		['bill', 'bills', 'billed', 'billing'],
 		['story', 'stories'],
 		['retry', 'retries', 'retried', 'retrying'],
 		['class', 'classes'],
 		['status', 'statuses'],
 		['process', 'processes', 'processing'],
-		['invoice', 'invoices', 'invoicing'],
-		['box', 'boxes'],
-	])('%s', (...forms) => expect(new Set(forms.map(wordRoot)).size).toBe(1))
+		['price', 'prices', 'pricing'],
+		['setting', 'settings'],
+		['note', 'notes'],
+	])('%s', (...forms) => {
+		for (const a of forms) for (const b of forms) expect(areForms(a, b), `${a} ${b}`).toBe(true)
+	})
 
 	it.each([
+		['news', 'new'],
+		['theme', 'them'],
+		['settings', 'set'],
+		['notes', 'not'],
+		['note', 'not'],
 		['string', 'str'],
 		['need', 'needle'],
-		['order', 'ordinal'],
+		['staring', 'star'],
+		['hoping', 'hops'],
 		['status', 'state'],
-		['bring', 'bred'],
-	])('%s and %s are not one', (a, b) => expect(wordRoot(a)).not.toBe(wordRoot(b)))
+		['less', 'lesser'],
+		['speed', 'spee'],
+	])('%s and %s are not one', (a, b) => {
+		expect(areForms(a, b)).toBe(false)
+		expect(areForms(b, a)).toBe(false)
+	})
 })
 
-describe('edits', () => {
-	it.each<[string, string, number, number]>([
-		['bloker', 'blocker', 2, 1],
-		['bloker', 'blocked', 2, 2],
-		['keybord', 'keyboard', 2, 1],
-		// Two letters the wrong way round are one slip
-		['recieve', 'receive', 2, 1],
-		['same', 'same', 2, 0],
-		['bloker', 'invoice', 2, Infinity],
-		['abcd', 'abcdefg', 2, Infinity],
-		['blocked', 'bloker', 1, Infinity],
-	])('%s to %s', (a, b, most, edits) => {
-		expect(editsBetween(a, b, most)).toBe(edits)
-		expect(editsBetween(b, a, most)).toBe(edits)
-	})
+it.each<[string, string, number]>([
+	['bloker', 'blocker', 1],
+	['bloker', 'blocked', 2],
+	// Two letters the wrong way round are one slip
+	['recieve', 'receive', 1],
+	['same', 'same', 0],
+])('%s to %s is %d edits', (a, b, edits) => {
+	expect(editsBetween(a, b)).toBe(edits)
+	expect(editsBetween(b, a)).toBe(edits)
 })
 
 describe('what is searched instead', () => {
 	it.each<[string, string[], string | null]>([
-		['bloker', ['Blocked by the bank'], 'blocked'],
+		// A letter missing, extra, doubled or swapped
+		['bloker', ['A blocker'], 'blocker'],
 		['keybord', ['Keyboard shortcuts'], 'keyboard'],
-		['blocking', ['Two stories are blocked'], 'blocked'],
-		['blocks', ['Blocked by the bank', 'Block a user'], 'block'],
-		// Another form before a nearer spelling
-		['invoicing', ['Invoice list', 'Invoking a hook'], 'invoice'],
-		// The nearest, then the one that starts the same
-		['bloker', ['Blocked', 'A blocker'], 'blocker'],
-		['bloker', ['A broker', 'A blocker'], 'blocker'],
-		// The form most stories have
-		['caching', ['Cached once', 'Caches', 'Caches again'], 'caches'],
+		['keyboardd', ['Keyboard shortcuts'], 'keyboard'],
 		['blcoked', ['Blocked'], 'blocked'],
-		['fomr', ['Sign-up form'], 'form'],
-		['ecole', ['École'], 'école'],
+		['lable', ['Label colours'], 'label'],
+		// Two slips, or a changed letter, only in a long word
+		['notificatoins', ['Notifications'], 'notifications'],
+		['authentification', ['Authentication'], 'authentication'],
+		['definately', ['Definitely later'], 'definitely'],
+		// Another form
+		['blocking', ['Two stories are blocked'], 'blocked'],
+		['pricing', ['Prices in euros'], 'prices'],
+		// The nearest, not the commonest
+		['blocks', ['Blocked', 'Blocked again', 'Block a user'], 'block'],
+		['notes', ['Not now', 'Not this', 'Note the total'], 'note'],
+		// Accents are often left out
 		['naive', ['A naïve plan'], 'naïve'],
 		['платеж', ['Платёж картой'], 'платёж'],
-		['платижи', ['Платежи картой'], 'платежи'],
-		// Likelier another word than a slip
-		['card', ['Cart page'], null],
-		['import', ['Export everything'], null],
-		['order', ['Folder'], null],
-		['bloker', ['Invoices'], null],
-		['bloker', [], null],
-		// Not from a code name, or a number
-		['roundd', ['Fix round_tax'], null],
-		['taxess', ['taxes2'], null],
+		['платжеи', ['Платежи картой'], 'платежи'],
 	])('%s in %j: %s', (query, titles, searched) => expect(instead(query, ...titles)).toBe(searched))
 
-	it('keeps the words that are right, and the rest of the search as typed', () => {
-		const titles = ['Blocked invoices', 'Blocker for refunds', 'Invoices']
-		expect(instead('bloker invoices', ...titles)).toBe('blocked invoices')
-		expect(instead('bloker refunds', ...titles)).toBe('blocker refunds')
-		expect(instead('bloker invoces', ...titles)).toBe('blocked invoices')
+	it.each([
+		['news', 'New logo'],
+		['theme', 'Tell them'],
+		['settings', 'Set a price'],
+		['notes', 'Not now'],
+		['invite', 'Invoice list'],
+		['mobile', 'Module list'],
+		['login', 'Logic error'],
+		['session', 'Season ticket'],
+		['price', 'Prize draw'],
+		['form', 'From the bank'],
+		['card', 'Cart page'],
+		['import', 'Export everything'],
+		['order', 'Border colour'],
+		['bloker', 'Broken link'],
+		// Too far for a word this short
+		['bloker', 'Blocked by the bank'],
+		// A code name, or a number
+		['roundd', 'Fix round_tax'],
+		['taxess', 'taxes2'],
+	])('nothing for %s in "%s"', (query, title) => expect(instead(query, title)).toBeNull())
+
+	it('needs one title with something near every word', () => {
+		expect(instead('bloker invocies', 'Blocker', 'Invoices')).toBeNull()
+		expect(instead('bloker invocies', 'Blocker', 'Invoices with a blocker')).toBe('blocker invoices')
+	})
+
+	it('swaps a word where it is needed, and never where it is excluded, quoted or one of several', () => {
+		const titles = ['Blocker', 'Payments']
 		expect(instead('  bloker   -"bloker" label:bloker  includedone:true', ...titles)).toBe(
 			'blocker   -"bloker" label:bloker  includedone:true',
 		)
-		expect(instead('(*bloker* state:started)', ...titles)).toBe('(blocker state:started)')
-		// Found in no title, so it may be in a description
-		expect(instead('bloker stripe', ...titles)).toBe('blocker stripe')
-	})
-
-	it('never respells a word some title has', () => {
-		// "price" is right; no title has it with "invoice"
-		expect(instead('price invoice', 'Prize invoice', 'Price list')).toBeNull()
-		expect(instead('price invoice', 'Prices', 'Pricing on the invoice')).toBe('pricing invoice')
-	})
-
-	it('takes words only from stories the rest of the search allows, but knows the others’ words', () => {
-		const read = [
-			{ title: 'Blocker', fits: false },
-			{ title: 'Blocked', fits: true },
-		]
-		expect(nearSwaps(['bloker'], read)).toEqual([{ typed: 'bloker', searched: 'blocked' }])
-		expect(nearSwaps(['price'], [{ title: 'Price', fits: false }, ...fits('Prize')])).toEqual([])
+		expect(instead('paymnets -(refund paymnets)', ...titles)).toBe('payments -(refund paymnets)')
+		expect(instead('paymnets (paymnets OR refund)', ...titles)).toBe('payments (paymnets OR refund)')
+		expect(instead('(*bloker* state:started) bloker', ...titles)).toBe('(blocker state:started) blocker')
 	})
 
 	it('is the same in whatever order the titles come', () => {
-		const titles = ['Blocker', 'Blocked', 'Broker', 'Blocks', 'Booker', 'Blocked again', 'Bloke']
-		const first = instead('bloker', ...titles)
-		for (let i = 1; i < titles.length; i++) expect(instead('bloker', ...titles.slice(i), ...titles.slice(0, i))).toBe(first)
+		const titles = ['Blocks', 'Blocked', 'Block', 'Blocks again', 'Blocker']
+		const first = instead('blocking', ...titles)
+		for (let i = 1; i < titles.length; i++) expect(instead('blocking', ...titles.slice(i), ...titles.slice(0, i))).toBe(first)
 	})
 })

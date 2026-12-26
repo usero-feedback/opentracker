@@ -11,7 +11,7 @@ import { apiKeyStorageFields } from '~/utils/api-auth.server'
 import { likePatterns, searchStories, startsWord, TOO_MUCH } from '~/utils/story-search.server'
 import { createTrackerDb } from '~/utils/tracker-db.server'
 import { sessionCookie, testContext } from './context'
-import { countingClient, createTestDb } from './d1'
+import { countingClient, createTestDb, rowReadingClient } from './d1'
 import { errorOf, mcpContext, okOf, runTool } from './mcp'
 
 // The AWS SDK doesn't load under vitest; email is unconfigured here anyway
@@ -135,9 +135,10 @@ const Found = z.object({
 })
 
 /** What the board's search box gets back. */
-async function ask(query: string, user: User | null = users.ana, project = projectId) {
+async function ask(query: string, user: User | null = users.ana, project = projectId, more: Record<string, string> = {}) {
 	const headers = user ? { Cookie: await sessionCookie(context, user) } : undefined
-	const request = new Request(`http://localhost/tracker/${project}/search?${new URLSearchParams({ q: query })}`, { headers })
+	const params = new URLSearchParams({ q: query, ...more })
+	const request = new Request(`http://localhost/tracker/${project}/search?${params}`, { headers })
 	return searchLoader({ request, params: { projectId: project }, context })
 }
 const board = async (query: string, user: User | null = users.ana) => Found.parse(await ask(query, user))
@@ -427,7 +428,8 @@ describe('when nothing matches', () => {
 			})
 			.nullable(),
 	})
-	const near = async (query: string, user: User | null = users.ana) => Near.parse(await ask(query, user)).near
+	const near = async (query: string, user: User | null = users.ana) =>
+		Near.parse(await ask(query, user, projectId, { near: '1', closed: '1' })).near
 	const nearNumbers = async (query: string, user: User | null = users.ana) =>
 		(await near(query, user))?.rows.map(r => r.number) ?? null
 
@@ -454,22 +456,79 @@ describe('when nothing matches', () => {
 	})
 
 	it('says nothing of a word that only a story left out has', async () => {
-		expect(await near('raeder')).toBeNull()
-		expect(await near('raeder includedone:true')).toMatchObject({ query: 'reader includedone:true', total: 1 })
-		expect(await near('raeder state:accepted')).toMatchObject({ query: 'reader state:accepted', total: 1 })
+		expect(await near('readre')).toBeNull()
+		expect(await near('readre includedone:true')).toMatchObject({ query: 'reader includedone:true', total: 1 })
+		expect(await near('readre state:accepted')).toMatchObject({ query: 'reader state:accepted', total: 1 })
 	})
+
+	it('never swaps a word some story has, in any state, field or label, whatever hides that story', async () => {
+		const { id } = await prisma.project.create({
+			data: { name: 'Known', userId: users.ana.id, isPublic: true, pivotalIdsFrom: null },
+		})
+		const add = (number: number, title: string, state: string, more: Record<string, unknown> = {}) =>
+			prisma.story.create({ data: { projectId: id, number, title, state, type: 'bug', ...more } })
+		await add(1, 'Blocker', 'started')
+		const find = async (
+			query: string,
+			options: { state?: 'started'; filter?: { type: string } },
+			access: 'owner' | 'public' = 'owner',
+		) => {
+			const who = { access, userId: access === 'owner' ? users.ana.id : null }
+			const found = await searchStories(prisma, id, query, who, { limit: 5, nearLimit: 5, ...options })
+			if (!found.ok) throw new Error(found.error)
+			expect(found.total, query).toBe(0)
+			return found.near?.query ?? null
+		}
+		const ways = [
+			['bloker', { state: 'started' }],
+			['bloker', { filter: { type: 'bug' } }],
+			['bloker state:started', {}],
+			['bloker type:bug', {}],
+		] as const
+		for (const [query, options] of ways) expect(await find(query, options), query).toBe(query.replace('bloker', 'blocker'))
+
+		const story = await add(2, 'The bloker itself', 'unstarted', { type: 'chore' })
+		const hide = async (change: Parameters<typeof prisma.story.update>[0]['data']) => {
+			await prisma.story.update({ where: { id: story.id }, data: change })
+			for (const [query, options] of ways) expect(await find(query, options), `${query} ${JSON.stringify(change)}`).toBeNull()
+		}
+		await hide({ state: 'unstarted' })
+		await hide({ state: 'accepted' })
+		await hide({ state: 'closed' })
+		await hide({ title: 'Other', description: 'a bloker' })
+		await hide({ description: '', comments: { create: { content: 'bloker', authorId: users.ana.id } } })
+		await prisma.comment.deleteMany({ where: { storyId: story.id } })
+		await hide({ labels: { create: { label: { create: { projectId: id, name: 'bloker' } } } } })
+		await prisma.label.deleteMany({ where: { projectId: id } })
+
+		// Only a commit has it: the team is told nothing near, and a visitor gets what they would without that commit
+		await prisma.comment.create({ data: { storyId: story.id, content: 'bloker', githubLogin: 'octocat' } })
+		expect(await find('bloker', { state: 'started' })).toBeNull()
+		expect(await find('bloker', { state: 'started' }, 'public')).toBe('blocker')
+		await prisma.comment.deleteMany({ where: { storyId: story.id } })
+		expect(await find('bloker', { state: 'started' }, 'public')).toBe('blocker')
+	})
+
+	it('is worked out for the board only when it asks', async () => {
+		expect(await ask('paymnets')).toMatchObject({ total: 0, near: null })
+		expect(await ask('paymnets', users.ana, projectId, { closed: '1' })).toMatchObject({ total: 0, near: null })
+	})
+
+	it('leaves an excluded word as it was typed', async () =>
+		expect(await near('paymnets -(refund paymnets)')).toMatchObject({ query: 'payments -(refund paymnets)', total: 2 }))
 
 	it('takes the nearest word among stories it lists, whatever the others have', async () => {
 		const { id } = await prisma.project.create({ data: { name: 'Nearest', userId: users.ana.id, pivotalIdsFrom: null } })
 		for (const [i, [title, state]] of [
-			['Blocker', 'accepted'],
+			// Nearer, but not listed
+			['Block a user', 'accepted'],
 			['Blocked', 'started'],
-			['Blokner', 'closed'],
+			['Block a team', 'closed'],
 		].entries()) {
 			await prisma.story.create({ data: { projectId: id, number: i + 1, title, state, type: 'bug' } })
 		}
 		const who = { access: 'owner', userId: users.ana.id } as const
-		const found = await searchStories(prisma, id, 'bloker', who, { limit: 5, nearLimit: 5 })
+		const found = await searchStories(prisma, id, 'blocks', who, { limit: 5, nearLimit: 5 })
 		expect(found).toMatchObject({ total: 0, near: { query: 'blocked', total: 1 } })
 	})
 
@@ -808,7 +867,7 @@ describe('MCP and REST', () => {
 		// The other filters hold for it too, and a word they hide is still known to be right
 		expect((await nearOf({ query: 'paymnets', type: 'feature' }))?.stories.map(s => s.number)).toEqual([1])
 		expect(await nearOf({ query: 'desing', state: 'started' })).toBeNull()
-		expect((await nearOf({ query: 'raeder', state: 'accepted' }))?.stories.map(s => s.number)).toEqual([6])
+		expect((await nearOf({ query: 'readre', state: 'accepted' }))?.stories.map(s => s.number)).toEqual([6])
 
 		const headers = { Authorization: `Bearer ${apiKey}` }
 		const request = new Request('http://localhost/api/x?query=paymnets', { headers })
@@ -913,6 +972,32 @@ describe('a project of 20,000 stories', () => {
 			expect(everything).toMatchObject({ total: 20000 })
 			expect(everything.numbers).toHaveLength(200)
 			expect(everything.numbers.slice(0, 2)).toEqual([19001, 19003])
+
+			const { client: reader, returned } = rowReadingClient(test.db)
+			const cost = async (query: string, offset = 0) => {
+				const before = returned()
+				const found = await searchStories(
+					reader,
+					big.id,
+					query,
+					{ access: 'owner', userId: users.ana.id },
+					{ limit: 50, nearLimit: 50, offset },
+				)
+				if (!found.ok) throw new Error(found.error)
+				return { found, rows: returned() - before }
+			}
+			try {
+				// The 1,000 open ones, twice more to rank them, and one page of the rest
+				const deep = await cost('story includedone:true', 15_000)
+				expect(deep.found.rows.map(r => r.number)).toEqual(Array.from({ length: 50 }, (_, i) => 5000 - i))
+				expect(deep.rows).toBeLessThan(3200)
+				// 1,000 titles, then the search for the word they have
+				const { found, rows } = await cost('numbre includedone:true')
+				expect(found).toMatchObject({ total: 0, near: { query: 'number includedone:true', total: 20_000 } })
+				expect(rows).toBeLessThan(4200)
+			} finally {
+				await reader.$disconnect()
+			}
 		} finally {
 			await client.$disconnect()
 		}

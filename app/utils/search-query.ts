@@ -5,7 +5,7 @@ import type { StoryState, StoryType } from './tracker-db.server'
 export const SEARCH_MAX = 500
 
 export type SearchTerm =
-	| { kind: 'text'; text: string; in: 'anywhere' | 'title'; quoted?: true }
+	| { kind: 'text'; text: string; in: 'anywhere' | 'title' }
 	| { kind: 'label' | 'epic' | 'owner' | 'requester' | 'mywork'; value: string }
 	| { kind: 'state'; states: StoryState[] }
 	| { kind: 'type'; types: StoryType[] }
@@ -27,6 +27,17 @@ export interface SearchQuery {
 	includeClosed: boolean
 	/** The whole query is one id, as in "#187000109", with or without includedone */
 	id: string | null
+	/** What was read, with straight quotes and no control characters */
+	text: string
+	/** Where in it each bare word stands, stars included; a phrase or a keyword's value has no place */
+	places: ReadonlyMap<SearchTerm, Place>
+}
+
+export type TextTerm = Extract<SearchTerm, { kind: 'text' }>
+
+interface Place {
+	from: number
+	to: number
 }
 
 type Has = 'label' | 'epic' | 'owner' | 'requester' | 'blocker' | 'comment'
@@ -91,18 +102,19 @@ function listOf<T>(value: string, read: (item: string) => T | null | undefined):
 const has = (what: Has, wanted: boolean): SearchNode =>
 	wanted ? { kind: 'has', what } : { kind: 'not', node: { kind: 'has', what } }
 
-function text(value: string, where: 'anywhere' | 'title' = 'anywhere'): Extract<SearchTerm, { kind: 'text' }> | null {
+function text(value: string, where: 'anywhere' | 'title' = 'anywhere'): TextTerm | null {
 	// % and _ alone would match everything
 	return /^[%_\s]*$/.test(value) ? null : { kind: 'text', text: value.trim(), in: where }
 }
 
 // Pivotal's * at either end; a word already matches inside others
-export const withoutStars = (value: string) => value.replace(/^\*+|\*+$/g, '')
+const withoutStars = (value: string) => value.replace(/^\*+|\*+$/g, '')
 
 class Parser {
 	private at = 0
 	includeDone = false
 	includeClosed = false
+	readonly places = new Map<SearchTerm, Place>()
 
 	constructor(private readonly input: string) {}
 
@@ -140,13 +152,14 @@ class Parser {
 	private unsigned(inGroup: boolean, negated: boolean): SearchNode | null {
 		if (this.take(/\(/y)) return this.group(true, negated)
 		const quoted = this.quoted()
-		if (quoted !== null) {
-			const phrase = text(quoted)
-			return phrase && { ...phrase, quoted: true }
-		}
+		if (quoted !== null) return text(quoted)
 		const start = this.at
 		const name = this.take(/([a-z_]+):/iy)?.[1].toLowerCase()
-		if (name === undefined) return text(withoutStars(this.word(inGroup)))
+		if (name === undefined) {
+			const word = text(withoutStars(this.word(inGroup)))
+			if (word) this.places.set(word, { from: start, to: this.at })
+			return word
+		}
 		const phrase = this.quoted()
 		const value = phrase ?? withoutStars(this.word(inGroup))
 		const keyword = lookUp<Keyword>(KEYWORDS, name)
@@ -232,9 +245,9 @@ function join(kind: 'and' | 'or', left: SearchNode, right: SearchNode): SearchNo
 	return { kind, nodes: [...nodesOf(left), ...nodesOf(right)] }
 }
 
-/** A search as it is read: straight quotes, no control characters, and no longer than SEARCH_MAX. */
-export const cleanSearch = (input: string): string =>
-	input
+/** Reads a search in Pivotal Tracker's syntax. Anything it can't read is text to look for, never an error. */
+export function parseSearch(input: string): SearchQuery {
+	const cleaned = input
 		.replace(/\p{Cc}/gu, ' ')
 		// Phones type curly quotes
 		.replace(/[“”„]/g, '"')
@@ -243,14 +256,11 @@ export const cleanSearch = (input: string): string =>
 		// Half an emoji, as the cut can leave: no database takes it, and a URL turns it into U+FFFD
 		.replace(/[\p{Cs}\ufffd]/gu, ' ')
 		.trim()
-
-/** Reads a search in Pivotal Tracker's syntax. Anything it can't read is text to look for, never an error. */
-export function parseSearch(input: string): SearchQuery {
-	const cleaned = cleanSearch(input)
 	const parser = new Parser(cleaned)
 	const root = parser.group(false, false)
 	const alone = cleaned.replace(/(?<!\S)includedone:(?:true|false)(?!\S)/gi, '')
-	return { root, includeDone: parser.includeDone, includeClosed: parser.includeClosed, id: idInSearch(alone) }
+	const { includeDone, includeClosed, places } = parser
+	return { root, includeDone, includeClosed, id: idInSearch(alone), text: cleaned, places }
 }
 
 /** The same search among closed stories. At the end, where it narrows an OR as a whole; a quote left open would swallow it. */

@@ -38,9 +38,12 @@ export const loader = async ({ params, request, context }: LoaderFunctionArgs): 
 	if (!limit.allowed) return { query, error: `Too many searches. Try again in ${limit.retryAfterSeconds}s.` }
 
 	// A tab opened before stories could close doesn't ask for them, and would break drawing one
-	const filter = new URL(request.url).searchParams.has('closed') ? {} : { state: { not: 'closed' } }
+	const { searchParams } = new URL(request.url)
+	const filter = searchParams.has('closed') ? undefined : { state: { not: 'closed' } }
+	// Several more queries, so only for a page that shows them
+	const nearLimit = searchParams.has('near') ? ROWS : 0
 	const who = { access, userId: user?.id ?? null }
-	const { ok, ...answer } = await searchStories(prisma, projectId, query, who, { filter, limit: ROWS, nearLimit: ROWS })
+	const { ok, ...answer } = await searchStories(prisma, projectId, query, who, { filter, limit: ROWS, nearLimit })
 	return { query, ...answer }
 }
 

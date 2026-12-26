@@ -1003,7 +1003,8 @@ describe('a public board’s visitors', () => {
 
 		const onBoard = async (query: string, cookie: string | null) => {
 			resetToolCallRateLimit()
-			const request = new Request(`http://localhost/tracker/${projectId}/search?${new URLSearchParams({ q: query })}`, {
+			const params = new URLSearchParams({ q: query, near: '1' })
+			const request = new Request(`http://localhost/tracker/${projectId}/search?${params}`, {
 				headers: new Headers(cookie ? { Cookie: cookie } : {}),
 			})
 			return searchLoader({ request, params: { projectId }, context })

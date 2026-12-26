@@ -4,12 +4,20 @@ import { openBlocker } from './blockers.server'
 import { seesNames, type BoardAccess } from './board-access'
 import { readChunks } from './id-chunks'
 import { MY_WORK_STATES } from './my-work'
-import { looseWords, nearSwaps, swapWords, type Replaced } from './near-words'
+import { firstLetters, looseTerms, nearSwaps, swapTerms, type Replaced } from './near-words'
 import { emailInitials, matchesMember, type Called } from './owners'
 import { emailName } from './person-name'
 import { loadTeam } from './team-names.server'
 import { storyIdsForEach } from './pivotal-id.server'
-import { parseSearch, SEARCH_MAX, searchTerms, type SearchNode, type SearchQuery, type SearchTerm } from './search-query'
+import {
+	parseSearch,
+	SEARCH_MAX,
+	searchTerms,
+	type SearchNode,
+	type SearchQuery,
+	type SearchTerm,
+	type TextTerm,
+} from './search-query'
 import { compareCurrentOrder, comparePosition, CURRENT_COLUMN_STATES, type SETTLED_STATES } from './story-position'
 import type { StoryState } from './tracker-db.server'
 
@@ -66,6 +74,13 @@ const MAX_LITERAL_READS = 200
 const MAX_LITERAL_IDS = 20
 // Each label id is a lookup per story, so more than this are matched by name instead
 const MAX_LABEL_IDS = 2
+// Past this many accepted or closed matches they are only newest first: ranking them reads each page's rows up to four times
+const MAX_RANKED = 1000
+// Each word may be one read of every comment to know that no story has it
+const MAX_NEAR_WORDS = 4
+const MAX_SWAPS = 2
+// The newest that share a word's first letters. Comparing them is CPU time, which a Worker has little of
+const MAX_NEAR_TITLES = 1000
 
 const NOTHING: Where = { id: { in: [] } }
 const ROW = { id: true, number: true, title: true, state: true, position: true } as const
@@ -201,7 +216,6 @@ interface Names {
 	literal: Map<SearchTerm, (reach: Reach) => Where>
 }
 
-type TextTerm = Extract<SearchTerm, { kind: 'text' }>
 /** Text and where to look for it; story is its title or description. */
 interface Words {
 	text: string
@@ -462,44 +476,61 @@ export async function searchStories(
 	const isEmpty = page.total + page.acceptedToo + page.closedToo === 0
 	const near =
 		isEmpty && names && nearLimit > 0
-			? await findNear(prisma, projectId, { text, query, names }, who, { ...options, limit: nearLimit, offset: 0 })
+			? await findNear(prisma, projectId, query, names, who, { ...options, limit: nearLimit, offset: 0 })
 			: null
 	return { ...page, near }
 }
 
-/** The same search with a word or more swapped for one from a title it would show, when nothing had what was typed. */
+/** The same search with a word no story has swapped for one near it, from the title of a story the search would list. */
 async function findNear(
 	prisma: PrismaClient,
 	projectId: string,
-	{ text, query, names }: { text: string; query: SearchQuery; names: Names },
+	query: SearchQuery,
+	names: Names,
 	who: Searcher,
 	options: SearchOptions,
 ): Promise<NearMatch | null> {
-	const words = looseWords(query.root)
-	if (words.length === 0) return null
-	const { filter = {}, state } = options
-	// Only stories this search would list: a word from one it leaves out would show nothing, or hint at what it hid
+	const loose = looseTerms(query)
+	const words = new Map(loose.map(term => [term.text, term]))
+	if (query.root === null || words.size === 0 || words.size > MAX_NEAR_WORDS) return null
+	const { filter, state } = options
+	const whereReal = (term: SearchTerm) => whereTerm(term, names, projectId, who.access)
+	// A word any story has, accepted, closed and filtered out ones too, is right. One word by itself was just looked for in them all
+	const isAlone = query.root === loose[0] && filter === undefined && state === undefined
+	const stories = isAlone
+		? [null]
+		: await Promise.all(
+				[...words.values()].map(term =>
+					prisma.story.findFirst({ where: { AND: [{ projectId }, whereReal(term)] }, select: { id: true } }),
+				),
+			)
+	const unknown = [...words.keys()].filter((_, i) => stories[i] === null)
+	if (unknown.length === 0 || unknown.length > MAX_SWAPS) return null
+	const swapped = loose.filter(term => unknown.includes(term.text))
+
 	const states: StoryState[] = [...CURRENT_COLUMN_STATES, 'unscheduled']
-	if (query.includeDone || state === 'accepted') states.push('accepted')
-	if (query.includeClosed || state === 'closed') states.push('closed')
-	const listed: Where = { projectId, state: state ?? { in: states } }
-	const isLoose = (term: SearchTerm) =>
-		term.kind === 'text' && term.in === 'anywhere' && !term.quoted && words.includes(term.text)
-	const isNarrower =
-		Object.keys(filter).length > 0 || searchTerms(query.root).some(({ term, negated }) => negated || !isLoose(term))
-	const rest =
-		query.root && whereNode(query.root, term => (isLoose(term) ? { projectId } : whereTerm(term, names, projectId, who.access)))
-	const [titles, fitting] = await Promise.all([
-		prisma.story.findMany({ where: listed, select: { id: true, title: true } }),
-		isNarrower && rest ? prisma.story.findMany({ where: { AND: [listed, filter, rest] }, select: { id: true } }) : null,
-	])
-	const fits = fitting && new Set(fitting.map(s => s.id))
+	if (query.includeDone) states.push('accepted')
+	if (query.includeClosed) states.push('closed')
+	const like = (term: TextTerm): Where =>
+		holds(likePatterns(firstLetters(term.text)), (contains): Where => ({ title: { contains } }))
+	const listed: Where[] = [
+		{ projectId, state: state ?? { in: states } },
+		filter ?? {},
+		whereNode(query.root, term => (term.kind === 'text' && swapped.includes(term) ? like(term) : whereReal(term))),
+	]
+	if (isTooMuch(listed)) return null
+	const titles = await prisma.story.findMany({
+		where: { AND: listed },
+		select: { title: true },
+		orderBy: { number: 'desc' },
+		take: MAX_NEAR_TITLES,
+	})
 	const replaced = nearSwaps(
-		words,
-		titles.map(({ id, title }) => ({ title, fits: fits === null || fits.has(id) })),
+		unknown,
+		titles.map(({ title }) => title),
 	)
 	if (replaced.length === 0) return null
-	const searched = swapWords(text, replaced)
+	const searched = swapTerms(query, swapped, replaced)
 	if (searched.length > SEARCH_MAX) return null
 	const found = await findStories(prisma, projectId, parseSearch(searched), who, options)
 	if (!found.ok || found.total === 0) return null
@@ -524,15 +555,14 @@ async function findStories(
 	const base: Where[] = [{ projectId }, filter, { state }]
 	const lead = query.id === null ? [] : (names.stories.get(query.id) ?? [])
 	const excluded = new Set(searchTerms(query.root).flatMap(({ term, negated }) => (negated ? [term] : [])))
-	// An excluded word rules a story out wherever it is, so a narrower reach never finds one that everywhere doesn't
-	const matchesIn = (reach: Reach): Where[] => [
+	const matchesIn = (reach: Reach, excludedIn: Reach): Where[] => [
 		...base,
 		{ id: { notIn: lead } },
 		query.root === null
 			? {}
-			: whereNode(query.root, term => whereTerm(term, names, projectId, who.access, excluded.has(term) ? 'comment' : reach)),
+			: whereNode(query.root, term => whereTerm(term, names, projectId, who.access, excluded.has(term) ? excludedIn : reach)),
 	]
-	const matches = matchesIn('comment')
+	const matches = matchesIn('comment', 'comment')
 	// An id finds its story accepted, closed or not; others in those states only when asked for
 	const asked: Record<Settled, boolean> = {
 		accepted: query.includeDone || state === 'accepted',
@@ -545,9 +575,7 @@ async function findStories(
 	// The largest statement below names the ids a second time
 	if (isTooLong(matches)) return { ok: false, error: TOO_MUCH }
 	// A % or _ can make one of these the longer; without it the ranking is only coarser
-	const narrower = rankedReaches(query, names)
-		.map(matchesIn)
-		.filter(where => !isTooLong(where))
+	const ranked = rankedReaches(query, names).filter(reach => !isTooLong(matchesIn(reach, 'comment')))
 
 	const shownWhere = (settled: Settled, where: Where[]): Where | null =>
 		asked[settled]
@@ -568,7 +596,8 @@ async function findStories(
 		count(shownWhere('closed', matches)),
 		countUnasked('accepted'),
 		countUnasked('closed'),
-		...narrower.map(where => prisma.story.findMany({ where: openWhere(where), select: { id: true } })),
+		// These only rank what was found, so an excluded word needn't be looked for in the comments again
+		...ranked.map(reach => prisma.story.findMany({ where: openWhere(matchesIn(reach, reach)), select: { id: true } })),
 	])
 	const rowsOf = (stories: typeof open) => stories.map(s => ({ ...s, state: s.state as StoryState }))
 	const openRows = rowsOf(open)
@@ -595,10 +624,11 @@ async function findStories(
 		const take = Math.min(offset + limit - before, total) - skip
 		if (!where || take <= 0) return []
 		const orderBy = NEWEST_FIRST[settled]
-		if (narrower.length === 0) return prisma.story.findMany({ where, select: ROW, orderBy, skip, take })
-		// The first of each reach are enough: one that gives fewer than this has given all it has
+		if (ranked.length === 0 || total > MAX_RANKED) return prisma.story.findMany({ where, select: ROW, orderBy, skip, take })
+		// The first of each reach are enough: one that gives fewer than this has given all it has. An excluded word is looked
+		// for everywhere here, or its stories would be listed
 		const byReach = await Promise.all(
-			[...narrower, matches].map(async reach => {
+			[...ranked.map(reach => matchesIn(reach, 'comment')), matches].map(async reach => {
 				const found = shownWhere(settled, reach)
 				return found ? prisma.story.findMany({ where: found, select: ROW, orderBy, take: skip + take }) : []
 			}),
