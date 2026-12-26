@@ -127,8 +127,8 @@ With `state`, or `state:` in the `query`, `acceptedNotShown` and `closedNotShown
 When nothing matches the `query` and the other parameters, `stories` is empty and `near` may have what a close word finds. A word
 is only swapped when no story in the project has it, so `near` is null when there were matches, when nothing was close, and when a
 story with the word was left out by its state or your other parameters. It holds the first 10, or `limit` if that is lower; for
-all of them, send `near.query` as `query` with the same other parameters. Such a request does more work than one that finds
-something. Shortened here: the answer has its other fields too, and each story is whole.
+all of them, send `near.query` as `query` with the same other parameters, from `offset` 0, as the order differs. Such a request
+does more work than one that finds something. Shortened here: the answer has its other fields too, and each story is whole.
 
 ```json
 {

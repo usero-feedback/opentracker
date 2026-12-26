@@ -73,7 +73,11 @@ so "date" comes before "update" (not among more than 1,000 accepted or closed on
   letters. So "production" is not "protection", nor "conversion" "conversation". Accents don't count.
 - The nearest word wins, another form before a spelling. One word is searched for, so "caching" may show "cached" and not "caches".
 - Words come only from stories the search would list, from the newest 1,000 titles with a word that starts with the same two letters. On
-  a big board the right word can be in an older title, and is then missed. If only an accepted or closed story has a near word, nothing is offered unless the search asks for those. `near` has its own counts of the
+  a big board the right word can be in an older title, and is then missed. So is one that doesn't start the title or follow a space,
+  `(`, `[`, `"`, `'`, `-` or `/`, such as a word right after a curly quote, colon, full stop or comma.
+- Several misspelt words in Cyrillic, Greek or another script with capitals can be more than one database statement holds, as each case
+  is looked for. Nothing is offered then.
+- If only an accepted or closed story has a near word, nothing is offered unless the search asks for those. `near` has its own counts of the
   accepted and closed stories it leaves out.
 - `search` in MCP and REST has no near matches.
 
@@ -84,7 +88,7 @@ so "date" comes before "update" (not among more than 1,000 accepted or closed on
 A search reads the project's stories, and the comments of each story whose own text and labels don't settle it, so the cost grows
 with both and has no fixed ceiling. A word few stories have reads nearly every story and comment once; every word in an `OR` or
 excluded can read the comments again, up to 8 times, and a word with `%` or `_` once more. Measured locally with 20,000 stories and
-30,000 comments: 2,500 rows for a label and a state, 70,000 for one rare word, and 500,000 for the widest search allowed. Twice the
+30,000 comments: 2,500 rows for a label and a state, 77,000 for one rare word, and 500,000 for the widest search allowed. Twice the
 comments is nearly twice that. D1's free plan reads 5 million rows a day.
 
 A search with a word in it sends two or three more queries to rank what it finds.
@@ -94,6 +98,20 @@ filters or more than one word, one read of titles, and a second search if a word
 database may go through every story in the project to find them. Through MCP a typo is about 32 queries, and Cloudflare's free plan
 allows 50 a request. Comparing the titles usually takes about 1 ms of CPU time, but a bad case took 45 ms, and the free plan gives a
 request 10 ms for everything.
+
+`list_stories` on the production build in local workerd, same board, 26 December 2026, on a Mac with other work running:
+
+| Search                      | Typical | Slowest 1 in 10 | Slowest | Rows read |
+| --------------------------- | ------- | --------------- | ------- | --------- |
+| Keywords only               | 27 ms   | 33 ms           | 102 ms  | 17,000    |
+| A rare word                 | 45 ms   | 56 ms           | 131 ms  | 77,000    |
+| A common word               | 55 ms   | 69 ms           | 134 ms  | 72,000    |
+| No match, nothing near      | 50 ms   | 62 ms           | 159 ms  | 97,000    |
+| No match, a near word found | 92 ms   | 113 ms          | 258 ms  | 169,000   |
+
+The Worker's own CPU time followed the same pattern: about 1.6 times as much for the last as for a common word. Even the lightest took
+well over 10 ms in the profiler, which slows things down, so a board this size may not fit the free plan with or without near matches.
+Ranking alone added about 10 ms and 7,000 rows to a word search.
 
 Each person gets 60 searches a minute on the board, and each address when signed out; the count is per Worker isolate.
 
