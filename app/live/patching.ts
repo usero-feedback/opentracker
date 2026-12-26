@@ -11,5 +11,8 @@ export const PATCH_FLAG = '__patchBoards'
 export const isPatching = (): boolean =>
 	PATCH_BOARDS || (import.meta.env.DEV && (PATCH_FLAG in globalThis || import.meta.env.VITE_PATCH_BOARDS === '1'))
 
-/** The server can't see a test's window, so in development it takes every report. */
-export const takesDriftReports = (): boolean => PATCH_BOARDS || import.meta.env.DEV
+/**
+ * Whether the server answers a patched board's requests. Tabs opened while the constant was on go on asking after it is off, and
+ * load in full once refused. The server can't see a test's window, so in development it always answers.
+ */
+export const servesPatches = (): boolean => PATCH_BOARDS || import.meta.env.DEV

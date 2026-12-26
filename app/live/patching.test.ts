@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { isPatching, PATCH_FLAG, takesDriftReports } from './patching'
+import { isPatching, PATCH_FLAG, servesPatches } from './patching'
 
 afterEach(() => {
 	vi.unstubAllGlobals()
@@ -19,6 +19,6 @@ describe('patching boards', () => {
 		vi.stubEnv('VITE_PATCH_BOARDS', '1')
 		vi.stubGlobal(PATCH_FLAG, true)
 		expect(isPatching()).toBe(false)
-		expect(takesDriftReports()).toBe(false)
+		expect(servesPatches()).toBe(false)
 	})
 })

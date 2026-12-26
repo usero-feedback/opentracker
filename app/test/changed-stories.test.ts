@@ -1,16 +1,19 @@
 // /changed answers for a few stories what the board says of them, to whoever may see the board and nobody else
 import type { PrismaClient } from '@prisma/client'
 import type { AppLoadContext } from 'react-router'
-import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 import type { BoardChanges, Story, TrackerLoaderData } from '~/components/tracker/types'
 import { mergeBoard } from '~/live/merge-board'
 import { MAX_NAMED_STORIES } from '~/live/messages'
+import { servesPatches } from '~/live/patching'
 import { loader as boardLoader } from '~/routes/tracker.$projectId'
 import { loader } from '~/routes/tracker.$projectId_.changed'
 import { loadBoardChanges } from '~/utils/board-changes.server'
 import { readBoardProject } from '~/utils/board-data.server'
 import { sessionCookie, testContext } from './context'
 import { createTestDb, rowReadingClient } from './d1'
+
+vi.mock(import('~/live/patching'), async original => ({ ...(await original()), servesPatches: vi.fn(() => true) }))
 
 const DAY = 24 * 60 * 60 * 1000
 const STATES = ['unstarted', 'unscheduled', 'started', 'accepted', 'closed', 'old'] as const
@@ -113,6 +116,11 @@ async function refused(projectId: string, who: Who, ids: readonly string[]) {
 const everyId = (projectId: string) => STATES.map(state => `${projectId}-${state}`)
 
 describe('who gets an answer', () => {
+	it('is nobody while boards aren’t patched, so tabs from when they were load in full', async () => {
+		vi.mocked(servesPatches).mockReturnValueOnce(false)
+		expect((await refused('open', 'owner', ['open-started'])).status).toBe(404)
+	})
+
 	it('is whoever may see the board; a private one answers like a missing one', async () => {
 		for (const who of ['owner', 'viewer'] as const) {
 			expect((await ask('private', who, ['private-started'])).currentStories).toMatchObject([{ id: 'private-started' }])
