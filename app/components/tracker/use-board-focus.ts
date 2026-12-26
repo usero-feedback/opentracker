@@ -235,10 +235,10 @@ export function useBoardFocus({ isDragging, changing, say, copyNumber }: BoardFo
 			if (step && (move(step) || onStory)) e.preventDefault()
 			if (focused.current) focused.current.isRinged = isRinged(focused.current.el)
 		}
-		// What was pressed came to nothing if they go on; only typing a reason to reject is still part of it
+		// What was pressed came to nothing if they go on; the box that asks why is still part of a reject
 		const forget = (e: Event) => {
-			const isReason = e.target instanceof Element && e.target.closest('[aria-label="Reason for rejecting"]') !== null
-			if (e instanceof KeyboardEvent && isReason && e.key !== 'Escape') return
+			const isAsking = e.target instanceof Element && e.target.closest('[data-reject]') !== null
+			if (isAsking && !(e instanceof KeyboardEvent && e.key === 'Escape')) return
 			pressed.current = null
 		}
 		window.addEventListener('keydown', forget, true)

@@ -1790,8 +1790,7 @@ function Board() {
 			behindDialog.current = aimedId
 			open()
 		})
-	const isRejecting =
-		isListOpen && aimedId !== null && cardOf(aimedId)?.querySelector('[aria-label="Reason for rejecting"]') != null
+	const isRejecting = isListOpen && aimedId !== null && cardOf(aimedId)?.querySelector('[data-reject]') != null
 	const commandList: CommandDeps = {
 		viewer,
 		search,

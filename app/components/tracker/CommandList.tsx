@@ -17,7 +17,6 @@ export interface Command {
 	isStale: boolean
 	/** The row Enter runs; with none, it shows the results page */
 	active: CommandRow | null
-	setActive: (id: string | null) => void
 	step: (by: 1 | -1) => void
 	open: () => void
 	/** Enter */
@@ -35,7 +34,7 @@ export const comboboxProps = (listId: string, { isOpen, active }: Command) => ({
 	'aria-activedescendant': isOpen && active ? optionId(listId, active.id) : undefined,
 })
 
-function Row({ row, listId, isActive, onActive }: { row: CommandRow; listId: string; isActive: boolean; onActive: () => void }) {
+function Row({ row, listId, isActive }: { row: CommandRow; listId: string; isActive: boolean }) {
 	const singleKeys = useSingleKeys()
 	const ref = useRef<HTMLDivElement>(null)
 	useEffect(() => {
@@ -51,11 +50,10 @@ function Row({ row, listId, isActive, onActive }: { row: CommandRow; listId: str
 			role='option'
 			aria-selected={isActive}
 			onClick={row.run}
-			// Moved, not merely under a list that opened there
-			onPointerMove={isActive ? undefined : onActive}
 			className={cn(
 				'flex h-8 cursor-pointer items-center justify-between gap-4 rounded px-2.5 text-xs',
-				isActive && 'bg-slate-700',
+				// The mouse only shades a row: lit, a nudge would choose what Enter does
+				isActive ? 'bg-slate-700' : 'hover:bg-slate-700/50',
 			)}
 		>
 			<span className={cn('flex min-w-0 items-center gap-2', row.isQuiet ? 'text-slate-400' : 'text-slate-100')}>
@@ -84,7 +82,7 @@ function Row({ row, listId, isActive, onActive }: { row: CommandRow; listId: str
 
 /** Under the search box: the stories found, then what can be done and where to go. */
 export function CommandList({ id, command }: { id: string; command: Command }) {
-	const { sections, note, status, isStale, active, setActive } = command
+	const { sections, note, status, isStale, active } = command
 	return (
 		<div
 			// Keeps the focus in the box, so a click here doesn't close this first
@@ -118,7 +116,7 @@ export function CommandList({ id, command }: { id: string; command: Command }) {
 							</div>
 						)}
 						{section.rows.map(row => (
-							<Row key={row.id} row={row} listId={id} isActive={row === active} onActive={() => setActive(row.id)} />
+							<Row key={row.id} row={row} listId={id} isActive={row === active} />
 						))}
 					</div>
 				))}

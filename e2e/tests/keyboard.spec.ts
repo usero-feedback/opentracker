@@ -460,6 +460,25 @@ test.describe('Action keys', () => {
 		await expect(page.getByText('Reject story: Coupon')).toBeAttached()
 	})
 
+	test('a reject sent with its button is announced too', async ({ page }) => {
+		const { create } = await setup(page)
+		await create('Coupon', { state: 'delivered', points: 1 })
+		await expect(card(page, 'Coupon')).toBeVisible()
+		for (const [title, send] of [
+			['Refund', () => card(page, 'Refund').locator('form').getByRole('button', { name: 'Reject', exact: true }).click()],
+			// Not with Tab, which passes over buttons in Safari
+			['Coupon', () => card(page, 'Coupon').locator('form').getByRole('button', { name: 'Reject', exact: true }).press('Enter')],
+		] as const) {
+			await card(page, title).focus()
+			await page.keyboard.press('Shift')
+			await page.keyboard.press('r')
+			await page.keyboard.type('Expired')
+			await send()
+			await expect(button(page, title, 'Restart story')).toBeVisible()
+			await expect(page.getByText(`Reject story: ${title}`)).toBeAttached()
+		}
+	})
+
 	test('a key acts once, on a story that shows the focus, and never while typing', async ({ page }) => {
 		const { update } = await setup(page)
 		const sent = saves(page)
@@ -1050,7 +1069,6 @@ test.describe('The list under the search box', () => {
 		expect(await redrawn(() => page.keyboard.press('ArrowDown'))).toBe(0)
 		expect(await redrawn(() => page.keyboard.press('ArrowDown'))).toBe(0)
 		expect(await redrawn(() => option(page, 'Copy link').hover())).toBe(0)
-		await expect(list(page).locator('[aria-selected="true"]')).toHaveText('Copy link')
 		// That it can tell: closing the list takes the ring off the card
 		expect(await redrawn(() => page.keyboard.press('Escape'))).toBeGreaterThan(0)
 	})
@@ -1106,6 +1124,72 @@ test.describe('The list under the search box', () => {
 		await page.waitForTimeout(200)
 		await expect(page.getByRole('dialog')).toHaveCount(0)
 		await expect(page).toHaveURL(`/tracker/${projectId}`)
+	})
+
+	test('the mouse lights nothing for Enter, and does not call off one that waits', async ({ page }) => {
+		const { create } = await setup(page)
+		await create('Final check')
+		await expect(card(page, 'Final check')).toBeVisible()
+		const sent = saves(page)
+		const said: string[] = []
+		page.on('console', m => {
+			if (m.type() === 'error') said.push(m.text())
+		})
+		await card(page, 'Postcode').focus()
+		await cmdK(page)
+		await option(page, /^Finish/).hover()
+		await page.keyboard.press('Enter')
+		await expect(list(page)).toBeVisible()
+		await expect(list(page).locator('[aria-selected="true"]')).toHaveCount(0)
+
+		let release = () => {}
+		const held = new Promise<void>(resolve => (release = resolve))
+		await page.route(/\/search\.data\?/, async route => {
+			await held
+			await route.continue()
+		})
+		await box(page).fill('fin')
+		await page.keyboard.press('Enter')
+		await page.mouse.move(700, 600)
+		await option(page, /^Finish/).hover()
+		release()
+		await expect(card(page, 'Final check').getByLabel('Story title')).toBeVisible()
+		expect(sent).toEqual([])
+		// React has nothing to say about opening it from there
+		expect(said).toEqual([])
+	})
+
+	test('Enter is called off when the text changes or the box is left just as the answer comes', async ({ page }) => {
+		const { projectId } = await setup(page)
+		for (const how of ['type', 'leave'] as const) {
+			let release = () => {}
+			const held = new Promise<void>(resolve => (release = resolve))
+			await page.route(/\/search\.data\?.*q=gift/, async route => {
+				await held
+				await route.continue()
+			})
+			await box(page).fill('gift')
+			await page.keyboard.press('Enter')
+			// At the first sight of the answer, before the story can open
+			await page.evaluate(how => {
+				const input = document.querySelector<HTMLInputElement>('[aria-label="Search stories"]')
+				const seen = new MutationObserver(() => {
+					if (!input || !document.querySelector('form[role="search"] [role="group"][aria-label="Stories"]')) return
+					seen.disconnect()
+					if (how === 'leave') return input.blur()
+					Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set?.call(input, 'gifts')
+					input.dispatchEvent(new Event('input', { bubbles: true }))
+				})
+				seen.observe(document.body, { childList: true, subtree: true })
+			}, how)
+			release()
+			await expect(box(page)).toHaveValue(how === 'type' ? 'gifts' : 'gift')
+			await page.waitForTimeout(700)
+			await expect(page).toHaveURL(`/tracker/${projectId}`)
+			await expect(card(page, 'Gift').getByLabel('Story title')).toHaveCount(0)
+			await page.unroute(/\/search\.data\?.*q=gift/)
+			await page.getByRole('button', { name: 'Clear search' }).click()
+		}
 	})
 
 	test('a search that fails keeps the text, says so, and Enter tries again', async ({ page }) => {

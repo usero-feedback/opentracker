@@ -1,4 +1,4 @@
-import { useEffect, useState, type ReactNode } from 'react'
+import { useEffect, useState, type ReactNode, type RefObject } from 'react'
 import { amongClosed, isSearch } from '~/utils/search-query'
 import { storyLink } from '~/utils/story-link'
 import type { ProjectName } from '~/routes/tracker.names'
@@ -48,7 +48,7 @@ export interface CommandDeps {
 }
 
 /** What the list under the search box holds: with nothing typed what can be done now, else what was found. */
-export function useCommandList(deps: CommandDeps): Command {
+export function useCommandList(deps: CommandDeps, inputRef: RefObject<HTMLInputElement | null>): Command {
 	const { search, isOpen, labels, aimed, canMove, isRejecting, loaded, currentNumbers } = deps
 	const { readOnly, onTeam, pointValues, estimateBugsAndChores } = deps.viewer
 	const typed = search.text.trim()
@@ -61,10 +61,6 @@ export function useCommandList(deps: CommandDeps): Command {
 	}
 	/** Enter came before the answer to this; old is a failed one it asked again for */
 	const [waiting, setWaiting] = useState<{ text: string; old: FoundStories | null } | null>(null)
-	const setActive = (id: string | null) => {
-		setPicked(id)
-		setWaiting(null)
-	}
 
 	const doOn = (story: Story, { id, button }: { id: string; button?: string }) => {
 		const name = `TR-${story.number}`
@@ -188,6 +184,10 @@ export function useCommandList(deps: CommandDeps): Command {
 	// Only a story is lit by itself; an action has to be chosen
 	const active = picked === undefined ? first : (rows.find(row => row.id === picked) ?? null)
 
+	const showPage = () => {
+		search.submit()
+		deps.onOpen(false)
+	}
 	const submit = () => {
 		if (isOpen && active) return active.run()
 		if (typed === '') return
@@ -195,15 +195,21 @@ export function useCommandList(deps: CommandDeps): Command {
 			setWaiting({ text: typed, old: answer })
 			return search.lookNow()
 		}
-		search.submit()
-		deps.onOpen(false)
+		showPage()
 	}
 	useEffect(() => {
 		if (!waiting) return
 		if (!isOpen || typed !== waiting.text) return setWaiting(null)
 		if (answer === null || answer === waiting.old) return
 		setWaiting(null)
-		if (!('error' in answer)) submit()
+		if ('error' in answer) return
+		const { text } = waiting
+		const open = first?.run ?? showPage
+		// Opening draws at once, which React can't do while it is still in this effect
+		queueMicrotask(() => {
+			const box = inputRef.current
+			if (box?.value.trim() === text && document.activeElement === box) open()
+		})
 	})
 	return {
 		isOpen: isOpen && (sections.length > 0 || note !== null),
@@ -212,13 +218,13 @@ export function useCommandList(deps: CommandDeps): Command {
 		status,
 		isStale,
 		active,
-		setActive,
 		open: () => deps.onOpen(true),
 		submit,
 		step: by => {
 			if (rows.length === 0) return
 			const at = active ? rows.indexOf(active) : by === 1 ? -1 : 0
-			setActive(rows[(at + by + rows.length) % rows.length].id)
+			setPicked(rows[(at + by + rows.length) % rows.length].id)
+			setWaiting(null)
 		},
 	}
 }

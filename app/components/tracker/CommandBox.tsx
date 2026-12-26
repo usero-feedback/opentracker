@@ -12,6 +12,6 @@ export function CommandBox({
 	/** A phone has no room for it */
 	hasList: boolean
 }) {
-	const command = useCommandList(list)
+	const command = useCommandList(list, box.inputRef)
 	return <SearchBox {...box} search={list.search} labels={list.labels} command={hasList ? command : null} />
 }

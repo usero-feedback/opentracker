@@ -7,6 +7,7 @@ export function RejectReason({ onReject, onCancel }: { onReject: (reason: string
 	const [reason, setReason] = useState('')
 	return (
 		<form
+			data-reject
 			className='flex items-center gap-1.5 px-3 pb-2 -mt-0.5 animate-in fade-in slide-in-from-top-1 duration-150'
 			onSubmit={e => {
 				e.preventDefault()
