@@ -1,21 +1,82 @@
-import { Fragment } from 'react'
+import { Fragment, useId } from 'react'
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from '~/components/ui/dialog'
+import { setSingleKeys, useSingleKeys } from '~/hooks/use-single-keys'
+import { cn } from '~/lib/utils'
+import { commandKey } from '~/utils/platform'
 import { useBoardViewer } from './BoardAccess'
 
-const shortcuts = (mod: string): ReadonlyArray<{ keys: string[]; label: string; changesBoard?: boolean }> => [
-	{ keys: ['a'], label: 'Add a story', changesBoard: true },
-	{ keys: ['/'], label: 'Search' },
-	{ keys: ['Space'], label: 'Pick up a story and move it with the arrows', changesBoard: true },
-	{ keys: ['Esc'], label: 'Collapse the open story, or leave the search' },
-	{ keys: [mod, 'Enter'], label: 'Save a new story or comment', changesBoard: true },
-	{ keys: ['?'], label: 'Show these shortcuts' },
+/** `only` is a key pressed by itself, which the switch turns off. */
+type Key = string | { only: string }
+
+interface Shortcut {
+	keys: Key[]
+	/** Another way to the same thing */
+	or?: Key[]
+	label: string
+	changesBoard?: boolean
+}
+
+const ANYWHERE = (mod: string): Shortcut[] => [
+	{ keys: [{ only: 'j' }, { only: 'k' }], label: 'Next, previous story' },
+	{ keys: [{ only: '/' }], label: 'Search' },
+	{ keys: [{ only: 'a' }], label: 'Add a story', changesBoard: true },
+	{ keys: [mod, 'Enter'], label: 'Save a story or comment', changesBoard: true },
+	{ keys: ['Esc'], label: 'Close' },
+	{ keys: [{ only: '?' }], label: 'These shortcuts' },
 ]
 
-export function Kbd({ children }: { children: string }) {
+const ON_A_STORY: Shortcut[] = [
+	{ keys: ['←', '↑', '↓', '→'], label: 'Go to another' },
+	{ keys: ['Enter'], label: 'Open or close' },
+	{ keys: ['Space'], label: 'Pick up, arrows to move', changesBoard: true },
+]
+
+export function Kbd({ isOff, children }: { isOff?: boolean; children: string }) {
 	return (
-		<kbd className='inline-flex h-6 min-w-6 items-center justify-center rounded border border-slate-600 border-b-2 bg-slate-800 px-1.5 font-[inherit] text-xs text-slate-200'>
+		<kbd
+			className={cn(
+				'inline-flex h-6 min-w-6 items-center justify-center rounded border border-slate-600 border-b-2 bg-slate-800 px-1.5 font-[inherit] text-xs text-slate-200',
+				isOff && 'opacity-40',
+			)}
+		>
 			{children}
 		</kbd>
+	)
+}
+
+function Keys({ keys, singleKeys }: { keys: readonly Key[]; singleKeys: boolean }) {
+	return keys.map(key =>
+		typeof key === 'string' ? (
+			<Kbd key={key}>{key}</Kbd>
+		) : (
+			<Kbd key={key.only} isOff={!singleKeys}>
+				{key.only}
+			</Kbd>
+		),
+	)
+}
+
+function Shortcuts({ title, list, singleKeys }: { title: string; list: Shortcut[]; singleKeys: boolean }) {
+	return (
+		<section>
+			<h3 className='mb-3 text-xs text-slate-400'>{title}</h3>
+			<dl className='grid grid-cols-[9.25rem_1fr] items-center gap-3 text-xs'>
+				{list.map(({ keys, or, label }) => (
+					<Fragment key={label}>
+						<dt className='flex items-center gap-1'>
+							<Keys keys={keys} singleKeys={singleKeys} />
+							{or && (
+								<>
+									<span className='px-0.5 text-slate-500'>or</span>
+									<Keys keys={or} singleKeys={singleKeys} />
+								</>
+							)}
+						</dt>
+						<dd className='text-slate-300'>{label}</dd>
+					</Fragment>
+				))}
+			</dl>
+		</section>
 	)
 }
 
@@ -29,31 +90,50 @@ export function ShortcutsDialog({
 	onCloseAutoFocus: (event: Event) => void
 }) {
 	const { readOnly } = useBoardViewer()
-	// Only rendered while open, so always in the browser
-	const mod = typeof navigator !== 'undefined' && /Mac|iPhone|iPad/.test(navigator.userAgent) ? '⌘' : 'Ctrl'
-	const list = shortcuts(mod).filter(s => !readOnly || !s.changesBoard)
+	const singleKeys = useSingleKeys()
+	const switchLabel = useId()
+	const allowed = (list: Shortcut[]) => list.filter(s => !readOnly || !s.changesBoard)
 	return (
 		<Dialog open={open} onOpenChange={onOpenChange}>
 			<DialogContent
 				aria-describedby={undefined}
+				// Not on the switch, where a stray Enter would turn the keys off
+				onOpenAutoFocus={e => {
+					e.preventDefault()
+					if (e.currentTarget instanceof HTMLElement) e.currentTarget.focus()
+				}}
 				onCloseAutoFocus={onCloseAutoFocus}
-				className='max-h-[calc(100dvh-2rem)] w-[calc(100%-2rem)] max-w-md overflow-y-auto bg-slate-900 border-slate-700 text-slate-200 font-["JetBrains_Mono",_"SF_Mono",_monospace]'
+				className='max-h-[calc(100dvh-2rem)] w-[calc(100%-2rem)] max-w-3xl gap-6 overflow-y-auto bg-slate-900 border-slate-700 text-slate-200 font-["JetBrains_Mono",_"SF_Mono",_monospace] focus:outline-none'
 			>
 				<DialogHeader className='text-left'>
 					<DialogTitle className='text-base text-slate-100'>Keyboard shortcuts</DialogTitle>
 				</DialogHeader>
-				<dl className='grid grid-cols-[auto_1fr] items-center gap-x-4 gap-y-3 text-sm'>
-					{list.map(s => (
-						<Fragment key={s.label}>
-							<dt className='flex items-center gap-1'>
-								{s.keys.map(key => (
-									<Kbd key={key}>{key}</Kbd>
-								))}
-							</dt>
-							<dd className='text-slate-300'>{s.label}</dd>
-						</Fragment>
-					))}
-				</dl>
+				<div className='grid gap-x-10 gap-y-6 sm:grid-cols-2'>
+					<Shortcuts title='Anywhere' list={allowed(ANYWHERE(commandKey()))} singleKeys={singleKeys} />
+					<Shortcuts title='On a story' list={allowed(ON_A_STORY)} singleKeys={singleKeys} />
+				</div>
+				<div className='flex items-center justify-between border-t border-slate-700 pt-4 text-xs text-slate-300'>
+					<span id={switchLabel}>Single-key shortcuts</span>
+					<button
+						type='button'
+						role='switch'
+						aria-checked={singleKeys}
+						aria-labelledby={switchLabel}
+						onClick={() => setSingleKeys(!singleKeys)}
+						className={cn(
+							'relative h-5 w-9 rounded-full transition-colors duration-200',
+							'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-400 focus-visible:ring-offset-2 focus-visible:ring-offset-slate-900',
+							singleKeys ? 'bg-blue-600' : 'bg-slate-700 ring-1 ring-inset ring-field',
+						)}
+					>
+						<span
+							className={cn(
+								'absolute left-0.5 top-0.5 h-4 w-4 rounded-full bg-white transition-transform duration-200 motion-reduce:transition-none',
+								singleKeys && 'translate-x-4',
+							)}
+						/>
+					</button>
+				</div>
 			</DialogContent>
 		</Dialog>
 	)

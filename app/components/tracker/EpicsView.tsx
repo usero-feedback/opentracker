@@ -346,6 +346,7 @@ function EpicRow({ epic, projection, isOpen, onOpen, groups, renderStory }: Epic
 				</div>
 				<button
 					type='button'
+					data-stop={`epic-${epic.id}`}
 					aria-expanded={isOpen}
 					aria-label={`${isOpen ? 'Close' : 'Open'} ${epic.name}`}
 					onClick={e => {
@@ -515,7 +516,7 @@ export function EpicsView({
 				<h2 className='text-sm font-semibold text-slate-200'>Epics</h2>
 				<span className='text-xs text-slate-500'>{epics.length}</span>
 			</div>
-			<div className='flex-1 overflow-y-auto'>
+			<div data-lane className='flex-1 overflow-y-auto'>
 				{closedStory}
 				<DndContext
 					id='epics-dnd'

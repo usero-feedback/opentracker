@@ -79,6 +79,7 @@ import { amongClosed } from '~/utils/search-query'
 import { fillPivotalIdsLater } from '~/utils/pivotal-id.server'
 import { useBoardUrl } from '~/hooks/use-board-url'
 import { useLiveBoard } from '~/hooks/use-live-board'
+import { useBoardFocus } from '~/components/tracker/use-board-focus'
 import { usePreloadedRoute } from '~/hooks/use-preloaded-route'
 import { boardCache } from '~/live/board-cache'
 import { earlyBoards } from '~/live/early-boards'
@@ -1718,6 +1719,12 @@ export default function Tracker() {
 		[],
 	)
 
+	useBoardFocus({
+		isDragging: activeStory !== null || draggingEpic,
+		changing: [...pendingTransitions, ...pendingReorders].map(p => p.storyId),
+		say: setMoveNote,
+	})
+
 	const iceboxWindow = windowList(optimisticIceboxStories, iceboxLimit, s => addedIds.has(s.id))
 	const shownIceboxStories = [...iceboxWindow.shown, ...iceboxWindow.kept]
 	// A card in either column; To backlog only shows on icebox stories
@@ -1951,7 +1958,7 @@ export default function Tracker() {
 											</div>
 											{!readOnly && <AddStoryRow column='current' onAdded={handleAdded} onDetails={openDetails} />}
 
-											<div className='flex-1 overflow-y-auto'>
+											<div data-lane className='flex-1 overflow-y-auto'>
 												{openClosed && columnCard(openClosed)}
 												{/* Show accepted stories toggle */}
 												{optimisticAcceptedStories.length > 0 && (
@@ -2036,7 +2043,7 @@ export default function Tracker() {
 												<AddStoryRow column='icebox' autoFocus={projectIsEmpty} onAdded={handleAdded} onDetails={openDetails} />
 											)}
 
-											<div className='flex-1 overflow-y-auto'>
+											<div data-lane className='flex-1 overflow-y-auto'>
 												<DroppableColumn id='icebox-column' stories={shownIceboxStories}>
 													{iceboxCards}
 													{projectIsEmpty ? (
@@ -2066,7 +2073,7 @@ export default function Tracker() {
 										</div>
 										{!readOnly && <AddStoryRow column='icebox' onAdded={handleAdded} onDetails={openDetails} />}
 
-										<div className='flex-1 overflow-y-auto'>
+										<div data-lane className='flex-1 overflow-y-auto'>
 											{openClosed && columnCard(openClosed)}
 											<DroppableColumn id='icebox-column' stories={shownIceboxStories}>
 												{iceboxCards}
@@ -2084,7 +2091,7 @@ export default function Tracker() {
 											<h2 className='text-sm font-semibold text-slate-200'>My work</h2>
 											<span className='text-xs text-slate-500'>{myWorkCount(myWork)}</span>
 										</div>
-										<div className='flex-1 overflow-y-auto'>
+										<div data-lane className='flex-1 overflow-y-auto'>
 											<MyWorkView
 												groups={myWork}
 												renderStory={story => (
@@ -2145,6 +2152,7 @@ export default function Tracker() {
 
 										{/* Pulses with this iteration's accepts until ?view=done brings the rest */}
 										<div
+											data-lane
 											className={`flex-1 overflow-y-auto ${loadedDoneStories === null ? 'animate-pulse' : ''}`}
 											aria-busy={loadedDoneStories === null}
 										>

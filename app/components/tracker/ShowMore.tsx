@@ -25,6 +25,7 @@ export function ShowMore({
 	return (
 		<button
 			type='button'
+			data-stop=''
 			// Not disabled, which would drop the keyboard focus
 			aria-disabled={loading}
 			onClick={loading ? undefined : onShowMore}

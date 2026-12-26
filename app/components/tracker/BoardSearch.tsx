@@ -339,6 +339,7 @@ export function SearchResults({
 			{shown && shown.rows.length > 0 && (
 				<ul
 					aria-label='Stories found'
+					data-lane
 					// What was found before the last few letters: there to keep the page still, not to click
 					inert={found === null}
 					aria-hidden={found === null}
@@ -352,6 +353,7 @@ export function SearchResults({
 							<li key={row.id} className='border-b border-slate-800'>
 								<button
 									type='button'
+									data-stop={row.id}
 									ref={button => {
 										if (button && found && opened.current === row.id) {
 											opened.current = null
