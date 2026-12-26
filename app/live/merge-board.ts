@@ -5,13 +5,14 @@ import { comparePosition } from '~/utils/story-position'
 
 const NO_LINK: LinkedFields = { linkedNumber: null, openDescription: null, linkedStory: null, closedStory: null }
 
-/** As the board loads them: newest first, and those without an accept date last. */
+/** As the board loads them: newest first, those without an accept date last, and by number when imported together. */
 function newestAcceptFirst(a: Story, b: Story): number {
+	const byChange = b.updatedAt.getTime() - a.updatedAt.getTime() || b.number - a.number
 	if (a.acceptedAt === null || b.acceptedAt === null) {
 		if (a.acceptedAt !== b.acceptedAt) return a.acceptedAt === null ? 1 : -1
-		return b.updatedAt.getTime() - a.updatedAt.getTime()
+		return byChange
 	}
-	return b.acceptedAt.getTime() - a.acceptedAt.getTime() || b.updatedAt.getTime() - a.updatedAt.getTime()
+	return b.acceptedAt.getTime() - a.acceptedAt.getTime() || byChange
 }
 
 /** The card without any blocker that has left the project; the same card when it had none. */

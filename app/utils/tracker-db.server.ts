@@ -549,7 +549,8 @@ export function createTrackerDb(
 			const readAccepted = (where: Prisma.StoryWhereInput) =>
 				prisma.story.findMany({
 					where: { projectId, state: 'accepted', ...where },
-					orderBy: [{ acceptedAt: 'desc' }, { updatedAt: 'desc' }],
+					// The number too, as stories imported together share both dates. mergeBoard sorts by the same
+					orderBy: [{ acceptedAt: 'desc' }, { updatedAt: 'desc' }, { number: 'desc' }],
 					take: newest,
 				})
 			const [open, ...accepted] = await Promise.all([
