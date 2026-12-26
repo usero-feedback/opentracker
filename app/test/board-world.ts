@@ -1,4 +1,5 @@
 // Two projects, the people on them, and every way to change them at random, for board-changes.test.ts
+import { AsyncLocalStorage } from 'node:async_hooks'
 import { createHmac } from 'node:crypto'
 import type { PrismaClient } from '@prisma/client'
 import type { AppLoadContext } from 'react-router'
@@ -6,6 +7,7 @@ import { canTransition } from '~/components/tracker'
 import type { BoardChanges, TrackerLoaderData } from '~/components/tracker/types'
 import { flushProjectChanges } from '~/live/announce.server'
 import { changedMessage, parseLiveMessage, type LiveMessage, type NumberedChange } from '~/live/messages'
+import { servesPatches } from '~/live/patching'
 import { MCP_TOOLS } from '~/mcp/registry'
 import type { McpContext } from '~/mcp/types'
 import { action as inviteAction } from '~/routes/_.invite.$token'
@@ -29,6 +31,8 @@ import { runTool } from './mcp'
 const DAY = 24 * 60 * 60 * 1000
 const SECRET = 'test-session-secret'
 const KEY = 'lt_random'
+/** The most changes `together` makes. */
+export const AT_ONCE = 3
 export const PROJECTS = ['main', 'other'] as const
 export type ProjectId = (typeof PROJECTS)[number]
 /** null is a visitor who isn't signed in */
@@ -66,9 +70,11 @@ export async function createWorld(prisma: PrismaClient, db: unknown, random: () 
 	let made = 0
 	const words = (what: string) => `${what} ${++made} ${pick(['billing', 'login', 'charts', 'export', 'search'])}`
 
-	// One context for every read and one for every write, as each would start its own Prisma client
+	// One context for every read and one for each write made at once, as more would each start a Prisma client
 	const reading = testContext(db)
-	const writing = testContext(db)
+	const writers = Array.from({ length: AT_ONCE }, () => testContext(db))
+	const turn = new AsyncLocalStorage<number>()
+	const writing = () => writers[turn.getStore() ?? 0]
 	const later: Promise<unknown>[] = []
 	let told: Array<{ projectId: string; message: LiveMessage }> = []
 	const board = (projectId: string) => ({
@@ -80,8 +86,10 @@ export async function createWorld(prisma: PrismaClient, db: unknown, random: () 
 		revokeUser: async () => 0,
 		revokeViewers: async () => 0,
 	})
-	Object.assign(writing.cloudflare.env, { BOARD_LIVE: { idFromName: (name: string) => name, get: board } })
-	writing.cloudflare.ctx.waitUntil = work => void later.push(work)
+	for (const { cloudflare } of writers) {
+		Object.assign(cloudflare.env, { BOARD_LIVE: { idFromName: (name: string) => name, get: board } })
+		cloudflare.ctx.waitUntil = work => void later.push(work)
+	}
 
 	const people = Object.fromEntries(
 		await Promise.all(
@@ -95,13 +103,13 @@ export async function createWorld(prisma: PrismaClient, db: unknown, random: () 
 	)
 	const { ana, bo, dee, vic } = people
 	const key = await prisma.apiKey.create({ data: { name: 'claude', userId: ana.id, ...(await apiKeyStorageFields(KEY)) } })
-	const mcp: McpContext = {
-		context: writing,
-		prisma: getPrisma({ context: writing }),
+	const mcp = (): McpContext => ({
+		context: writing(),
+		prisma: getPrisma({ context: writing() }),
 		request: new Request('http://localhost/mcp', { method: 'POST' }),
 		user: { id: ana.id, email: ana.email, apiKey: { id: key.id, name: key.name } },
 		dashboardUrl: 'http://localhost',
-	}
+	})
 
 	const STATES = ['unstarted', 'unscheduled', 'started', 'accepted', 'finished', 'unscheduled', 'delivered', 'rejected', 'closed']
 	for (const [p, projectId] of PROJECTS.entries()) {
@@ -175,11 +183,11 @@ export async function createWorld(prisma: PrismaClient, db: unknown, random: () 
 		})
 	const params = { projectId: 'main' }
 	const act = (body: Record<string, unknown>, who = pick(['ana', 'bo'])) =>
-		boardAction({ request: request('/tracker/main', body, who), params, context: writing })
+		boardAction({ request: request('/tracker/main', body, who), params, context: writing() })
 	const members = (body: Record<string, unknown>, who = 'ana') =>
-		membersAction({ request: request('/tracker/main/members', body, who), params, context: writing })
+		membersAction({ request: request('/tracker/main/members', body, who), params, context: writing() })
 	const settings = (body: Record<string, unknown>) =>
-		settingsAction({ request: request('/tracker/main/settings', body, 'ana'), params, context: writing })
+		settingsAction({ request: request('/tracker/main/settings', body, 'ana'), params, context: writing() })
 	const importInto = async (body: Record<string, unknown>) =>
 		importAction({
 			request: request(
@@ -188,12 +196,12 @@ export async function createWorld(prisma: PrismaClient, db: unknown, random: () 
 				'ana',
 			),
 			params: {},
-			context: writing,
+			context: writing(),
 		})
 	const tool = (name: string, args: Record<string, unknown>) => {
 		const found = MCP_TOOLS.find(t => t.name === name)
 		if (!found) throw new Error(`No tool ${name}`)
-		return runTool(found, name === 'create_project' ? args : { projectId: 'main', ...args }, mcp)
+		return runTool(found, name === 'create_project' ? args : { projectId: 'main', ...args }, mcp())
 	}
 	const secretOf = async () => {
 		const answer = await settings({ type: 'connectGitHub' })
@@ -211,7 +219,7 @@ export async function createWorld(prisma: PrismaClient, db: unknown, random: () 
 		return githubAction({
 			request: new Request('http://localhost/api/github/main', { method: 'POST', headers, body }),
 			params,
-			context: writing,
+			context: writing(),
 		})
 	}
 	let isRepoPrivate = false
@@ -437,7 +445,7 @@ export async function createWorld(prisma: PrismaClient, db: unknown, random: () 
 					body: JSON.stringify({ title: words('Posted'), labels: ['docs'] }),
 				}),
 				params,
-				context: writing,
+				context: writing(),
 			}),
 		push: async pickStory => {
 			const named = [await pickStory(), await pickStory()].flatMap(s => (s ? [`[${pick(['', 'Finishes '])}#${s.number}]`] : []))
@@ -478,7 +486,7 @@ export async function createWorld(prisma: PrismaClient, db: unknown, random: () 
 				inviteAction({
 					request: request(`/invite/${invite.token}`, {}, 'dee'),
 					params: { token: invite.token },
-					context: writing,
+					context: writing(),
 				})
 		},
 		'member turns viewer': async () => {
@@ -536,38 +544,65 @@ export async function createWorld(prisma: PrismaClient, db: unknown, random: () 
 	}
 	await settle()
 
+	async function prepared(name: string): Promise<Send | null> {
+		const all = await readStories(prisma, 'main')
+		const send = await kinds.get(name)?.(async (fits = () => true) => {
+			const fitting = all.filter(fits)
+			return fitting.length > 0 ? pick(fitting) : null
+		})
+		return send ?? null
+	}
+
 	return {
 		kinds: [...kinds.keys()],
 		pick,
 		chance,
 		/** Makes one change of this kind as its request would, and says whether it went through and what boards were told. */
 		async change(name: string): Promise<{ landed: boolean; told: typeof told }> {
-			const all = await readStories(prisma, 'main')
-			const send = await kinds.get(name)?.(async (fits = () => true) => {
-				const fitting = all.filter(fits)
-				return fitting.length > 0 ? pick(fitting) : null
-			})
+			const send = await prepared(name)
 			if (!send) return { landed: false, told: [] }
 			told = []
 			const answer = await send().catch((thrown: unknown) => {
 				if (thrown instanceof Response) return thrown
 				throw thrown
 			})
-			flushProjectChanges(writing)
+			flushProjectChanges(writing())
 			await settle()
 			return { landed: wentThrough(answer), told }
+		},
+		/** Makes these at the same time, each its own request. Any may fail halfway: it still tells the boards, as the Worker does. */
+		async together(names: readonly string[]): Promise<{ failed: number; told: typeof told }> {
+			const sends: Send[] = []
+			for (const name of names.slice(0, AT_ONCE)) {
+				const send = await prepared(name)
+				if (send) sends.push(send)
+			}
+			told = []
+			let failed = 0
+			await Promise.all(
+				sends.map((send, i) =>
+					turn.run(i, async () => {
+						const answer = await send().catch((thrown: unknown) => (thrown instanceof Response ? thrown : { error: thrown }))
+						if (!wentThrough(answer)) failed++
+						flushProjectChanges(writers[i])
+					}),
+				),
+			)
+			await settle()
+			return { failed, told }
 		},
 		/** The board as this person's browser would load it now; null when they may not. */
 		async load(projectId: string, who: Who, search: string): Promise<TrackerLoaderData | null> {
 			const answer = await read(boardLoader, `/tracker/${projectId}${search}`, projectId, who, reading)
 			return answer instanceof Response ? null : answer.data
 		},
-		/** What /changed says of these stories to that board. */
-		async ask(projectId: string, who: Who, search: string, ids: readonly string[]): Promise<BoardChanges> {
+		/** What /changed says of these stories to that board; null while it is turned off. */
+		async ask(projectId: string, who: Who, search: string, ids: readonly string[]): Promise<BoardChanges | null> {
 			const query = new URLSearchParams(ids.map(id => ['id', id]))
 			const story = new URLSearchParams(search).get('story')
 			if (story !== null) query.set('story', story)
 			const answer = await read(changedLoader, `/tracker/${projectId}/changed?${query}`, projectId, who, reading)
+			if (answer instanceof Response && answer.status === 404 && !servesPatches(projectId)) return null
 			if (answer instanceof Response) throw new Error(`/changed answered ${answer.status}`)
 			return answer
 		},

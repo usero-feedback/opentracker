@@ -13,9 +13,12 @@ A page is slow when it asks the database one thing, waits, then asks the next. T
 ## Live updates
 
 An open board hears of a change over its socket, then loads. With `PATCH_BOARDS` in `app/live/patching.ts` it loads only the stories that
-changed. **That constant is off**, so today a board loads everything again. Once on, setting it back to `false` turns off the patching and the
-drift reports: new pages stop asking, and tabs still open get a 404 from `/changed`, so each of their updates costs that request and then a
-full load. It does not undo the numbers: they, the ids in the messages and the write behind them stay, as all of that runs either way.
+changed. That constant is `'nobody'`, `'everyone'` or a list of project ids, and the page, `/changed` and the drift report all go by it.
+**It is `'nobody'` now**, so a board loads everything again.
+
+Setting it back turns off the patching and the drift reports: new pages stop asking, and tabs still open get a 404 from `/changed`, so each of
+their updates costs that request and then a full load. It does not undo the numbers: they, the ids in the messages and the write behind them
+stay, as all of that runs either way.
 
 The rule: a board is never quietly wrong. Any doubt means a full load.
 
@@ -37,7 +40,8 @@ The rule: a board is never quietly wrong. Any doubt means a full load.
 A full load comes instead when:
 
 - a number is missing, a change is to everything or to more than 50 stories, or the socket was away;
-- a number comes that is below the board's own, or comes again for another change: it was late, or the database was restored;
+- a number comes that is below the board's own, comes again for another change, or is the board's own long after it loaded: it was late, or
+  the database was restored;
 - `/changed` fails, takes over 10 seconds, has the wrong shape, or leaves out a story it was asked about (`app/live/fetch-changes.ts`);
 - the answer is for someone else (signed out in another tab, or a new role) or for the next iteration;
 - the page shows Done, Epics or an open epic, or `?story=` names a story the board doesn't have;
@@ -59,7 +63,8 @@ every test that way. Both work on a dev server only: a production build leaves o
 `app/test/board-changes.test.ts` makes 300 random changes through the board, MCP, REST, GitHub, imports, members and settings, and holds
 each merged board to a fresh load, for an owner, a viewer and a visitor. A write that names too little fails there, with the change and the
 card that is wrong. It prints its seed: `SEED=123 npx vitest run app/test/board-changes.test.ts` repeats a run, `CHANGES=2000` makes a
-longer one. A new board action or MCP tool that writes needs an entry in `app/test/board-world.ts`.
+longer one. A new board action or MCP tool that writes needs an entry in `app/test/board-world.ts`. Its other tests lose and swap messages,
+mix in a tab's own saves, make changes at the same time, fail writes halfway, end iterations, restore the database and turn patching off.
 
 ## The check
 

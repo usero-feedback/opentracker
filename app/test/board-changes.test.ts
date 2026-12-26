@@ -1,28 +1,36 @@
 // A board kept up to date from live messages and /changed must equal one loaded afresh, for everyone, whatever is done to the project.
 // Each run is random. A failure names its seed and the change behind it: SEED=123 npx vitest run app/test/board-changes.test.ts
-import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { BoardChanges, Story, TrackerLoaderData } from '~/components/tracker/types'
 import { driftBetween } from '~/live/board-drift'
 import { HeardChanges } from '~/live/heard-changes'
 import { loadBoard } from '~/live/load-board'
 import { mergeBoard } from '~/live/merge-board'
 import type { LiveMessage } from '~/live/messages'
+import { servesPatches } from '~/live/patching'
 import { MCP_TOOLS } from '~/mcp/registry'
 import { ACTION_INTENTS } from '~/routes/tracker.$projectId'
-import { createWorld, PROJECTS, seeded, type ProjectId, type Who } from './board-world'
+import { iterationNumberAt, iterationStartDate } from '~/utils/iterations'
+import { AT_ONCE, createWorld, PROJECTS, seeded, type ProjectId, type Who } from './board-world'
 import { createFarDb } from './far-db'
 
 // The AWS SDK doesn't load under vitest; email is unconfigured here anyway
 vi.mock('@aws-sdk/client-ses', () => ({ SESClient: class {}, SendEmailCommand: class {} }))
 
+vi.mock(import('~/live/patching'), async original => ({ ...(await original()), servesPatches: vi.fn(() => true) }))
+
 /** What /changed says to each load under way. */
-const asked = vi.hoisted(() => new WeakMap<AbortSignal, (search: string, ids: readonly string[]) => Promise<BoardChanges>>())
+const asked = vi.hoisted(
+	() => new WeakMap<AbortSignal, (search: string, ids: readonly string[]) => Promise<BoardChanges | null>>(),
+)
 vi.mock(import('~/live/fetch-changes'), async importOriginal => {
 	const { wholeAnswer } = await importOriginal()
 	return {
 		wholeAnswer,
 		fetchChanges: async (_, search, ids, signal) => {
-			const changes = wholeAnswer(await asked.get(signal)?.(search, ids), ids)
+			const answer = await asked.get(signal)?.(search, ids)
+			if (answer === null) return null
+			const changes = wholeAnswer(answer, ids)
 			if (!changes) throw new Error('The page would refuse this answer')
 			return changes
 		},
@@ -40,7 +48,10 @@ const READERS: ReadonlyArray<[ProjectId, Who]> = [
 	['other', null],
 ]
 
-const random = seeded(SEED)
+let next = seeded(SEED)
+const random = () => next()
+// Its own sequence for each test, so one of them alone goes as it does among the others
+beforeEach(() => void (next = seeded(SEED)))
 beforeAll(() => {
 	// Drops land at a random spot between their neighbours
 	vi.spyOn(Math, 'random').mockImplementation(random)
@@ -158,6 +169,7 @@ describe(`random changes, SEED=${SEED}`, () => {
 					if (before === null || fresh === null || names.includes(undefined)) return
 					const ids = [...new Set(names.flatMap(stories => stories ?? []))]
 					const changes = await world.ask(projectId, who, board.search, ids)
+					if (!changes) throw new Error('/changed is turned off')
 					const merged = mergeBoard(before, changes, board.search)
 					if (merged === null) return
 					if (messages.length > 0) patched.add(kind)
@@ -246,7 +258,201 @@ describe(`random changes, SEED=${SEED}`, () => {
 			if (CHANGES >= 200) expect(patches).toBeGreaterThan(CHANGES / 4)
 		},
 	)
+
+	// Changes at the same time interleave as the database engine likes, so a seed repeats this one's changes but not their every step
+	it(
+		'leave them right when some are the tab’s own saves, some overlap, some fail halfway, and patching is turned off',
+		{ timeout: 600_000 },
+		async () => {
+			const { prisma, db } = openDb()
+			const fault = failingDb(db)
+			const world = await createWorld(prisma, fault.db, random)
+			const logged = vi.spyOn(console, 'error').mockImplementation(() => {})
+			const tabs = await openTabs(world)
+			const deck = shuffled(world.kinds.filter(kind => kind !== 'board setPublic'))
+			const patchesOf = () => tabs.reduce((sum, tab) => sum + tab.patches, 0)
+			const seen = { overlapping: 0, failed: 0, saved: 0, patchesWhenOff: 0 }
+
+			for (let i = 1; i <= CHANGES; i++) {
+				if (i === Math.floor(CHANGES * 0.8)) {
+					vi.mocked(servesPatches).mockReturnValue(false)
+					seen.patchesWhenOff = patchesOf()
+				}
+				const kinds = Array.from({ length: world.chance(0.5) ? AT_ONCE : 1 }, () => deck.next().value)
+				const at = `SEED=${SEED} change ${i}, ${kinds.join(' with ')}`
+				const isFailing = world.chance(0.4)
+				if (isFailing) {
+					// All up to date first, so what comes after can only be right by what this one tells
+					await settleAll(world, tabs, `${at}, before it`)
+					// Mostly the first write done and its answer lost, the one a board is likeliest not to be told of
+					fault.failAt(world.chance(0.6) ? 0 : Math.floor(random() * 5), world.chance(0.75))
+				}
+				const changing = world.together(kinds)
+				// Some boards load while the changes are on their way
+				if (!isFailing) await Promise.all(tabs.map(tab => tab.goOn()))
+				const { told } = await changing
+				if (fault.hasFailed()) seen.failed++
+				if (kinds.length > 1) seen.overlapping++
+				if (isFailing) {
+					for (const tab of tabs) {
+						messageFor(told, 'main').forEach(message => tab.receive(message))
+						await tab.catchUp()
+						expectSame(tab.shown, await loaded(world, tab.who, tab.search), `${at}, failing: ${tab.search} for ${tab.who}`)
+					}
+					continue
+				}
+
+				const saver = world.chance(0.4) ? world.pick(tabs.filter(tab => tab.who === 'ana')) : null
+				if (saver) {
+					seen.saved++
+					const isDropped = world.chance(0.2)
+					await saver.save(isDropped)
+					// At once, before its own message: what you saved never goes away again
+					if (!isDropped) expectSame(saver.shown, await loaded(world, saver.who, saver.search), `${at}, saved here`)
+				}
+				for (const tab of tabs) {
+					for (const message of messageFor(told, 'main')) if (message.n === undefined || !world.chance(0.08)) tab.receive(message)
+					await tab.goOn()
+				}
+				if (i % 15 > 0) continue
+				await settleAll(world, tabs, at)
+			}
+			logged.mockRestore()
+			vi.mocked(servesPatches).mockReturnValue(true)
+			if (CHANGES < 200) return
+			expect(Math.min(seen.overlapping, seen.failed, seen.saved), JSON.stringify(seen)).toBeGreaterThan(CHANGES / 10)
+			expect(seen.patchesWhenOff).toBeGreaterThan(CHANGES / 10)
+			expect(patchesOf(), 'patches after it was turned off').toBe(seen.patchesWhenOff)
+		},
+	)
+
+	it(
+		'leave them right when an iteration ends, whether a tab’s clock or the next change says so',
+		{ timeout: 600_000 },
+		async () => {
+			vi.useFakeTimers({ toFake: ['Date'] })
+			const { prisma, db } = openDb()
+			const world = await createWorld(prisma, db, random)
+			const tabs = await openTabs(world)
+			const deck = shuffled(world.kinds.filter(kind => kind !== 'board setPublic'))
+			for (let week = 1; week <= 5; week++) {
+				const at = `SEED=${SEED} week ${week}`
+				for (let i = 0; i < 8; i++) {
+					const { told } = await world.change(deck.next().value)
+					for (const tab of tabs) messageFor(told, 'main').forEach(message => tab.receive(message))
+					for (const tab of tabs) await tab.goOn()
+				}
+				// Loaded in full just before it ends, so that it is not the 15 minutes that say so
+				const { calendar } = tabs[0].shown.project
+				const end = iterationStartDate(calendar, iterationNumberAt(calendar, new Date()) + 1).getTime()
+				vi.setSystemTime(end - 30_000)
+				tabs.forEach(tab => tab.lookAtClock())
+				await settleAll(world, tabs, at)
+
+				vi.setSystemTime(end + 30_000)
+				for (const tab of tabs.slice(0, 2)) {
+					tab.lookAtClock()
+					await tab.catchUp()
+					expectSame(tab.shown, await loaded(world, tab.who, tab.search), `${at}, by its clock, for ${tab.who}${tab.search}`)
+				}
+				await settleAll(world, tabs, `${at}, after the next change`)
+			}
+			vi.useRealTimers()
+		},
+	)
+
+	it('leave them right once a change is heard after the database was restored', { timeout: 600_000 }, async () => {
+		vi.useFakeTimers({ toFake: ['Date'] })
+		const { prisma, db } = openDb()
+		const world = await createWorld(prisma, db, random)
+		const tabs = await openTabs(world)
+		const deck = shuffled(world.kinds.filter(kind => kind !== 'board setPublic'))
+		for (let round = 1; round <= 40; round++) {
+			await db.exec('SAVEPOINT backup')
+			const lost = 1 + Math.floor(random() * 4)
+			for (let i = 0; i < lost; i++) {
+				const { told } = await world.change(deck.next().value)
+				for (const tab of tabs) {
+					for (const message of messageFor(told, 'main')) if (!world.chance(0.2)) tab.receive(message)
+					await tab.goOn()
+				}
+			}
+			for (const tab of tabs) {
+				// Or a page opened just then, which heard of nothing
+				if (world.chance(0.2)) await tab.open()
+				else tab.land()
+			}
+			await db.exec('ROLLBACK TO backup')
+			await db.exec('RELEASE backup')
+			vi.setSystemTime(Date.now() + 60_000)
+			await settleAll(world, tabs, `SEED=${SEED} round ${round}, ${lost} changes lost to a restore`)
+		}
+		vi.useRealTimers()
+	})
 })
+
+const openTabs = (world: World) => {
+	const open = async (who: Who, search: string) => new Tab(world, who, search, await loaded(world, who, search))
+	return Promise.all([open('ana', ''), open('ana', '?story=5'), open('vic', '?view=mine'), open(null, '')])
+}
+
+/** One more change, which every tab hears: whatever went wrong before it has to be right after. */
+async function settleAll(world: World, tabs: readonly Tab[], at: string): Promise<void> {
+	let messages: LiveMessage[] = []
+	// Refused when it is Bo's turn and a change that failed halfway left Bo a viewer
+	while (messages.length === 0) messages = messageFor((await world.change('board create')).told, 'main')
+	for (const tab of tabs) {
+		messages.forEach(message => tab.receive(message))
+		await tab.catchUp()
+		expectSame(tab.shown, await loaded(world, tab.who, tab.search), `${at}: ${tab.search} for ${tab.who ?? 'a visitor'}`)
+	}
+}
+
+type FarDb = ReturnType<typeof createFarDb>['db']
+
+/** The database, where the nth write from now can fail, before it is done or with only its answer lost. */
+function failingDb(db: FarDb) {
+	let left = -1
+	let isAnswerLost = false
+	let hasFailed = false
+	const failing = (statement: ReturnType<FarDb['prepare']>): ReturnType<FarDb['prepare']> => {
+		const lose =
+			<Args extends unknown[], T>(run: (...args: Args) => Promise<T>) =>
+			async (...args: Args): Promise<T> => {
+				if (isAnswerLost) await run(...args)
+				throw new Error('D1 is away')
+			}
+		return {
+			bind: (...values) => failing(statement.bind(...values)),
+			raw: lose(statement.raw),
+			run: lose(statement.run),
+			all: lose(statement.all),
+			first: lose(statement.first),
+		}
+	}
+	return {
+		db: {
+			...db,
+			prepare: (sql: string) => {
+				const isWrite = /^(INSERT|UPDATE|DELETE)/.test(sql) && !sql.includes('BoardChange')
+				if (!isWrite || left < 0 || left-- > 0) return db.prepare(sql)
+				hasFailed = true
+				return failing(db.prepare(sql))
+			},
+		},
+		failAt: (n: number, onlyItsAnswer: boolean) => {
+			left = n
+			isAnswerLost = onlyItsAnswer
+		},
+		/** Whether one failed since this was last asked; none does after it. */
+		hasFailed: () => {
+			const answer = hasFailed
+			left = -1
+			hasFailed = false
+			return answer
+		},
+	}
+}
 
 type World = Awaited<ReturnType<typeof createWorld>>
 
@@ -259,7 +465,7 @@ async function loaded(world: World, who: Who, search: string): Promise<TrackerLo
 /** A browser tab on the main board that asks for what its board owes, over a bad connection. */
 class Tab {
 	patches = 0
-	private readonly heard = new HeardChanges()
+	private heard = new HeardChanges()
 	private coming: LiveMessage[] = []
 	private loads: Array<{ order: number; answer: () => Promise<TrackerLoaderData>; board?: TrackerLoaderData }> = []
 	private started = 0
@@ -295,6 +501,33 @@ class Tab {
 			}
 			if (!this.startLoad()) return
 		}
+	}
+
+	/** This tab saved something, and the router reloads its board, unless it drops that load. */
+	async save(isDropped: boolean): Promise<void> {
+		this.heard.missed()
+		if (!this.startLoad()) throw new Error('An own save owes a load')
+		const load = this.loads.at(-1)
+		if (!load || isDropped) return
+		load.board = await load.answer()
+		this.finish(load)
+	}
+
+	lookAtClock(): void {
+		this.heard.isDue(this.shown, iterationNumberAt(this.shown.project.calendar, new Date()))
+	}
+
+	/** Loads that were answered are shown. */
+	land(): void {
+		for (const load of this.loads.filter(l => l.board)) this.finish(load)
+	}
+
+	/** The page opened afresh. */
+	async open(): Promise<void> {
+		this.heard = new HeardChanges()
+		this.coming = []
+		this.loads = []
+		this.shown = await loaded(this.world, this.who, this.search)
 	}
 
 	private hearNext(): void {
