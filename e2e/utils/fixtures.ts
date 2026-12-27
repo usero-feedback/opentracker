@@ -70,6 +70,14 @@ export async function reloadInPlace(page: Page): Promise<void> {
 	await waitForHydration(page)
 }
 
+// Shows the results page for a search, by its address as a shared link would
+export async function searchFor(page: Page, text: string): Promise<void> {
+	const url = new URL(page.url())
+	url.search = new URLSearchParams({ q: text }).toString()
+	await page.goto(url.toString())
+	await waitForHydration(page)
+}
+
 // Opens the board and waits for its live socket; the handshake finishes just after the socket is created
 export async function openBoard(page: Page, projectId: string, search = ''): Promise<void> {
 	const socket = page.waitForEvent('websocket', ws => ws.url().endsWith(`/tracker/${projectId}/live`))

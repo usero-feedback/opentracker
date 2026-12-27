@@ -6,6 +6,13 @@ describe('idInSearch', () => {
 		expect(['187000109', '#187000109', ' #12 '].map(idInSearch)).toEqual(['187000109', '187000109', '12'])
 		expect(['', '#', '12 months', '##12', 'v12', '1.2', '-12'].map(idInSearch)).toEqual(Array(7).fill(null))
 	})
+
+	it('reads a number as the board writes it, in any case', () => {
+		expect(['TR-12', 'tr-12', ' Tr-12 '].map(idInSearch)).toEqual(['12', '12', '12'])
+		expect(['TR12', 'TR-', 'TR-12 fix', '#TR-12', 'TR-#12', 'STR-12', 'TR-1x', 'TR--12'].map(idInSearch)).toEqual(
+			Array(8).fill(null),
+		)
+	})
 })
 
 describe('importedPivotalId', () => {

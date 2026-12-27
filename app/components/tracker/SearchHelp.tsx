@@ -27,7 +27,15 @@ const ALL: readonly Example[] = [
 /** label:billing, or label:"past due" when the name needs quotes. */
 const labelSearch = (name: string) => `label:${/[\s()"]/.test(name) ? `"${name.replaceAll('"', '')}"` : name}`
 
-/** A few searches that work on this board, under the empty box; the rest are one step away. */
+/** A few searches that work on this board. */
+export const searchExamples = (labels: readonly { name: string }[], onTeam: boolean): Example[] => [
+	onTeam ? { type: 'mywork:', finds: 'Yours to do' } : { type: 'state:started', finds: 'Under way' },
+	...labels.slice(0, 1).map(({ name }) => ({ type: labelSearch(name), finds: 'By label' })),
+	{ type: 'type:bug', finds: 'Bugs' },
+	{ type: 'is:blocked', finds: 'Blocked' },
+]
+
+/** They show under a phone's empty box; the rest are one step away. */
 export function SearchExamples({
 	labels,
 	onPick,
@@ -38,12 +46,7 @@ export function SearchExamples({
 	onAll: () => void
 }) {
 	const { onTeam } = useBoardViewer()
-	const examples: Example[] = [
-		onTeam ? { type: 'mywork:', finds: 'Yours to do' } : { type: 'state:started', finds: 'Under way' },
-		...labels.slice(0, 1).map(({ name }) => ({ type: labelSearch(name), finds: 'By label' })),
-		{ type: 'type:bug', finds: 'Bugs' },
-		{ type: 'is:blocked', finds: 'Blocked' },
-	]
+	const examples = searchExamples(labels, onTeam)
 	const row =
 		'flex w-full items-baseline justify-between gap-4 rounded px-2.5 py-2 text-left text-xs transition-colors hover:bg-slate-700 focus-visible:bg-slate-700 focus-visible:outline-none'
 	return (
@@ -73,12 +76,21 @@ export function SearchExamples({
 	)
 }
 
-export function SearchHelpDialog({ open, onOpenChange }: { open: boolean; onOpenChange: (open: boolean) => void }) {
+export function SearchHelpDialog({
+	open,
+	onOpenChange,
+	onCloseAutoFocus,
+}: {
+	open: boolean
+	onOpenChange: (open: boolean) => void
+	onCloseAutoFocus: (event: Event) => void
+}) {
 	const { onTeam } = useBoardViewer()
 	return (
 		<Dialog open={open} onOpenChange={onOpenChange}>
 			<DialogContent
 				aria-describedby={undefined}
+				onCloseAutoFocus={onCloseAutoFocus}
 				className='max-h-[calc(100dvh-2rem)] w-[calc(100%-2rem)] max-w-lg overflow-y-auto bg-slate-900 border-slate-700 text-slate-200 font-["JetBrains_Mono",_"SF_Mono",_monospace]'
 			>
 				<DialogHeader className='text-left'>

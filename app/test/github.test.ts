@@ -1003,7 +1003,8 @@ describe('a public board’s visitors', () => {
 
 		const onBoard = async (query: string, cookie: string | null) => {
 			resetToolCallRateLimit()
-			const request = new Request(`http://localhost/tracker/${projectId}/search?${new URLSearchParams({ q: query })}`, {
+			const params = new URLSearchParams({ q: query, near: '1' })
+			const request = new Request(`http://localhost/tracker/${projectId}/search?${params}`, {
 				headers: new Headers(cookie ? { Cookie: cookie } : {}),
 			})
 			return searchLoader({ request, params: { projectId }, context })
@@ -1099,6 +1100,10 @@ describe('a public board’s visitors', () => {
 				'-round_tax -a_b_c -b_c',
 				'round_tax '.repeat(30).trim(),
 				'[WIP] '.repeat(20).trim(),
+				// Only a commit has these, so to a visitor nothing matches, and a near title may be offered
+				'rename',
+				'types',
+				'cents roundxtux',
 			)
 			const stranger = await newStranger()
 			const ask = async () => {

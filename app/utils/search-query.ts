@@ -27,6 +27,17 @@ export interface SearchQuery {
 	includeClosed: boolean
 	/** The whole query is one id, as in "#187000109", with or without includedone */
 	id: string | null
+	/** What was read, with straight quotes and no control characters */
+	text: string
+	/** Where in it each bare word stands, stars included; a phrase or a keyword's value has no place */
+	places: ReadonlyMap<SearchTerm, Place>
+}
+
+export type TextTerm = Extract<SearchTerm, { kind: 'text' }>
+
+interface Place {
+	from: number
+	to: number
 }
 
 type Has = 'label' | 'epic' | 'owner' | 'requester' | 'blocker' | 'comment'
@@ -91,7 +102,7 @@ function listOf<T>(value: string, read: (item: string) => T | null | undefined):
 const has = (what: Has, wanted: boolean): SearchNode =>
 	wanted ? { kind: 'has', what } : { kind: 'not', node: { kind: 'has', what } }
 
-function text(value: string, where: 'anywhere' | 'title' = 'anywhere'): SearchNode | null {
+function text(value: string, where: 'anywhere' | 'title' = 'anywhere'): TextTerm | null {
 	// % and _ alone would match everything
 	return /^[%_\s]*$/.test(value) ? null : { kind: 'text', text: value.trim(), in: where }
 }
@@ -103,6 +114,7 @@ class Parser {
 	private at = 0
 	includeDone = false
 	includeClosed = false
+	readonly places = new Map<SearchTerm, Place>()
 
 	constructor(private readonly input: string) {}
 
@@ -143,7 +155,11 @@ class Parser {
 		if (quoted !== null) return text(quoted)
 		const start = this.at
 		const name = this.take(/([a-z_]+):/iy)?.[1].toLowerCase()
-		if (name === undefined) return text(withoutStars(this.word(inGroup)))
+		if (name === undefined) {
+			const word = text(withoutStars(this.word(inGroup)))
+			if (word) this.places.set(word, { from: start, to: this.at })
+			return word
+		}
 		const phrase = this.quoted()
 		const value = phrase ?? withoutStars(this.word(inGroup))
 		const keyword = lookUp<Keyword>(KEYWORDS, name)
@@ -243,7 +259,8 @@ export function parseSearch(input: string): SearchQuery {
 	const parser = new Parser(cleaned)
 	const root = parser.group(false, false)
 	const alone = cleaned.replace(/(?<!\S)includedone:(?:true|false)(?!\S)/gi, '')
-	return { root, includeDone: parser.includeDone, includeClosed: parser.includeClosed, id: idInSearch(alone) }
+	const { includeDone, includeClosed, places } = parser
+	return { root, includeDone, includeClosed, id: idInSearch(alone), text: cleaned, places }
 }
 
 /** The same search among closed stories. At the end, where it narrows an OR as a whole; a quote left open would swallow it. */

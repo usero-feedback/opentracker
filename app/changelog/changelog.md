@@ -7,6 +7,19 @@ Shipped something people will notice? Add a line under today's date, newest date
 - What they can do now, or what stopped going wrong. One line, no code words, only once it's live.
 -->
 
+## 2026-12-27
+
+- Work the board without the mouse. Go from story to story with j and k or the arrows, and open one with Enter.
+- One key presses the button on the story with the blue ring: s starts it, f finishes, d delivers, Shift+A accepts, r rejects. A
+  number sets its points and p sends it to the backlog.
+- Cmd+K, or Ctrl+K, finds stories and opens your other projects. It has all those actions too, with their keys beside them.
+- Press ? to see every key, or to turn the single keys off.
+- On a computer, what you search for shows in a short list under the box, with the board still there.
+- Search puts the best match first: words in the title, then labels, descriptions and comments.
+- If nothing matches, search tries the nearest word from your titles and says so. Type recipt and you get receipt.
+- Search for TR-12 and story 12 comes up first.
+- Coding agents get the better order and the nearest word too.
+
 ## 2026-12-24
 
 - Close a story you won't do, alone or with a comment saying why. Search still finds it, and you can reopen it.

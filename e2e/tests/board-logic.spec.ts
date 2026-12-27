@@ -309,7 +309,7 @@ test.describe('Board logic', () => {
 			if (r.method() === 'POST' && (r.postData() ?? '').includes('reorder')) reorders++
 		})
 		const closeButton = page.getByRole('button', { name: 'Collapse story' })
-		const search = page.getByRole('textbox', { name: 'Search stories' })
+		const search = page.getByLabel('Search stories')
 
 		// Closed with the mouse, a Space is meant to scroll
 		await story(page, 'A').click(ON_TITLE)

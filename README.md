@@ -14,10 +14,14 @@ board. Old ids keep working: search the board for `187000109` or `#187000109`, o
 story, accepted ones included. Links to Pivotal stories inside descriptions and comments point at the imported ones, unless you
 untick that before importing.
 
+Work the board from the keyboard: `j` and `k` or the arrows go from story to story, one key presses the button on the story (`s`
+start, `f` finish, `d` deliver, `Shift+A` accept), and Cmd+K (Ctrl+K) finds stories, actions and your other projects. `?` on the
+board lists every key and turns the single ones off.
+
 Press `/` to search the whole project in Pivotal's syntax: `label:billing state:started`, `owner:me -type:chore`,
-`"card payments" includedone:true`. The list is under `?` on the board and in [docs/search.md](docs/search.md); the MCP server and
-the REST API take the same searches. People on the project can also find a story by a code name in its commits, such as
-`round_tax`.
+`"card payments" includedone:true`. The list is under All searches in the box and in [docs/search.md](docs/search.md); the MCP
+server and the REST API take the same searches. The best match comes first, and `TR-12` or `#12` puts that story on top. People on
+the project can also find a story by a code name in its commits, such as `round_tax`.
 
 Your data comes back out too. The board sidebar has Export CSV (Pivotal's columns, plus Pivotal Id when stories came from there)
 and Export everything (JSON): every story with its id, comments and full history, which imports back into an identical project.
@@ -90,13 +94,14 @@ the iterations and dates the board shows, with each release against its deadline
 handles the state changes: `started` when the agent begins (the card shows whose agent it is, the API key's name and how long ago,
 and a story with no owners becomes the key user's), `owners` to set who is doing it, `finished` when the work is done with
 `proofUrl` set to the PR or preview link (shown on the card beside Accept and Reject), `blockedBy` to name the stories it waits
-for until they are accepted or closed, `closed` with a `comment` when it won't be done (`unscheduled` reopens it), and the agent leaves its notes with `add_comment`. To work the board in a loop, the agent calls
-`next_story` (rejected stories first, with the reviewer's `rejectionReason`, then the top of the queue, skipping stories a
-teammate owns and those waiting for another story, started for it so two agents never take the same one), does the work, marks it
-`finished` and calls `next_story` again; `my_work` lists its own work across every project. Delivered, accepted and rejected are
-the review steps a human usually takes on the board; a reject can carry a one-line reason, saved as a comment. Every change to a
-story is kept in its history, which `get_story` returns and the open story shows, with a revert on changes to its fields, state
-and labels. Details, transport and the env var config in [docs/mcp.md](docs/mcp.md).
+for until they are accepted or closed, `closed` with a `comment` when it won't be done (`unscheduled` reopens it), and the agent
+leaves its notes with `add_comment`. To work the board in a loop, the agent calls `next_story` (rejected stories first, with the
+reviewer's `rejectionReason`, then the top of the queue, skipping stories a teammate owns and those waiting for another story,
+started for it so two agents never take the same one), does the work, marks it `finished` and calls `next_story` again; `my_work`
+lists its own work across every project. Delivered, accepted and rejected are the review steps a human usually takes on the board;
+a reject can carry a one-line reason, saved as a comment. Every change to a story is kept in its history, which `get_story`
+returns and the open story shows, with a revert on changes to its fields, state and labels. Details, transport and the env var
+config in [docs/mcp.md](docs/mcp.md).
 
 A REST API reads projects, stories and activity and creates stories, with the same keys: see [API.md](API.md). Webhooks send a
 project's changes to your own URL as signed JSON, see [docs/webhooks.md](docs/webhooks.md).

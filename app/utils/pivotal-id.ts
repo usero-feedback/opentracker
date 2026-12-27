@@ -2,9 +2,9 @@ import { z } from 'zod'
 
 export const pivotalIdArg = z.string().regex(/^\d{1,20}$/)
 
-/** The id in a search for one story, "187000109" or "#187000109"; null when the search is for text. */
+/** The id in a search for one story, "187000109", "#187000109" or "TR-12"; null when the search is for text. */
 export function idInSearch(search: string): string | null {
-	return /^#?(\d{1,20})$/.exec(search.trim())?.[1] ?? null
+	return /^(?:#|TR-)?(\d{1,20})$/i.exec(search.trim())?.[1] ?? null
 }
 
 // What every import writes under a line of its own: "Pivotal #1", linked to Pivotal when the export had the story's URL

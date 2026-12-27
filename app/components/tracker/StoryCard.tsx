@@ -8,7 +8,7 @@ import { jsonToFormData } from '~/utils/deserialise'
 import { blockedBy, blockedText } from '~/utils/blockers'
 import { labelChip } from '~/utils/label-colors'
 import { isSettled } from '~/utils/story-position'
-import { useBoardPeople, useBoardViewer } from './BoardAccess'
+import { useAimedStory, useBoardPeople, useBoardViewer } from './BoardAccess'
 import { OwnerStack, useShownOwners } from './OwnerStack'
 import { BlockedMark, confirmAcceptBlocked, useBlocked } from './Blocked'
 import { EpicMark } from './EpicMark'
@@ -21,7 +21,7 @@ import { RejectReason } from './RejectReason'
 import { ReleaseDates } from './ReleaseDates'
 import { SaveMark } from './SaveMark'
 import { DraftNote } from './DraftNote'
-import { usedPointerLast } from './keyboard-drag'
+import { focusCard, usedPointerLast } from './keyboard-drag'
 import { useKeptFocus } from './open-fields'
 import { useDescriptionInView } from './use-description'
 import { fieldFetcherKey, useAutosaveField } from './use-autosave-field'
@@ -159,6 +159,7 @@ export function StoryCard({
 	to,
 }: StoryCardProps) {
 	const viewer = useBoardViewer()
+	const isAimed = useAimedStory() === story.id && !isDragOverlay
 	const { estimateBugsAndChores } = viewer
 	const readOnly = viewer.readOnly || to !== undefined
 	const meId = useBoardPeople().me?.userId ?? null
@@ -238,7 +239,7 @@ export function StoryCard({
 		}
 		if (e.key === 'Enter' || e.key === ' ') {
 			e.preventDefault()
-			handleCardClick()
+			if (!e.repeat) handleCardClick()
 		}
 	}
 
@@ -259,9 +260,19 @@ export function StoryCard({
 		<div
 			ref={isDragOverlay ? undefined : setCardRef}
 			data-card={story.number}
+			data-stop={isDragOverlay || to !== undefined ? undefined : story.id}
 			style={style}
 			className={cn(
 				'@container group relative border-b select-none transition-colors duration-150 touch-manipulation',
+				// Clear of the sticky heading when the keyboard scrolls to it
+				'scroll-mt-9',
+				// Blue and solid only where a key would act. The focus without that, as after a click and a stray key, is grey and dashed
+				isAimed
+					? 'outline-2 -outline-offset-2 outline-blue-400'
+					: [
+							'data-ringed:outline-2 data-ringed:-outline-offset-2 data-ringed:outline-blue-400',
+							'not-data-ringed:focus-visible:outline not-data-ringed:focus-visible:-outline-offset-1 not-data-ringed:focus-visible:outline-dashed not-data-ringed:focus-visible:outline-slate-400',
+						],
 				// Default styling for non-release stories
 				!isRelease && 'border-slate-700/50 bg-slate-800/80 hover:bg-slate-700/80',
 				isRelease && 'bg-blue-900/90 border-blue-700 border-l-4 text-blue-100',
@@ -415,6 +426,7 @@ export function StoryCard({
 										if (confirmAcceptBlocked(blocking)) handleStateTransition('accept')
 									}}
 									disabled={busy}
+									data-key='Shift+a'
 									className='px-3 py-1.5 text-xs font-medium rounded bg-accept hover:bg-accept-hover text-white transition-colors'
 									aria-label='Accept story'
 								>
@@ -423,6 +435,7 @@ export function StoryCard({
 								<button
 									onClick={() => setRejecting(true)}
 									disabled={busy}
+									data-key='r'
 									className='px-3 py-1.5 text-xs font-medium rounded bg-red-600 hover:bg-red-500 text-white transition-colors'
 									aria-label='Reject story'
 								>
@@ -435,6 +448,7 @@ export function StoryCard({
 							<button
 								onClick={() => handleStateTransition(stateButton.action)}
 								disabled={busy}
+								data-key={stateButton.key}
 								className={cn(
 									'px-3 py-1.5 text-xs font-medium rounded transition-colors',
 									stateButton.variant === 'start' && 'bg-slate-600 hover:bg-slate-500 text-white',
@@ -452,6 +466,7 @@ export function StoryCard({
 							<button
 								type='button'
 								data-plan
+								data-key='p'
 								onClick={() => onPlan(story)}
 								// Not until the server has the new story
 								disabled={busy || story.number === 0}
@@ -481,11 +496,16 @@ export function StoryCard({
 
 			{rejecting && story.state === 'delivered' && !readOnly && (
 				<RejectReason
+					// The box goes, so the keyboard is back on the card
 					onReject={reason => {
+						focusCard(cardRef.current)
 						setRejecting(false)
 						handleStateTransition('reject', reason)
 					}}
-					onCancel={() => setRejecting(false)}
+					onCancel={() => {
+						focusCard(cardRef.current)
+						setRejecting(false)
+					}}
 				/>
 			)}
 

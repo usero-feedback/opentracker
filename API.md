@@ -108,11 +108,13 @@ curl "https://tracker.usero.io/api/projects/clxyz123abc/stories?state=started&la
 Accepted stories are left out unless you ask for `state=accepted`, and closed ones, which won't be done, unless you ask for
 `state=closed`. Stories are closed and reopened on the board or with the MCP `update_story` tool.
 
-`query` takes the board's search syntax, up to 500 characters, and the other parameters narrow it further. Accepted stories it
-asks for (`includedone:true`, `state:accepted` or an id) come last, newest first; otherwise the answer has `acceptedNotShown`, how
-many more match. `state:closed` or an id asks for closed ones, which come after those; `closedNotShown` counts the rest. A query
-for too much at once is a 400. Its words are looked for in comments too, with what GitHub commits and pull requests said, so
-`query=round_tax` finds the stories whose commits name it. In `query` and `search`, `%` and `_` are themselves.
+`query` takes the board's search syntax, up to 500 characters, and the other parameters narrow it further. With words in it, the
+stories that have them in the title come first, then label names, descriptions and comments; a query of keywords only is in board
+order. Accepted stories it asks for (`includedone:true`, `state:accepted` or an id) come after every open one, ranked the same way
+and then newest first; otherwise the answer has `acceptedNotShown`, how many more match. `state:closed` or an id asks for closed
+ones, which come after those; `closedNotShown` counts the rest. A query for too much at once is a 400. Its words are looked for in
+comments too, with what GitHub commits and pull requests said, so `query=round_tax` finds the stories whose commits name it. In
+`query` and `search`, `%` and `_` are themselves.
 
 ```bash
 curl -G https://tracker.usero.io/api/projects/clxyz123abc/stories \
@@ -120,9 +122,32 @@ curl -G https://tracker.usero.io/api/projects/clxyz123abc/stories \
   -H "Authorization: Bearer YOUR_API_KEY"
 ```
 
+With `state`, or `state:` in the `query`, `acceptedNotShown` and `closedNotShown` can be 0 even though such stories match.
+
+When nothing matches the `query` and the other parameters, `stories` is empty and `near` may have what a close word finds. A word
+is only swapped when no story in the project has it, so `near` is null when there were matches, when nothing was close, and when a
+story with the word was left out by its state or your other parameters. It holds the first 10, or `limit` if that is lower; for
+all of them, send `near.query` as `query` with the same other parameters, from `offset` 0, as the order differs. Such a request
+does more work than one that finds something. Shortened here: the answer has its other fields too, and each story is whole.
+
+```json
+{
+	"stories": [],
+	"totalCount": 0,
+	"near": {
+		"query": "blocker",
+		"replaced": [{ "typed": "bloker", "searched": "blocker" }],
+		"stories": [{ "number": 42, "title": "Name the blocker on a card" }],
+		"totalCount": 1,
+		"acceptedNotShown": 0,
+		"closedNotShown": 0
+	}
+}
+```
+
 `pivotalId` is the story's id in Pivotal Tracker, or null when it didn't come from there. A `search` that is only an id, such as
-`187000109` or `#187000109` (`%23187000109` in a URL), puts the story with that number first, then any with that Pivotal id,
-accepted, closed or neither, then stories with it in their text. The other filters still apply.
+`187000109`, `#187000109` (`%23187000109` in a URL) or `TR-12`, puts the story with that number first, then any with that Pivotal
+id, accepted, closed or neither, then stories with it in their text. The other filters still apply.
 
 ```json
 {

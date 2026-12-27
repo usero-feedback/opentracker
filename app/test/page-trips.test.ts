@@ -16,6 +16,7 @@ import { loader as membersLoader } from '~/routes/tracker.$projectId_.members'
 import { loader as searchLoader } from '~/routes/tracker.$projectId_.search'
 import { loader as settingsLoader } from '~/routes/tracker.$projectId_.settings'
 import { loader as projectsLoader } from '~/routes/tracker._index'
+import { loader as namesLoader } from '~/routes/tracker.names'
 import { apiKeyStorageFields } from '~/utils/api-auth.server'
 import { jsonToFormData } from '~/utils/deserialise'
 import { sessionCookie, testContext } from './context'
@@ -144,10 +145,15 @@ describe('trips to the database', () => {
 		['changed stories for the public', [changedLoader], '/tracker/p1/changed?id=p1-s7', false, [6, 16]],
 		['an accepted story changed', [changedLoader], '/tracker/p1/changed?id=p1-s0', true, [4, 16]],
 		['projects', [projectsLoader, rootLoader], '/tracker', true, [6, 21]],
+		['project names', [namesLoader], '/tracker/names', true, [2, 3]],
 		['comments', [commentsLoader], '/tracker/p1/comments?story=p1-s1', true, [3, 9]],
 		['descriptions', [descriptionsLoader], '/tracker/p1/descriptions?story=p1-s1&story=p1-s2', true, [2, 4]],
 		['history', [historyLoader], '/tracker/p1/history?story=p1-s1&moves=1&blockers=1', true, [4, 24]],
-		['search', [searchLoader], '/tracker/p1/search?q=Story&closed=1', true, [3, 7]],
+		// Two of the queries rank what it finds: in the title, then with the description; one more when a label has the word
+		['search', [searchLoader], '/tracker/p1/search?q=Story&closed=1', true, [3, 9]],
+		// The titles, then the same search with a word swapped
+		['search with a typo', [searchLoader], '/tracker/p1/search?q=Storey&closed=1&near=1', true, [6, 16]],
+		['search with a typo, not asked', [searchLoader], '/tracker/p1/search?q=Storey&closed=1', true, [3, 9]],
 		['search of accepted and closed', [searchLoader], '/tracker/p1/search?q=state:accepted,closed&closed=1', true, [3, 8]],
 		['settings', [settingsLoader], '/tracker/p1/settings', true, [2, 7]],
 		['members', [membersLoader], '/tracker/p1/members', true, [3, 6]],
@@ -178,13 +184,20 @@ describe('trips to the database', () => {
 	it.each<[string, Record<string, unknown>, [number, number]]>([
 		['list_projects', {}, [5, 8]],
 		['list_stories', { projectId: 'p1' }, [10, 24]],
+		// Finds which stories, then reads them whole
+		['list_stories, a search', { projectId: 'p1', query: 'Story' }, [11, 25]],
+		// The titles, then a second search
+		['list_stories, a typo', { projectId: 'p1', query: 'Storey' }, [14, 32]],
+		// First asks whether a story it leaves out has the word
+		['list_stories, a typo in one state', { projectId: 'p1', query: 'Storey', state: 'started' }, [14, 28]],
 		['get_story', { projectId: 'p1', storyId: 'p1-s1' }, [7, 27]],
 		['my_work', {}, [9, 17]],
 		['get_plan', { projectId: 'p1' }, [9, 16]],
 		['list_epics', { projectId: 'p1' }, [9, 15]],
 		['add_comment', { projectId: 'p1', storyId: 'p1-s1', content: 'Done' }, [13, 24]],
 		['update_story', { projectId: 'p1', storyId: 'p1-s13', state: 'started' }, [18, 38]],
-	])('MCP %s', async (name, args, limit) => {
+	])('MCP %s', async (label, args, limit) => {
+		const [name] = label.split(',')
 		const seen = await visit([mcpAction], '/mcp', {
 			method: 'POST',
 			headers: {
@@ -197,6 +210,6 @@ describe('trips to the database', () => {
 		const reply = await (seen.result as Response).text()
 		expect(reply).toContain('"result"')
 		expect(reply).not.toContain('"isError":true')
-		expectWithin(seen, limit, name)
+		expectWithin(seen, limit, label)
 	})
 })
