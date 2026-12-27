@@ -58,6 +58,10 @@ It takes reports from the project's team alone: two a minute from a person, two 
 Worker isolate; a cap across all of them would need storage. What nothing announces shows up there as well: a person's new name or
 address, a renamed or deleted API key, and old Pivotal ids. Boards have those up to 15 minutes late.
 
+The story open by its link is compared as well, at the address the page has by then, in the views that are patched: which one it is and
+where it shows, its card, its description, and whether it exists at all. A patched board without the description is not wrong, as the card
+asks for it. Nor is one that never had the story now open, as only the server can tell of that.
+
 **Trying it.** In a browser test, `patchBoards(context)` (`e2e/utils/fixtures.ts`) turns it on; `VITE_PATCH_BOARDS=1 npm run test:e2e` runs
 every test that way. Both work on a dev server only: a production build leaves out all but the constant. `live-board.spec.ts` and
 `realtime-stress.spec.ts` run their tests both ways.
@@ -67,6 +71,10 @@ each merged board to a fresh load, for an owner, a viewer and a visitor. A write
 card that is wrong. It prints its seed: `SEED=123 npx vitest run app/test/board-changes.test.ts` repeats a run, `CHANGES=2000` makes a
 longer one. A new board action or MCP tool that writes needs an entry in `app/test/board-world.ts`. Its other tests lose and swap messages,
 mix in a tab's own saves, make changes at the same time, fail writes halfway, end iterations, restore the database and turn patching off.
+
+Half of those 300 changes go, where they can, to a story someone has open, and closed and accepted stories are often opened: a deleted
+closed story once stayed on screen, and changes to just any story seldom found it. `open-story.test.ts` has those cases one by one. Each
+comparison also checks that the drift report has nothing to say of a board that is right.
 
 Some stories tie on purpose, and one run has the clock stopped: whatever a board lists needs a last sort key, the same on the server and in
 `mergeBoard`. Accepted stories lacked one until 26 December 2026. That day the test of an iteration's end failed once, while the check for a
