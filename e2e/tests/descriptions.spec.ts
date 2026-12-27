@@ -8,6 +8,7 @@ import {
 	isBoardLoad,
 	mcp,
 	openBoard,
+	patchBoards,
 	signupFreshUser,
 	waitForHydration,
 } from '../utils/fixtures'
@@ -21,6 +22,7 @@ const text = (page: Page, words: string): Locator => page.locator('.prose').getB
 const loading = (page: Page): Locator => page.getByRole('status', { name: 'Loading description' })
 const collapse = (page: Page): Locator => page.getByRole('button', { name: 'Collapse story' })
 const DESCRIPTIONS = /\/descriptions\?/
+const CHANGED = /\/changed\.data/
 const Id = z.object({ id: z.string() })
 const Saved = z.object({ title: z.string(), description: z.string() })
 
@@ -57,6 +59,21 @@ async function holdDescriptions(page: Page): Promise<() => Promise<void>> {
 }
 
 const failDescriptions = (page: Page) => page.route(DESCRIPTIONS, route => route.abort())
+
+/** Whether the page says these words at any moment from here on, however briefly. */
+async function watchFor(page: Page, words: string): Promise<() => Promise<boolean>> {
+	const seen = await page.evaluateHandle(wanted => {
+		const watch = { seen: false }
+		const look = () => {
+			const fields = [...document.querySelectorAll('textarea')].map(field => field.value)
+			watch.seen ||= [document.body.textContent, ...fields].some(said => said.includes(wanted))
+		}
+		new MutationObserver(look).observe(document.body, { subtree: true, childList: true, characterData: true })
+		look()
+		return watch
+	}, words)
+	return () => seen.evaluate(watch => watch.seen)
+}
 
 /** Every save sent from here on that says anything about a description. */
 function descriptionSaves(page: Page): string[] {
@@ -235,6 +252,7 @@ test.describe('While a description is missing', () => {
 	})
 
 	test('a story changed since its text loaded never opens with the old one', async ({ page }) => {
+		test.skip(process.env.VITE_PATCH_BOARDS === '1', 'A patched board is sent the new text: the next test')
 		const { projectId, change } = await setup(page, 'First words')
 		const first = page.waitForResponse(r => DESCRIPTIONS.test(r.url()))
 		await openBoard(page, projectId)
@@ -248,6 +266,26 @@ test.describe('While a description is missing', () => {
 		await expectWaiting(page)
 		await release()
 		await expect(text(page, 'Second words')).toBeVisible()
+	})
+
+	test('nor on a patched board, which is sent the new text with the change', async ({ page, context }) => {
+		await patchBoards(context)
+		const { projectId, change } = await setup(page, 'First words')
+		const first = page.waitForResponse(r => DESCRIPTIONS.test(r.url()))
+		await openBoard(page, projectId)
+		await (await first).finished()
+		const wasShown = await watchFor(page, 'First words')
+		const loads: string[] = []
+		page.on('request', r => void (isBoardLoad(r) && !CHANGED.test(r.url()) && loads.push(r.url())))
+		const patched = page.waitForResponse(CHANGED)
+		await change({ description: 'Second words', title: 'Checkout page' })
+		await (await patched).finished()
+		await story(page, 'Checkout page').click()
+		await expect(text(page, 'Second words')).toBeVisible()
+		await expect(edit(page)).toBeEnabled()
+		expect(await wasShown()).toBe(false)
+		// Or it was no patched board
+		expect(loads).toEqual([])
 	})
 })
 
