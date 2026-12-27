@@ -60,7 +60,8 @@ address, a renamed or deleted API key, and old Pivotal ids. Boards have those up
 
 The story open by its link is compared as well, at the address the page has by then, in the views that are patched: which one it is and
 where it shows, its card, its description, and whether it exists at all. A patched board without the description is not wrong, as the card
-asks for it. Nor is one that never had the story now open, as only the server can tell of that.
+asks for it. Nor is one that never had the story now open, as only the server can tell of that. Text the card asked for itself is not
+compared, so a description changed without moving `updatedAt` could stay old for up to 15 minutes and go unreported. No write does that.
 
 **Trying it.** In a browser test, `patchBoards(context)` (`e2e/utils/fixtures.ts`) turns it on; `VITE_PATCH_BOARDS=1 npm run test:e2e` runs
 every test that way. Both work on a dev server only: a production build leaves out all but the constant. `live-board.spec.ts` and
