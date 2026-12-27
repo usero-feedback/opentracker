@@ -10,6 +10,7 @@ import type { LiveMessage } from '~/live/messages'
 import { servesPatches } from '~/live/patching'
 import { MCP_TOOLS } from '~/mcp/registry'
 import { ACTION_INTENTS } from '~/routes/tracker.$projectId'
+import { readBoardUrl } from '~/utils/board-url'
 import { iterationNumberAt, iterationStartDate } from '~/utils/iterations'
 import { AT_ONCE, createWorld, PROJECTS, seeded, type ProjectId, type Who } from './board-world'
 import { createFarDb } from './far-db'
@@ -174,7 +175,10 @@ describe(`random changes, SEED=${SEED}`, () => {
 				// A private board shows a visitor nothing, so it doesn't stay one for long
 				const isPrivate = boards.some(b => b.shown === null)
 				const kind = isPrivate && world.chance(0.5) ? 'board setPublic' : deck.next().value
-				const { landed: isLanded, told } = await world.change(kind)
+				// Often to a story someone has open: that is the one a board says most of, and in ways of its own
+				const isAimed = world.chance(0.5)
+				const open = boards.flatMap(({ projectId, search }) => (projectId === 'main' ? [readBoardUrl(search).story] : []))
+				const { landed: isLanded, told } = await world.change(kind, isAimed ? open.filter(link => link !== null) : [])
 				if (isLanded) landed.add(kind)
 
 				await Promise.all(
@@ -218,9 +222,16 @@ describe(`random changes, SEED=${SEED}`, () => {
 					const story = cards.length > 0 ? world.pick(cards) : null
 					const isOpening = story !== null && world.chance(0.6)
 					board.search = isOpening ? `?story=${world.chance(0.5) ? story.number : story.id}` : world.pick(SEARCHES)
-					if (world.chance(0.3)) board.search = `?story=${1 + Math.floor(random() * 27)}`
+					// Or one on no list: closed, or accepted long ago
+					const other = world.chance(0.5) ? await world.offBoard(board.projectId) : null
+					if (other) board.search = `?story=${world.chance(0.5) ? other.number : other.id}`
+					else if (world.chance(0.2)) board.search = `?story=${1 + Math.floor(random() * 27)}`
 					board.hasMoved = world.chance(0.5)
-					if (!board.hasMoved) board.shown = await world.load(board.projectId, board.who, board.search)
+					const fresh = await world.load(board.projectId, board.who, board.search)
+					// Should the 15 minutes be up just now
+					if (board.shown && fresh)
+						expectNoDrift(board.shown, fresh, board.search, `SEED=${SEED} change ${i}, now at ${board.search}`)
+					if (!board.hasMoved) board.shown = fresh
 				}
 			}
 

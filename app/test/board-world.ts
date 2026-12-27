@@ -23,6 +23,7 @@ import { getPrisma } from '~/utils/db.server'
 import { jsonToFormData } from '~/utils/deserialise'
 import { createInvite } from '~/utils/members.server'
 import { createImportToken } from '~/utils/pivotal-import/import-token'
+import { namesStory, type StoryParam } from '~/utils/story-link'
 import { parseTasks } from '~/utils/tasks'
 import { sessionCookie, testContext } from './context'
 import { pullPayload, pushPayload, type Repo } from './github-payloads'
@@ -556,11 +557,13 @@ export async function createWorld(prisma: PrismaClient, db: unknown, random: () 
 	}
 	await settle()
 
-	async function prepared(name: string): Promise<Send | null> {
+	/** `aims` are the stories it is made to, when it can be made to one of them. */
+	async function prepared(name: string, aims: readonly StoryParam[] = []): Promise<Send | null> {
 		const all = await readStories(prisma, 'main')
 		const send = await kinds.get(name)?.(async (fits = () => true) => {
 			const fitting = all.filter(fits)
-			return fitting.length > 0 ? pick(fitting) : null
+			const aimed = fitting.filter(story => aims.some(link => namesStory(link)(story)))
+			return aimed.length > 0 ? pick(aimed) : fitting.length > 0 ? pick(fitting) : null
 		})
 		return send ?? null
 	}
@@ -570,8 +573,8 @@ export async function createWorld(prisma: PrismaClient, db: unknown, random: () 
 		pick,
 		chance,
 		/** Makes one change of this kind as its request would, and says whether it went through and what boards were told. */
-		async change(name: string): Promise<{ landed: boolean; told: typeof told }> {
-			const send = await prepared(name)
+		async change(name: string, aims: readonly StoryParam[] = []): Promise<{ landed: boolean; told: typeof told }> {
+			const send = await prepared(name, aims)
 			if (!send) return { landed: false, told: [] }
 			told = []
 			const answer = await send().catch((thrown: unknown) => {
@@ -602,6 +605,12 @@ export async function createWorld(prisma: PrismaClient, db: unknown, random: () 
 			)
 			await settle()
 			return { failed, told }
+		},
+		/** A closed or an accepted story, which only a link can open. */
+		async offBoard(projectId: string): Promise<{ id: string; number: number } | null> {
+			const where = { projectId, state: { in: ['closed', 'accepted'] } }
+			const stories = await prisma.story.findMany({ where, select: { id: true, number: true }, orderBy: { number: 'asc' } })
+			return stories.length > 0 ? pick(stories) : null
 		},
 		/** The board as this person's browser would load it now; null when they may not. */
 		async load(projectId: string, who: Who, search: string): Promise<TrackerLoaderData | null> {
