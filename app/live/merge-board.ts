@@ -30,7 +30,7 @@ function withoutGone(story: Story, gone: ReadonlySet<string>): Story {
 /** What the board at this address says of the story in ?story=; null when only the server can tell. */
 function linkedIn(
 	board: TrackerLoaderData,
-	{ linked }: BoardChanges,
+	{ linked }: Pick<BoardChanges, 'linked'>,
 	/** The stories the answer speaks for, and those of them that have left the project */
 	{ replaced, gone }: Record<'replaced' | 'gone', ReadonlySet<string>>,
 	lists: readonly Story[],
@@ -71,6 +71,20 @@ export function canPatch(board: TrackerLoaderData, search: string): boolean {
 	const { currentStories, iceboxStories, acceptedStories, linkedStory, closedStory } = board
 	const cards = [...currentStories, ...iceboxStories, ...acceptedStories, linkedStory, closedStory]
 	return isPatchable(search) && (story === null || cards.some(card => card && namesStory(story)(card)))
+}
+
+/** What the board says of the story open at this address; null with none open, in a view that isn't patched, or one it can't know. */
+export function openStoryAt(board: TrackerLoaderData, search: string): LinkedFields | null {
+	const { story } = readBoardUrl(search)
+	if (story === null || !isPatchable(search)) return null
+	const nothing = { replaced: new Set<string>(), gone: new Set<string>() }
+	return linkedIn(
+		board,
+		{ linked: null },
+		nothing,
+		[...board.currentStories, ...board.iceboxStories, ...board.acceptedStories],
+		story,
+	)
 }
 
 /** Someone may have signed in or out in another tab, or been given another role. */

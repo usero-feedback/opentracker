@@ -1,6 +1,7 @@
 import { z } from 'zod'
-import type { Story, TrackerLoaderData } from '~/components/tracker/types'
+import type { LinkedFields, Story, TrackerLoaderData } from '~/components/tracker/types'
 import { jsonToFormData } from '~/utils/deserialise'
+import { openStoryAt } from './merge-board'
 
 // What a patched board got wrong, in names of fields and counts of stories. Never what a story says
 
@@ -46,6 +47,10 @@ const REPORTED = [
 	...BOARD_FIELDS.map(field => `board.${field}`),
 	'board.epics',
 	'board.order',
+	// Of the story open by its link: which one it is and where it is shown, its text, and that there is none
+	'board.open',
+	'board.openDescription',
+	'board.missingStory',
 ]
 
 const Count = z.number().int().min(0).max(100_000)
@@ -72,10 +77,10 @@ function isSame(a: unknown, b: unknown): boolean {
 }
 
 /**
- * How a patched board differs from a full load; null when it doesn't, or when the two were never meant to be the same.
- * Epics' progress is known to be old, and the open story is left out as the address may have changed since.
+ * How a patched board differs from a full load of this address; null when it doesn't, or when the two were never meant to be the
+ * same. Epics' progress is known to be old.
  */
-export function driftBetween(patched: TrackerLoaderData, fresh: TrackerLoaderData): DriftReport | null {
+export function driftBetween(patched: TrackerLoaderData, fresh: TrackerLoaderData, search: string): DriftReport | null {
 	const asOf = ({ lastChange, iteration, access, signedIn, me }: TrackerLoaderData) => [
 		lastChange,
 		iteration,
@@ -90,9 +95,26 @@ export function driftBetween(patched: TrackerLoaderData, fresh: TrackerLoaderDat
 	const epicsOf = (board: TrackerLoaderData) => board.epics.map(({ progress: _, ...epic }) => epic)
 	if (!isSame(epicsOf(patched), epicsOf(fresh))) fields.add('board.epics')
 
-	const cardsOf = (board: TrackerLoaderData) =>
-		new Map(LISTS.flatMap(list => board[list]).map(story => [story.id, new Map<string, unknown>(Object.entries(story))]))
-	const [mine, theirs] = [cardsOf(patched), cardsOf(fresh)]
+	// At this address, which may have changed since the patched board was made
+	const open = openStoryAt(patched, search)
+	if (open) {
+		const shownAs = ({ linkedNumber, linkedStory, closedStory }: Pick<TrackerLoaderData, keyof LinkedFields>) => [
+			linkedNumber,
+			linkedStory?.id,
+			closedStory?.id,
+		]
+		if (!isSame(shownAs(open), shownAs(fresh))) fields.add('board.open')
+		if (fresh.missingStory) fields.add('board.missingStory')
+		// Without its text the card asks for it, so only one that is there can be wrong
+		const { openDescription: text } = fresh
+		if (open.openDescription && text && !isSame(open.openDescription, text)) fields.add('board.openDescription')
+	}
+
+	const cardsOf = (board: TrackerLoaderData, apart: Partial<LinkedFields> | null) => {
+		const stories = [...LISTS.flatMap(list => board[list]), apart?.linkedStory, apart?.closedStory].filter(story => !!story)
+		return new Map(stories.map(story => [story.id, new Map<string, unknown>(Object.entries(story))]))
+	}
+	const [mine, theirs] = [cardsOf(patched, open), cardsOf(fresh, open && fresh)]
 	const extra = [...mine.keys()].filter(id => !theirs.has(id)).length
 	const missing = [...theirs.keys()].filter(id => !mine.has(id)).length
 	let changed = 0

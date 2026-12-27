@@ -26,9 +26,9 @@ const board = (more: Partial<TrackerLoaderData> = {}) =>
 describe('two boards', () => {
 	it('are the same by value, whatever the epics’ progress and the story open', () => {
 		const epics = [{ id: 'e1', name: 'Launch', progress: { stories: 9 } }] as unknown as TrackerLoaderData['epics']
-		expect(driftBetween(board(), board({ epics, linkedNumber: 1 }))).toBeNull()
+		expect(driftBetween(board(), board({ epics, linkedNumber: 1 }), '')).toBeNull()
 		// Left out and undefined are the same thing to a card
-		expect(driftBetween(board({ iceboxStories: [card(3, { blockers: undefined })] }), board())).toBeNull()
+		expect(driftBetween(board({ iceboxStories: [card(3, { blockers: undefined })] }), board(), '')).toBeNull()
 	})
 
 	it.each<[string, Partial<TrackerLoaderData>]>([
@@ -36,7 +36,7 @@ describe('two boards', () => {
 		['of different iterations', { iteration: 4 }],
 		['for different people', { access: 'viewer' }],
 	])('%s are never compared', (_, more) => {
-		expect(driftBetween(board(), board({ currentStories: [], ...more }))).toBeNull()
+		expect(driftBetween(board(), board({ currentStories: [], ...more }), '')).toBeNull()
 	})
 
 	it('differ in fields that are named, and stories that are counted', () => {
@@ -44,7 +44,7 @@ describe('two boards', () => {
 			currentStories: [card(1, { title: 'Private', updatedAt: new Date(99) }), card(4)],
 			project: { ...board().project, velocity: 8 },
 		})
-		const drift = driftBetween(board(), fresh)
+		const drift = driftBetween(board(), fresh, '')
 		expect(drift).toEqual({ fields: ['board.project', 'story.title', 'story.updatedAt'], changed: 1, extra: 1, missing: 1 })
 		expect(JSON.stringify(drift)).not.toMatch(/Secret|Private|Acme/)
 		expect(DriftReport.safeParse(drift).success).toBe(true)
@@ -52,9 +52,53 @@ describe('two boards', () => {
 
 	it('differ in order alone, or in the list a story is on', () => {
 		const order = { fields: ['board.order'], changed: 0, extra: 0, missing: 0 }
-		expect(driftBetween(board(), board({ currentStories: [card(2), card(1)] }))).toEqual(order)
-		expect(driftBetween(board(), board({ currentStories: [card(1), card(2), card(3)], iceboxStories: [] }))).toEqual(order)
+		expect(driftBetween(board(), board({ currentStories: [card(2), card(1)] }), '')).toEqual(order)
+		expect(driftBetween(board(), board({ currentStories: [card(1), card(2), card(3)], iceboxStories: [] }), '')).toEqual(order)
 	})
+})
+
+describe('the open story', () => {
+	const closed = card(9, { state: 'closed' })
+	const text = (version: number, words = 'Secret words') => ({ id: 's9', version, text: words })
+	const open = (more: Partial<TrackerLoaderData> = {}) =>
+		board({ linkedNumber: 9, linkedStory: null, closedStory: closed, openDescription: text(1), missingStory: null, ...more })
+	const none = board({ linkedNumber: null, linkedStory: null, closedStory: null, openDescription: null, missingStory: null })
+	const deleted = { ...none, missingStory: { number: 9, existed: true } }
+
+	it.each(['?story=9', '?story=s9'])('is reported when it is gone and still shown, at %s', search => {
+		const drift = driftBetween(open(), deleted, search)
+		expect(drift).toEqual({ fields: ['board.open', 'board.missingStory'], changed: 0, extra: 1, missing: 0 })
+		expect(DriftReport.safeParse(drift).success).toBe(true)
+	})
+
+	it('is reported when its card or its text is old, without a word of either', () => {
+		const fresh = open({ closedStory: card(9, { state: 'closed', commentCount: 3 }), openDescription: text(2, 'Private words') })
+		const drift = driftBetween(open(), fresh, '?story=9')
+		expect(drift).toEqual({ fields: ['board.openDescription', 'story.commentCount'], changed: 1, extra: 0, missing: 0 })
+		expect(JSON.stringify(drift)).not.toMatch(/Secret|Private/)
+	})
+
+	it('is nothing to report when it is the same, or its text is still to be asked for', () => {
+		expect(driftBetween(open(), open(), '?story=9')).toBeNull()
+		expect(driftBetween(open({ openDescription: null }), open(), '?story=9')).toBeNull()
+	})
+
+	it('goes by the address now, as opening and closing stories loads nothing', () => {
+		// Closed since: what the board still holds of it is shown nowhere
+		expect(driftBetween(open(), none, '')).toBeNull()
+		// Another one opened since, from a list
+		const listed = { ...none, linkedNumber: 1, openDescription: { id: 's1', version: 1, text: 'One' } }
+		expect(driftBetween(open(), listed, '?story=1')).toBeNull()
+		// Or one this board never had, which only the server could tell of
+		expect(driftBetween(open(), deleted, '?story=77')).toBeNull()
+	})
+
+	it.each(['?view=done&story=9', '?view=epics&story=9', '?epic=e1&story=9'])(
+		'is left out at %s, which is never patched',
+		search => {
+			expect(driftBetween(open(), deleted, search)).toBeNull()
+		},
+	)
 })
 
 describe('the report', () => {

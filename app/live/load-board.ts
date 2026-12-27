@@ -46,10 +46,15 @@ async function patch({ projectId, search, signal, heard, keepDescriptions }: Loa
 	return heard.caughtUp(shown, merged, owed.upTo)
 }
 
-function checkDrift({ projectId, heard }: Loading, patched: TrackerLoaderData, fresh: TrackerLoaderData, check: number): void {
+function checkDrift(
+	{ projectId, search, heard }: Loading,
+	patched: TrackerLoaderData,
+	fresh: TrackerLoaderData,
+	check: number,
+): void {
 	// The server takes reports from the team alone
 	if (fresh.access === 'public') return
-	const drift = driftBetween(patched, fresh)
+	const drift = driftBetween(patched, fresh, search)
 	if (!drift) return
 	setTimeout(() => {
 		if (heard.quietCheck() === check) reportDrift(projectId, drift)

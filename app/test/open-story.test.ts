@@ -3,6 +3,7 @@
 import type { AppLoadContext } from 'react-router'
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 import type { TrackerLoaderData } from '~/components/tracker/types'
+import { driftBetween } from '~/live/board-drift'
 import { mergeBoard } from '~/live/merge-board'
 import { loader as boardLoader } from '~/routes/tracker.$projectId'
 import { loader as changedLoader } from '~/routes/tracker.$projectId_.changed'
@@ -125,6 +126,11 @@ describe.each(Object.keys(STATES) as Array<keyof typeof STATES>)('an open story 
 			const at = `?story=${link} for ${who ?? 'a visitor'}, told of ${[...named].join(', ') || 'nothing'}`
 			const merged = mergeBoard(before[i], await ask([...named], link, who), `?story=${link}`)
 			const fresh = await load(`?story=${link}`, who)
+			const reported = (board: TrackerLoaderData) =>
+				driftBetween({ ...board, lastChange: fresh.lastChange }, fresh, `?story=${link}`)
+			if (merged) expect(reported(merged), at).toBeNull()
+			// Should a board ever keep it, the page finds out at its next full load
+			if (fresh.missingStory) expect(reported(before[i]), at).toMatchObject({ extra: 1 })
 			// A full load is always right, but not needed for these
 			if (/commented|left waiting/.test(change)) expect(merged, at).not.toBeNull()
 			if (merged) expect(said(merged, merged.openDescription !== null), at).toEqual(said(fresh, merged.openDescription !== null))

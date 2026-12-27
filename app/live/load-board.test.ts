@@ -164,6 +164,20 @@ describe('the 15-minute load', () => {
 		expect(report).toHaveBeenCalledWith('p1', { fields: ['story.title'], changed: 1, extra: 0, missing: 0 })
 	})
 
+	it('reports a story still open that is gone, at the address the page is at', async () => {
+		const open = { closedStory: card('9'), linkedNumber: 9, openDescription: null }
+		const gone = { closedStory: null, linkedNumber: null, openDescription: null, missingStory: { number: 9, existed: true } }
+		heard.hear({ n: 42, stories: ['1'] })
+		asks.mockResolvedValue(answerWith([card('1')]))
+		const board = await load(boardOf(41, [card('1')], open), '?story=9')
+		vi.advanceTimersByTime(DUE)
+		heard.isDue(board, 3)
+		loadFully.mockResolvedValue(boardOf(42, board.currentStories, gone))
+		await load(board, '?story=9')
+		vi.advanceTimersByTime(10_000)
+		expect(report).toHaveBeenCalledWith('p1', expect.objectContaining({ fields: ['board.open', 'board.missingStory'], extra: 1 }))
+	})
+
 	it('says nothing when it was right, or was never patched', async () => {
 		const board = await patched()
 		vi.advanceTimersByTime(DUE)

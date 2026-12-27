@@ -118,11 +118,16 @@ function differences(patched: TrackerLoaderData, fresh: TrackerLoaderData): stri
 	return said
 }
 
-function expectSame(board: TrackerLoaderData, fresh: TrackerLoaderData, at: string): void {
+/** `search` is the address both are of. */
+function expectSame(board: TrackerLoaderData, fresh: TrackerLoaderData, search: string, at: string): void {
 	expect(differences(board, fresh), at).toEqual([])
 	expect(comparable(board, board), at).toEqual(comparable(fresh, board))
-	// What the page itself would report
-	expect(driftBetween({ ...board, lastChange: fresh.lastChange }, fresh), at).toBeNull()
+	expectNoDrift(board, fresh, search, at)
+}
+
+/** What the page itself would report, of a board that is right. */
+function expectNoDrift(board: TrackerLoaderData, fresh: TrackerLoaderData, search: string, at: string): void {
+	expect(driftBetween({ ...board, lastChange: fresh.lastChange }, fresh, search), `${at}: a false alarm`).toBeNull()
 }
 
 const messageFor = (told: Array<{ projectId: string; message: LiveMessage }>, projectId: string) =>
@@ -181,7 +186,7 @@ describe(`random changes, SEED=${SEED}`, () => {
 						const fresh = await world.load(projectId, who, board.search)
 						if (messages.length === 0 && !board.hasMoved) {
 							expect(before === null, `${at} came or went, and nobody was told`).toBe(fresh === null)
-							if (before && fresh) expectSame(before, fresh, `${at}, and nobody was told`)
+							if (before && fresh) expectSame(before, fresh, board.search, `${at}, and nobody was told`)
 							return
 						}
 						board.shown = fresh
@@ -194,7 +199,7 @@ describe(`random changes, SEED=${SEED}`, () => {
 						if (merged === null) return
 						if (messages.length > 0) patched.add(kind)
 
-						expectSame(merged, fresh, `${at} names ${ids.join(', ') || 'no story'}`)
+						expectSame(merged, fresh, board.search, `${at} names ${ids.join(', ') || 'no story'}`)
 						// The page tells by the objects what changed
 						const { linkedStory = null, closedStory = null } = changes.linked ?? {}
 						const answered = new Set(cardsOf({ ...merged, ...changes, linkedStory, closedStory }).map(s => s.id))
@@ -258,7 +263,12 @@ describe(`random changes, SEED=${SEED}`, () => {
 					messageFor(last.told, 'main').forEach(message => tab.receive(message))
 					await tab.catchUp()
 					const fresh = await loaded(world, tab.who, tab.search)
-					expectSame(tab.shown, fresh, `SEED=${SEED} change ${i}, ${kind}: ${tab.search} for ${tab.who ?? 'a visitor'}`)
+					expectSame(
+						tab.shown,
+						fresh,
+						tab.search,
+						`SEED=${SEED} change ${i}, ${kind}: ${tab.search} for ${tab.who ?? 'a visitor'}`,
+					)
 				}
 			}
 			logged.mockRestore()
@@ -306,7 +316,12 @@ describe(`random changes, SEED=${SEED}`, () => {
 					for (const tab of tabs) {
 						messageFor(told, 'main').forEach(message => tab.receive(message))
 						await tab.catchUp()
-						expectSame(tab.shown, await loaded(world, tab.who, tab.search), `${at}, failing: ${tab.search} for ${tab.who}`)
+						expectSame(
+							tab.shown,
+							await loaded(world, tab.who, tab.search),
+							tab.search,
+							`${at}, failing: ${tab.search} for ${tab.who}`,
+						)
 					}
 					continue
 				}
@@ -317,7 +332,7 @@ describe(`random changes, SEED=${SEED}`, () => {
 					const isDropped = world.chance(0.2)
 					await saver.save(isDropped)
 					// At once, before its own message: what you saved never goes away again
-					if (!isDropped) expectSame(saver.shown, await loaded(world, saver.who, saver.search), `${at}, saved here`)
+					if (!isDropped) expectSame(saver.shown, await loaded(world, saver.who, saver.search), saver.search, `${at}, saved here`)
 				}
 				for (const tab of tabs) {
 					for (const message of messageFor(told, 'main')) if (message.n === undefined || !world.chance(0.08)) tab.receive(message)
@@ -362,7 +377,12 @@ describe(`random changes, SEED=${SEED}`, () => {
 				for (const tab of tabs.slice(0, 2)) {
 					tab.lookAtClock()
 					await tab.catchUp()
-					expectSame(tab.shown, await loaded(world, tab.who, tab.search), `${at}, by its clock, for ${tab.who}${tab.search}`)
+					expectSame(
+						tab.shown,
+						await loaded(world, tab.who, tab.search),
+						tab.search,
+						`${at}, by its clock, for ${tab.who}${tab.search}`,
+					)
 				}
 				await settleAll(world, tabs, `${at}, after the next change`)
 			}
@@ -413,7 +433,12 @@ async function settleAll(world: World, tabs: readonly Tab[], at: string): Promis
 	for (const tab of tabs) {
 		messages.forEach(message => tab.receive(message))
 		await tab.catchUp()
-		expectSame(tab.shown, await loaded(world, tab.who, tab.search), `${at}: ${tab.search} for ${tab.who ?? 'a visitor'}`)
+		expectSame(
+			tab.shown,
+			await loaded(world, tab.who, tab.search),
+			tab.search,
+			`${at}: ${tab.search} for ${tab.who ?? 'a visitor'}`,
+		)
 	}
 }
 
