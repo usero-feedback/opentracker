@@ -153,6 +153,12 @@ describe('a full load is needed', () => {
 		expect(mergeBoard(board({ linkedNumber: 1 }), changes({ gone: ['s1'] }), '?story=1')).toBeNull()
 	})
 
+	it.each(['?story=9', '?story=s9'])('when the open story is closed, so on no list, and gone: %s', search => {
+		const closed = board({ linkedNumber: 9, closedStory: card(9, 'closed') })
+		expect(mergeBoard(closed, changes({ gone: ['s9'] }), search)).toBeNull()
+		expect(mergeBoard(closed, changes({ gone: ['s4'] }), search)?.closedStory).toBe(closed.closedStory)
+	})
+
 	it('when the open story is nowhere it has', () => {
 		expect(mergeBoard(board(), changes(), '?story=77')).toBeNull()
 	})
@@ -200,6 +206,16 @@ describe('the open story', () => {
 		expect(mergeBoard(before, changes(), '?story=s3')).toMatchObject({ linkedNumber: 3, openDescription: null })
 		expect(mergeBoard(before, changes(), '')).toMatchObject({ linkedNumber: null, openDescription: null })
 	})
+
+	it.each(['linkedStory', 'closedStory'] as const)(
+		'on no list, as %s, loses a blocker that is gone though nobody named it',
+		field => {
+			const blockers = [3, 4].map(number => ({ id: `s${number}`, number, title: '', state: 'started' as const }))
+			const apart = card(9, field === 'linkedStory' ? 'accepted' : 'closed', { blockers })
+			const merged = mergeBoard(board({ linkedNumber: 9, [field]: apart }), changes({ gone: ['s4'] }), '?story=9')
+			expect(merged?.[field]?.blockers?.map(b => b.number)).toEqual([3])
+		},
+	)
 
 	it('comes apart once someone closes it, and stays there', () => {
 		const closed = card(2, 'closed')
